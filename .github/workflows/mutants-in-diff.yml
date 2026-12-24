@@ -27,8 +27,7 @@ name: Mutants (in diff)
 # release pull request gets no in-diff run: its diff carries the whole round,
 # more mutants than even the longest time boxes can test. The weekly sweep in
 # scheduled.yml does not stand in for it: it runs on `main`, and it mutates
-# only its three directories, less the files that mutants_skipped in the
-# justfile names, and nothing in the other crates.
+# only the directory and the files that the justfile names, and nothing else.
 
 on:
   pull_request:

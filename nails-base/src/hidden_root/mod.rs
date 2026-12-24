@@ -25,8 +25,8 @@ pub mod separation;
 mod tests;
 
 use crate::filesystem::mountinfo::{MountEntry, root_is_hidden_overlay, top_mount_at};
+use crate::old_session::{self, NEXTROOT};
 use crate::{Filesystem, Result};
-use nails_teardown::whole_root::nextroot::NEXTROOT;
 use std::path::{Path, PathBuf};
 
 // The marker names come from the artifact registry, the single source of what
@@ -723,10 +723,10 @@ pub fn recorded_acceptance<F: Filesystem>(fs: &F) -> Option<String> {
 }
 
 /// The session plan in `/run`, if one can be read.
-fn recorded_plan<F: Filesystem>(fs: &F) -> Option<nails_teardown::whole_root::plan::Plan> {
-    let path = nails_teardown::whole_root::plan::default_plan_path();
+fn recorded_plan<F: Filesystem>(fs: &F) -> Option<old_session::Plan> {
+    let path = old_session::plan_path();
     let text = fs.read_file_content(&path).ok()?;
-    nails_teardown::whole_root::plan::Plan::from_json(&text).ok()
+    old_session::Plan::from_json(&text).ok()
 }
 
 /// Refuse a state write (the state file or its `.lock`) unless `dir` lies on the

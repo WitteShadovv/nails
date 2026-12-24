@@ -147,7 +147,7 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     // ------------------------------------------------------------------------
     //
     // Every query answers for the mount a lookup of the path reaches (see
-    // `nails_teardown::mountinfo::top_mount_at`): the last of several mounts
+    // `nails_sys::mountinfo::top_mount_at`): the last of several mounts
     // stacked on one point, and no mount at all where a later mount on a
     // parent directory covers the path.
     //

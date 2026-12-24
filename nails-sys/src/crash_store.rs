@@ -35,8 +35,7 @@
 //! refuses whatever the backend parameter reads, and without pstore too.
 //! Every other backend refuses: NAILS has not checked what they keep.
 //!
-//! nails-teardown's write fence (`whole_root::fence`) and the kexec entry's
-//! decoy side read the stores through this module.
+//! The kexec entry's decoy side reads the stores through this module.
 
 use rustix::mount::{FsOpenFlags, FsPickFlags};
 use std::io;

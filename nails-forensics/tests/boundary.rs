@@ -5,9 +5,9 @@
 //!
 //! Verification needs to recognise a session and its leftovers, so it reads
 //! the session plan's format, the mount table and the session's unit names.
-//! It must never reach the code that enters, leaves or tears down a session:
-//! a verify run that could unmount, kill or soft-reboot would change the very
-//! state it reports on. This test lists every item of `nails-teardown` the
+//! It must never reach the code that enters or ends a session: a verify run
+//! that could unmount, kill or power off would change the very state it
+//! reports on. This test lists every item of `nails-sys` the
 //! crate may name; anything else fails it. The session's unit names come from
 //! nails-base, and no source names `nails-session` at all.
 
@@ -16,33 +16,15 @@
 
 use std::path::{Path, PathBuf};
 
-/// The items of nails-teardown this crate may use, as paths below the crate.
+/// The items of nails-sys this crate may use, as paths below the crate.
 /// A trailing `*` allows a whole module (pure parsers only).
-const TEARDOWN_ALLOWED: &[&str] = &[
+const SYS_ALLOWED: &[&str] = &[
     "mountinfo::*",
     // Read-only lookups that mount no automount point on the decoy.
     "nomount",
     "nomount::exists",
     "nomount::look",
     "nomount::modified",
-    "whole_root::disk_guard::RULE_DIR",
-    "whole_root::disk_guard::RULE_NAME",
-    "whole_root::plan::LoopFile",
-    "whole_root::plan::PLAN_NAME",
-    "whole_root::plan::PLAN_VERSION",
-    "whole_root::plan::Plan",
-    "whole_root::plan::RUNTIME_DIR",
-    "whole_root::plan::shows_hidden_volume",
-    "whole_root::nextroot::NEXTROOT",
-    "whole_root::nextroot::is_mount_point",
-    "whole_root::skips::SKIP_DROPIN_NAME",
-    "whole_root::skips::SKIP_TEXT",
-    "whole_root::transition::STEP_UNIT_DIR",
-    "whole_root::transition::STEP_UNIT_NAME",
-    "whole_root::transition::QUIET_MOUNTS_TEXT",
-    "whole_root::transition::STOP_GUARD_NAME",
-    "whole_root::transition::runtime_guards",
-    "whole_root::transition::stop_guard_dir",
 ];
 
 fn src() -> PathBuf {
@@ -124,8 +106,8 @@ fn assert_allowed(found: &[(PathBuf, String)], list: &[&str]) {
 }
 
 #[test]
-fn only_the_teardown_readers_are_used() {
-    assert_allowed(&uses("nails_teardown::", ""), TEARDOWN_ALLOWED);
+fn only_the_system_readers_are_used() {
+    assert_allowed(&uses("nails_sys::", ""), SYS_ALLOWED);
 }
 
 #[test]
@@ -153,11 +135,11 @@ fn the_manifest_does_not_name_the_session_crate() {
 #[test]
 fn the_scan_expands_use_groups() {
     assert_eq!(
-        paths_after("use nails_teardown::a::{B, c as d};", "nails_teardown::"),
+        paths_after("use nails_sys::a::{B, c as d};", "nails_sys::"),
         ["a::B", "a::c"]
     );
     assert_eq!(
-        paths_after("x = nails_teardown::a::f(1);", "nails_teardown::"),
+        paths_after("x = nails_sys::a::f(1);", "nails_sys::"),
         ["a::f"]
     );
 }

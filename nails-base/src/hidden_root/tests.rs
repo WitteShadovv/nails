@@ -49,9 +49,9 @@ fn write_plan(fs: &MockFilesystem, hidden_dev: Option<&str>) {
          \"upper\":\"/mnt/data/root/upper\",\"work\":\"/mnt/data/root/work\",\
          \"decoy_root\":{{\"source\":\"/dev/vda1\",\"fstype\":\"ext4\"}},\
          \"decoy\":{{\"init\":\"/sbin/init\"}},\"hidden\":{{\"init\":\"/sbin/init\"}}}}",
-        version = nails_teardown::whole_root::plan::PLAN_VERSION
+        version = crate::old_session::PLAN_VERSION
     );
-    let path = nails_teardown::whole_root::plan::default_plan_path();
+    let path = crate::old_session::plan_path();
     fs.mock_set_file_content(path.to_str().unwrap(), &text);
 }
 
@@ -1751,7 +1751,7 @@ fn in_the_session_a_folder_is_refused_even_when_the_plan_accepted_the_root() {
     let fs = fs_with(&session_table(""));
     write_plan(&fs, None);
     assert_eq!(super::recorded_acceptance(&fs), None);
-    let path = nails_teardown::whole_root::plan::default_plan_path();
+    let path = crate::old_session::plan_path();
     let text = fs.read_file_content(&path).unwrap().replacen(
         "\"hidden_root\"",
         "\"accepted_decoy_storage\":\"it is a bind mount\",\"hidden_root\"",

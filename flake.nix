@@ -83,7 +83,6 @@
         ./nails-oracle/Cargo.toml
         ./nails-platform
         ./nails-sys
-        ./nails-teardown
         ./nails-tripwire
         (lib.fileset.maybeMissing ./rust-toolchain.toml)
       ];

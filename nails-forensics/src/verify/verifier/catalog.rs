@@ -95,9 +95,9 @@ impl<F: Filesystem> Verifier<F> {
                         continue;
                     }
                 }
-                let when = nails_teardown::nomount::look(&probe, false)
+                let when = nails_sys::nomount::look(&probe, false)
                     .ok()
-                    .and_then(|meta| nails_teardown::nomount::modified(&meta))
+                    .and_then(|meta| nails_sys::nomount::modified(&meta))
                     .map(|time| format!(", modified {}", format_time(time)))
                     .unwrap_or_default();
                 findings.push(

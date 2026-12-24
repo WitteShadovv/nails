@@ -5,8 +5,8 @@
 //! program that a test, or the code it tests, then runs.
 //!
 //! It lives in this crate, below every other crate that has such tests, so
-//! that this crate's own tests can use it too; nails-teardown's and the base
-//! crate's `test_support` modules re-export it for the crates above.
+//! that this crate's own tests can use it too; the base crate's
+//! `test_support` module re-exports it for the crates above.
 //! Test-only; never in a shipped binary.
 
 use std::io::Write as _;

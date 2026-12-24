@@ -1875,7 +1875,7 @@ fn a_timeout_guard_left_on_the_decoy_is_critical() {
 
 #[test]
 fn a_skip_drop_in_left_on_the_decoy_is_critical() {
-    use nails_teardown::whole_root::skips::{SKIP_DROPIN_NAME, SKIP_TEXT};
+    use nails_base::old_session::{DROPIN_NAME, SKIP_TEXT};
     let (fs, verifier) = overlay_verifier("");
     // The skip of a decoy disk's mount, and the administrator's own drop-in
     // of that name for another unit, which is no skip.
@@ -1885,9 +1885,9 @@ fn a_skip_drop_in_left_on_the_decoy_is_critical() {
     let skipped = dir.join("srv-data.mount.d");
     let own = dir.join("nginx.service.d");
     fs.mock_set_directory_contents(dir, vec![skipped.clone(), own.clone()]);
-    fs.mock_set_file_content(skipped.join(SKIP_DROPIN_NAME).to_str().unwrap(), SKIP_TEXT);
+    fs.mock_set_file_content(skipped.join(DROPIN_NAME).to_str().unwrap(), SKIP_TEXT);
     fs.mock_set_file_content(
-        own.join(SKIP_DROPIN_NAME).to_str().unwrap(),
+        own.join(DROPIN_NAME).to_str().unwrap(),
         "[Service]\nRestart=always\n",
     );
     let result = verifier.run(false).unwrap();

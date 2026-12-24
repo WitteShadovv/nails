@@ -13,7 +13,7 @@ use crate::state::StateFile;
 use crate::verify::journal::FakeJournalReader;
 use crate::verify::{Finding, Severity, StateFileStatus, VerifyResult, VerifyStatus};
 use crate::{RealFilesystem, SystemState};
-use nails_teardown::whole_root::plan::{PLAN_VERSION, Plan};
+use nails_base::old_session::{PLAN_VERSION, Plan};
 use std::path::{Path, PathBuf};
 
 const HIDDEN: &str = "/mnt/hidden";

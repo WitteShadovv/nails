@@ -58,7 +58,7 @@ What runs in this tier:
 | `nails-core/tests/kernel_semantics.rs` | Mountinfo round trips of awkward layer paths; `copy_tree` leaving source atimes untouched on a `strictatime` filesystem; a root's `/etc/fstab` read without touching its atime on a `relatime` filesystem; the mount queries answering for the mount a lookup reaches (a stacked one, none under a covering mount) |
 | `nails-core/tests/network_record_kernel.rs` | Entry's record of the decoy's network policy in a throwaway network namespace, over netlink: each address family's own policy-routing rules, and the firewall tables (made with the real `nft`) read back with their family, name and handle. A host without `nft` or nf_tables skips it, and `NAILS_REQUIRE_USERNS=1` fails it |
 | `nails-core/tests/filesystem_contract.rs` | One file contract and one mount-query contract, run against `MockFilesystem` and `RealFilesystem` (tier d) |
-| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload and a lookup through a quiet copy of the tree leaving the access times of a file and of a link alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the two loop tests and the access-time test run rootless |
+| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload leaving a file's access time alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the loop test and the access-time test run rootless |
 | `nails-kexec/tests/boot_mounts.rs` | How the kexec entry reads the decoy's `/boot` under lockdown: on the root's file system, as a file system of its own (read beneath its mount, a mount below it not crossed) and as a link (refused), rootless; and an idle direct autofs at `boot`, refused with no request reaching its daemon's pipe, which needs real root and runs in the `privileged-mounts` job |
 | `nails-cli/tests/broken_pipe.rs` | The stderr helpers surviving a reader that has gone |
 | `nails-fence/tests/kernel_facts.rs` | The kernel facts the kexec preview's fence rests on, each beside a control (a run in which the same act succeeds, or a check of the state before it; see [ci.md](ci.md), the `fence-kernel` job). They need root of a machine thrown away afterwards, since one leaves `kexec_load_disabled` set, so they are `#[ignore]`d and refuse to run unless `NAILS_ROOT_KERNEL_TESTS=1`, and only that job runs them |
@@ -70,14 +70,10 @@ whiteouts and opaque directories need real root: the test of both, and the
 test of the `kernel-modules` check, which reads the opaque directories the
 kernel makes in an upper. So does the upper-filesystem probe as a whole, whose
 first step sets a `trusted.*` xattr. A loop device can be bound by root of the
-initial namespace alone. Those seven tests,
+initial namespace alone. Those three tests,
 `privileged_mounts::whiteout_and_opaque_hide_lower_entries_without_deleting_them`,
-`privileged_mounts::the_kernel_modules_check_reads_the_kernels_own_whiteouts_and_opaque_directories`,
-`privileged_mounts::the_upper_fs_probe_as_root_passes_and_leaves_nothing`,
-`privileged_mounts::the_upper_fs_probe_as_root_copies_the_decoy_roots_label_where_one_is_required`,
-`privileged_mounts::the_loop_driver_names_the_filesystem_that_holds_a_loop_device_s_file`,
-`privileged_mounts::a_loop_device_s_file_on_btrfs_is_found_by_the_path_the_driver_shows`
-and `privileged_mounts::quiet_children_mounts_and_trees_change_no_access_time`,
+`privileged_mounts::the_loop_driver_records_the_device_and_inode_of_the_file`
+and `privileged_mounts::quiet_children_and_mounts_change_no_access_time`,
 stay `#[ignore]`d and run in CI's `privileged-mounts` job. The probe's steps
 after the xattr run rootless in the `kernel_tests` module of
 `nails-core/src/preflight/checks/upper_fs_probe/tests.rs`: its trial upper
@@ -216,7 +212,7 @@ run a real `sh`) and `FakeJournalReader` (`nails-forensics/src/verify/journal.rs
 not yet backed by a capture). A test that writes a program for itself or the
 code under test to run (a stub `systemctl` or `dmsetup`, a fake init)
 writes it with `write_executable` from `nails_base::test_support`
-(`crate::test_support` inside `nails-teardown`), and a test that copies one,
+(`crate::test_support` inside `nails-sys`), and a test that copies one,
 such as the built binary, copies it with `copy_executable` from the same module.
 Both write the file from a child process: a write descriptor held by the test
 process would pass to whatever another test thread forks until that process
@@ -284,9 +280,7 @@ function, so it excludes its own mutant and no other;
 the file excludes. A mutant that is not equivalent is never recorded there,
 even when only a VM test kills it, so the runs go on reporting it. When the
 code an entry names changes, the entry is checked again: it must still match
-its mutant, and that mutant must still be equivalent. The files that
-`mutants_skipped` in the justfile names are another matter: the weekly sweep
-leaves them out for its time budget, not because their mutants are equivalent.
+its mutant, and that mutant must still be equivalent.
 
 ## Model checking
 
@@ -358,7 +352,6 @@ and checks more than that nothing panics or hangs:
 | Target | Input | Checks |
 | --- | --- | --- |
 | `mountinfo` | a mount table and its overlay options | entries printed back as the kernel prints them parse the same; overlay layers survive NAILS's escaping and the kernel's; a lookup answers with a mount at the path asked for |
-| `utab` | libmount's `utab` and two mount tables | each line reads as libmount 2.42 reads it; across a switch only whole input lines survive, changed at most in their ID |
 | `nixos_reference` | `configuration.nix` and udev's record of the hidden volume's partition | every reference lies in the file; ASCII case changes nothing; the scan reads forward only |
 | `udev_label` | udev's record of a block device, `/run/udev/data/b<major>:<minor>` | a label read is never empty and is what the record's first `ID_FS_LABEL_ENC` decodes to; a label written in front of the record as udev writes it reads back unchanged |
 | `udev_partition_entry` | udev's record of a partition, `/run/udev/data/b<major>:<minor>` | an entry has the record's first table kind and type, and flags of 0 where the record has none, else the number its first `0x` value spells; an entry written in front of the record as udev writes one reads back unchanged |
@@ -391,7 +384,7 @@ To run a target in the development shell, which provides cargo-fuzz:
 
 ```bash
 just fuzz-run mountinfo        # for a minute
-just fuzz-run utab 3600        # for an hour
+just fuzz-run fstab 3600       # for an hour
 ```
 
 The recipe builds the target as CI does (a release build with debug assertions,

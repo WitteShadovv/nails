@@ -7,7 +7,7 @@ use super::RealFilesystem;
 use super::noatime::EntryType;
 use crate::filesystem::{DiskUsage, Filesystem, MountRoot, PatternScan};
 use crate::{IoResultExt, NailsError, Result};
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use rustix::fs::Statx;
 use std::path::{Path, PathBuf};
 

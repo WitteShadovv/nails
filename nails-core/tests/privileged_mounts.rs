@@ -4,7 +4,7 @@
 //! Real overlay and teardown behaviour against the kernel.
 //!
 //! These tests drive the overlay, bind and tmpfs mounts against a real
-//! overlayfs. All but four run in the normal test run, each as root of its own
+//! overlayfs. All but three run in the normal test run, each as root of its own
 //! unprivileged user + mount namespace (`rootless`, built on
 //! `nails_core::test_support::Rerun`), so every mount is private to the child
 //! and vanishes with it, even after a panic. Each test still builds its own
@@ -12,18 +12,17 @@
 //! itself is exercised and asserted. `just kernel-tests` turns a host without
 //! user namespaces from a skip into a failure.
 //!
-//! Four tests stay `#[ignore]`d and run as real root in the privileged-mounts
+//! Three tests stay `#[ignore]`d and run as real root in the privileged-mounts
 //! CI job: the whiteout and opaque-directory test, which needs `trusted.*`
-//! xattrs a user namespace cannot set; the two tests of the loop driver's
-//! record of the file behind a loop device, one on a tmpfs and one on a btrfs
+//! xattrs a user namespace cannot set; the test of the loop driver's
+//! record of the file behind a loop device, on a tmpfs and on a btrfs
 //! filesystem it makes with `mkfs.btrfs`, which must be on `PATH`
 //! (btrfs-progs), since only root of the initial namespace may bind a loop
 //! device; and the test of the reads that change no access time, on such a
-//! btrfs filesystem too: a child's mount namespace, the quiet mounts and the
-//! quiet copy of a tree change mounts as only root of the initial namespace
-//! may. The two loop driver tests also mount a FUSE filesystem through
-//! `/dev/fuse`, which no daemon serves, and the test of the reads mounts such a
-//! one and one that a thread of the test serves:
+//! btrfs filesystem too: a child's mount namespace and the quiet mounts
+//! change mounts as only root of the initial namespace may. That test also
+//! mounts two FUSE filesystems through `/dev/fuse`, one that no daemon serves
+//! and one that a thread of the test serves:
 //!
 //! ```sh
 //! cargo test -p nails-core --test privileged_mounts --no-run
@@ -607,8 +606,6 @@ const LOOP_CLR_FD: u32 = 0x4C01;
 struct LoopDevice {
     /// Its node, `/dev/loop<N>`.
     node: PathBuf,
-    /// Its device number, as the mount table writes it (`7:<minor>`).
-    dev: String,
     device: Option<std::fs::File>,
 }
 
@@ -617,7 +614,6 @@ impl LoopDevice {
     #[allow(unsafe_code)]
     fn attach(file: &Path) -> Self {
         use std::os::fd::AsRawFd;
-        use std::os::unix::fs::MetadataExt;
         let control = std::fs::File::open("/dev/loop-control").expect("open /dev/loop-control");
         let backing = std::fs::OpenOptions::new()
             .read(true)
@@ -647,11 +643,8 @@ impl LoopDevice {
                 nix::libc::ioctl(device.as_raw_fd(), LOOP_SET_FD as _, backing.as_raw_fd())
             };
             if bound == 0 {
-                let rdev = device.metadata().expect("stat the loop device").rdev();
-                let dev = format!("{}:{}", rustix::fs::major(rdev), rustix::fs::minor(rdev));
                 return Self {
                     node,
-                    dev,
                     device: Some(device),
                 };
             }
@@ -678,7 +671,7 @@ impl Drop for LoopDevice {
         // can be that of a probe udev runs on it: wait for that, so that the
         // file's filesystem unmounts.
         for _ in 0..300 {
-            if nails_teardown::loop_device::record(&self.node).is_err() {
+            if nails_sys::loop_device::record(&self.node).is_err() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -697,10 +690,6 @@ struct SilentFuse {
 }
 
 impl SilentFuse {
-    fn mount(at: &Path) -> Self {
-        Self::mount_as(at, "fuse", 0, MsFlags::empty())
-    }
-
     /// One of type `fstype` that the account `owner` (its user and group)
     /// mounted without `allow_other`, as `fusermount3` mounts a user's.
     fn mount_as(at: &Path, fstype: &str, owner: u32, flags: MsFlags) -> Self {
@@ -736,131 +725,17 @@ impl Drop for SilentFuse {
     }
 }
 
-/// What `backing_filesystem` names for `mount`, and whether `plan` counts it
-/// as its own storage, asked on a thread of its own while `fuse` is mounted.
-/// An answer that takes longer than ten seconds waits on the FUSE
-/// filesystem, which never answers: the test then fails, once dropping
-/// `fuse` has ended the wait.
-fn asked_beside(
-    fuse: SilentFuse,
-    mount: &nails_teardown::mountinfo::MountEntry,
-    plan: &nails_teardown::whole_root::plan::Plan,
-) -> (Option<String>, bool) {
-    let (sent, answer) = std::sync::mpsc::channel();
-    let (mount, plan) = (mount.clone(), plan.clone());
-    std::thread::spawn(move || {
-        let held = nails_teardown::loop_device::backing_filesystem(&mount);
-        let _ = sent.send((held, plan.is_hidden_storage(&mount)));
-    });
-    let answer = answer.recv_timeout(std::time::Duration::from_secs(10));
-    drop(fuse);
-    answer.expect("an answer that does not wait on the FUSE filesystem")
-}
-
-/// The loop driver's record, read through a real loop device: it names the
-/// filesystem that holds the device's backing file by the number the mount
-/// table shows for that filesystem. A filesystem on the loop device is told
-/// by the device's own number, and one that shows an anonymous number, as
-/// btrfs does, by its source, the device's node. So a session whose hidden
-/// volume holds the file counts that filesystem, mounted below the hidden
-/// root, as its own storage, and nothing else. The mount table lines are the
-/// test's own, for the filesystems the device could hold: what is read is the
-/// driver's record, and the real mount table, which shows the tmpfs that
-/// holds the file. While a FUSE filesystem that no daemon serves is mounted
-/// over the file's folder, nothing is asked of it, and the image counts as a
-/// disk of its own.
-#[test]
-#[ignore = "root only: binding a loop device needs CAP_SYS_ADMIN in the initial namespace"]
-fn the_loop_driver_names_the_filesystem_that_holds_a_loop_device_s_file() {
-    use nails_teardown::loop_device::backing_filesystem;
-    use nails_teardown::mountinfo::{parse_mountinfo, read_mountinfo, top_mount_at};
-    use nails_teardown::whole_root::plan::{PLAN_VERSION, Plan};
-
-    // The tmpfs stands in for the hidden volume, with an image file on it.
-    let root = TmpfsRoot::new();
-    let at = root.root.canonicalize().expect("canonical tmpfs root");
-    let table = read_mountinfo().expect("read mountinfo");
-    let volume = top_mount_at(&table, &at).expect("the tmpfs").dev.clone();
-    let image = root.path("disk.img");
-    std::fs::File::create(&image)
-        .and_then(|file| file.set_len(1 << 20))
-        .expect("create the image file");
-    let device = LoopDevice::attach(&image);
-
-    let mounts = parse_mountinfo(&format!(
-        "1 0 {dev} / {at}/vm rw - ext4 {node} rw\n\
-         2 0 0:999 / {at}/pool rw - btrfs {node} rw\n\
-         3 0 0:998 / {at}/ram rw - tmpfs tmpfs rw\n\
-         4 0 {dev} / /media/vm rw - ext4 {node} rw\n",
-        dev = device.dev,
-        node = device.node.display(),
-        at = at.display(),
-    ));
-    let holders: Vec<Option<String>> = mounts.iter().map(backing_filesystem).collect();
-    let on_volume = Some(volume.clone());
-    assert_eq!(
-        holders,
-        [on_volume.clone(), on_volume.clone(), None, on_volume],
-        "{mounts:?}"
-    );
-
-    let plan = Plan::from_json(
-        &serde_json::json!({
-            "version": PLAN_VERSION,
-            "hidden_root": at,
-            "hidden_dev": volume,
-            "upper": at.join("root/upper"),
-            "work": at.join("root/work"),
-            "decoy_root": {"source": "/dev/vda2", "fstype": "ext4"},
-            "decoy": {"init": "/sbin/init"},
-            "hidden": {"init": "/sbin/init"},
-        })
-        .to_string(),
-    )
-    .expect("a session plan");
-    let own: Vec<bool> = mounts.iter().map(|m| plan.is_hidden_storage(m)).collect();
-    assert_eq!(own, [true, true, false, false], "{mounts:?}");
-
-    // The path the driver shows for the file runs through a FUSE filesystem
-    // now. A file there would have its daemon answer for the driver's
-    // record, and a lookup of the path asks the daemon in any case, so
-    // neither is asked: the image counts as a disk of its own, though it
-    // still lies on the tmpfs.
-    let fuse = SilentFuse::mount(&at);
-    assert_eq!(asked_beside(fuse, &mounts[0], &plan), (None, false));
-    assert_eq!(backing_filesystem(&mounts[0]), Some(volume.clone()));
-
-    // Unbound, the device has no record left to read.
-    let node = device.node.clone();
-    drop(device);
-    assert!(
-        nails_teardown::loop_device::record(&node).is_err(),
-        "{} is still bound",
-        node.display()
-    );
-    root.teardown();
-}
-
-/// On btrfs a file shows its subvolume's own device number, which no mount
-/// line shows: the mount table writes the filesystem's. The loop driver
-/// records the file's number, so the filesystem that holds a loop device's
-/// file is found through the path the driver shows for it: the mount that
-/// path leads to, when it leads to the recorded file. A session whose hidden
-/// volume is that btrfs counts an image on it, mounted below the hidden root
-/// from its loop device, as its own storage, and not while a tmpfs mounted
-/// over the image's folder holds what the path leads to. Nor while a FUSE
-/// filesystem that no daemon serves is mounted there: the path is not looked
-/// up through it, which would wait for good.
+/// The loop driver's record, read through a real loop device on a tmpfs and
+/// on btrfs: it names the backing file by the device and inode the file
+/// itself shows. On btrfs that device is its subvolume's own, which no mount
+/// line shows. A tmpfs mounted over the file's folder changes nothing, and a
+/// device bound to nothing has no record.
 #[test]
 #[ignore = "root only: binding a loop device needs CAP_SYS_ADMIN in the initial namespace, and mkfs.btrfs"]
-fn a_loop_device_s_file_on_btrfs_is_found_by_the_path_the_driver_shows() {
-    use nails_teardown::loop_device::{backing_filesystem, record};
-    use nails_teardown::mountinfo::{parse_mountinfo, read_mountinfo, top_mount_at};
-    use nails_teardown::whole_root::plan::{PLAN_VERSION, Plan};
+fn the_loop_driver_records_the_device_and_inode_of_the_file() {
+    use nails_sys::loop_device::record;
     use std::os::unix::fs::MetadataExt;
 
-    // The hidden volume: a btrfs filesystem in an image on the tmpfs, on a
-    // loop device of its own.
     let root = TmpfsRoot::new();
     let at = root.root.canonicalize().expect("canonical tmpfs root");
     let volume_image = at.join("volume.img");
@@ -874,6 +749,16 @@ fn a_loop_device_s_file_on_btrfs_is_found_by_the_path_the_driver_shows() {
         .expect("run mkfs.btrfs, from btrfs-progs");
     assert!(made.success(), "mkfs.btrfs: {made}");
     let volume_device = LoopDevice::attach(&volume_image);
+    let shown = |path: &Path| {
+        let file = std::fs::metadata(path).expect("stat the image");
+        (file.dev(), file.ino(), 0)
+    };
+    let recorded = |device: &LoopDevice| {
+        let record = record(&device.node).expect("the loop driver's record");
+        (record.device, record.inode, record.rdevice)
+    };
+    assert_eq!(recorded(&volume_device), shown(&volume_image));
+
     let volume = at.join("volume");
     mkdir(&volume);
     nix::mount::mount(
@@ -884,77 +769,26 @@ fn a_loop_device_s_file_on_btrfs_is_found_by_the_path_the_driver_shows() {
         None::<&str>,
     )
     .expect("mount the btrfs volume");
-    let table = read_mountinfo().expect("read mountinfo");
-    let volume_dev = top_mount_at(&table, &volume)
-        .expect("the btrfs volume")
-        .dev
-        .clone();
-
-    // An image on it, bound to a loop device: the file shows the
-    // subvolume's own number, and the driver records that one.
     let folder = volume.join("images");
     mkdir(&folder);
     let image = folder.join("disk.img");
     std::fs::File::create(&image)
         .and_then(|file| file.set_len(1 << 20))
         .expect("create the image file");
-    let file = std::fs::metadata(&image).expect("stat the image");
-    assert_ne!(
-        format!(
-            "{}:{}",
-            rustix::fs::major(file.dev()),
-            rustix::fs::minor(file.dev())
-        ),
-        volume_dev,
-        "a file on btrfs shows a number of its own"
-    );
+    let file = shown(&image);
     let device = LoopDevice::attach(&image);
-    let recorded = record(&device.node).expect("the loop driver's record");
-    assert_eq!((recorded.device, recorded.inode), (file.dev(), file.ino()));
-
-    let mounts = parse_mountinfo(&format!(
-        "1 0 {dev} / {volume}/vm rw - ext4 {node} rw\n",
-        dev = device.dev,
-        node = device.node.display(),
-        volume = volume.display(),
-    ));
-    let plan = Plan::from_json(
-        &serde_json::json!({
-            "version": PLAN_VERSION,
-            "hidden_root": volume,
-            "hidden_dev": volume_dev,
-            "upper": volume.join("root/upper"),
-            "work": volume.join("root/work"),
-            "decoy_root": {"source": "/dev/vda2", "fstype": "ext4"},
-            "decoy": {"init": "/sbin/init"},
-            "hidden": {"init": "/sbin/init"},
-        })
-        .to_string(),
-    )
-    .expect("a session plan");
-    assert_eq!(backing_filesystem(&mounts[0]), Some(volume_dev.clone()));
-    assert!(plan.is_hidden_storage(&mounts[0]));
-
-    // A tmpfs over the image's folder, with a file of its own where the
-    // path the driver shows leads: that file is on another device.
+    assert_eq!(recorded(&device), file);
     Mounts
         .mount_tmpfs(&folder, "1M")
         .expect("mount a tmpfs over the folder");
-    write(&image, "");
-    assert_eq!(backing_filesystem(&mounts[0]), None);
-    assert!(!plan.is_hidden_storage(&mounts[0]));
+    assert_eq!(recorded(&device), file, "a mount over the folder");
     Mounts
         .unmount(&folder, false)
         .expect("unmount the tmpfs over the folder");
-    assert_eq!(backing_filesystem(&mounts[0]), Some(volume_dev.clone()));
 
-    // A FUSE filesystem over the folder that no daemon serves: a lookup of
-    // the path through it would wait for good, so none is made.
-    let fuse = SilentFuse::mount(&folder);
-    assert_eq!(asked_beside(fuse, &mounts[0], &plan), (None, false));
-    assert_eq!(backing_filesystem(&mounts[0]), Some(volume_dev));
-
+    let node = device.node.clone();
     drop(device);
+    assert!(record(&node).is_err(), "{} is still bound", node.display());
     Mounts
         .unmount(&volume, false)
         .expect("unmount the btrfs volume");
@@ -972,7 +806,7 @@ fn a_record_gives_a_killed_window_s_modes_back(
     has: &dyn Fn(&str) -> bool,
     options: &dyn Fn() -> String,
 ) {
-    use nails_teardown::noatime::QuietMounts;
+    use nails_sys::noatime::QuietMounts;
     let mut recorded = Vec::new();
     let quiet = QuietMounts::open_recorded(|records| {
         recorded = records.to_vec();
@@ -988,7 +822,7 @@ fn a_record_gives_a_killed_window_s_modes_back(
     quiet.abandon();
     assert!(has("noatime"), "{}", options());
     assert_eq!(
-        nails_teardown::noatime::restore(&recorded),
+        nails_sys::noatime::restore(&recorded),
         Vec::<std::path::PathBuf>::new()
     );
     assert!(
@@ -1208,8 +1042,8 @@ fn serve(
 /// with a disk mount inside it at `everyones/inner`, whose every lookup asks
 /// its daemon: first one that never answers, then one that is gone.
 fn fuse_mounts_and_what_is_inside_them_stay_out_of_the_window(disk: &Path) {
-    use nails_teardown::mountinfo::read_mountinfo;
-    use nails_teardown::noatime::QuietMounts;
+    use nails_sys::mountinfo::read_mountinfo;
+    use nails_sys::noatime::QuietMounts;
     /// The options of each mount at `point`, the topmost last.
     fn modes(point: &Path) -> Vec<String> {
         read_mountinfo()
@@ -1340,12 +1174,11 @@ fn fuse_mounts_and_what_is_inside_them_stay_out_of_the_window(disk: &Path) {
 /// read, so that a read that counts updates it; a plain read is the control.
 #[test]
 #[ignore = "root only: a child's mount namespace and the quiet mounts need CAP_SYS_ADMIN in the initial namespace, and mkfs.btrfs"]
-fn quiet_children_mounts_and_trees_change_no_access_time() {
-    use nails_teardown::mountinfo::{read_mountinfo, top_mount_at};
-    use nails_teardown::noatime::{
+fn quiet_children_and_mounts_change_no_access_time() {
+    use nails_sys::mountinfo::{read_mountinfo, top_mount_at};
+    use nails_sys::noatime::{
         QuietMounts, may_spawn_without_access_times, spawn_without_access_times,
     };
-    use nails_teardown::whole_root::nextroot::QuietRoot;
     use std::os::unix::fs::MetadataExt;
     use std::process::{Command, Stdio};
     use std::time::{Duration, SystemTime};
@@ -1475,45 +1308,6 @@ fn quiet_children_mounts_and_trees_change_no_access_time() {
 
     a_record_gives_a_killed_window_s_modes_back(&disk, &has, &options);
     fuse_mounts_and_what_is_inside_them_stay_out_of_the_window(&disk);
-
-    // A lookup through a quiet copy of the tree follows a symlink without
-    // updating the link's access time, where a plain lookup updates it.
-    let link = disk.join("link");
-    std::os::unix::fs::symlink("file", &link).expect("make the link");
-    let link_atime = || {
-        let meta = std::fs::symlink_metadata(&link).expect("look at the link");
-        (meta.atime(), meta.atime_nsec())
-    };
-    let age_link = || {
-        use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_OMIT, utimensat};
-        let since = (SystemTime::now() - Duration::from_secs(2 * 86_400))
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("a time after the epoch");
-        let times = Timestamps {
-            last_access: Timespec {
-                tv_sec: i64::try_from(since.as_secs()).expect("seconds"),
-                tv_nsec: 0,
-            },
-            last_modification: Timespec {
-                tv_sec: 0,
-                tv_nsec: UTIME_OMIT,
-            },
-        };
-        utimensat(CWD, &link, &times, AtFlags::SYMLINK_NOFOLLOW)
-            .expect("set the link's access time back");
-        link_atime()
-    };
-    let aged = age_link();
-    let tree = QuietRoot::open(&disk).expect("open the tree");
-    assert!(tree.is_file(Path::new("/link")));
-    drop(tree);
-    assert_eq!(link_atime(), aged, "a lookup through the quiet tree");
-    assert!(link.is_file());
-    assert_ne!(
-        link_atime(),
-        aged,
-        "a plain lookup updates the link's access time"
-    );
 
     Mounts
         .unmount(&disk, false)

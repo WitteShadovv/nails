@@ -3,15 +3,14 @@
 
 //! # nails-sys
 //!
-//! The leaf modules that both the whole-root session (nails-teardown) and the
-//! kexec entry's decoy side read: the mount table parser, the process, shell
-//! and cgroup readers, the lookups that never fire an automount, the
-//! access-time rule, the crash stores, the bounded tool runner, systemd's
-//! unit names and how a hidden session ends.
+//! The leaf modules that the kexec entry's decoy side and the library crates
+//! read the system with: the mount table parser, the process, shell and
+//! cgroup readers, the lookups that never fire an automount, the lookups
+//! inside another root, the access-time rule, the loop driver's record, the
+//! crash stores, the bounded tool runner and systemd's unit names.
 //!
-//! The crate depends on `rustix`, `libc` and `serde` only, as nails-teardown
-//! does, so the emergency path that runs these modules stays reviewable as
-//! the two crates and their four dependencies.
+//! The crate depends on `rustix`, `libc` and `serde` only, so it stays
+//! reviewable as one crate and its four dependencies.
 
 // Unsafe code is denied workspace-wide (see the root Cargo.toml). Test code
 // may use it freely; production code opts in per site with a scoped allow.
@@ -21,11 +20,12 @@
 
 pub mod cgroup;
 pub mod crash_store;
+pub mod in_root;
+pub mod loop_device;
 pub mod mountinfo;
 pub mod noatime;
 pub mod nomount;
 pub mod proc;
-pub mod session_end;
 pub mod shells;
 pub mod tools;
 pub mod unit_file;

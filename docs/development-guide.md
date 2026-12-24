@@ -10,11 +10,11 @@ for the CI layout, [docs/ci.md](ci.md).
 
 The library is split into crates along the session's boundaries (see the
 [architecture overview](architecture.md#crates)), from the bottom up:
-`nails-teardown`, `nails-base`, `nails-platform`, `nails-session`,
+`nails-sys`, `nails-base`, `nails-platform`, `nails-session`,
 `nails-forensics` and `nails-core`, with `nails-cli` on top. A crate depends
 only on crates below it; `nails-core/tests/crate_graph.rs` fails on a new edge,
 `nails-forensics/tests/boundary.rs` keeps verification read-only, and
-`nails-teardown/tests/boundary.rs` keeps the emergency hot path's dependencies
+`nails-sys/tests/boundary.rs` keeps the leaf modules' dependencies
 to a reviewed list. Code
 outside the library crates uses the `nails_core::` paths: `nails-core`
 re-exports every module of the crates below.
@@ -62,16 +62,14 @@ skipping, on a host without user namespaces (see
 image-based, since the platform gate they pass reads both from the host; on
 any other host they skip with a message, under `just kernel-tests` too.
 
-Four tests in `privileged_mounts.rs` need real root. One needs `trusted.*`
+Three tests in `privileged_mounts.rs` need real root. One needs `trusted.*`
 xattrs, which a user namespace cannot set: the whiteout and opaque-directory
-test. The other three bind loop devices, which only root of the initial namespace may.
-Two read the loop driver's record of the file behind one: on a tmpfs, and on a
+test. The other two bind loop devices, which only root of the initial namespace may.
+One reads the loop driver's record of the file behind one: on a tmpfs, and on a
 btrfs filesystem the test makes with `mkfs.btrfs` (btrfs-progs), which must be
-on `PATH`. Both also mount a FUSE filesystem through `/dev/fuse`, which no
-daemon serves. The third mounts such a btrfs filesystem `relatime` and checks
-that a child started with every mount `noatime`, a read under the quiet mounts
-of a reload and a lookup through a quiet copy of the tree change no access
-time, where a plain read and a plain lookup do. They are `#[ignore]`d and CI
+on `PATH`. The other mounts such a btrfs filesystem `relatime` and checks
+that a child started with every mount `noatime` and a read under the quiet
+mounts of a reload change no access time, where a plain read does. They are `#[ignore]`d and CI
 runs them in the dedicated `privileged-mounts` job of `ci.yml` on every PR,
 which `gate` aggregates.
 

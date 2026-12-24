@@ -24,10 +24,9 @@ pub(in crate::filesystem::real) fn record_lock_holder(path: &Path) -> Result<Opt
     // all the same, as for every open of the decoy's files.
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let fd =
-        nails_teardown::noatime::with_noatime(|noatime| open(path, flags | noatime, Mode::empty()))
-            .map_err(std::io::Error::from)
-            .at_path(path)?;
+    let fd = nails_sys::noatime::with_noatime(|noatime| open(path, flags | noatime, Mode::empty()))
+        .map_err(std::io::Error::from)
+        .at_path(path)?;
     let stat = fstat(&fd).map_err(std::io::Error::from).at_path(path)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err(std::io::Error::new(

@@ -83,7 +83,7 @@
 //! reads. The flag covers that file alone: on NixOS `/etc/systemd/NAME.conf` is
 //! a link into `/etc/static`, and a lookup that follows the links, an existence
 //! test as much as a read, can still update their access times
-//! ([`nails_teardown::noatime`]).
+//! ([`nails_sys::noatime`]).
 
 use crate::error::Skip;
 use crate::{Filesystem, NailsError};
@@ -540,7 +540,7 @@ fn read_listed_config<F: Filesystem>(fs: &F, path: &Path) -> Result<Option<Strin
 fn read_config_bytes_noatime(path: &Path) -> std::io::Result<Vec<u8>> {
     use rustix::fs::{Mode, OFlags, open};
     use std::io::Read;
-    let fd = nails_teardown::noatime::with_noatime(|noatime| {
+    let fd = nails_sys::noatime::with_noatime(|noatime| {
         open(
             path,
             OFlags::RDONLY | OFlags::CLOEXEC | noatime,

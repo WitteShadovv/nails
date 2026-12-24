@@ -201,7 +201,7 @@ fn symlink_problem(path: &Path) -> Option<PathProblem> {
         if matches!(component, Component::RootDir) {
             continue;
         }
-        match nails_teardown::nomount::file_type(&prefix, false) {
+        match nails_sys::nomount::file_type(&prefix, false) {
             Ok(Some(rustix::fs::FileType::Symlink)) => {
                 return Some(PathProblem::Symlink(prefix));
             }
