@@ -551,6 +551,14 @@ proof = ["nails-kexec/src/stub_tests.rs::a_stub_module_beside_a_built_in_driver_
 note = "A kernel with no stub refuses module-missing because activate resolves pci_stub as a required module (Index::closure)."
 
 [[claim]]
+id = "kx-pvpanic-kept-out"
+doc = "docs/kexec-preview.md"
+anchor = "keeps its two drivers, `pvpanic_mmio` and `pvpanic_pci`, from loading"
+kind = "rust-test"
+proof = ["nails-fence/src/cmdline_tests.rs::the_constant_holds_every_word_once_and_nothing_that_selects_output"]
+note = "The kexec-clone-d13 cell boots with both pvpanic devices: its decoy binds both and the hidden system neither."
+
+[[claim]]
 id = "kx-display-fb-usb-not-counted"
 doc = "docs/kexec-preview.md"
 anchor = "A display on a firmware framebuffer or on USB does not count, and an NVIDIA computer with no display connected is refused too"
