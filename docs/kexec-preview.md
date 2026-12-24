@@ -814,11 +814,20 @@ The session's own kernel starts with `intel_iommu=on`,
 translates every device wherever the kernel lets its command line decide. Two
 limits follow from the AMD word. The kernel offers no PASID to a device under
 it, so the driver of AMD's NPU (amdxdna), which needs one, does not work in
-the session; the graphics driver asks the IOMMU for none. And a volume whose
-own kernel is Linux 7.4 or newer leaves AMD graphics in passthrough in the
-session even when it was entered from a decoy on an older kernel, which the
-entry does not look at: a stale access of the graphics is then not stopped,
-and a flaw in their driver reaches all memory.
+the session; the graphics driver asks the IOMMU for none. And a kernel of
+Linux 7.4 or newer leaves AMD graphics in passthrough in the session whatever
+these words say, also when the decoy runs an older kernel: a stale access of
+the graphics would then not be stopped, and a flaw in their driver would reach
+all memory.
+
+So the volume's kernel is held to the decoy's rule. On a computer with an AMD
+IOMMU and AMD graphics of that kind, `activate` refuses a volume whose kernel is Linux 7.4 or newer (`kernel-amd-graphics`),
+before it closes or loads anything, and `check` reports the same. It goes by
+the release the kernel's image names, and a release that names no version
+refuses too, as does whatever of the computer does not read. A kernel older
+than 7.4 passes. What to do is in the text: install a kernel older than 7.4 in
+the volume's system (6.18, 6.12 or any other up to 7.3), or, where the volume
+starts the decoy's running kernel, start the decoy with it.
 
 The next kernel writes to the screen only. A serial console on this system's
 command line (`console=ttyS0,115200n8`) is not carried over, since another

@@ -310,6 +310,9 @@ pub fn remedy(id: &str) -> Text {
         "display-no-reset" => {
             terminal!("this display hardware cannot start again warm: use another computer")
         }
+        "kernel-amd-graphics" => {
+            terminal!("install a kernel older than Linux 7.4 in the volume's system")
+        }
         "display-nvidia-only" => {
             terminal!(
                 "set the firmware to hybrid or integrated graphics, or connect the display to graphics other than the NVIDIA GPU"
@@ -494,6 +497,8 @@ fn volume_checks(
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
+    iommu::check_volume(&sys.root, &k.release)?;
+    report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     let running = Path::new(nails_enter::memfd::SELF_EXE);
     crate::installed::check_program(rustix::fd::AsFd::as_fd(&root), running)?;
