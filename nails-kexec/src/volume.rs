@@ -69,8 +69,13 @@ pub fn of_program(origin: &Path) -> Result<Volume, Refusal> {
 /// looked at again.
 pub fn init_beside(origin: &Path) -> Result<Vec<u8>, Refusal> {
     let path = origin.with_file_name("nails-init");
-    let missing =
-        |e: io::Error| Refusal::new("init-missing", format!("cannot read the init program: {e}"));
+    let missing = |e: io::Error| {
+        let guide = crate::cli::MIGRATION;
+        let text = format!(
+            "cannot read the init program: {e}; a volume set up for the soft-reboot engine has none, {guide} says how to set it up for this one"
+        );
+        Refusal::new("init-missing", text)
+    };
     let regular = |flags: OFlags| -> Result<OwnedFd, Refusal> {
         let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let fd = rustix::fs::open(&path, flags, rustix::fs::Mode::empty())

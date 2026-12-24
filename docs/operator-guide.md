@@ -2637,8 +2637,7 @@ global VPN-autoconnect switch, so disable it per profile with `nmcli connection
 modify <vpn> connection.autoconnect no`. What the snippet changed on the
 running system (a random MAC address, another hostname) lives in the kernel,
 and every session ends in a power-off, so it ends with that kernel. The decoy
-boots with its own addresses and hostname. `nails emergency --reboot` reboots
-fully, and the decoy then boots afresh as well.
+boots with its own addresses and hostname.
 
 ### Network anonymity and Tor
 
@@ -2721,8 +2720,7 @@ it again.
 ### Cold-boot and running-memory attacks
 
 DRAM retains data briefly after power-off (longer when cold). Every session
-ends in a power-off, but the contents fade only with time. A warm reboot, as
-`nails emergency --reboot` asks for, does not clear RAM: the memory stays
+ends in a power-off, but the contents fade only with time. A warm reboot does not clear RAM: the memory stays
 powered across the reset, and the firmware wipes it only if it honours the TCG
 Platform Reset Attack Mitigation request (the MOR bit). Setting MOR writes an EFI
 variable, that is NVRAM on the decoy machine, so NAILS does not set it. Only a

@@ -427,8 +427,7 @@ object is the `data` of a one-line versioned envelope (`schema_version` 2);
   hangs for 30 minutes. The kernel's memory, its log, its network state and
   its process counter end with it, and the decoy boots afresh at the next
   power-on. RAM keeps data for a while after the power-off: leave the machine
-  off for a few minutes before you hand it over. A warm reboot
-  (`emergency --reboot`) does not clear RAM. See the
+  off for a few minutes before you hand it over. A warm reboot does not clear RAM. See the
   [operator guide](operator-guide.md#how-it-works).
 - **Do not suspend during a session.** Suspend keeps the whole hidden session
   and the volume key in RAM. Set the lid switch to `lock` and
