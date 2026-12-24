@@ -171,7 +171,7 @@ fn open(session: bool) -> Win {
             hang_up: Box::new(|| {}),
             close: Box::new(|| {}),
             // Nothing: no emergency line, no power-off.
-            emergency: Box::new(|_| {}),
+            emergency: Box::new(|| {}),
         },
     );
     app.show().expect("the window shows");
