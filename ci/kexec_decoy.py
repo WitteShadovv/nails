@@ -501,6 +501,18 @@ def held(vm: VM, found: Findings) -> None:
     found.expect(not line, f"check still finds the volume busy: {line}")
 
 
+def linked(vm: VM, found: Findings) -> None:
+    """Step 1b: a link on the decoy's PATH that leads to the program."""
+    link = "/usr/bin/nails"
+    for made in (True, False):
+        vm.must(f"ln -s {MNT}/nails {link}" if made else f"rm {link}")
+        lines = report(program(vm, MNT, "check")).get("binary-location", [])
+        warned = any(x.mark == "warning" and link in x.text for x in lines)
+        found.expect(
+            warned == made, f"check with the link there ({made}) says: {lines}"
+        )
+
+
 def warnings(vm: VM, found: Findings) -> None:
     """Step 2: each warning is there with its setting on and gone with it."""
     for entry in WARNINGS:
@@ -1024,6 +1036,7 @@ def cell(vm: VM, programs: dict[str, bytes]) -> list[str]:
     prepare(vm, programs)
     refusals(vm, found)
     held(vm, found)
+    linked(vm, found)
     warnings(vm, found)
     recorded(vm, found)
     gate(vm, found)

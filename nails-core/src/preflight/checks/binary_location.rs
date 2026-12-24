@@ -49,10 +49,15 @@ impl BinaryLocationCheck {
     }
 
     /// Probe the directories of the caller's `PATH` (from the startup
-    /// snapshot) for decoy symlinks to the running binary.
+    /// snapshot) for decoy symlinks to the running binary. An entry that is no
+    /// absolute path names no place of its own and is left out.
     #[must_use]
     pub fn with_caller_path(mut self, caller_path: Option<&std::ffi::OsStr>) -> Self {
-        self.path_dirs = caller_path.map(|path| std::env::split_paths(path).collect());
+        self.path_dirs = caller_path.map(|path| {
+            std::env::split_paths(path)
+                .filter(|dir| dir.is_absolute())
+                .collect()
+        });
         self
     }
 
@@ -337,6 +342,16 @@ mod tests {
         assert!(
             result.message().contains("so it looks up nothing"),
             "{result:?}"
+        );
+    }
+
+    #[test]
+    fn the_callers_path_gives_its_absolute_directories() {
+        let check = BinaryLocationCheck::new(PathBuf::from("/mnt/vault"))
+            .with_caller_path(Some("/usr/local/bin::.:/usr/bin".as_ref()));
+        assert_eq!(
+            check.path_dirs(),
+            [PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")]
         );
     }
 

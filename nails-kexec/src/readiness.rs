@@ -41,7 +41,6 @@ use nails_fence::sys;
 use nails_fence::sysfs::Sysfs;
 use nails_sys::crash_store;
 use nails_sys::tools;
-use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -653,9 +652,9 @@ fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(),
     Ok(())
 }
 
-/// The report for the program whose file is `origin`, started as `arg0`, with
-/// the kernel release `wanted` where `--kernel` names one.
-pub fn run(origin: &Path, arg0: &OsStr, wanted: Option<&str>) -> Report {
+/// The report for the program whose file is `origin`, with the kernel
+/// release `wanted` where `--kernel` names one.
+pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
     let mut report = Report::default();
     // SIGINT and SIGTERM become a flag read between the steps, as in
     // `activate`, so the trial load and its unload always come as a pair.
@@ -684,7 +683,7 @@ pub fn run(origin: &Path, arg0: &OsStr, wanted: Option<&str>) -> Report {
             return report;
         }
     };
-    report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root, Some(arg0)));
+    report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root));
     let init =
         volume::init_beside(origin).and_then(|init| initrd::check_init(&init).map(|()| init));
     let init = report.step("init-missing", "the start program beside this one reads", init);

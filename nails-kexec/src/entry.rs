@@ -50,7 +50,7 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             say("No kernel was loaded: nothing changed, and this computer stays on.");
             Ok(())
         }),
-        Verb::Check { kernel } => return check(arg0, kernel.as_deref()),
+        Verb::Check { kernel } => return check(kernel.as_deref()),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Listen => root().and_then(|()| {
@@ -196,7 +196,7 @@ fn unrecorded_root() -> Result<nails_sys::decoy::Quiet, Refusal> {
 /// `activate`: run again from a copy in RAM, then enter from there.
 fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCode {
     let ended = match memfd::running_from_memfd() {
-        Ok(false) => before_copy(arg0, rest),
+        Ok(false) => before_copy(rest),
         Ok(true) => match memfd::origin(Path::new(arg0), Path::new(memfd::SELF_EXE)) {
             Ok(origin) => activate::activate(&origin, kernel),
             Err(e) => Ended::Refused(Refusal::new("copy", format!("not started as a copy: {e}"))),
@@ -220,12 +220,12 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
 }
 
 /// Before the copy: root and no record of the terminal, the volume, the location check, the copy.
-fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
+fn before_copy(rest: &[OsString]) -> Ended {
     let checked = unrecorded_root().and_then(|_quiet| {
         let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
         let volume = volume::of_program(&origin)?;
-        let result = checks::before_copy(&volume.root, Some(arg0.as_os_str()));
+        let result = checks::before_copy(&volume.root);
         checks::report(&[(checks::BEFORE_COPY.to_string(), result)])
     });
     match checked {
@@ -239,14 +239,14 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
 
 /// `check`: the readiness report on standard output, and success only when
 /// `activate` would go on, with the kernel release `kernel` where one is named.
-fn check(arg0: &OsString, kernel: Option<&str>) -> ExitCode {
+fn check(kernel: Option<&str>) -> ExitCode {
     let origin = unrecorded_root().and_then(|quiet| {
         std::fs::canonicalize(memfd::SELF_EXE)
             .map(|origin| (origin, quiet))
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
     });
     let report = match origin {
-        Ok((origin, _quiet)) => crate::readiness::run(&origin, arg0, kernel),
+        Ok((origin, _quiet)) => crate::readiness::run(&origin, kernel),
         Err(refusal) => {
             let mut report = crate::readiness::Report::default();
             report.refused(&refusal);

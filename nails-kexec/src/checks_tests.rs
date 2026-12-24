@@ -535,3 +535,14 @@ fn the_systemd_version_is_asked_for_alone() {
     );
     assert_eq!(systemd_version(Some(&busctl)), Ok(()));
 }
+
+/// The harness gives the check no program to look for, so the VM cell
+/// (`ci/kexec_decoy.py`) shows the warning itself.
+#[test]
+fn the_check_before_the_copy_looks_in_the_callers_path() {
+    let source = include_str!("checks.rs");
+    let start = source.find("pub fn before_copy(").expect("before_copy");
+    let body = source.get(start..).expect("the body");
+    let body = body.get(..body.find("\n}").expect("its end")).expect("the body");
+    assert!(body.contains("RuntimeEnv::from_process_env().path"), "{body}");
+}

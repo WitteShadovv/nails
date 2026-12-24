@@ -36,10 +36,10 @@ fn activate_and_check_fail_without_root() {
         return;
     }
     let arg0 = OsString::from("nails-kexec");
-    let refused = before_copy(&arg0, &[]);
+    let refused = before_copy(&[]);
     assert!(matches!(&refused, Ended::Refused(r) if r.id == "root"), "not refused for root");
     assert_eq!(code(activate(&arg0, &[], None)), code(ExitCode::FAILURE));
-    assert_eq!(code(check(&arg0, None)), code(ExitCode::FAILURE));
+    assert_eq!(code(check(None)), code(ExitCode::FAILURE));
 }
 
 #[test]

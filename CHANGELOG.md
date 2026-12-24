@@ -21,6 +21,8 @@ of this changelog for that version becomes the release notes word for word, and
   unmount the volume no longer counts as one that did not finish, so it offers no older kernel.
 - `check` takes `--kernel <release>`, as `activate` does, and the fix lines that another kernel of
   the volume would settle name both.
+- `check` and `activate` warn of a link to the program in a directory of your `PATH`: that part of
+  `binary-location` never ran.
 - The `platform` refusal for a udev rule on the volume names what clears it: `init` again on NixOS.
 - `verify` finds the volume's path when it runs from a volume that `init` set up, and says when it
   does not know that path. The setup traces of `--examiner` count in its headline and its exit code
