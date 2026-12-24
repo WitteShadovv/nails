@@ -177,11 +177,12 @@ impl Probe {
 /// The end-to-end test that asserts a class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum E2e {
-    /// A cell of the kexec lane, by its name in `ci/kexec_distro.py` or
-    /// `nix/kexec-tests/cells.json`, which CI runs. The cell's code lists the
-    /// rows it proves (`ROWS` of `ci/kexec_decoy.py` and of the init cell's
-    /// `init_cell.py`), and the cell fails when a step for one does.
-    Kexec(&'static str),
+    /// Cells of the kexec lane, by their names in `ci/kexec_distro.py` and
+    /// `nix/kexec-tests/cells.json`, which CI runs. The checks cell and the
+    /// init cell list the rows they prove in their code (`ROWS` of
+    /// `ci/kexec_decoy.py` and `init_cell.py`) and fail when a step for one
+    /// does; nix/kexec-tests/README.md says what every other cell shows.
+    Kexec(&'static [&'static str]),
     /// No VM test can assert it; the reason says why.
     None(&'static str),
 }
@@ -214,8 +215,8 @@ pub struct ResidueClass {
     pub doc_anchor: &'static str,
     /// The VM test that asserts it.
     pub e2e: E2e,
-    /// Whether the overlay cannot cover it at all (a residual channel the threat
-    /// model lists).
+    /// Whether NAILS cannot keep it from happening (a residual channel the
+    /// threat model lists).
     pub residual: bool,
     /// For a setup trace: what an examiner concludes from it.
     pub conclusion: Option<&'static str>,

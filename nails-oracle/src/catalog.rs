@@ -172,13 +172,11 @@ mod tests {
     fn from_forensics_carries_the_live_catalog() {
         let catalog = Catalog::from_forensics();
         assert!(catalog.len() >= 3, "the live catalog is never this small");
-        let nixos = catalog
-            .row("var-lib-nixos")
-            .expect("var-lib-nixos is catalogued");
-        assert_eq!(nixos.channel_paths, ["/var/lib/nixos"]);
-        assert!(!nixos.risk.trim().is_empty());
-        // A leak the overlay must prevent, so it can never excuse a difference.
-        assert!(!nixos.residual);
+        let audit = catalog.row("auditd").expect("auditd is catalogued");
+        assert_eq!(audit.channel_paths, ["/var/log/audit"]);
+        assert!(!audit.risk.trim().is_empty());
+        // A leak the entry must prevent, so it can never excuse a difference.
+        assert!(!audit.residual);
         // A Channel::Mechanism row carries no channel paths.
         let boot = catalog
             .row("login-boot-records")
