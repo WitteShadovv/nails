@@ -523,7 +523,15 @@ at that moment:
   NetworkManager, wpa_supplicant, Avahi, netplan and ifupdown;
 - NetworkManager's defaults for MAC addresses. A card it gives a random address
   gets a new random one in the session, as at the decoy's next start;
-- a MAC address that something else set, exactly as it is now.
+- a MAC address that something else set, exactly as it is now;
+- the kernel's IPv6 settings for new cards: IPv6 on or off, and temporary
+  addresses.
+
+DHCP requests can also hold a number for the card (the IAID). systemd-networkd
+makes it from the card's place in the computer, so it is the same in both
+systems. NetworkManager makes it from the card's name and sends it over IPv6:
+it is the same as long as both systems give the card the same name, which two
+distributions may not.
 
 A profile the decoy no longer has goes from the volume too; one you made in a
 session stays, but a file of the same name takes the decoy's version. The
@@ -538,6 +546,12 @@ What cannot be made equal:
   programs in the configuration;
 - another version of the same program, or another kernel, can show too: dhcpcd
   sends its version and the kernel's in its vendor class;
+- the Wi-Fi settings of a NixOS system that runs wpa_supplicant without
+  NetworkManager come from its configuration;
+- Bluetooth: the adapter's address is the hardware's, the same in both, and
+  BlueZ makes the adapter's name from the host name. A name you gave the
+  adapter yourself, and pairings made after a copy, are not handed over. No
+  test covers Bluetooth;
 - a NixOS system has SSH host keys of its own, if it runs an SSH server;
 - time servers, update servers and connectivity checks are the distribution's;
 - the network still sees that the computer restarted, when, and what it does.

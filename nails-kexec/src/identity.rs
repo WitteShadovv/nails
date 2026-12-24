@@ -98,7 +98,7 @@ const PROFILE_RULE_DIR: &str = "usr/local/lib/udev/rules.d";
 /// after its own (a later file's sections come first).
 const DEFAULTS: &str = "etc/NetworkManager/conf.d/zz-network.conf";
 
-/// The kernel's IPv6 address settings for a NixOS system, read after its own.
+/// The kernel's IPv6 address settings, read after the system's own.
 const SYSCTL: &str = "etc/sysctl.d/zz-network.conf";
 
 /// The files the last entry handed over, each path ended by a NUL: one this
@@ -535,26 +535,24 @@ pub fn plan(
              RUN+=\"{ip} link set dev $name address {current}\"\n"
         ));
     }
-    if profile {
-        if confs.iter().any(|conf| !conf.is_empty()) {
-            plan.files.push(made(DEFAULTS, defaults(&confs)));
+    if profile && confs.iter().any(|conf| !conf.is_empty()) {
+        plan.files.push(made(DEFAULTS, defaults(&confs)));
+    }
+    let mut sysctl = String::new();
+    for (key, value) in ipv6(now.proc)? {
+        for scope in ["all", "default"] {
+            sysctl.push_str(&format!("net.ipv6.conf.{scope}.{key} = {value}\n"));
         }
-        let mut sysctl = String::new();
-        for (key, value) in ipv6(now.proc)? {
-            for scope in ["all", "default"] {
-                sysctl.push_str(&format!("net.ipv6.conf.{scope}.{key} = {value}\n"));
-            }
-            // The system's own rule sets each new card's; this one runs later.
-            if key == "use_tempaddr" {
-                rule.push_str(&format!(
-                    "ACTION==\"add\", SUBSYSTEM==\"net\", KERNEL!=\"lo\", \
-                     RUN+=\"/run/current-system/sw/bin/sysctl -q net/ipv6/conf/$name/{key}={value}\"\n"
-                ));
-            }
+        // NixOS's own rule sets each new card's; this one runs later.
+        if profile && key == "use_tempaddr" {
+            rule.push_str(&format!(
+                "ACTION==\"add\", SUBSYSTEM==\"net\", KERNEL!=\"lo\", \
+                 RUN+=\"/run/current-system/sw/bin/sysctl -q net/ipv6/conf/$name/{key}={value}\"\n"
+            ));
         }
-        if !sysctl.is_empty() {
-            plan.files.push(made(SYSCTL, sysctl));
-        }
+    }
+    if !sysctl.is_empty() {
+        plan.files.push(made(SYSCTL, sysctl));
     }
     if !rule.is_empty() {
         let dir = if profile { PROFILE_RULE_DIR } else { RULE_DIR };

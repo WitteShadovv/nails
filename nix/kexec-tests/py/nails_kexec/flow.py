@@ -305,6 +305,7 @@ def start_command(
     raid_disk: Path | None = None,
     hidden_disk: Path | None = None,
     sata_decoy: Path | None = None,
+    dump: Path | None = None,
 ) -> str:
     """The QEMU command of one boot: OVMF with its own variable store, the
     flow disk on virtio-blk, an empty NVMe drive of the decoy when given, an
@@ -312,7 +313,8 @@ def start_command(
     trace of the card and of the NVMe drive when asked, paused at the first
     instruction for the store's bitmap, and paused at the power-off. A crash
     row's boot also pauses at a reset, so that the panic's restart does not
-    boot the firmware again into the judged phase."""
+    boot the firmware again into the judged phase. ``dump`` records every
+    frame of the card's network, from outside the guest."""
     net = "user,id=net0"
     if port is not None:
         net += f",hostfwd=tcp:127.0.0.1:{port}-:{TRAFFIC_PORT}"
@@ -373,6 +375,8 @@ def start_command(
             "-device",
             f"ide-hd,bus=ahci.1,drive={SATA_DECOY},serial=decoy-sata",
         ]
+    if dump is not None:
+        argv += ["-object", f"filter-dump,id=dump0,netdev=net0,file={dump}"]
     if crash:
         argv += ["-action", "reboot=shutdown"]
     if paused:
@@ -417,6 +421,7 @@ def _boot(
     trace: Path | None = None,
     crash: bool = False,
     after: Boot | None = None,
+    dump: Path | None = None,
 ) -> Boot:
     """Boot the decoy from the flow disk, or ``after`` an earlier boot from
     its drives as that boot left them."""
@@ -480,6 +485,7 @@ def _boot(
         raid_disk=raid_disk,
         hidden_disk=hidden_disk,
         sata_decoy=sata_decoy,
+        dump=dump,
     )
     machine = create_machine(command, name=name)
     machine.start()

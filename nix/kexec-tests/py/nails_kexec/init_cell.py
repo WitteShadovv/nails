@@ -18,8 +18,11 @@ Two boots of the decoy, each under a window over every writable drive:
    run it, and in the hidden system the rows of the installed system: it is
    the one ``init`` named, and the network sees the decoy (host name,
    machine-id, DHCP client id, link-local address and a MAC address that is
-   not the card's own). The strict phase (from the decoy's last userspace
-   instant) is judged by the strict verdict, with the canary scan. The flow
+   not the card's own). QEMU's record of the network then says the same from
+   outside: every frame of the session comes from the decoy's card and IPv6
+   addresses, and its DHCP messages are the decoy's, option by option. The
+   strict phase (from the decoy's last userspace instant) is judged by the
+   strict verdict, with the canary scan. The flow
    cells judge ``activate``'s own ``decoy-down`` phase against a control;
    this cell does not repeat that.
 
@@ -43,7 +46,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import atimes, bitmaps, flow, verdict
+from . import atimes, bitmaps, flow, verdict, wire
 from .layout import load as load_layout
 
 #: The phases of the setup boot after the decoy's own.
@@ -218,6 +221,23 @@ def identity_wrong(decoy: dict[str, str], session: dict[str, str]) -> list[str]:
         if decoy.get(key) and session.get(key) != decoy[key]
     ]
     return wrong
+
+
+def on_the_wire(
+    frames: list[bytes], before: int, log: Callable[[str], None]
+) -> list[str]:
+    """What tells the session from the decoy for the other hosts of the
+    network, by QEMU's record of its frames: the first ``before`` are the
+    decoy's boot, of which those from its last address count, the rest the
+    session's, which all count. Both run the same programs here, so a
+    difference the docs name fails like any other."""
+    decoy = wire.seen(
+        (raw for raw in frames[:before] if not wire.from_qemu(raw)), DECOY_MAC
+    )
+    session = wire.seen(raw for raw in frames[before:] if not wire.from_qemu(raw))
+    for name, side in (("decoy", decoy), ("session", session)):
+        log(f"{bitmaps.MARK}: init: the network saw of the {name}: {side}")
+    return wire.seen_apart(decoy, session)
 
 
 def strict_only(reads: bitmaps.Reads) -> bitmaps.Reads:
@@ -462,14 +482,23 @@ def session(
     layout = load_layout(Path(inputs.layout))
     failures: list[str] = []
     token = f"kexec-canary-{secrets.token_hex(16)}"
-    boot = flow._boot(create_machine, inputs, work, "session", log, after=after)
+    dump = work / "session.pcap"
+    boot = flow._boot(
+        create_machine, inputs, work, "session", log, after=after, dump=dump
+    )
     machine = boot.machine
+    before = None
     try:
         flow._open(machine, layout)
         machine.succeed(
             f"printf {flow._settings(inputs.stack)} > {flow.MNT}/etc/nails/kexec.conf",
             f"{NIC}; ip link set dev $nic down && "
             f"ip link set dev $nic address {DECOY_MAC} && ip link set dev $nic up",
+            # networkd starts anew, as at the decoy's next boot, so the
+            # network sees its whole exchange from this address.
+            "systemctl stop systemd-networkd.socket systemd-networkd.service; "
+            "rm -rf /run/systemd/netif/leases /run/systemd/netif/links; "
+            "systemctl start systemd-networkd.service",
             "sync",
         )
         failures += references(machine, init)
@@ -488,6 +517,8 @@ def session(
             "</dev/null >/dev/ttyS0 2>&1 &"
         )
         flow._at_hold(boot, verdict.STRICT_PHASE)
+        # The decoy sends nothing more: its card is let go before the hold.
+        before = len(list(wire.read_pcap(dump)))
         machine.connected = False
         machine.connect()
         machine.wait_for_unit("multi-user.target")
@@ -513,6 +544,8 @@ def session(
     reads = boot.window.finish(boot.qmp)
     flow._quit(boot)
     boot.window.closed()
+    if before is not None:
+        failures += on_the_wire(list(wire.read_pcap(dump)), before, log)
     canaries = flow._scan(inputs, boot, (token,), work)
     expect = verdict.Expect(flow.DISK, layout.data_area(flow.DISK, inputs.stack))
     return failures, verdict.judge(strict_only(reads), expect, canaries=canaries)

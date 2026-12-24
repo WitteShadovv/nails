@@ -117,11 +117,14 @@ fn a_copy_gets_the_name_id_and_network_state_as_they_are_now() {
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(world.got("var/lib/dhcpcd/duid").unwrap(), "00:01");
     assert!(world.got("etc/NetworkManager/conf.d/mac.conf").is_some());
-    // Nothing a copy has from its own settings is added.
-    assert!(world.got(DEFAULTS).is_none() && world.got(SYSCTL).is_none());
+    // NetworkManager's defaults come with its own files.
+    assert!(world.got(DEFAULTS).is_none());
+    assert!(world.got(SYSCTL).unwrap().contains("net.ipv6.conf.default.use_tempaddr = 0\n"));
     // The decoy changes its name later: the next entry follows.
     put(&world.here, "etc/hostname", "# mine\n\nrenamed\n");
+    put(&world.here, "proc/sys/net/ipv6/conf/default/use_tempaddr", "2\n");
     world.enter(COPY);
+    assert!(world.got(SYSCTL).unwrap().contains("net.ipv6.conf.default.use_tempaddr = 2\n"));
     assert_eq!(world.got("etc/hostname").unwrap(), "renamed\n");
 }
 
