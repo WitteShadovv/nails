@@ -1,0 +1,22 @@
+{
+  "window-trace-debian-13-gnome": {
+    "desktop": "GNOME",
+    "distribution": "debian",
+    "admitted": false
+  },
+  "window-trace-fedora-44-kde": {
+    "desktop": "KDE",
+    "distribution": "fedora",
+    "admitted": false
+  },
+  "window-trace-nixos-gnome": {
+    "desktop": "GNOME",
+    "distribution": "nixos",
+    "admitted": false
+  },
+  "window-trace-nixos-plasma": {
+    "desktop": "KDE",
+    "distribution": "nixos",
+    "admitted": false
+  }
+}

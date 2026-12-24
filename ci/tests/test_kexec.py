@@ -30,7 +30,7 @@ class CellsTest(unittest.TestCase):
         for name in pending:
             self.assertNotIn(name, names)
         for name in names:
-            self.assertTrue(name.startswith("kexec-"), name)
+            self.assertTrue(name.startswith(("kexec-", "window-trace-")), name)
 
     def test_a_cells_file_of_its_own(self) -> None:
         lane = {
@@ -85,7 +85,7 @@ class ShardsTest(unittest.TestCase):
         dealt = kexec.shards(names)
         self.assertEqual(sorted(c for job in dealt for c in job), sorted(names))
         # The distribution cells have a job each; the others share theirs.
-        nix = [name for name in names if not name.startswith("kexec-clone-")]
+        nix = [name for name in names if not name.startswith(kexec.ALONE)]
         alone = len(names) - len(nix)
         self.assertEqual(len(dealt), -(-len(nix) // kexec.CELLS_PER_JOB) + alone)
         for job in dealt:
@@ -97,6 +97,11 @@ class ShardsTest(unittest.TestCase):
         self.assertIn(["kexec-clone-d13"], dealt)
         self.assertEqual(sum(len(job) for job in dealt), 3)
         self.assertEqual(kexec.shards(["kexec-clone-d13"]), [["kexec-clone-d13"]])
+
+    def test_a_window_cell_is_the_lanes_and_has_a_job_of_its_own(self) -> None:
+        window = kexec.in_group(kexec.cells(), "window")
+        self.assertIn("window-trace-fedora-44-kde", window)
+        self.assertEqual(sorted(kexec.shards(window)), [[name] for name in window])
 
     def test_the_flows_spread_over_the_jobs(self) -> None:
         names = [f"kexec-fence-{i:02}" for i in range(10)]

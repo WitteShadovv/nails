@@ -1,0 +1,88 @@
+# The window's trace test, one cell per desktop and distribution: what
+# `sudo <engine> gui` leaves on a decoy's disk, in its journal and on its
+# buses. The launcher opens the window on a decoy only on a desktop whose cell
+# has passed (ADMITTED_DESKTOPS, nails-cli/src/cli/gui/gate.rs), so each entry
+# there names one of these cells and the run it passed in.
+#
+# Every cell is a host driver, `bin/test-driver`: the job builds it and runs
+# it outside the build sandbox (kexec.yml, group window), so its report,
+# window-trace.json in NAILS_GATE_OUT, is kept when the test fails, and no run
+# is a cached one. window_trace.py runs the phases and judges them.
+#
+#   window-trace-nixos-<desktop>   nixos.nix, a NixOS VM: its libraries and
+#                                  fonts lie in the store, which is no part of
+#                                  the decoy disk there; its decoy disk image is
+#                                  also scanned for the launcher's text;
+#   window-trace-<image>           distro.nix, a desktop test image
+#                                  (nix/distro-tests/desktop), where every
+#                                  library, font and configuration file a
+#                                  program could read lies on the decoy disk.
+#
+# cells.json names each cell's desktop as XDG_CURRENT_DESKTOP does, its
+# os-release ID, and in `admitted` whether ADMITTED_DESKTOPS names both: the
+# test then goes through the gate, with no hook. ci/tests/test_window_trace.py
+# holds the two files together.
+{
+  pkgs,
+  nix-vm-test,
+  # The engine with the window's launcher, and the window as the release
+  # ships it (nix/gui-bundle).
+  nails,
+  bundle,
+}:
+let
+  inherit (pkgs) lib;
+  cells = lib.importJSON ./cells.json;
+
+  parts = {
+    # The release binary with the test hooks, whose waiver of the gate the
+    # window phase uses until the desktop is admitted. Without
+    # NAILS_TEST_ADMIT_WINDOW it gates as a release does.
+    engine = nails.overrideAttrs (old: {
+      pname = "nails-window-trace";
+      cargoBuildFlags = (old.cargoBuildFlags or [ ]) ++ [
+        "--features"
+        "gui,test-hooks"
+      ];
+    });
+    inherit bundle;
+    # Runs a command with every mount noatime, so the harness's own reads
+    # change no access time.
+    noatimeRun = pkgs.pkgsCross.musl64.runCommandCC "noatime-run" { } ''
+      mkdir -p $out/bin
+      $CC -static -O2 -Wall -Werror -o $out/bin/noatime-run ${./noatime-run.c}
+    '';
+    walk = "${pkgs.python3}/bin/python3 -I ${./window_trace_walk.py}";
+    # An ordinary Wayland window, the operator's terminal in every phase.
+    neutral = "${pkgs.weston}/bin/weston-presentation-shm";
+    module = pkgs.writeTextDir "window_trace.py" (builtins.readFile ./window_trace.py);
+  };
+
+  # A cell of cells.json by its driver's name, `admitted` as Python writes it.
+  cellOf =
+    name:
+    let
+      cell = cells."window-trace-${name}";
+    in
+    {
+      xdg = cell.desktop;
+      admitted = if cell.admitted then "True" else "False";
+    };
+  prefixed = lib.mapAttrs' (name: lib.nameValuePair "window-trace-${name}");
+  drivers =
+    prefixed (import ./nixos.nix { inherit pkgs parts cellOf; })
+    // prefixed (
+      import ./distro.nix {
+        inherit
+          pkgs
+          nix-vm-test
+          parts
+          cellOf
+          ;
+      }
+    );
+in
+assert lib.assertMsg (
+  builtins.attrNames cells == builtins.attrNames drivers
+) "nix/window-tests/cells.json does not name the drivers of nixos.nix and distro.nix";
+drivers
