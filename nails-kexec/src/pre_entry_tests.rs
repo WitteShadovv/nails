@@ -341,8 +341,8 @@ fn the_defaults_are_a_smartds_and_its_program_keeps_its_access_time() {
     for (pid, name) in [(50, "smartd"), (51, "bash")] {
         fake_process(proc.path(), pid, name, &[], "");
         let found = process(proc.path(), pid, |_| false).unwrap().expect("a process");
-        // No program to read: every kind counts.
-        let want: &[&str] = if name == "smartd" { &SMARTD_KINDS } else { &[] };
+        // No program to read: what one that does not read counts for.
+        let want: &[&str] = if name == "smartd" { &SMARTD_UNREAD } else { &[] };
         assert_eq!(found.defaults, want, "{name}");
     }
     let exe = proc.path().join("exe");
