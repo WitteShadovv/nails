@@ -719,7 +719,9 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
     node.and_then(|_| nodes(places, fence, &settled, false)).map_err(|e| {
         Refusal::new("media-node", format!("{id} is open, but a node in /dev was not made: {e}"))
     })?;
-    Ok(vec![format!("{id} {} {}", open.bytes, disk.name), WARNING.to_string()])
+    // The same reminder `media` and the window's question show: the choice
+    // is made, but a disk that was there before can pass both tests.
+    Ok(vec![format!("{id} {} {}", open.bytes, disk.name), WARNING.to_string(), ADVICE.to_string()])
 }
 
 /// `refence`: keep open only the opened disks still present with their
