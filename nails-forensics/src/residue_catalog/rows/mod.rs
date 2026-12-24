@@ -23,6 +23,10 @@ mod decoy_services;
 mod session;
 mod setup;
 
+/// The cell of the kexec lane that proves the rows naming it: the kept checks'
+/// refusals and warnings, and `verify`, on one Debian decoy.
+const CHECKS_CELL: &str = "kexec-clone-d13-checks";
+
 /// Every class of residue, session classes first, then setup traces.
 ///
 /// Assembled at compile time from the per-file row lists so the catalog stays a

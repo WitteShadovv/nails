@@ -92,6 +92,7 @@ class ProbeTest(unittest.TestCase):
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
         # Every clone boots with lockdown=integrity.
         # And the Debian cell with QEMU's pvpanic devices wants both unbound.
+        owner = "root:root:755 root:root:755"
         self.assertEqual(
             plain,
             {
@@ -99,11 +100,13 @@ class ProbeTest(unittest.TestCase):
                 "lockdown": "integrity",
                 "endings": "active",
                 "pvpanic": "unbound,unbound,",
+                "local-owner": owner,
             },
         )
         del plain["pvpanic"]
+        del plain["local-owner"]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
-        self.assertEqual(arch, plain)
+        self.assertEqual(arch, {"hostkey": "k", "lockdown": "integrity"})
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
         self.assertEqual(
             ubuntu,
@@ -131,6 +134,7 @@ class ProbeTest(unittest.TestCase):
         good = [*GOOD, "PROBE unmasked=", "PROBE untmpfs=", "PROBE kept-alarm=yes"]
         good += ["PROBE alarm-set=yes", "PROBE hostkey=k", "PROBE lockdown=integrity"]
         good += ["PROBE endings=active"]
+        good += ["PROBE local-owner=root:root:755 root:root:755 "]
         found = kexec_distro.probe_results(good)
         self.assertEqual(kexec_distro.verdict(found, want), [])
         bad = [*good, "PROBE unmasked=power-profiles-daemon.service,"]
@@ -322,6 +326,21 @@ class QuietTest(unittest.TestCase):
                 "periodic unit not quiet: man-db.timer "
                 f"load={load} active={active}\n",
             )
+
+
+    def test_the_copy_of_an_accounts_local_directory_must_be_roots(self) -> None:
+        spec = kexec_distro.DISTROS["kexec-clone-d13-posture"]
+        self.assertEqual(spec["with"], "/usr/local")
+        want = {"local-owner": "root:root:755 root:root:755"}
+        for owner in ("op:op:775 op:op:775 ", "root:root:755 op:op:755 "):
+            found = kexec_distro.probe_results([*GOOD, f"PROBE local-owner={owner}"])
+            wrong = kexec_distro.verdict(found, want)
+            self.assertTrue(any(w.startswith("local-owner=") for w in wrong), wrong)
+
+    def test_the_variable_store_may_not_change(self) -> None:
+        self.assertEqual(kexec_distro.store_verdict(b"abc", b"abc"), [])
+        self.assertIn("1 bytes", kexec_distro.store_verdict(b"abc", b"abd")[0])
+        self.assertIn("2 bytes", kexec_distro.store_verdict(b"abc", b"a")[0])
 
 
 class WindowTest(unittest.TestCase):

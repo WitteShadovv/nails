@@ -130,35 +130,88 @@ fn every_row_has_a_detector_or_is_a_declared_residual_channel() {
 }
 
 #[test]
-fn every_row_says_why_no_vm_test_asserts_it() {
+fn every_row_names_its_vm_test_or_says_why_none_asserts_it() {
     // The soft-reboot VM tests under nix/e2e-tests/tests went with the
-    // soft-reboot engine, so no row can name one: each says why none asserts it.
+    // soft-reboot engine: a row names a cell of the kexec lane, or says why
+    // none asserts it.
     assert!(!repo_root().join("nix/e2e-tests/tests").exists());
     for row in catalog() {
-        match &row.e2e {
-            E2e::None(reason) => {
-                assert!(
-                    !reason.trim().is_empty(),
-                    "{} has no VM test and no reason",
-                    row.id
-                );
-                // A reason may name a deleted suite only to say it went.
-                let names_a_suite = ["nix/distro-tests", "nix/e2e-tests", "admission gate"]
-                    .iter()
-                    .any(|suite| reason.contains(suite))
-                    || reason.starts_with("asserted");
-                assert!(
-                    !names_a_suite || reason.contains("went with the soft-reboot engine"),
-                    "{} claims a test that went with the soft-reboot engine: {reason}",
-                    row.id
-                );
-            }
-            E2e::Test(_) | E2e::Tests(_) => panic!(
-                "{} names a VM test, but nix/e2e-tests/tests is gone",
+        if let E2e::None(reason) = &row.e2e {
+            assert!(
+                !reason.trim().is_empty(),
+                "{} has no VM test and no reason",
                 row.id
-            ),
+            );
+            // A reason may name a deleted suite only to say it went.
+            let names_a_suite = ["nix/distro-tests", "nix/e2e-tests", "admission gate"]
+                .iter()
+                .any(|suite| reason.contains(suite))
+                || reason.starts_with("asserted");
+            assert!(
+                !names_a_suite || reason.contains("went with the soft-reboot engine"),
+                "{} claims a test that went with the soft-reboot engine: {reason}",
+                row.id
+            );
         }
     }
+}
+
+/// The texts in double quotes in `text`.
+fn quoted(text: &str) -> Vec<&str> {
+    text.split('"').skip(1).step_by(2).collect()
+}
+
+/// The entry of the cell `name` in the runner's table, the `DISTROS` of
+/// `ci/kexec_distro.py`: from its key to the line that closes it.
+fn cell_entry<'a>(runner: &'a str, name: &str) -> Option<&'a str> {
+    let (_, entry) = runner.split_once(&format!("\n    \"{name}\": {{\n"))?;
+    entry.split_once("\n    }").map(|(entry, _)| entry)
+}
+
+/// A cell a row names exists, runs in CI and proves that row: it stands in
+/// the runner's table without `pending`, its name is one the clone group
+/// plans, distro-e2e.yml runs that group for pull requests and every night,
+/// and the cell's own list of the rows it proves is the catalog's.
+#[test]
+fn every_kexec_cell_a_row_names_runs_in_ci_and_proves_it() {
+    let read = |path: &str| std::fs::read_to_string(repo_root().join(path)).unwrap();
+    let runner = read("ci/kexec_distro.py");
+    let workflow = read(".github/workflows/distro-e2e.yml");
+    assert!(read("ci/kexec.py").contains("\"clone\": (\"kexec-clone-\",)"));
+    assert!(workflow.contains("uses: ./.github/workflows/kexec.yml"));
+    assert!(workflow.contains("group: clone"));
+    for trigger in ["\n  pull_request:", "\n  schedule:"] {
+        assert!(workflow.contains(trigger), "{trigger}");
+    }
+    let mut claimed = BTreeSet::new();
+    for row in catalog() {
+        let E2e::Kexec(name) = row.e2e else { continue };
+        assert!(name.starts_with("kexec-clone-"), "{}: {name}", row.id);
+        let entry = cell_entry(&runner, name)
+            .unwrap_or_else(|| panic!("{} names {name}, no cell of the lane", row.id));
+        assert!(!entry.contains("\"pending\""), "{name} is pending");
+        assert!(
+            entry.contains("\"checks\": True"),
+            "{name} is not the cell that lists its rows"
+        );
+        claimed.insert(row.id);
+    }
+    let cell = read("ci/kexec_decoy.py");
+    let rows = cell
+        .split_once("\nROWS = (")
+        .and_then(|(_, rest)| rest.split_once("\n)"))
+        .expect("the cell's ROWS")
+        .0;
+    let proved: BTreeSet<&str> = quoted(rows).into_iter().collect();
+    assert_eq!(claimed, proved, "the catalog's rows and the cell's");
+    assert!(claimed.len() > 15, "{claimed:?}");
+}
+
+#[test]
+fn a_cell_that_is_not_there_is_not_found() {
+    let runner = "DISTROS = {\n    \"kexec-clone-a\": {\n        \"pending\": True,\n    },\n}\n";
+    assert!(cell_entry(runner, "kexec-clone-a").is_some_and(|e| e.contains("pending")));
+    assert_eq!(cell_entry(runner, "kexec-clone"), None);
 }
 
 /// The names of the entry's kept checks, read from nails-kexec's `KEPT` and
@@ -177,16 +230,9 @@ fn kept_checks() -> BTreeSet<String> {
         .and_then(|(_, rest)| rest.split_once(';'))
         .expect("nails-kexec's BEFORE_COPY")
         .0;
-    let quoted = |text: &str| -> Vec<String> {
-        text.split('"')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_string)
-            .collect()
-    };
-    let mut names: BTreeSet<String> = quoted(list).into_iter().collect();
+    let mut names: BTreeSet<String> = quoted(list).into_iter().map(str::to_string).collect();
     assert!(names.len() > 9, "{names:?}");
-    names.extend(quoted(before));
+    names.extend(quoted(before).into_iter().map(str::to_string));
     names
 }
 

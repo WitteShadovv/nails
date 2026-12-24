@@ -177,10 +177,10 @@ impl Probe {
 /// The end-to-end test that asserts a class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum E2e {
-    /// The `name` of a NixOS VM test under `nix/e2e-tests/tests`.
-    Test(&'static str),
-    /// Several VM tests by `name`, each asserting a part of the mitigation.
-    Tests(&'static [&'static str]),
+    /// A cell of the kexec lane, by its name in `ci/kexec_distro.py`, which
+    /// CI runs. The cell lists the rows it proves (`ROWS` of
+    /// `ci/kexec_decoy.py`) and fails unless its steps proved each of them.
+    Kexec(&'static str),
     /// No VM test can assert it; the reason says why.
     None(&'static str),
 }
