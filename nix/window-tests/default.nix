@@ -95,10 +95,16 @@ let
     walk = "${pkgs.python3}/bin/python3 -I ${./window_trace_walk.py}";
     # An ordinary Wayland window, the operator's terminal in every phase.
     neutral = "${pkgs.weston}/bin/weston-presentation-shm";
+    # What window_screen.py runs, for the driver's PATH.
+    screen = lib.makeBinPath [
+      pkgs.imagemagick
+      pkgs.tesseract4
+    ];
     module = pkgs.runCommand "window-tests-py" { } ''
       mkdir $out
       cp ${./window_trace.py} $out/window_trace.py
       cp ${./window_restart.py} $out/window_restart.py
+      cp ${./window_screen.py} $out/window_screen.py
     '';
   };
 

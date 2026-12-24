@@ -56,12 +56,12 @@ let
     };
   };
 
-  # The text recognition of the driver's get_screen_text needs tesseract on its
-  # PATH, and the screen the standard VGA card.
+  # The text recognition needs its programs, and the screen the standard VGA
+  # card.
   withScreen =
     test:
     pkgs.writeShellScriptBin "test-driver" ''
-      export PATH="${lib.makeBinPath [ pkgs.tesseract4 ]}:$PATH"
+      export PATH="${parts.screen}:$PATH"
       export QEMU_OPTS="''${QEMU_OPTS:+$QEMU_OPTS }-vga std"
       exec ${test}/bin/test-driver "$@"
     '';
