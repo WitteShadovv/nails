@@ -13,11 +13,6 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
-### Added
-
-- The release holds `THIRD-PARTY-LICENSES.txt`, also inside the archive: the licence notices of
-  the Rust crates, the Rust standard library and musl that are linked into the programs.
-
 ## [0.4.0-rc.1]
 
 A release candidate of alpha software, and a new design: NAILS now enters the hidden system by
@@ -133,6 +128,8 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
 - The release carries the window, in the archive's `gui/` folder, with every library it loads
   ([docs/gui.md](docs/gui.md#installing-the-window)). Root must own it and every folder above it.
 - `config set` and `config unset` change `nails.toml` without an editor, keeping its comments.
+- The release holds `THIRD-PARTY-LICENSES.txt`, also inside the archive: the licence notices of
+  the Rust crates, the Rust standard library and musl that are linked into the programs.
 
 ### Changed
 
