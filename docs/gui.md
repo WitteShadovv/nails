@@ -94,8 +94,12 @@ the volume. The launcher then does four things:
    you, on the two ends of one socket pair. On the decoy both run from copies in
    RAM, so Enter by Restart can close the volume while they run.
 
-The prompt comes back at once and you can close the terminal. At the start the
-window and the helper compare versions. A window of another release is refused.
+The prompt comes back at once. Close the terminal then, because an open terminal
+can keep what you typed. NAILS does not close terminals for you. The window stays
+open without it.
+
+At the start the window and the helper compare versions. A window of another
+release is refused.
 
 Enter by Restart refuses with `unit` where systemd could stop it halfway. This
 happens in a terminal that the desktop runs as a service. A terminal in a scope

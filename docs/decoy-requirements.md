@@ -333,7 +333,8 @@ sees the window, so [the window](gui.md#on-the-decoy) asks more of the decoy:
   [it could operate the window](threat-model.md#the-window-on-the-decoy).
 
 Close the window before you log out, and before you unplug a stick that was
-mounted when it started.
+mounted when it started. Close open terminals yourself before you enter, because
+a terminal can keep what you typed in it.
 
 ### Session-time records
 
