@@ -103,7 +103,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "close",
-        "The volume could not be closed. Close every program that uses it, then open and mount it again and try again.",
+        "The volume could not be closed. Close every program that uses it and try again. If it is not mounted any more, close it with cryptsetup close, then open and mount it first.",
     ),
     (
         "close-align",
