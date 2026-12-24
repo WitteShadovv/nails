@@ -18,7 +18,9 @@ collected, so one run names them all.
 4. **The attach gate.** The program runs from storage the decoy uses
    (:func:`gate_cases`) and must refuse, writing nothing there; from the
    volume of its own it must pass.
-5. **verify**, live: exit 11 for a critical leftover, 10 for warnings and 0 on
+5. **A full volume** (:func:`filled`): both verbs refuse it before the
+   question and leave it open, and pass it again once a file is deleted.
+6. **verify**, live: exit 11 for a critical leftover, 10 for warnings and 0 on
    the cleaned decoy; and over a mounted disk image with the examiner's view:
    nothing on a clean one, every seeded trace on the other, exit 10 and 11,
    and not one byte of the image changed.
@@ -708,6 +710,65 @@ def gate(vm: VM, found: Findings) -> None:
     )
 
 
+#: What fills the volume, to the last block root may write, and shows it.
+FILL = f"{MNT}/fill"
+FULL = (
+    f"dd if=/dev/zero of={FILL} bs=1M status=none; "
+    f"dd if=/dev/zero of={FILL}.rest bs=4k status=none; sync; "
+    f"stat -f -c '%b blocks, %f free, %a for users, %d inodes free' {MNT}; "
+    f"if dd if=/dev/zero of={FILL}.one bs=4k count=1 conv=fsync status=none; "
+    f"then echo root can still write; exit 1; fi; rm {FILL}.one"
+)
+#: That the volume is still mounted from its open crypt layer.
+OPENED = f'test "$(findmnt -no SOURCE {MNT})" = /dev/mapper/data'
+
+
+def refused_by(output: str) -> set[str]:
+    """What ``check`` refuses, by identifier."""
+    lines = report(output)
+    return {i for i, seen in lines.items() if any(x.mark == "refused" for x in seen)}
+
+
+def filled(vm: VM, found: Findings) -> None:
+    """Step 5: a full volume is refused before the question and stays open,
+    and a deleted file is all it takes to go on."""
+    before = refused_by(program(vm, MNT, "check"))
+    vm.must(FULL)
+    listed = vm.must(LISTING.format(MNT))
+    checked = program(vm, MNT, "check")
+    lines = report(checked).get("volume-full", [])
+    found.expect(
+        status(checked) > 0
+        and any(x.mark == "refused" and "free space" in x.fix for x in lines),
+        f"check does not refuse a full volume: {checked}",
+    )
+    entered = program(vm, MNT, "activate")
+    found.expect(
+        status(entered) > 0
+        and "(volume-full)" in entered
+        and "Type yes" not in entered,
+        f"activate does not refuse a full volume before its question: {entered}",
+    )
+    vm.must(OPENED)
+    after = vm.must(LISTING.format(MNT))
+    found.expect(
+        after == listed, f"a refused run changed the full volume: {listed}\nto\n{after}"
+    )
+    vm.must(f"rm {FILL} {FILL}.rest; sync")
+    checked = program(vm, MNT, "check")
+    lines = report(checked).get("journal-write", [])
+    found.expect(
+        refused_by(checked) == before and [x.mark for x in lines] == ["ready"],
+        f"check on the emptied volume differs from before ({before}): {checked}",
+    )
+    entered = program(vm, MNT, "activate")
+    found.expect(
+        "(volume-full)" not in entered,
+        f"activate still refuses the emptied volume: {entered}",
+    )
+    vm.must(OPENED)
+
+
 def verify(vm: VM, binary: str, arguments: str) -> tuple[int, dict[str, object]]:
     """``verify --json``'s exit status and data (none when it is no JSON)."""
     vm.must(f"printf 'hidden_volume_root = \"{MNT}\"\\n' > /run/verify.toml")
@@ -743,7 +804,7 @@ WARNED = (
 
 
 def live(vm: VM, found: Findings) -> None:
-    """Step 5a: verify on the running decoy, the volume closed."""
+    """Step 6a: verify on the running decoy, the volume closed."""
     tool = "/usr/local/bin/nails"
     vm.must(f"set -e; cp {MNT}/nails {tool}; umount {MNT}; cryptsetup close data")
     vm.must(f"{CRITICAL}; {WARNED}")
@@ -847,7 +908,7 @@ def examined(payload: dict[str, object]) -> set[str]:
 
 
 def offline(vm: VM, found: Findings) -> None:
-    """Step 5b: the examiner's view of a mounted disk image."""
+    """Step 6b: the examiner's view of a mounted disk image."""
 
     def audit() -> tuple[int, dict[str, object]]:
         vm.must(f"mount -o ro,noload {LOOP}p1 {ROOT}")
@@ -895,6 +956,7 @@ def cell(vm: VM, programs: dict[str, bytes]) -> list[str]:
     warnings(vm, found)
     recorded(vm, found)
     gate(vm, found)
+    filled(vm, found)
     live(vm, found)
     offline(vm, found)
     return found.verdict()
