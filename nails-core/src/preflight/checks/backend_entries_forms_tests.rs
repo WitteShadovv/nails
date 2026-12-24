@@ -1455,6 +1455,37 @@ fn a_cat_keyscript_line_passes_only_for_a_plain_key_file() {
     assert!(decoy.run().is_fail(), "{:?}", decoy.run());
 }
 
+/// `keyscript=/bin/cat` is judged in the crypttab for the initramfs as in the
+/// other one, by the same lines, and the finding names the file it is in.
+#[test]
+fn a_cat_keyscript_line_is_judged_the_same_in_each_crypttab() {
+    for file in ["/etc/crypttab", "/etc/crypttab.initramfs"] {
+        let run = |line: &str| decoy().encrypted().file(file, &format!("{line}\n")).run();
+        for line in [
+            "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat",
+            "x /dev/sdc none luks,discard,keyscript=/bin/cat",
+        ] {
+            let result = run(line);
+            assert!(result.is_pass(), "{file}: {line}: {result:?}");
+        }
+        for line in [
+            // Its key file in the volume, on its device, and on its drive.
+            "x /dev/sdc /mnt/key luks,keyscript=/bin/cat",
+            "x /dev/sdc /dev/sdb luks,keyscript=/bin/cat",
+            "x /dev/sdc /key:/dev/mapper/data luks,keyscript=/bin/cat",
+            // Its source the volume's device, and one that is not there.
+            "x /dev/sdb /crypto_keyfile.bin luks,keyscript=/bin/cat",
+            "x /dev/sdz /crypto_keyfile.bin luks,keyscript=/bin/cat",
+            "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/mnt/open.sh",
+        ] {
+            let result = run(line);
+            assert!(result.is_fail(), "{file}: {line}: {result:?}");
+            let message = result.message();
+            assert!(message.contains(&format!("{file}: '")), "{line}: {message}");
+        }
+    }
+}
+
 /// The program gets a key field `none` or `-` as it stands: the name of a
 /// volume opened under it.
 #[test]
