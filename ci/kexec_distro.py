@@ -108,6 +108,7 @@ DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": "cryptsetup perl python3-gi",
+        "moved": True,
     },
     # Arch has no stock Hetzner image: its own cloud image is the one place
     # an Arch decoy runs. pacman installs without upgrading (an upgraded
@@ -119,6 +120,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": "cryptsetup perl",
         "arch": True,
         "end": "reboot -f",
+        "moved": True,
     },
     "kexec-clone-arch-kexec": {
         "image": ARCH,
@@ -142,6 +144,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
         "end": "reboot -f",
+        "moved": True,
     },
     "kexec-clone-f44-kexec": {
         "index": FEDORA.format(44),
@@ -250,6 +253,7 @@ SPEC_KEYS = {
     "refuse",
     "posture",
     "end",
+    "moved",
 }
 
 #: The units the session masks that write settings the firmware or the
@@ -305,6 +309,43 @@ DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
 MNT = "/mnt/data"
 
+#: What the local network sees of the running system, one ``id-key=value``
+#: line each, on the decoy and in the clone alike.
+IDENTITY = r"""nic=
+for _ in $(seq 90); do
+  nic=$(ip -o route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
+  [ -n "$nic" ] && ip -6 -o addr show dev "$nic" scope link |
+    grep -v tentative | grep -q inet6 && break
+  sleep 1
+done
+echo "id-hostname=$(cat /proc/sys/kernel/hostname)"
+echo "id-static=$(cat /etc/hostname)"
+echo "id-machine=$(cat /etc/machine-id)"
+echo "id-mac=$(cat "/sys/class/net/$nic/address")"
+echo "id-link-local=$(ip -6 -o addr show dev "$nic" scope link | awk '{print $4}')"
+echo "id-client=$({ networkctl status --no-pager "$nic"
+  nmcli -f DHCP4 device show "$nic"; } 2>/dev/null |
+  sed -n 's/.*DHCPv4 Client ID: *//p; s/.*dhcp_client_identifier = //p' | head -n 1)"
+"""
+
+#: A decoy that changed after its clone was made: another host name, and
+#: another MAC address, through NetworkManager's profile where it runs, else
+#: on the link itself. Detached, since the link carries this very login.
+MOVED_NAME = "moved-decoy"
+MOVED_MAC = "02:5a:17:c4:09:3e"
+MOVE = f"""hostnamectl set-hostname {MOVED_NAME}
+nic=$(ip -o route show default | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -n 1)
+if systemctl is-active -q NetworkManager; then
+  uuid=$(nmcli -g GENERAL.CON-UUID device show "$nic")
+  nmcli connection modify "$uuid" 802-3-ethernet.cloned-mac-address {MOVED_MAC}
+  nmcli connection up "$uuid"
+else
+  ip link set dev "$nic" down
+  ip link set dev "$nic" address {MOVED_MAC}
+  ip link set dev "$nic" up
+fi
+"""
+
 PROBE = (
     r"""#!/bin/sh
 # The cell's probe, in the clone only.
@@ -332,6 +373,9 @@ out release=$(uname -r)
 out lockdown=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/security/lockdown)
 out apparmor=$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)
 out hostkey=$(sha256sum < /etc/ssh/ssh_host_ed25519_key.pub | cut -c1-16)
+identity() {
+IDENTITY}
+identity | while read -r line; do out "$line"; done
 # netplan's configuration, rendered at boot, brings the copied interface up.
 if [ -n "$(ls /run/systemd/network/*netplan* 2>/dev/null)" ] &&
   timeout 120 /usr/lib/systemd/systemd-networkd-wait-online -o routable; then
@@ -376,7 +420,8 @@ fi
 out end
 sync
 systemctl ENDVERB
-""".replace("DECOY", DECOY_PASSWORD)
+""".replace("IDENTITY}", IDENTITY + "}")
+    .replace("DECOY", DECOY_PASSWORD)
     .replace("HIDDEN", HIDDEN_PASSWORD)
     .replace("MASKED", POSTURE_MASKED)
     .replace("in TMPFS", "in " + POSTURE_TMPFS)
@@ -906,12 +951,15 @@ def selinux_wrong(
 
 def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     """What a cell wants of the probe beyond :func:`verdict`'s own, by the
-    decoy's ``hostkey`` and running ``release``: the decoy's SSH host key
+    decoy's ``hostkey``, running ``release`` and ``id-`` rows
+    (:data:`IDENTITY`): what the network sees of the decoy as it was when the
+    entry started, always; the decoy's SSH host key
     always (cloud-init does not run again in the copy), lockdown at
     integrity always (every clone boots with ``lockdown=integrity``), AppArmor
     on and the network up on Ubuntu, and under Secure Boot the decoy's own
     kernel."""
     out = {"hostkey": decoy["hostkey"], "lockdown": "integrity"}
+    out |= {key: value for key, value in decoy.items() if key.startswith("id-")}
     if spec.get("ubuntu"):
         out |= {"apparmor": "Y", "network": "yes"}
     if spec.get("secure_boot"):
@@ -919,6 +967,17 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     return out
+
+
+def decoy_identity(output: str, moved: bool) -> dict[str, str]:
+    """The decoy's ``id-`` rows; a row without a value, or a decoy that did
+    not take the change of its name and address, fails the cell."""
+    rows = dict(re.findall(r"^(id-[a-z-]+)=(.*)$", output, re.M))
+    if len(rows) != 6 or not all(rows.values()):
+        raise CellFailed(f"the decoy's network identity did not read: {rows}")
+    if moved and (rows["id-static"], rows["id-mac"]) != (MOVED_NAME, MOVED_MAC):
+        raise CellFailed(f"the decoy did not take its new name and address: {rows}")
+    return rows
 
 
 def alarm_wrong(lines: list[str]) -> list[str]:
@@ -1149,6 +1208,14 @@ def cell(name: str, bins: Path, work: Path) -> None:
             "sha256sum < /etc/ssh/ssh_host_ed25519_key.pub | cut -c1-16"
         ).strip(),
     }
+    if spec.get("moved"):
+        vm.must("cat > /run/cell-move", stdin=MOVE)
+        vm.ssh("systemd-run --unit=cell-move sh -e /run/cell-move", timeout=60)
+        time.sleep(20)
+        vm.wait_ssh(300)
+        vm.must("! systemctl is-failed -q cell-move")
+    decoy |= decoy_identity(vm.must(IDENTITY, 300), bool(spec.get("moved")))
+    log("decoy", json.dumps(decoy))
     eject_seed(vm, qmp)
     # The session window starts at the kernel's kexec line, a notice, which
     # Arch's default console level hides.
