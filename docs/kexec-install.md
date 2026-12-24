@@ -233,8 +233,9 @@ distribution sections below give the commands.
 - **systemd 254 or newer** (`systemd-version`). `init` refuses an older one too.
 - **No record of smartd's** (`smartd-log`): no attribute log or saved
   state in `/var/lib/smartmontools`, and no running smartd that writes one.
-  Debian's and Ubuntu's smartd writes both by default: start it with `-A -` and
-  `-s -`, or disable it.
+  Debian's and Ubuntu's smartd writes both by default. Start it with `-A -` and
+  `-s -` or disable it. Add `-j -` if your smartd has that option, because it
+  saves its state as JSON too.
 - **No fapolicyd** (`fapolicyd`), off for good before you unlock the volume.
 - **No program that uses the volume** (`volume-busy`): type `cd /` in a terminal
   that stands in one of its folders, and close programs that run from it or

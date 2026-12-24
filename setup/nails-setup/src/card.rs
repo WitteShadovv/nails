@@ -59,7 +59,8 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         what: "Turn off smartd, or its attribute log and saved state (-A - and -s - in its \
-               options), and remove the attrlog and state files in /var/lib/smartmontools",
+               options, and -j - if your smartd has it), and remove the attrlog, state and \
+               json files in /var/lib/smartmontools",
         refusal: "smartd-log",
     },
     Step {
@@ -124,5 +125,9 @@ mod tests {
         assert!(text.contains(&format!("{:>2}. [ ] Restart", STEPS.len() + 1)));
         assert!(text.contains("another computer"));
         assert!(text.contains("destroy it"));
+        // `activate` refuses each of smartd's three files.
+        for option in ["-A -", "-s -", "-j -"] {
+            assert!(text.contains(option), "{option}");
+        }
     }
 }
