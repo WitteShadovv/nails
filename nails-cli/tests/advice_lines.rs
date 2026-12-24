@@ -121,6 +121,7 @@ const FOREIGN: &[(&str, &[&str])] = &[
             "--attributelog",
             "--check-hash-based-pycs",
             "--debug",
+            "--jsonstate",
             "--log-file",
             "--log-target",
             "--savestates",

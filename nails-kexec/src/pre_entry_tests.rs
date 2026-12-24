@@ -293,7 +293,43 @@ fn a_running_smartd_refuses_by_its_builds_defaults_unless_both_are_off() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("exe"), DEBIAN).unwrap();
     assert_eq!(defaults_of(&dir.path().join("exe")), ["csv", "state"]);
-    assert_eq!(defaults_of(&dir.path().join("none")), SMARTD_KINDS, "unread counts as all");
+    assert_eq!(defaults_of(&dir.path().join("none")), SMARTD_UNREAD, "unread counts as both");
+}
+
+/// The help lines of a smartd after 7.5: built with a default place for its
+/// JSON state, and without one.
+const JSON_DEFAULT: &[u8] =
+    b"\0        [default is /var/lib/smartmontools/smartd.MODEL-SERIAL.TYPE.json]\n\0";
+const JSON_NO_DEFAULT: &[u8] = b"\0        Write JSON state to {PREFIX}MODEL-SERIAL.TYPE.json\n\0";
+
+#[test]
+fn a_json_state_refuses_and_its_option_is_named_only_to_a_smartd_that_has_it() {
+    let run = |args: &[&str], program: &[u8], logs: &[String]| {
+        let smartd = Process { defaults: smartd_defaults(program), ..smartd(args) };
+        judge_smartd(&[smartd], logs, &[]).map(|refusal| refusal.text)
+    };
+    assert_eq!(smartd_defaults(JSON_DEFAULT), ["json"]);
+    assert!(smartd_defaults(JSON_NO_DEFAULT).is_empty());
+    let off = ["-A", "-", "-s", "-"];
+    for text in [
+        run(&off, JSON_DEFAULT, &[]).expect("its default place"),
+        run(&["-j", "/srv/x."], JSON_NO_DEFAULT, &[]).expect("a place it names"),
+        run(&["--jsonstate=/srv/x."], JSON_NO_DEFAULT, &[]).expect("a place it names"),
+    ] {
+        assert!(text.contains("-A -, -s - and -j -"), "{text}");
+        assert!(text.contains("json files"), "{text}");
+    }
+    assert!(run(&["-A", "-", "-s", "-", "-j", "-"], JSON_DEFAULT, &[]).is_none());
+    assert!(run(&[], JSON_NO_DEFAULT, &[]).is_none(), "nothing names a place");
+    // A smartd that would stop at the option is never told to take it, and
+    // neither is one that does not run.
+    let logs = ["attrlog.X-1.ata.csv".to_owned()];
+    let old = run(&[], ARCH, &logs).expect("a log");
+    let debian = run(&[], DEBIAN, &[]).expect("its default places");
+    let none = judge_smartd(&[], &logs, &[]).expect("a log").text;
+    for text in [old, debian, none] {
+        assert!(!text.contains("-j") && !text.contains("json"), "{text}");
+    }
 }
 
 #[test]

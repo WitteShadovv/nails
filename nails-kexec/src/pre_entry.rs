@@ -44,7 +44,8 @@
 //!   in [`SMARTD_DIR`], or a running smartd that names a prefix with `-s`):
 //!   each holds the drive's counters, power-on hours among them, as of a
 //!   time its write dates, so the drive's hours since then measure what no
-//!   decoy record explains.
+//!   decoy record explains. So does the JSON state of a smartd after 7.5
+//!   (`-j`), where a running one names a place for it or has a default one.
 //!   A running smartd that names no place still writes where its build has a
 //!   default one (Debian's and Ubuntu's do, for `-A` and `-s`; Fedora's,
 //!   Arch's and NixOS's have none), at the latest when it stops: its
@@ -454,8 +455,17 @@ pub fn saved_state(cmdline: &[String]) -> Option<&str> {
     smartd_option(cmdline, "-s", "--savestates")
 }
 
+/// The JSON state prefix of a smartd command line, `-j` or `--jsonstate`,
+/// which smartd has in no release up to 7.5.
+pub fn json_state(cmdline: &[String]) -> Option<&str> {
+    smartd_option(cmdline, "-j", "--jsonstate")
+}
+
 /// smartd's kinds of record, by the ending of their files.
-const SMARTD_KINDS: [&str; 2] = ["csv", "state"];
+const SMARTD_KINDS: [&str; 3] = ["csv", "state", "json"];
+/// The kinds a smartd whose program does not read counts as writing: those
+/// every release has the options for.
+const SMARTD_UNREAD: [&str; 2] = ["csv", "state"];
 
 /// The kinds of record a smartd whose program holds `program` writes with no
 /// option: its help text ends the line of each default place with
@@ -466,7 +476,7 @@ pub fn smartd_defaults(program: &[u8]) -> Vec<&'static str> {
 }
 
 /// [`smartd_defaults`] of the program file `exe` (`/proc/<pid>/exe`), read
-/// with `O_NOATIME`; every kind when it does not read.
+/// with `O_NOATIME`; [`SMARTD_UNREAD`] when it does not read.
 fn defaults_of(exe: &Path) -> Vec<&'static str> {
     let read = || -> io::Result<Vec<u8>> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
@@ -475,13 +485,16 @@ fn defaults_of(exe: &Path) -> Vec<&'static str> {
         std::fs::File::from(fd).read_to_end(&mut bytes)?;
         Ok(bytes)
     };
-    read().map_or_else(|_| SMARTD_KINDS.to_vec(), |bytes| smartd_defaults(&bytes))
+    read().map_or_else(|_| SMARTD_UNREAD.to_vec(), |bytes| smartd_defaults(&bytes))
 }
 
 /// smartd's record of the drive's counters: a running smartd that names a
 /// place for one or writes one by its build's default, or the files
 /// `attrlogs` and `states` in [`SMARTD_DIR`] unless every running
-/// smartd turns that kind off with `-`.
+/// smartd turns that kind off with `-`. A JSON state counts where a running
+/// smartd names a place for it or has a default one. smartd stops at an
+/// option it does not know, so the remedy names `-j` only where a running
+/// smartd was started with it or shows it in its program.
 pub fn judge_smartd(
     processes: &[Process],
     attrlogs: &[String],
@@ -502,10 +515,18 @@ pub fn judge_smartd(
     };
     let (verb, place) = found(attribute_log, "csv", attrlogs)
         .map(|place| ("keeps a log of", place))
-        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))?;
+        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))
+        .or_else(|| found(json_state, "json", &[]).map(|place| ("saves", place)))?;
+    let knows_json =
+        smartd.iter().any(|p| json_state(&p.cmdline).is_some() || p.defaults.contains(&"json"));
+    let (options, files) = if knows_json {
+        ("-A -, -s - and -j -", "attrlog, state and json")
+    } else {
+        ("-A - and -s -", "attrlog and state")
+    };
     let fix = format!(
-        "turn smartd's attribute log and saved state off (its options -A - and -s -) and remove \
-         the attrlog and state files in {SMARTD_DIR}, {LATER}"
+        "turn smartd's attribute log and saved state off (its options {options}) and remove \
+         the {files} files in {SMARTD_DIR}, {LATER}"
     );
     let text = format!("smartd {verb} the drive's counters ({place})");
     Some(Refusal::new("smartd-log", with_fix(text, &fix)))
