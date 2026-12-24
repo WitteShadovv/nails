@@ -167,6 +167,10 @@ let
         virtualisation = {
           useBootLoader = true;
           useEFIBoot = true;
+          # Not by its label, which the volume's file system has too
+          # (nix/kexec-tests/hidden-system.nix): `check` would take the volume
+          # for this system's root. The id is make-disk-image.nix's.
+          rootDevice = "/dev/disk/by-partuuid/f222513b-ded1-49fa-b591-20ce86a2fe7f";
           qemu = {
             options = [
               "-machine q35"

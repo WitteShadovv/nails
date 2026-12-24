@@ -59,6 +59,24 @@ class ScreenTest(unittest.TestCase):
         )
         self.assertEqual(window_restart.place(lines, "Enter", "Check"), (110, 305))
 
+    def test_a_sentence_below_that_names_the_row_is_not_the_row(self) -> None:
+        lines = window_restart.lines_of(
+            tsv(
+                (1, 300, 600, "Verify"),
+                (2, 300, 900, "before"),
+                (2, 390, 900, "Verify"),
+            )
+        )
+        self.assertEqual(window_restart.place(lines, "Verify"), (110, 205))
+
+    def test_beside_is_the_same_height_not_the_same_line(self) -> None:
+        # The two buttons are read from two pictures.
+        lines = window_restart.lines_of(
+            tsv((1, 300, 1200, "Enter"), (2, 300, 900, "Enter"))
+        ) + window_restart.lines_of(tsv((1, 600, 903, "Check")))
+        self.assertEqual(window_restart.place(lines, "Enter", "Check"), (110, 305))
+        self.assertIsNone(window_restart.place(lines, "Enter", "Cancel"))
+
 
 class HoldsTest(unittest.TestCase):
     MAPS = "7f00-7f01 r-xp 00000000 fd:0a 12 /mnt/volume/gui/lib/libc.so.6\n"
