@@ -48,18 +48,13 @@ EXAMPLES:
 
 EXIT STATUS:
   0    success
-  1    the operation failed, or an entry verb refused
+  1    the operation failed or was refused
   2    command-line usage error
-  3    the configuration file or environment was unusable
-  4    a pre-flight check refused the operation
-  5    the operation needs privileges it did not have
-  6    the on-disk state could not be trusted
-  7    a degraded or interrupted session, or an incomplete cleanup
-  8    the host is not one NAILS can operate on
-  9    completed, but with a warning the caller should act on
-  10   verify found warnings
-  11   verify found critical artifacts
-  130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)";
+  3    verify, config: the configuration file could not be used
+  4    config set, config unset: refused for where the file lies
+  10   verify: found warnings
+  11   verify: found critical artifacts
+  130  verify, config: stopped by Ctrl+C";
 
 #[derive(Parser, Debug)]
 #[command(name = "nails")]
@@ -262,9 +257,13 @@ pub struct ActivateArgs {
 
 const INIT_HELP: &str = "\
 EXAMPLES:
-  sudo /mnt/data/nails init /mnt/data/nixos#laptop   Install this NixOS configuration
+  sudo /mnt/data/nails init '/mnt/data/nixos#<name>'
+                                                Install this NixOS configuration
   sudo /mnt/data/nails init --clone             Copy the running system
-  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt";
+  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt
+
+Keep the NixOS configuration on the volume, never in the decoy's own
+configuration folder: there it would show the hidden system.";
 
 /// `nails init` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -448,37 +447,31 @@ mod tests {
         Cli::command().debug_assert();
     }
 
+    /// The codes a command of the help returns, and no other: 5 and 8 are
+    /// the hidden `gui`'s, and no command returns 6, 7 or 9.
     #[test]
-    fn exit_status_help_lists_every_code() {
+    fn exit_status_help_lists_the_codes_the_commands_return() {
         use crate::cli::output::ExitStatus;
 
-        // Listing every variant here means adding one to the enum without a row in
-        // the EXIT STATUS help table fails this test.
-        let all = [
+        let (_, table) = EXIT_STATUS_HELP.split_once("EXIT STATUS:\n").expect("the table");
+        let listed: Vec<&str> = table
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        let returned: Vec<String> = [
             ExitStatus::Ok,
             ExitStatus::Failed,
             ExitStatus::Usage,
             ExitStatus::Config,
             ExitStatus::PreflightRefused,
-            ExitStatus::NeedsRoot,
-            ExitStatus::InvalidState,
-            ExitStatus::DegradedReboot,
-            ExitStatus::Unsupported,
-            ExitStatus::SuccessWithWarnings,
             ExitStatus::VerifyWarning,
             ExitStatus::VerifyCritical,
             ExitStatus::Cancelled,
-        ];
-
-        for status in all {
-            let code = status.code().to_string();
-            assert!(
-                EXIT_STATUS_HELP
-                    .lines()
-                    .any(|line| line.trim_start().starts_with(&format!("{code} "))),
-                "EXIT STATUS help is missing a row for exit code {code}"
-            );
-        }
+        ]
+        .iter()
+        .map(|status| status.code().to_string())
+        .collect();
+        assert_eq!(listed, returned);
     }
 
     #[test]
