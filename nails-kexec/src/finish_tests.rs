@@ -107,7 +107,7 @@ fn the_guard_reports_in_first_and_the_shells_die_before_the_load_and_the_reboot(
 }
 
 /// A live guard, looked at right before the load and right before the
-/// reboot call, lets the end go on to the reboot.
+/// power-off call, lets the end go on to that call.
 #[test]
 fn a_live_guard_goes_on() {
     let mut fake = Fake::default();
@@ -141,7 +141,7 @@ fn a_guard_gone_before_the_load_refuses_with_nothing_loaded() {
     assert!(!fake.loaded);
 }
 
-/// Seen at the look before the reboot call, after the load: the end powers
+/// Seen at the look before the power-off call, after the load: the end powers
 /// off, asks for no reboot, and unloads first, since no guard is left to
 /// power off for the image if this process dies before the power is cut.
 #[test]
@@ -299,7 +299,7 @@ fn every_way_out_from_the_load_on_unloads_first_when_no_guard_is_left() {
             };
             let ended = finish(&mut fake);
             // With the guard gone at its second look, the end never reaches
-            // the reboot call: the look before it powers off.
+            // the power-off call: the look before it powers off.
             assert!(matches!(ended, Ended::PowerOff(_)), "{case} {unload:?}: {ended:?}");
             assert!(
                 fake.acts.ends_with(&["alive", "unload"]),

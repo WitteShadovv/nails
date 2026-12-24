@@ -19,7 +19,7 @@
 //! the pipe's end without it (the guard died first), the wait running out,
 //! another byte or an error, each refuses the entry with nothing loaded. A
 //! guard that failed silently would leave the three cases only it covers
-//! uncovered: `activate` killed after the load, a reboot call whose outcome
+//! uncovered: `activate` killed after the load, a power-off call whose outcome
 //! is unknown, and a shutdown cancelled or failed after logind took it.
 //! Such a failure is real: the guard is a `posix_spawn` child, in
 //! `activate`'s process group until its `setpgid`, where every signal
@@ -31,7 +31,7 @@
 //! The report proves that the guard ran then. `activate` keeps the started
 //! guard and looks at it twice more ([`alive`]): right before the load,
 //! where a guard that has ended or that a signal stopped refuses the entry
-//! with nothing loaded, and right before the reboot call, after the load,
+//! with nothing loaded, and right before the power-off call, after the load,
 //! where it powers off, and unloads first, since no guard is left to see the
 //! image. A guard killed (by root or the OOM killer) or stopped by a signal
 //! after its report is caught at the next of those looks; after the last
@@ -43,11 +43,11 @@
 //! stops at its first look that begins
 //! [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) or more after its start
 //! and sees no shutdown; a look that sees the shutdown arms it, early or
-//! late. So everything from the guard's start to the reboot call (the
+//! late. So everything from the guard's start to the power-off call (the
 //! report, the shell kills, the load) must
 //! fit well inside the 30 seconds, for the shutdown that call begins to be
 //! under way when such a look comes. The flow cells fail when the time from
-//! the guard's start to the reboot call passes five seconds
+//! the guard's start to the power-off call passes five seconds
 //! (`nix/kexec-tests`), and `activate` ignores the terminal's stop signals
 //! so that the terminal cannot hold it up between two steps
 //! ([`crate::Cancel`]). A step that overran the budget would meet a guard
@@ -61,7 +61,7 @@
 //! What it sees ([`seen`]) starts from systemd's own state: a system that is
 //! stopping is shutting down, whatever logind still answers. logind is
 //! stopped early in the shutdown, often before the guard's next look after
-//! the reboot call, and the operator's session, the guard's among it, gets
+//! the power-off call, and the operator's session, the guard's among it, gets
 //! SIGTERM about then; read alone, either would stop the guard and power
 //! off the machine the shutdown is about to take into the image. So a
 //! stopping system arms the guard, and a SIGTERM while systemd reports

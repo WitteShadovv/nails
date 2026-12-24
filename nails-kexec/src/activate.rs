@@ -332,11 +332,11 @@ pub(crate) fn judged() -> Result<Vec<Refusal>, Refusal> {
     Ok(refused)
 }
 
-/// What stands in the way of logind's reboot that can be known before it
+/// What stands in the way of logind's power-off that can be known before it
 /// is asked: a program that blocks a shutdown (`blockers`, `None` when
 /// logind did not answer), a shutdown already under way (`seen`, one look
 /// as the guard looks), or a sleep logind began (`sleep`). logind refuses
-/// the reboot for each, and that refusal would come after the load.
+/// the power-off for each, and that refusal would come after the load.
 pub fn ready_from(
     blockers: Option<Vec<String>>,
     seen: Seen,

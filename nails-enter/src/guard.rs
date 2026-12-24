@@ -34,8 +34,8 @@
 //! without the kernel's kexec lock: with none loaded it ends and the system
 //! runs on, and with one loaded, or when it cannot read that, the machine
 //! powers off. It sends the kernel no unload before the power-off. The
-//! program may still be on its way to the reboot call, which must find the
-//! image or the power-off, never a plain reboot with the keys in free
+//! program may still be on its way to the power-off call, which must find
+//! the image or the machine going off, never a shutdown with the keys in free
 //! memory; and an unload could meet the program's own load, which holds the
 //! lock.
 //!
@@ -51,16 +51,16 @@
 //!   cause.
 //! - A soft-reboot. It keeps the running kernel, and with it the loaded
 //!   image; a guard armed by its stopping system leaves. Only root can start
-//!   one past logind while logind holds the entry's reboot (on PID 1
+//!   one past logind while logind holds the entry's power-off (on PID 1
 //!   directly). One logind takes first makes logind refuse the entry's
-//!   reboot, and the program powers off, when the program reads that answer.
-//!   When the reboot call's outcome is unknown instead (`busctl` overran its
+//!   power-off, and the program powers off, when the program reads that answer.
+//!   When the power-off call's outcome is unknown instead (`busctl` overran its
 //!   budget or died by a signal), the program leaves the end to the guard
 //!   (nails-kexec's `finish`), and the guard, armed by the soft-reboot's
 //!   stopping system, leaves with the image loaded: a second fault, and
 //!   root's soft-reboot first.
 //! - A guard gone after the program's last look at it. The program looks at
-//!   the guard right before the load and again right before the reboot call
+//!   the guard right before the load and again right before the power-off call
 //!   (nails-kexec's `guard`), and not after. A guard that root kills between
 //!   that last look and the call, that is killed after the call (by root or
 //!   the kernel's OOM killer), or that root stops once the program has
@@ -96,7 +96,7 @@ use std::io;
 use std::time::Duration;
 
 /// How long logind has to report the shutdown. It covers everything from
-/// the guard's start to the reboot call (nails-kexec's `finish`: the
+/// the guard's start to the power-off call (nails-kexec's `finish`: the
 /// kills and the final load of the kernel and its RAM disk) and then
 /// logind's answer. Those steps take a fraction of a second in a VM and
 /// seconds on real hardware; 30 s leaves room for a slow disk.
