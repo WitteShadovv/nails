@@ -45,10 +45,15 @@ fn nails_kexec_beside_a_test_binary_is_not_roots_and_refuses() {
 #[test]
 fn the_question_is_the_one_nails_kexec_asks() {
     let source = include_str!("../../../../nails-kexec/src/activate.rs");
+    // The constant is the program's own; it says it as a line and reads the
+    // answer right after.
     assert!(
-        source.contains(&format!("say(\"{QUESTION}\")")),
-        "the question drifted"
+        source.contains("    say(QUESTION);\n    let answer")
+            || source.contains("    say(QUESTION);\n    let mut answer"),
+        "the program asks something else"
     );
+    assert_eq!(QUESTION, nails_kexec::activate::QUESTION);
+    assert!(QUESTION.ends_with("Type yes to go on:") && !QUESTION.contains('\n'));
 }
 
 /// How long a test that starts a process may take before it fails.

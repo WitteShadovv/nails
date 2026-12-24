@@ -119,6 +119,7 @@ pub enum ColorChoice {
 
 /// Options shared by every command, accepted in any position.
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+#[command(next_help_heading = "Options of verify, config and completions")]
 pub struct GlobalArgs {
     /// Path to the configuration file (overrides binary-relative discovery)
     #[arg(short = 'c', long, global = true, value_name = "PATH", value_hint = ValueHint::FilePath)]

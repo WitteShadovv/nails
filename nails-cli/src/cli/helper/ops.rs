@@ -297,7 +297,7 @@ impl Engine<'_> {
             Ok(result) if !result.is_fail() => (Some(0), vec![result.message().to_string()]),
             Ok(result) => {
                 let mut lines = vec![format!("swap: refused: {}", result.message())];
-                lines.extend(result.remediation().map(str::to_string));
+                lines.extend(result.remediation().map(|fix| format!("  fix: {fix}")));
                 (Some(1), lines)
             }
             Err(e) => (

@@ -15,14 +15,18 @@ Print the effective configuration and where each value comes from
 Usage: nails config show [OPTIONS]
 
 Options:
-  -c, --config <PATH>
-          Path to the configuration file (overrides binary-relative discovery)
-
       --example
           Print a commented example configuration instead (not with --json)
 
       --nixos-flake <FLAKE_REF>
           Show the configuration with nixos_flake set to FLAKE_REF
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
+  -c, --config <PATH>
+          Path to the configuration file (overrides binary-relative discovery)
 
   -v, --verbose...
           More diagnostics on stderr: -v for debug, -vv for trace
@@ -48,8 +52,5 @@ Options:
 
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
-
-  -h, --help
-          Print help (see a summary with '-h')
 
 ----- stderr -----

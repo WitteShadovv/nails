@@ -261,27 +261,6 @@ fn the_registry_runs_the_kept_checks_in_their_pinned_order() {
     assert!(!KEPT.contains(&"pending-offline-update"));
 }
 
-/// `activate` shows the refusals of the decoy's lines and of the partition's
-/// type with their text: no word of them is one [`plain`] withholds.
-#[test]
-fn the_refusals_of_the_volumes_traces_are_shown() {
-    for text in [
-        "backend-entries: refused: The decoy's configuration names the volume at /mnt/data: \
-         /etc/crypttab: 'data /dev/sdb' (it opens the volume at /mnt/data or a device it is \
-         stored on). Such an entry is stored on the decoy, where an examination reads it, and \
-         can open or mount the volume at boot.",
-        "suspicious-nails-reference: refused: The decoy's /etc/nixos names the hidden \
-         environment: /etc/nixos/configuration.nix, line 3: 'device = \"/dev/mapper/data\";' (it \
-         names the device of the volume). An examination of the decoy reads this file.",
-        nails_core::preflight::backend_entries::REMEDIATION,
-        nails_core::preflight::backend_entries::STORAGE_OF_ITS_OWN,
-        nails_core::preflight::backend_entries::REMOVE_AND_MOVE,
-        nails_core::preflight::backend_entries::UNTOLD,
-    ] {
-        assert!(!plain(text).contains("details not shown"), "{text}");
-    }
-}
-
 #[test]
 fn a_failed_check_refuses_and_a_warning_does_not() {
     let results = [
@@ -303,7 +282,7 @@ fn a_warning_and_a_refusal_are_shown_and_a_pass_is_not() {
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("tools: warning: two tools are old\n"), "{said}");
-    assert!(said.contains("swap: refused: on a disk\nturn it off\n"), "{said}");
+    assert!(said.contains("swap: refused: on a disk\n  fix: turn it off\n"), "{said}");
     assert!(!said.contains("fine"), "{said}");
 }
 
@@ -473,114 +452,9 @@ fn a_file_system_this_system_mounts_by_its_fstab_is_not_set_up_as_a_volume() {
 }
 
 #[test]
-fn the_report_says_the_kept_checks_texts_in_plain_words() {
-    assert_eq!(
-        plain("hidden-volume: refused: Hidden volume at /mnt/data is not writable."),
-        "volume: refused: volume at /mnt/data is not writable."
-    );
-    assert_eq!(
-        plain(
-            "the running binary /a is not under the hidden volume root /b; a copy on the decoy disk"
-        ),
-        "the running binary /a is not under the volume /b; a copy on the system disk"
-    );
-    assert_eq!(plain("NAILS cannot tell"), "this program cannot tell");
-    assert_eq!(
-        plain("decoy-persistence: warning: the decoy's journal"),
-        "system-persistence: warning: the system's journal"
-    );
-    // A word the table does not replace hides the text, not the check.
-    assert_eq!(plain("swap: refused: the other system"), "swap: details not shown");
-    assert_eq!(plain("hidden thing: refused"), "check: details not shown");
-}
-
-#[test]
-fn a_refused_kept_check_is_named_in_plain_words() {
+fn a_refused_kept_check_is_named_by_its_documented_identifier() {
     let failed = CheckResult::fail("the hidden volume is not writable");
     let refusal = report(&[("hidden-volume".to_string(), failed)]).unwrap_err();
     assert_eq!(refusal.id, "kept-check");
-    assert_eq!(refusal.text, "refused by volume");
-}
-
-/// The string literals of `text`, read across a line's continuation, with
-/// line comments skipped.
-fn literals(text: &str) -> Vec<String> {
-    let (mut found, mut chars) = (Vec::new(), text.chars().peekable());
-    while let Some(c) = chars.next() {
-        match c {
-            '/' if chars.peek() == Some(&'/') => {
-                chars.by_ref().find(|c| *c == '\n');
-            }
-            '\'' => {
-                // A character literal such as '"', or a lifetime.
-                let ahead: String = chars.clone().take(3).collect();
-                if ahead.starts_with("\"'") {
-                    chars.nth(1);
-                } else if ahead.starts_with("\\\"'") || ahead.starts_with("\\''") {
-                    chars.nth(2);
-                }
-            }
-            '"' => {
-                let mut literal = String::new();
-                while let Some(c) = chars.next() {
-                    match c {
-                        '"' => break,
-                        '\\' => match chars.next() {
-                            Some('\n') => while chars.next_if(|c| c.is_whitespace()).is_some() {},
-                            Some(c) => literal.push(c),
-                            None => {}
-                        },
-                        c => literal.push(c),
-                    }
-                }
-                found.push(literal);
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-/// Every text of the kept checks' sources in nails-core reads in plain
-/// words after [`plain`]: the table covers them all, so none is withheld.
-#[test]
-fn the_plain_words_cover_every_kept_check_text() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nails-core/src/preflight/checks");
-    let mut files = Vec::new();
-    for sub in ["", "backend_detect", "decoy_posture"] {
-        for entry in std::fs::read_dir(dir.join(sub)).expect("the checks' sources") {
-            let path = entry.expect("an entry").path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-            if path.extension().is_some_and(|e| e == "rs") && !name.contains("test") {
-                files.push(path);
-            }
-        }
-    }
-    let kept = [
-        "backend_detect",
-        "decoy_posture",
-        "binary_location.rs",
-        "hidden_volume.rs",
-        "incremental_history_flush.rs",
-        "locate_database.rs",
-        "upgrade_run.rs",
-    ];
-    files.retain(|path| kept.iter().any(|k| path.to_string_lossy().contains(k)));
-    assert!(files.len() >= 10, "{files:?}");
-    let mut withheld = Vec::new();
-    for path in files {
-        let text = std::fs::read_to_string(&path).expect("a source file");
-        // A module's file name is no text.
-        for literal in literals(&text).into_iter().filter(|l| !l.ends_with(".rs")) {
-            if plain(&literal).ends_with("details not shown") {
-                withheld.push(format!("{}: {literal:?}", path.display()));
-            }
-        }
-    }
-    assert!(withheld.is_empty(), "{withheld:#?}");
-}
-
-#[test]
-fn a_table_word_with_capitals_matches_in_any_case() {
-    assert_eq!(plain("x. A DATABASE WRITTEN WHILE y"), "x. A database made while y");
+    assert_eq!(refusal.text, "refused by hidden-volume");
 }

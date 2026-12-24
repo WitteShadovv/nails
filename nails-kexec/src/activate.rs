@@ -282,7 +282,8 @@ fn check(volume: &volume::Volume) -> Result<(), Refusal> {
     checks::report(&checks::kept(root)?)?;
     let mut refused = judged()?;
     refused.extend(pre_entry::check(pre_entry::target(root, volume.dev)?)?);
-    refused.iter().for_each(|refusal| say(&refusal.to_string()));
+    // The first is returned, and the caller prints it: no refusal twice.
+    refused.iter().skip(1).for_each(crate::readiness::say_refused);
     refused.into_iter().next().map_or(Ok(()), Err)
 }
 

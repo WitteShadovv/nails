@@ -71,7 +71,15 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
             Ok(())
         }),
         Verb::Media => root().and_then(|()| {
-            crate::media::media(&Places::running()?)?.iter().for_each(|line| say(line));
+            // The lines go to standard error: a person's where that is a
+            // terminal, else the ones a program reads.
+            let places = Places::running()?;
+            let lines = if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                media::for_a_person(&media::listed(&places)?)
+            } else {
+                media::media(&places)?
+            };
+            lines.iter().for_each(|line| say(line));
             Ok(())
         }),
         Verb::Unfence { identity } => root().and_then(|()| {
@@ -99,7 +107,7 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(refusal) => {
-            say(&refusal.to_string());
+            crate::readiness::say_refused(&refusal);
             ExitCode::FAILURE
         }
     }
@@ -149,7 +157,7 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
     match ended {
         Ended::Handed => ExitCode::SUCCESS,
         Ended::Refused(refusal) => {
-            say(&refusal.to_string());
+            crate::readiness::say_refused(&refusal);
             ExitCode::FAILURE
         }
         Ended::PowerOff(refusal) => {

@@ -56,7 +56,7 @@ pub(crate) const PROGRAM: &str = "nails";
 
 /// The question `nails activate` asks before the close, exactly as it
 /// prints it (`nails-kexec/src/activate.rs`; a test holds the two equal).
-pub(crate) const QUESTION: &str = "This system shuts down now and the volume closes. Save your work first: what is not saved is lost. Type yes to go on:";
+pub(crate) const QUESTION: &str = nails_kexec::activate::QUESTION;
 
 /// How often the plan looks whether the window hung up.
 const LOOK: Duration = Duration::from_millis(100);

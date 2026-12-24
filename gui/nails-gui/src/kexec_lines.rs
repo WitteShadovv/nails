@@ -255,7 +255,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-hook",
-        "The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put the new nails-init over usr/local/sbin/nails-init and usr/lib/systemd/system-shutdown/nails-power-off on the volume with cp. Do not empty the volume for this: that erases its files.",
+        "The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files.",
     ),
     (
         "kernel-init",
@@ -623,12 +623,32 @@ pub fn switch_off(lines: &[String]) -> bool {
     lines.iter().any(|line| says_switch_off(line))
 }
 
-/// Read `lines`, in order. A kept check takes the line after it as its
-/// remedy when that line is no line of another shape.
+/// The start of the line under a refusal or a check that says how to fix it.
+pub const FIX: &str = "fix: ";
+
+/// Read `lines`, in order. A kept check takes the [`FIX`] line under it as
+/// its remedy. A refusal the window knows has the window's own remedy, which
+/// names the window's controls, so its line is left out; one it does not know
+/// keeps the line's words.
 #[must_use]
 pub fn read(lines: &[String]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for line in lines {
+        if let Some(fix) = line.trim_start().strip_prefix(FIX) {
+            match out.last_mut() {
+                Some(Line::Check {
+                    remedy: slot @ None,
+                    ..
+                }) => *slot = Some(fix.to_string()),
+                Some(Line::Refusal { .. }) => {}
+                Some(Line::Unknown(said)) => {
+                    said.push_str("; ");
+                    said.push_str(fix);
+                }
+                _ => out.push(Line::Note(line.clone())),
+            }
+            continue;
+        }
         if let Some((name, refused, message)) = check_parts(line) {
             out.push(Line::Check {
                 name: name.to_string(),
@@ -651,14 +671,6 @@ pub fn read(lines: &[String]) -> Vec<Line> {
         }
         if says_switch_off(line) {
             out.push(Line::SwitchOff(line.clone()));
-            continue;
-        }
-        if let Some(Line::Check {
-            remedy: slot @ None,
-            ..
-        }) = out.last_mut()
-        {
-            *slot = Some(line.clone());
             continue;
         }
         out.push(Line::Note(line.clone()));

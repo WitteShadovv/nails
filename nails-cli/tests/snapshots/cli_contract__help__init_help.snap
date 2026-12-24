@@ -18,17 +18,21 @@ Arguments:
           The NixOS configuration to install, `<flake directory>#<configuration>`
 
 Options:
-  -c, --config <PATH>
-          Path to the configuration file (overrides binary-relative discovery)
-
       --clone
           Copy the running system onto the volume instead
 
-  -v, --verbose...
-          More diagnostics on stderr: -v for debug, -vv for trace
-
       --with <DIRECTORY>
           A directory the copy adds: /opt, /usr/local or /var/lib/sss (repeat for more)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
+  -c, --config <PATH>
+          Path to the configuration file (overrides binary-relative discovery)
+
+  -v, --verbose...
+          More diagnostics on stderr: -v for debug, -vv for trace
 
   -q, --quiet
           Print only errors and the final result
@@ -51,9 +55,6 @@ Options:
 
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
-
-  -h, --help
-          Print help (see a summary with '-h')
 
 EXAMPLES:
   sudo /mnt/data/nails init /mnt/data/nixos#laptop   Install this NixOS configuration
