@@ -975,3 +975,45 @@ fn a_place_the_scan_cannot_look_at_again_is_listed_as_not_read() {
         result.areas_not_checked
     );
 }
+
+/// `\142ind` is `bind` to libmount and no option systemd up to 258 knows, so
+/// the line may mount its device: it is listed, and so is `\137netdev`'s.
+#[test]
+fn a_line_whose_options_hold_an_escape_is_listed_whatever_they_say() {
+    let root = decoy(
+        &["home/alice", "srv/a", "srv/b", "srv/bob"],
+        &[
+            (
+                "etc/fstab",
+                "/dev/nails-none1 /srv/a ext4 \\142ind 0 0\n\
+                 /dev/nails-none2 /srv/b ext4 \\137netdev 0 0\n",
+            ),
+            ("home/alice/.profile", ""),
+            ("srv/bob/.profile", ""),
+        ],
+    );
+    let result = scan(root.path(), false, false).unwrap();
+    assert_eq!(places(&result.areas_not_checked), ["/srv/a", "/srv/b"]);
+    assert!(unmounted(&result.areas_not_checked)[0].contains("/dev/nails-none1"));
+}
+
+#[test]
+fn a_subvolume_that_a_shell_would_read_is_quoted_in_the_mount_command() {
+    let root = decoy(
+        &["home/alice", "srv/a", "srv/bob"],
+        &[
+            (
+                "etc/fstab",
+                "/dev/nails-none1 /srv/a btrfs subvol=x\\073reboot 0 0\n",
+            ),
+            ("home/alice/.profile", ""),
+            ("srv/bob/.profile", ""),
+        ],
+    );
+    let result = scan(root.path(), false, false).unwrap();
+    let line = unmounted(&result.areas_not_checked)[0];
+    assert!(
+        line.contains("-o 'ro,rescue=nologreplay,subvol=x;reboot' /dev/nails-none1"),
+        "{line}"
+    );
+}
