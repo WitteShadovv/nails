@@ -144,7 +144,9 @@ KNOWN_DENIALS = journal_denials("systemd_oomd_t", "systemd_ssh_issue_t")
 DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
-        "packages": "cryptsetup perl python3-gi",
+        # ifupdown, in every standard Debian but not in its cloud image: its
+        # udev rule runs a script for a network card that goes.
+        "packages": "cryptsetup perl python3-gi ifupdown",
         # QEMU's two pvpanic devices: the decoy's kernel binds both, the
         # hidden one neither (its panic would reach the host).
         "pvpanic": True,
@@ -1385,16 +1387,42 @@ DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
 #: The device :data:`DEVICE_EVENT` names, as the kernel's events show it.
 MARKER = "/devices/virtual/mem/null"
 
+#: How the log shows one of SELinux's denials.
+AVC = "avc:  denied"
+#: Shows them on the serial console up to the power-off or the kexec, and
+#: makes one: no policy lets a shell's program start in the kernel's domain.
+SHOW_DENIALS = (
+    "systemd-run --quiet --unit=cell-denials --property=DefaultDependencies=no "
+    "/bin/sh -c 'journalctl -f -n 0 -o cat | "
+    f'grep --line-buffered "{AVC}" > /dev/ttyS0\'; sleep 2; '
+    "! runcon system_u:system_r:kernel_t:s0 true 2>/dev/null; sleep 1"
+)
+
+#: What the wait for the entry reads, without its access times: whether it
+#: comes before the kexec is chance.
+READ_LOG = "cat /run/activate.log"
+#: What the decoy logged last, for an entry that ended with the decoy up.
+LOGGED = "journalctl -b -n 80 -o short-monotonic --no-pager"
+#: Closes the volume as the entry and a power-off with an open volume do:
+#: without the cookie by which cryptsetup has a rule of the decoy run dmsetup
+#: once it is gone. An owner who closes it with cryptsetup dates dmsetup and
+#: its libraries again if the volume was open for more than a day; that they
+#: keep the date of the opening says no more than that it was not closed so.
+CLOSE = "DM_DISABLE_UDEV=1 cryptsetup close data"
+
 
 class Times:
     """The decoy's access times in a cell marked ``atimes``: around ``init
     --clone``, and after a whole session against an ordinary power-off
     (nix/kexec-tests/py/nails_kexec/atimes.py)."""
 
-    def __init__(self, vm: VM) -> None:
+    def __init__(self, vm: VM, selinux: bool = False) -> None:
         self.vm = vm
+        self.selinux = selinux
         self.at = atimes()
         self.wrong: list[str] = []
+        #: The denials of an ordinary power-off.
+        self.usual: set[tuple[str, ...]] = set()
 
     def hold(self) -> None:
         """The plants and the namespace without access times, made again after
@@ -1450,6 +1478,24 @@ class Times:
             "/bin/sh -c 'exec udevadm monitor --kernel > /dev/ttyS0'"
         )
         self.vm.must(self.at.quiet(DEVICE_EVENT))
+        if self.selinux:
+            self.vm.must(SHOW_DENIALS)
+
+    def denials(self, name: str, start: int) -> set[tuple[str, ...]]:
+        """SELinux's denials the console showed since its line ``start``. The
+        cell's own is one of them, or the list is blind."""
+        if not self.selinux:
+            return set()
+        lines = [line for line in self.vm.lines[start:] if AVC in line]
+        found: set[tuple[str, ...]] = set()
+        for line in lines:
+            found.add(denial(line) or (line.strip(),))
+        own = {one for one in found if "kernel_t" in one}
+        if not own:
+            self.wrong.append(f"denials of {name}: not known, the list is blind")
+        for line in lines:
+            log(f"denials of {name}: {line.strip()}")
+        return found - own
 
     def log_shown(self, name: str, start: int) -> None:
         """Log the events the console showed since its line ``start``, and the
@@ -1529,7 +1575,7 @@ def access_times(
             "oracle; it proves nothing about them"
         )
         return None
-    return Times(vm)
+    return Times(vm, bool(spec.get("fedora")))
 
 
 def wait_shutdown(qmp: Qmp, seconds: int) -> None:
@@ -1564,9 +1610,7 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     times.hold()
     times.show_devices()
     begun = times.age()
-    vm.must(times.at.close(MNT, "cryptsetup close data", nixos=False))
-    # What the wait for the entry runs, too.
-    vm.ssh("cat /run/activate.log", timeout=20)
+    vm.must(times.at.close(MNT, CLOSE, nixos=False))
     down = times.at.quiet("sleep 1; systemctl poweroff")
     vm.ssh(f"{down} > /dev/null 2>&1 < /dev/null &", timeout=60)
     wait_shutdown(qmp, 300)
@@ -1575,6 +1619,7 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     stamped = times.on_the_drive(begun)
     log(f"access times: an ordinary power-off changed {sorted(stamped)}")
     times.log_shown("the ordinary power-off", shown)
+    times.usual = times.denials("the ordinary power-off", shown)
     times.wrong += times.at.judge_off(stamped)
     vm.start(clock=ZONE)
     fresh = Qmp(vm.work / "qmp.sock")
@@ -2557,11 +2602,12 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         if opened:
             continue
         try:
-            done = vm.ssh("cat /run/activate.log", timeout=20)
+            done = vm.ssh(aged.at.quiet(READ_LOG) if aged else READ_LOG, timeout=20)
         except subprocess.TimeoutExpired:
             continue
         if "activate-ended=" in done.stdout:
             (work / "activate.log").write_text(done.stdout)
+            log("the decoy's journal", vm.ssh(LOGGED, timeout=60).stdout)
             raise CellFailed(
                 f"activate ended and the decoy stayed up: {done.stdout.strip()}"
             )
@@ -2583,6 +2629,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     quit_qemu(vm, qmp)
     if aged:
         aged.log_shown("the entry", entered)
+        new = aged.denials("the entry", entered) - aged.usual
+        aged.wrong += [f"the entry caused the denial {one}" for one in sorted(new)]
         aged.judge_session(name, aged.on_the_drive(begun), ordinary)
     if images:
         keep_image(vm, images, "after", whole)

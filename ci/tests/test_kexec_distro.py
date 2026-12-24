@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -753,6 +754,42 @@ class CloneControlTest(unittest.TestCase):
             self.assertNotIn("old", out.getvalue())
             self.assertNotIn("other", out.getvalue())
             self.assertEqual("the list is blind" in out.getvalue(), blind)
+
+    def test_a_denial_of_the_entry_is_told_from_the_cells_own(self) -> None:
+        line = (
+            'AVC avc:  denied  {{ {} }} for  pid=9 comm="x" path="/usr/bin/true" '
+            "scontext=unconfined_u:unconfined_r:{}:s0 "
+            "tcontext=system_u:system_r:{}:s0 tclass=process permissive=0"
+        )
+        own = line.format("transition", "unconfined_t", "kernel_t")
+        entry = line.format("execute", "init_t", "user_tmp_t")
+        vm = types.SimpleNamespace(lines=[entry, own, "other", entry])
+        for selinux, start, found, blind in (
+            (
+                True,
+                0,
+                {("init_t", "user_tmp_t", "process", "execute", "/usr/bin/true")},
+                0,
+            ),
+            (
+                True,
+                1,
+                {("init_t", "user_tmp_t", "process", "execute", "/usr/bin/true")},
+                0,
+            ),
+            (
+                True,
+                2,
+                {("init_t", "user_tmp_t", "process", "execute", "/usr/bin/true")},
+                1,
+            ),
+            (True, 4, set(), 1),
+            (False, 0, set(), 0),
+        ):
+            times = kexec_distro.Times(vm, selinux)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(times.denials("the entry", start), found)
+            self.assertEqual(len(times.wrong), blind)
 
     def test_the_clones_device_events_are_told(self) -> None:
         banner = "monitor will print\n\n"
