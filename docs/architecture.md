@@ -144,8 +144,7 @@ and the transition step before anything else is initialised.
   session's runtime units (the RAM copy reader, the backend watcher and the
   sleep guard).
 - **`nails-platform`** holds everything host-specific: detection, the
-  `Platform` backends, the NixOS configuration layer and its checks, the NixOS
-  builder and the backend chain resolver.
+  `Platform` backends and the check of a NixOS decoy's own configuration.
 - **`nails-base`** is the foundation every library crate reads: the error type,
   the `Filesystem` and process seams (with the host-command resolver),
   configuration (with the edit of `nails.toml` that keeps its comments), state, the artifact registry, the attach gate (with the
@@ -241,19 +240,13 @@ the code never branches on "is this NixOS?" directly.
      distributions. For those hosts the refusal *is* the behaviour. Arch is a
      row of the support table that is not admitted yet.
 3. **Policy.** The trait collects the host-specific decisions: where host tools
-   live (`host_command_dirs`) and which declarative build target activation and
-   `check` use (`discover_build_target`). `verify` picks its read-only drift
-   scanners from the detected platform kind.
+   live (`host_command_dirs`) and whether the system comes from a declarative
+   configuration (`has_config_layer`), which on NixOS is checked for references
+   to the hidden volume. `verify` picks its read-only drift scanners from the
+   detected platform kind.
 
-The declarative part of a host is expressed through a separate `ConfigLayer`.
-NixOS supplies one (`NixOsConfigLayer`), whose hidden system is built into the
-next root's store; FHS hosts and any `--overlay-only` run have no layer, so the
-build step is skipped and the session enters with the decoy's own system plus
-the hidden `/etc`.
-
-Adding a new distribution means adding a `Platform` backend (and, if it is
-declarative, a `ConfigLayer`); nothing else in the codebase needs to learn about
-it.
+Adding a new distribution means adding a `Platform` backend; nothing else in
+the codebase needs to learn about it.
 
 ## Runtime layers
 

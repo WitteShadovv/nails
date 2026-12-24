@@ -389,23 +389,6 @@ fn a_stock_ext4_install_with_the_root_in_a_folder_of_slash_refuses_and_says_why(
     refuses_the_stock_device(&machine.check(), 4, "");
 }
 
-/// The check NixOS's config layer registers for the commands that take
-/// `--allow-decoy-storage` is built from the hidden root alone, so the flag
-/// cannot reach it, and it refuses the stock install as the check does.
-#[test]
-fn the_check_the_nixos_layer_registers_refuses_the_stock_install() {
-    let machine = btrfs_install(&[]);
-    let gate = crate::platform::ConfigLayer::<MockFilesystem>::base_reference_check(
-        &crate::platform::NixOsConfigLayer,
-        Path::new("/mnt/vault"),
-    );
-    refuses_the_stock_device(
-        &gate.run(&machine.fs).unwrap(),
-        17,
-        " One more line does too.",
-    );
-}
-
 /// The fix for a placed root says why only for a name of a device; for a
 /// root on storage of its own the fix is the one for any root. For a name
 /// of the root's own subvolume it says how to keep the root, and that the
