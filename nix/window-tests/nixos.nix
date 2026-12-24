@@ -1,0 +1,225 @@
+# The window's trace test on a NixOS decoy (window_trace.py runs and judges
+# it): the desktop logged in by autologin on Wayland, a volatile journal, no
+# syslog or audit daemon, no swap, and the hidden volume at /mnt/data with the
+# engine and the window on it. Last, the decoy disk image, read on the host
+# after a shutdown, must hold none of the window's or the launcher's text.
+{
+  pkgs,
+  parts,
+  # A cell's desktop and whether the gate admits it (default.nix).
+  cellOf,
+}:
+let
+  inherit (pkgs) lib;
+
+  desktops = {
+    nixos-gnome = {
+      # A pgrep -f pattern of the process that shows the desktop runs.
+      shell = "[g]nome-shell";
+      focus = "gnome";
+      module = {
+        # The first-login tour covers the screen, so the window's page would
+        # not show.
+        environment.gnome.excludePackages = [ pkgs.gnome-tour ];
+        # The test gives a window the focus as a click does, through GNOME
+        # Shell's Eval, which only --unsafe-mode answers.
+        systemd.user.services."org.gnome.Shell@".serviceConfig.ExecStart = [
+          ""
+          "${pkgs.gnome-shell}/bin/gnome-shell --unsafe-mode"
+        ];
+        services = {
+          displayManager.gdm.enable = true;
+          desktopManager.gnome.enable = true;
+          gnome.gnome-initial-setup.enable = false;
+          # No dimming, blanking or lock while the phases run: each would
+          # land in one phase and not the others, and a blank screen shows
+          # no window.
+          desktopManager.gnome.extraGSettingsOverrides = ''
+            [org.gnome.desktop.session]
+            idle-delay=uint32 0
+            [org.gnome.desktop.screensaver]
+            lock-enabled=false
+            idle-activation-enabled=false
+            [org.gnome.settings-daemon.plugins.power]
+            idle-dim=false
+            sleep-inactive-ac-type='nothing'
+          '';
+        };
+      };
+    };
+    nixos-plasma = {
+      shell = "[p]lasmashell";
+      focus = "kde";
+      module = {
+        services = {
+          displayManager.sddm = {
+            enable = true;
+            wayland.enable = true;
+          };
+          displayManager.defaultSession = "plasma";
+          desktopManager.plasma6.enable = true;
+        };
+        # As on GNOME above.
+        environment.etc = {
+          "xdg/kscreenlockerrc".text = ''
+            [Daemon]
+            Autolock=false
+            LockOnResume=false
+          '';
+          "xdg/powerdevilrc".text = ''
+            [AC][Display]
+            DimDisplayWhenIdle=false
+            TurnOffDisplayWhenIdle=false
+            [AC][SuspendAndShutdown]
+            AutoSuspendAction=0
+          '';
+        };
+      };
+    };
+  };
+
+  test =
+    name: desktop:
+    pkgs.testers.runNixOSTest {
+      name = "window-trace-${name}";
+      # A desktop's start, four phases of two and a half minutes, a shutdown
+      # and the scan of the decoy image.
+      globalTimeout = 3300;
+      enableOCR = true;
+
+      nodes.machine = {
+        imports = [ desktop.module ];
+        virtualisation = {
+          memorySize = 4096;
+          cores = 2;
+          diskSize = 20480;
+          # The hidden volume's disk, /dev/disk/by-id/virtio-data.
+          emptyDiskImages = [
+            {
+              size = 2048;
+              driveConfig.deviceExtraOpts.serial = "data";
+            }
+          ];
+        };
+        swapDevices = lib.mkForce [ ];
+        users.users.testuser = {
+          isNormalUser = true;
+          extraGroups = [ "wheel" ];
+          initialPassword = "test";
+        };
+        security.sudo.wheelNeedsPassword = false;
+        services = {
+          displayManager.autoLogin = {
+            enable = true;
+            user = "testuser";
+          };
+          journald.settings.Journal.Storage = "volatile";
+        };
+        # The desktop's own network setup, NetworkManager.
+        networking.useDHCP = lib.mkForce false;
+        fonts.packages = [ pkgs.dejavu_fonts ];
+        environment.systemPackages = [
+          pkgs.cryptsetup
+          pkgs.dbus
+          pkgs.fatrace
+        ];
+        system.extraDependencies = [
+          parts.engine
+          parts.bundle
+          parts.noatimeRun
+          pkgs.python3
+          pkgs.weston
+        ];
+        system.stateVersion = "25.11";
+      };
+
+      testScript = ''
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        sys.path.insert(0, "${parts.module}")
+        import window_trace  # ty: ignore[unresolved-import]
+
+        ENGINE = "/mnt/data/nails"
+        # Text only the launcher, the engine's path and the window's program
+        # carry: none of it may reach the decoy disk.
+        TOKENS = [
+            ENGINE,
+            "gui/bin/session",
+            "NAILS_TEST_ADMIT_WINDOW",
+            window_trace.CLIP_CANARY,
+        ]
+        CONTROL_TOKEN = "WINDOW_TRACE_SCAN_CONTROL_5c1e"
+
+        trace = window_trace.Trace(
+            machine=machine,
+            desktop="${(cellOf name).xdg}",
+            shell="${desktop.shell}",
+            admitted=${(cellOf name).admitted},
+            quiet_bin="${parts.noatimeRun}/bin/noatime-run",
+            walk="${parts.walk}",
+            engine=ENGINE,
+            config="/mnt/data/config/nails.toml",
+            neutral="${parts.neutral}",
+            focus="${desktop.focus}",
+            shot="window-on-${name}",
+        )
+
+        machine.start()
+
+        with subtest("the desktop runs, logged in by autologin on Wayland"):
+            trace.login()
+
+        with subtest("the hidden volume with the engine and the window on it"):
+            machine.succeed(
+                "echo -n test | cryptsetup luksFormat -q --iter-time=1 /dev/disk/by-id/virtio-data - && "
+                "echo -n test | cryptsetup luksOpen --key-file - /dev/disk/by-id/virtio-data data && "
+                "mkfs.ext4 -q /dev/mapper/data && mkdir -p /mnt/data && "
+                "mount /dev/mapper/data /mnt/data"
+            )
+            trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
+
+        with subtest("the gate, with no hook, where the desktop is not admitted"):
+            trace.gate()
+
+        with subtest("the phases"):
+            trace.run_phases()
+
+        with subtest("what only the window phase has"):
+            trace.analyse()
+
+        with subtest("the decoy disk image holds none of the window's or the launcher's text"):
+            machine.succeed(f"echo {CONTROL_TOKEN} > /root/scan-control && sync")
+            machine.shutdown()
+            raw = Path(tempfile.mkdtemp(prefix="window-trace-")) / "decoy.raw"
+            subprocess.run(
+                [
+                    "${pkgs.qemu-utils}/bin/qemu-img",
+                    "convert",
+                    "-O",
+                    "raw",
+                    str(Path(machine.state_dir) / "machine.qcow2"),
+                    str(raw),
+                ],
+                check=True,
+            )
+            hits = window_trace.scan(raw, [*TOKENS, CONTROL_TOKEN])
+            raw.unlink()
+            assert CONTROL_TOKEN in hits, "the scan did not find the control it was given"
+
+        with subtest("the verdict: no unexplained trace"):
+            trace.verdict({"decoy image text": sorted(hits - {CONTROL_TOKEN})})
+      '';
+    };
+in
+lib.mapAttrs (
+  name: desktop:
+  let
+    inherit (test name desktop) driver;
+  in
+  pkgs.writeShellScriptBin "test-driver" ''
+    exec ${driver}/bin/nixos-test-driver "$@"
+  ''
+) desktops

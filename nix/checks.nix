@@ -384,6 +384,8 @@ in
       ../.github/workflows
       ./distro-tests
       ./kexec-tests/cells.json
+      ./window-tests
+      ../nails-cli/src/cli/gui/gate.rs
     ];
     tools = [
       python
@@ -402,8 +404,10 @@ in
       # only writable tree in the build sandbox.
       export HOME="$PWD"
       python3 -m unittest discover -s ci/tests -t .
-      ruff check ci
+      ruff check ci nix/window-tests
       mypy ci
+      mypy nix/window-tests/window_trace.py
+      mypy nix/window-tests/window_trace_walk.py
     '';
   };
 

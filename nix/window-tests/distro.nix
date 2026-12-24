@@ -1,0 +1,166 @@
+# The window's trace test on a distribution's desktop (window_trace.py runs
+# and judges it): a desktop test image, where /usr and every library, font and
+# configuration file a program reads lie on the decoy disk. It boots the image
+# with its display manager's automatic login on Wayland, makes the decoy
+# amnesic as the operator guide says (a volatile journal, no log or audit
+# daemon), masks every timer, stops dimming and the screen lock, and boots once
+# more; then it puts a hidden root at /mnt/data with the engine and the window
+# on it, and runs the phases.
+{
+  pkgs,
+  nix-vm-test,
+  parts,
+  # A cell's desktop and whether the gate admits it (default.nix).
+  cellOf,
+}:
+let
+  inherit (pkgs) lib;
+
+  desktopVm = import ./desktop-vm.nix { inherit pkgs nix-vm-test; };
+  hiddenRoot = import ./hidden-root.nix;
+  images = lib.importJSON ../distro-tests/images.json;
+
+  # The desktop images (nix/distro-tests/desktop): the family that says how
+  # nix-vm-test prepares each, a pgrep -f pattern of its shell and its
+  # compositor (window_trace.py, focus).
+  desktops = {
+    debian-13-gnome = {
+      family = "debian";
+      shell = "[g]nome-shell";
+      focus = "gnome";
+    };
+    fedora-44-kde = {
+      family = "fedora";
+      shell = "[p]lasmashell";
+      focus = "kde";
+    };
+  };
+
+  # The text recognition of the driver's get_screen_text needs tesseract on its
+  # PATH, and the screen the standard VGA card.
+  withScreen =
+    test:
+    pkgs.writeShellScriptBin "test-driver" ''
+      export PATH="${lib.makeBinPath [ pkgs.tesseract4 ]}:$PATH"
+      export QEMU_OPTS="''${QEMU_OPTS:+$QEMU_OPTS }-vga std"
+      exec ${test}/bin/test-driver "$@"
+    '';
+
+  driverFor =
+    name: desktop:
+    withScreen (desktopVm {
+      inherit name;
+      inherit (desktop) family;
+      inherit (images.${name}) source;
+      testScript = ''
+        import sys
+        import time
+
+        sys.path.insert(0, "${parts.module}")
+        import window_trace  # noqa: E402
+
+        sys.path.insert(0, "${../e2e-tests/py}")
+        from nails_e2e import session  # noqa: E402
+
+        ENGINE = "/mnt/data/nails"
+        USER = "testuser"
+        # The screen stays on and unlocked (GNOME).
+        GSETTINGS = (
+            "[org.gnome.desktop.session]\nidle-delay=uint32 0\n"
+            "[org.gnome.desktop.screensaver]\nlock-enabled=false\nidle-activation-enabled=false\n"
+            "[org.gnome.settings-daemon.plugins.power]\nidle-dim=false\n"
+            "sleep-inactive-ac-type='nothing'\n"
+        )
+
+        vm.start(allow_reboot=True)
+        vm.wait_for_unit("multi-user.target")
+        print(vm.succeed("cat /etc/os-release; uname -r; findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS"))
+
+        with subtest("prepare the decoy, then boot it once more"):
+            vm.succeed("""${hiddenRoot.makeDecoyAmnesic}""")
+            vm.succeed(
+                "for timer in $(systemctl list-units --type=timer --all --plain --no-legend "
+                + "| awk '{print $1}'); do systemctl mask \"$timer\"; done; "
+                + "if [ -d /etc/cloud ]; then touch /etc/cloud/cloud-init.disabled; fi"
+            )
+            # PackageKit, which the desktop's software centre starts on a
+            # schedule of its own to refresh its metadata: a refresh lands
+            # in one phase and not the others.
+            vm.succeed("systemctl mask packagekit.service packagekit-offline-update.service")
+            # The operator's sudo needs no password here: no one can type it.
+            vm.succeed(
+                f"echo '{USER} ALL=(ALL:ALL) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/zz-operator "
+                + "&& chmod 0440 /etc/sudoers.d/zz-operator"
+            )
+            # No dimming, blanking or lock while the phases run: each would
+            # land in one phase and not the others.
+            vm.succeed(
+                "mkdir -p /etc/xdg && "
+                + "printf '[Daemon]\\nAutolock=false\\nLockOnResume=false\\n' > /etc/xdg/kscreenlockerrc && "
+                + "printf '[AC][Display]\\nDimDisplayWhenIdle=false\\nTurnOffDisplayWhenIdle=false\\n"
+                + "[AC][SuspendAndShutdown]\\nAutoSuspendAction=0\\n' > /etc/xdg/powerdevilrc"
+            )
+            # The test gives a window the focus as a click does, through
+            # GNOME Shell's Eval, which only --unsafe-mode answers.
+            vm.succeed(
+                "if command -v gnome-shell >/dev/null; then "
+                + "d=/etc/systemd/user/org.gnome.Shell@wayland.service.d && mkdir -p $d && "
+                + "printf '[Service]\\nExecStart=\\nExecStart=%s --unsafe-mode\\n' "
+                + "\"$(command -v gnome-shell)\" > $d/unsafe.conf; fi"
+            )
+            vm.succeed(
+                "if [ -d /usr/share/glib-2.0/schemas ]; then "
+                + f"cat > /usr/share/glib-2.0/schemas/zz-operator.gschema.override <<'EOF'\n{GSETTINGS}EOF\n"
+                + "glib-compile-schemas /usr/share/glib-2.0/schemas; fi"
+            )
+            # The reboot, followed to the new backdoor on the console.
+            since = len(vm.full_console_log)
+            vm.execute("(sleep 1; systemctl reboot) >/dev/null 2>&1 &", check_return=False, check_output=False)
+            vm.connected = False
+            deadline = time.monotonic() + 600
+            while not session.backdoor_announced(vm.full_console_log[since:]):
+                assert time.monotonic() < deadline, "no backdoor after the reboot"
+                time.sleep(1)
+            vm.connect()
+            vm.wait_for_unit("multi-user.target")
+
+        trace = window_trace.Trace(
+            machine=vm,
+            desktop="${(cellOf name).xdg}",
+            shell="${desktop.shell}",
+            admitted=${(cellOf name).admitted},
+            quiet_bin="${parts.noatimeRun}/bin/noatime-run",
+            walk="${parts.walk}",
+            engine=ENGINE,
+            config="/mnt/data/config/nails.toml",
+            neutral="${parts.neutral}",
+            focus="${desktop.focus}",
+            shot="window-on-${name}",
+            dbus_monitor="${pkgs.dbus}/bin/dbus-monitor",
+            fatrace="${pkgs.fatrace}/bin/fatrace",
+        )
+
+        with subtest("the desktop runs, logged in by its display manager on Wayland"):
+            trace.login()
+
+        with subtest("the hidden root with the engine and the window on it"):
+            vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
+            trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
+
+        with subtest("the gate, with no hook, where the desktop is not admitted"):
+            trace.gate()
+
+        with subtest("the phases"):
+            trace.run_phases()
+
+        with subtest("what only the window phase has"):
+            trace.analyse()
+
+        with subtest("the verdict: no unexplained trace"):
+            trace.verdict(
+                {"files that hold the copied value": trace.files_holding_the_clip_canary()}
+            )
+      '';
+    });
+in
+lib.mapAttrs driverFor desktops

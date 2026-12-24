@@ -13,8 +13,10 @@ other pushes, in jobs of at most :data:`CELLS_PER_JOB` cells:
 
 ``--group`` keeps one :data:`GROUPS` group of the lane: ``fence`` (the
 fence and network cells, kexec.yml's own runs), ``flow`` (the NixOS entry's
-flow and init cells, which e2e.yml runs) or ``clone`` (the distribution
-cells, which distro-e2e.yml runs); without it the plan takes every group.
+flow and init cells, which e2e.yml runs), ``clone`` (the distribution
+cells, which distro-e2e.yml runs) or ``window`` (the window's trace test per
+desktop, nix/window-tests, which only a dispatch runs); without it the plan
+takes every group.
 ``secure-boot`` takes every cell that boots with Secure Boot on (a cell of
 ``cells.json`` or a distribution cell marked ``secure_boot``), the set a
 weekly run takes (secure-boot-weekly.yml); it may be empty.
@@ -42,6 +44,11 @@ from ci.e2e import run
 REPO_ROOT = Path(__file__).resolve().parent.parent
 #: The lane's cells.
 CELLS_JSON = REPO_ROOT / "nix" / "kexec-tests" / "cells.json"
+#: The window's trace cells, each a host driver (nix/window-tests).
+WINDOW_CELLS_JSON = REPO_ROOT / "nix" / "window-tests" / "cells.json"
+#: What starts the name of a cell that runs on the runner, outside the Nix
+#: sandbox, in a job of its own.
+ALONE = ("kexec-clone-", "window-trace-")
 #: The flake attribute set of the cells' tests.
 ATTR_PREFIX = ".#legacyPackages.x86_64-linux.kexec.fence"
 #: How many cells a rotating run takes.
@@ -66,6 +73,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "fence": ("kexec-fence-",),
     "flow": ("kexec-flow-", "kexec-init-"),
     "clone": ("kexec-clone-",),
+    "window": ("window-trace-",),
 }
 
 
@@ -91,6 +99,7 @@ def cells(path: Path = CELLS_JSON) -> list[str]:
         names += [
             n for n, spec in kexec_distro.DISTROS.items() if not spec.get("pending")
         ]
+        names += json.loads(WINDOW_CELLS_JSON.read_text(encoding="utf-8"))
     return sorted(names)
 
 
@@ -170,9 +179,9 @@ def shards(
     """``selected`` dealt over as few jobs as hold at most ``per_job`` cells
     each, heaviest first onto the lightest job, every cell in exactly one."""
     # A distribution cell boots its own cloud image on the runner
-    # (ci/kexec_distro.py): one job each.
-    alone = [[cell] for cell in selected if cell.startswith("kexec-clone-")]
-    selected = [cell for cell in selected if not cell.startswith("kexec-clone-")]
+    # (ci/kexec_distro.py), and a window cell its desktop: one job each.
+    alone = [[cell] for cell in selected if cell.startswith(ALONE)]
+    selected = [cell for cell in selected if not cell.startswith(ALONE)]
     if not selected:
         return alone
     count = -(-len(selected) // per_job)

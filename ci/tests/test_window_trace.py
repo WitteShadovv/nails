@@ -1,0 +1,367 @@
+"""Tests for nix/window-tests/window_trace.py, the window's trace test.
+
+The trace test's phases run in a VM that only a GitHub runner with KVM has,
+behind a queue. These tests run the whole test against a stub machine, so a
+command the harness builds that no shell can parse, or a phase that breaks
+on what a guest answers, fails here and not after the queue: every command
+it sends is checked with ``bash -n``, and so is every script a command hands
+to a shell with ``-c``, at any depth.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import importlib.util
+import json
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+from unittest import mock
+
+MODULE = (
+    Path(__file__).resolve().parents[2] / "nix" / "window-tests" / "window_trace.py"
+)
+
+WINDOW_PID = 201
+HELPER_PID = 202
+NEUTRAL_PID = 301
+LISTING = {
+    "mounts": ["/"],
+    "walked": 1000,
+    "entries": [
+        {
+            "path": "/var/lib/window-trace-canary/read",
+            "kind": "f",
+            "read": True,
+            "changed": False,
+            "modified": False,
+        },
+        {
+            "path": "/var/lib/window-trace-canary/written",
+            "kind": "f",
+            "read": False,
+            "changed": True,
+            "modified": True,
+        },
+    ],
+}
+MOUNTINFO = (
+    "1051 1050 0:34 / / rw,noatime - ext4 /dev/vda rw\n"
+    "1052 1051 0:6 / /proc rw,relatime - proc proc rw\n"
+)
+BUS = (
+    "signal time=1.0 sender=org.freedesktop.DBus -> destination=:1.5 serial=2 "
+    "path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired\n"
+    "method call time=1.1 sender=:1.5 -> destination=org.freedesktop.DBus serial=1 "
+    "path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=Hello\n"
+    "method call time=1.2 sender=:1.5 -> destination=org.a11y.Bus serial=2 "
+    "path=/org/a11y/bus; interface=org.a11y.Bus; member=GetAddress\n"
+)
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("window_trace", MODULE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # A dataclass looks its module up by name.
+    sys.modules["window_trace"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+#: The programs whose ``-c`` takes a script.
+SHELLS = frozenset({"sh", "bash", "dash", "su"})
+
+
+def shell_problems(script: str, depth: int = 0) -> list[str]:
+    """Why ``script`` does not parse as bash, and the same for every script
+    it passes to a shell with ``-c``."""
+    checked = subprocess.run(
+        ["bash", "-n", "-c", script], capture_output=True, text=True, check=False
+    )
+    problems = [f"{script!r}: {checked.stderr.strip()}"] if checked.returncode else []
+    if depth > 4:
+        return problems
+    try:
+        words = shlex.split(script)
+    except ValueError as error:
+        return problems + [f"{script!r}: {error}"]
+    for at, word in enumerate(words[:-1]):
+        shells = {earlier.rsplit("/", 1)[-1] for earlier in words[:at]} & SHELLS
+        if word == "-c" and shells:
+            problems += shell_problems(words[at + 1], depth + 1)
+    return problems
+
+
+class StubMachine:
+    """The slice of the NixOS test driver's machine the trace test uses,
+    answering as a guest with a desktop, the gate and the window would."""
+
+    def __init__(self, out_dir: str) -> None:
+        self.out_dir = out_dir
+        self.commands: list[str] = []
+        self.files: dict[str, bytes] = {}
+
+    def _file(self, path: str) -> bytes:
+        if path.endswith("-listing.json"):
+            return json.dumps(LISTING).encode()
+        if path.endswith("-journal.jsonl"):
+            return b'{"SYSLOG_IDENTIFIER": "x", "MESSAGE": "a line 1"}\n'
+        return BUS.encode()
+
+    def _answer(self, command: str) -> tuple[int, str]:
+        self.commands.append(command)
+        if command.startswith("id -u"):
+            return 0, "1000\n"
+        if "show-environment" in command:
+            return 0, "XDG_CURRENT_DESKTOP=KDE\nWAYLAND_DISPLAY=wayland-0\nLANG=C\n"
+        if "sudo env" in command:
+            return 0, "XDG_CURRENT_DESKTOP=KDE\nPATH=/bin\n"
+        if "--json gui" in command:
+            if "NAILS_TEST_ADMIT_WINDOW" in command:
+                opened = {
+                    "ok": True,
+                    "data": {"window_pid": WINDOW_PID, "helper_pid": HELPER_PID},
+                }
+                return 0, json.dumps(opened) + "\n"
+            refused = {
+                "ok": False,
+                "error": {
+                    "code": "desktop_untested",
+                    "message": "tested here (KDE in a wayland session on x 1)",
+                },
+            }
+            return 8, json.dumps(refused) + "\n"
+        if "pgrep -u testuser -x" in command:
+            return 0, f"{NEUTRAL_PID}\n"
+        if "journalctl -n 1" in command:
+            return 0, "s=1;i=2\n"
+        if "--system list --unique" in command:
+            return 0, f":1.6 {HELPER_PID} nails root\n"
+        if "list --unique" in command:
+            return (
+                0,
+                f":1.5 {WINDOW_PID} session testuser\n:1.6 {HELPER_PID} nails root\n",
+            )
+        if "list --acquired" in command:
+            return 0, "org.example\n"
+        if "readlink /proc/1/ns/mnt" in command:
+            return 0, "mnt:[4026531841]\n"
+        if "readlink /proc/" in command:
+            return 0, "mnt:[4026532999]\n"
+        if command.startswith("findmnt -no OPTIONS"):
+            return 0, "rw,relatime\n"
+        if "/mountinfo" in command:
+            return 0, MOUNTINFO
+        if "org.gnome.Shell.Eval" in command:
+            return 0, f"(true, '{WINDOW_PID}')\n"
+        if "loadScript" in command:
+            return (
+                0,
+                "method return time=1 sender=:1.2 -> destination=:1.9\n   int32 4\n",
+            )
+        if command.startswith("findmnt -rno TARGET"):
+            return 0, "/\n/mnt/data\n/run\n"
+        if command.startswith("date +%s%N"):
+            return 0, "1000\n"
+        stat = re.search(r"stat -c %s (\S+) && sha256sum", command)
+        if stat:
+            data = self._file(stat.group(1))
+            return 0, f"{len(data)}\n{hashlib.sha256(data).hexdigest()}\n"
+        piece = re.search(r"tail -c \+(\d+) (\S+) \| head -c (\d+) \| base64", command)
+        if piece:
+            start, path, length = (
+                int(piece.group(1)) - 1,
+                piece.group(2),
+                int(piece.group(3)),
+            )
+            return 0, base64.b64encode(
+                self._file(path)[start : start + length]
+            ).decode()
+        return 0, ""
+
+    def succeed(self, command: str, timeout: int | None = None) -> str:
+        status, out = self._answer(command)
+        assert status == 0, f"{command}: {status}"
+        return out
+
+    def execute(self, command: str, **_: Any) -> tuple[int, str]:
+        return self._answer(command)
+
+    def wait_until_succeeds(self, command: str, timeout: int = 900) -> str:
+        return self.succeed(command)
+
+    def wait_until_fails(self, command: str, timeout: int = 900) -> str:
+        self.commands.append(command)
+        return ""
+
+    def send_key(self, key: str) -> None:
+        pass
+
+    def send_chars(self, chars: str) -> None:
+        pass
+
+    def screenshot(self, name: str) -> None:
+        pass
+
+    def get_screen_text(self) -> str:
+        return "No hidden session runs. Enter one."
+
+
+class TraceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.module = load()
+        self.out = tempfile.TemporaryDirectory()
+        self.addCleanup(self.out.cleanup)
+        self.machine = StubMachine(self.out.name)
+        self.trace = self.module.Trace(
+            machine=self.machine,
+            desktop="KDE",
+            shell="[p]lasmashell",
+            admitted=False,
+            quiet_bin="/nix/store/x-noatime-run/bin/noatime-run",
+            walk="/nix/store/x-python3/bin/python3 -I /w.py /a.py",
+            engine="/mnt/data/nails",
+            config="/mnt/data/config/nails.toml",
+            shot="window-on-test",
+            neutral="/nix/store/x-weston/bin/weston-presentation-shm",
+        )
+        sleep = mock.patch.object(self.module.time, "sleep", lambda _seconds: None)
+        sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def run_all(self) -> None:
+        self.trace.login()
+        self.trace.gate()
+        self.trace.run_phases()
+        self.trace.analyse()
+        self.assertEqual(self.trace.files_holding_the_clip_canary(), [])
+
+    def test_every_command_the_harness_sends_parses_at_every_depth(self) -> None:
+        self.run_all()
+        problems = [
+            p for command in self.machine.commands for p in shell_problems(command)
+        ]
+        self.assertEqual(problems, [])
+        # The neutral window, the window and the CLI's commands were all sent.
+        sent = "\n".join(self.machine.commands)
+        for needle in ("weston-presentation-shm", "--json gui", " --version"):
+            self.assertIn(needle, sent)
+
+    def test_a_dry_run_of_the_phases_reaches_a_clean_verdict_on_a_quiet_guest(
+        self,
+    ) -> None:
+        self.run_all()
+        self.trace.verdict()
+        report = json.loads((Path(self.out.name) / "window-trace.json").read_text())
+        self.assertEqual(
+            set(report["phases"]), {"control", "window", "control2", "unfocused"}
+        )
+        self.assertTrue(
+            all(count == 0 for count in report["verdict"].values()), report["verdict"]
+        )
+        self.assertIn(
+            ["method call", "org.freedesktop.DBus", "org.freedesktop.DBus", "Hello"],
+            report["window_session_bus"],
+        )
+
+    def test_an_admitted_desktop_opens_through_the_gate_with_no_hook(self) -> None:
+        self.trace.admitted = True
+        self.trace.login()
+        self.trace.gate()
+        self.assertFalse(any("--json gui" in c for c in self.machine.commands))
+        with self.assertRaises(AssertionError):
+            # The stub's gate refuses a start without the hook.
+            self.trace.window_action(None)
+        self.assertFalse(
+            any("NAILS_TEST_ADMIT_WINDOW" in c for c in self.machine.commands)
+        )
+
+    def test_a_write_on_the_volume_is_not_the_decoys(self) -> None:
+        self.trace.login()
+        self.trace.run_phases()
+        self.assertEqual(self.trace._mount_of("/mnt/data/gui/x"), "/mnt/data")
+        self.assertEqual(self.trace._mount_of("/mnt/other"), "/")
+
+    def test_the_phases_need_the_volume_mounted(self) -> None:
+        self.trace.engine = "/elsewhere/nails"
+        with self.assertRaisesRegex(AssertionError, "not mounted"):
+            self.trace.run_phases()
+
+    def test_a_page_that_never_shows_fails_with_the_screens_text(self) -> None:
+        clock = iter(range(0, 10_000, 100))
+        with (
+            mock.patch.object(self.machine, "get_screen_text", lambda: "a desktop"),
+            mock.patch.object(self.module.time, "monotonic", lambda: next(clock)),
+            self.assertRaisesRegex(AssertionError, "a desktop"),
+        ):
+            self.trace._wait_for_page()
+
+    def test_the_focus_commands_of_both_compositors_parse(self) -> None:
+        self.trace.login()
+        for focus in ("gnome", "kde"):
+            self.trace.focus = focus
+            self.machine.commands.clear()
+            self.trace._focus(WINDOW_PID)
+            problems = [p for c in self.machine.commands for p in shell_problems(c)]
+            self.assertEqual(problems, [], focus)
+
+    def test_the_operators_shell_ends_on_a_line_of_its_own(self) -> None:
+        command = self.trace.operator("setsid x < /dev/null > /dev/null 2>&1 &")
+        self.assertEqual(shell_problems(command), [])
+
+    def test_a_walk_that_misses_its_canary_fails_the_phase(self) -> None:
+        self.trace.login()
+        with mock.patch.dict(LISTING, {"entries": []}):
+            with self.assertRaisesRegex(AssertionError, "read canary"):
+                self.trace.phase("control", self.trace.control_action)
+
+    def test_a_window_outside_its_noatime_namespace_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "shares PID 1"):
+            with mock.patch.object(
+                StubMachine, "succeed", lambda _self, c, timeout=None: "mnt:[1]\n"
+            ):
+                self.trace._assert_noatime_namespace(WINDOW_PID, MOUNTINFO)
+        with self.assertRaisesRegex(AssertionError, "keeps access times"):
+            self.trace._assert_noatime_namespace(
+                WINDOW_PID, "1 0 0:1 / / rw,relatime - ext4 /dev/vda rw\n"
+            )
+
+    def test_the_checker_finds_a_nested_script_that_does_not_parse(self) -> None:
+        broken = "su u -c " + shlex.quote("cd; sh -c " + shlex.quote("x &; exit $?"))
+        self.assertNotEqual(shell_problems(broken), [])
+
+
+class AdmissionTest(unittest.TestCase):
+    """What the launcher's gate admits is what cells.json says."""
+
+    def test_the_admitted_cells_are_the_gates_table(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        gate = (root / "nails-cli/src/cli/gui/gate.rs").read_text(encoding="utf-8")
+        table = re.search(r"ADMITTED_DESKTOPS: &\[Admitted\] = &\[(.*?)\];", gate, re.S)
+        assert table is not None
+        admitted = re.findall(
+            r'desktop: "([^"]+)",\s*distribution: "([^"]+)"', table.group(1)
+        )
+        cells = json.loads(
+            (root / "nix/window-tests/cells.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            sorted(admitted),
+            sorted(
+                (cell["desktop"], cell["distribution"])
+                for cell in cells.values()
+                if cell["admitted"]
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,6 +7,10 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Boots the desktop test images on the NixOS test driver, for the window's
+    # trace test (nix/window-tests). It keeps its own nixpkgs: it drives the
+    # test driver with a command line that newer drivers reject.
+    nix-vm-test.url = "github:numtide/nix-vm-test";
   };
 
   outputs =
@@ -14,6 +18,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      nix-vm-test,
       ...
     }:
     let
@@ -490,6 +495,11 @@
       # legacyPackages, which also holds the plain-data metadata.
       legacyPackages.${system} = {
         kexec = kexecTests;
+        # The window's trace test, one host driver per desktop.
+        window-trace = import ./nix/window-tests {
+          inherit pkgs nix-vm-test nails;
+          bundle = nails-gui-bundle;
+        };
         # The program that builds the archinstall test image, which the
         # test-images workflow runs and publishes (needs KVM and the network).
         arch-install-image-builder = import ./nix/distro-tests/arch-install { inherit pkgs; };

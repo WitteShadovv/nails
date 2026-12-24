@@ -1,0 +1,990 @@
+"""The window's trace test on a decoy desktop, for the NixOS cells and the
+distribution cells alike (nixos.nix, distro.nix).
+
+What `sudo <engine> gui` leaves on the decoy's disk, in its journal and on its
+buses, on one desktop, against the least any NAILS command costs there: sudo
+and the engine's start. :class:`Trace` drives the phases, each as long as the
+others and each after the decoy disk was aged (window_trace_walk.py) and the
+desktop settled:
+
+``control``
+    the operator runs ``sudo <engine> --version`` in the desktop session's
+    environment, and the desktop idles;
+``window``
+    the operator runs ``sudo <engine> gui`` there: the window opens on the
+    desktop, shows the decoy's page (read off the screen), stays open and is
+    closed. The page asks the engine for nothing until a link of it opens, so
+    no other command has a part in the phase (:attr:`Trace.start_commands`);
+``control2``
+    as the first;
+``unfocused``
+    the window again, with the keys typed before it has the focus: reported,
+    not judged.
+
+Each phase records, from the reference taken after the settle on: every entry
+of the decoy disk read (its access time moved, its change time not) or changed
+(its change time moved), every journal entry, every message on the operator's
+session bus and on the system bus, the session bus names acquired, and who
+wrote what (fanotify). What the window phase has and neither control has is
+the window's own trace; :meth:`Trace.verdict` lists it, and each item fails
+the test unless :data:`EXPLAINED_CALLS` explains it.
+
+Until ADMITTED_DESKTOPS names the desktop, the gate is asked first, with no
+hook: the decoy's posture must be clean, and the desktop the one thing the
+refusal names. The window phase then opens the window through the test build's
+waiver of the gate (NAILS_TEST_ADMIT_WINDOW). The waiver skips the gate's
+decision and nothing else: the gate's reads still run, the launcher still
+judges the engine and the window's files and starts the helper from the judged
+descriptor. Once the desktop is admitted (``admitted``), nothing opens the
+window before the phases, and the window phase goes through the gate itself.
+
+Every phase proves its probes live: the walk must report a read and a write
+canary made from a plain process, on mounts that keep access times; both bus
+monitors must see traffic; the window must run in a mount namespace of its own
+whose every disk mount is noatime, hold a session bus name, and be seen saying
+Hello and asking for the accessibility bus.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import mmap
+import os
+import re
+import shlex
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: How far back the aging sets every access time: more than relatime's day.
+AGE_SECONDS = 2 * 86400
+#: How long each phase lasts from its reference on, so that the three compare.
+PHASE_SECONDS = 150
+#: How long the window stays open once its page shows.
+OPEN_SECONDS = 30
+#: The bytes of a guest file read at once: base64 of it stays well below what
+#: the console holds for a driver that reads late.
+PIECE = 24 * 1024
+#: How often the window's bus names are looked up while it is open.
+BUS_POLL_SECONDS = 3
+#: How long the window's page may take to show on the screen.
+PAGE_SECONDS = 240
+#: What the decoy's page says and nothing else on the screen does.
+PAGE_TEXT = re.compile(r"(?i)hidden session")
+#: How long what the aging woke (indexers, watchers) gets to settle.
+SETTLE_SECONDS = 30
+
+#: The session bus calls the window makes at every start, each with why it is
+#: no trace on the decoy: the bus daemon's own bookkeeping, in
+#: its memory, and the two reads the launcher's gate names.
+EXPLAINED_CALLS = {
+    ("org.freedesktop.DBus", "org.freedesktop.DBus", "Hello"): (
+        "the window's connection to its session bus"
+    ),
+    ("org.freedesktop.DBus", "org.freedesktop.DBus", "AddMatch"): (
+        "a subscription on the bus daemon, in its memory"
+    ),
+    ("org.freedesktop.DBus", "org.freedesktop.DBus", "RemoveMatch"): (
+        "a subscription's end"
+    ),
+    ("org.freedesktop.DBus", "org.freedesktop.DBus", "GetNameOwner"): (
+        "a lookup on the bus daemon"
+    ),
+    ("org.freedesktop.DBus", "org.freedesktop.DBus", "NameHasOwner"): (
+        "a lookup on the bus daemon"
+    ),
+    ("org.a11y.Bus", "org.a11y.Bus", "GetAddress"): (
+        "AccessKit asks for the accessibility bus"
+    ),
+    ("org.a11y.Bus", "org.freedesktop.DBus.Properties", "GetAll"): (
+        "AccessKit reads org.a11y.Status"
+    ),
+    ("org.a11y.Bus", "org.freedesktop.DBus.Properties", "Get"): (
+        "AccessKit reads org.a11y.Status"
+    ),
+    ("org.freedesktop.portal.Desktop", "org.freedesktop.portal.Settings", "ReadOne"): (
+        "the toolkit reads the appearance"
+    ),
+    ("org.freedesktop.portal.Desktop", "org.freedesktop.portal.Settings", "Read"): (
+        "the toolkit reads the appearance"
+    ),
+}
+
+#: The decoy-disk files every phase reads and writes from a plain process,
+#: which the walk must report: a walk that misses either saw nothing.
+CANARY_DIR = "/var/lib/window-trace-canary"
+CANARY_READ = f"{CANARY_DIR}/read"
+CANARY_WRITE = f"{CANARY_DIR}/written"
+#: What the keyboard phase types into the window and copies: no file of the
+#: decoy disk may hold it.
+CLIP_CANARY = "nailstraceclip7f2e"
+#: What the unfocused phase types before the window has the focus.
+UNFOCUSED_CANARY = "nailstraceunfocused3b9d"
+#: Filesystem types whose mounts the window's namespace must carry noatime.
+DISK_FSTYPES = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "vfat"})
+
+#: The variables of the desktop session's environment an operator's terminal
+#: has, as the session manager's activation environment holds them.
+SESSION_VARS = (
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "XDG_SESSION_DESKTOP",
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "LANG",
+)
+
+MESSAGE = re.compile(
+    r"^(method call|method return|error|signal) time=\S+ sender=(\S+)"
+    r" -> destination=(\S+)"
+    r"(?: serial=\S+)?(?: reply_serial=\S+)?(?: path=([^;]*);)?(?: interface=([^;]*);)?"
+    r"(?: member=(\S+))?"
+)
+
+
+def messages(text: str) -> list[dict[str, str | None]]:
+    """The messages of a dbus-monitor log."""
+    out = []
+    for line in text.splitlines():
+        m = MESSAGE.match(line)
+        if m:
+            out.append(
+                {
+                    "type": m.group(1),
+                    "sender": m.group(2),
+                    "destination": m.group(3),
+                    "path": m.group(4),
+                    "interface": m.group(5),
+                    "member": m.group(6),
+                }
+            )
+    return out
+
+
+#: How much later in its phase the window phase may write a path the
+#: controls write too.
+TIME_SLACK = 20.0
+
+FATRACE = re.compile(r"^(\d+(?:\.\d+)?) \S.*?\(\d+\): \S+ +(/.*)$")
+
+
+def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
+    """The seconds into the phase at which fanotify saw each path written,
+    created, deleted or moved (``fatrace -t -t``: seconds since the epoch)."""
+    ref = phase["ref"] / 1e9
+    events: dict[str, list[float]] = {}
+    for line in phase["fatrace"].splitlines():
+        m = FATRACE.match(line)
+        if m:
+            events.setdefault(m.group(2), []).append(float(m.group(1)) - ref)
+    return events
+
+
+def scan(image: Path, tokens: Iterable[str]) -> set[str]:
+    """The ``tokens`` found anywhere in the raw disk image ``image``."""
+    with (
+        image.open("rb") as file,
+        mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,
+    ):
+        return {token for token in tokens if data.find(token.encode()) != -1}
+
+
+def journal_key(entry: dict[str, Any]) -> str:
+    """A journal entry as it compares across phases: its identifier and its
+    message with every number and every sudo command line taken out."""
+    ident = entry.get("SYSLOG_IDENTIFIER") or entry.get("_COMM") or "?"
+    message = entry.get("MESSAGE") or ""
+    if isinstance(message, list):
+        message = bytes(message).decode("utf-8", "replace")
+    message = re.sub(r"COMMAND=.*$", "COMMAND=...", message)
+    # The audit record of a command names its command line in hex, and a
+    # unit that ends names how long it ran: both differ from phase to phase.
+    message = re.sub(r"(proctitle|cmd)=[0-9A-Fa-f]+", r"\1=...", message)
+    message = re.sub(r"Consumed .*$", "Consumed ...", message)
+    # sudo names the test hook that waives the gate, until the desktop is
+    # admitted: the window's own sudo line is the control's otherwise.
+    message = message.replace("ENV=NAILS_TEST_ADMIT_WINDOW=1 ; ", "")
+    message = re.sub(r"0x[0-9a-fA-F]+|\d+", "N", message)
+    return f"{ident}: {message}"
+
+
+@dataclass
+class Trace:
+    """One desktop's trace test on ``machine``."""
+
+    machine: Any
+    #: XDG_CURRENT_DESKTOP's name of the desktop.
+    desktop: str
+    #: A pgrep -f pattern of the process that shows the desktop runs.
+    shell: str
+    #: Whether ADMITTED_DESKTOPS names the desktop.
+    admitted: bool
+    #: noatime-run, and the walker's command line (python3 -I walker).
+    quiet_bin: str
+    walk: str
+    #: The engine, its configuration and the window's program, on the volume.
+    engine: str
+    config: str
+    #: The name the screenshot of the window is kept under.
+    shot: str
+    #: The monitors, where the guest has them under another path.
+    #: An ordinary window of the desktop, which every phase opens first: the
+    #: terminal the operator types the command in, for the CLI's commands and
+    #: the window alike. What the desktop does for any new window (a shader
+    #: its compositor compiles, a task bar entry it draws) then lands in every
+    #: phase, and the window phase's own trace is the window's.
+    neutral: str = ""
+    #: How a phase gives its window the keyboard focus, as a person's click
+    #: does: "gnome" (GNOME Shell's Eval, which needs --unsafe-mode), "kde"
+    #: (a KWin script), or "" (none: the keyboard step then types into
+    #: whatever has the focus).
+    focus: str = ""
+    #: The engine commands the window's start has its helper run on the
+    #: decoy, which the control phases then run through sudo too: none, as the
+    #: decoy's page asks for nothing until a link of it opens.
+    start_commands: tuple[str, ...] = ()
+    dbus_monitor: str = "dbus-monitor"
+    fatrace: str = "fatrace"
+    user: str = "testuser"
+    work: str = "/run/window-trace"
+    report: dict[str, Any] = field(default_factory=dict)
+    session_env: dict[str, str] = field(default_factory=dict)
+    as_user: str = ""
+    phases: dict[str, dict[str, Any]] = field(default_factory=dict)
+    mount_targets: list[str] = field(default_factory=list)
+
+    def quiet(self, command: str) -> str:
+        """``command``, run by sh with every mount noatime."""
+        return f"{self.quiet_bin} /bin/sh -c {shlex.quote(command)}"
+
+    def keep(self) -> None:
+        """The report, in the test's output, and where a host driver of the
+        distribution suite keeps what it wrote (NAILS_GATE_OUT)."""
+        places = []
+        out_dir = getattr(self.machine, "out_dir", None)
+        if out_dir:
+            places.append(os.path.join(str(out_dir), "window-trace.json"))
+        gate_out = os.environ.get("NAILS_GATE_OUT")
+        if gate_out:
+            places.append(os.path.join(gate_out, "window-trace.json"))
+        for place in places:
+            with open(place, "w") as fh:
+                json.dump(self.report, fh, indent=2, sort_keys=True)
+
+    def read_guest(self, path: str) -> str:
+        """A file of the guest, read in pieces small enough that the driver's
+        console loses none, each
+        checked against the file's size and SHA-256."""
+        m = self.machine
+        size, digest = m.succeed(
+            self.quiet(f"stat -c %s {path} && sha256sum {path} | cut -d' ' -f1")
+        ).split()
+        data = b""
+        for offset in range(0, int(size), PIECE):
+            piece = m.succeed(
+                self.quiet(
+                    f"tail -c +{offset + 1} {path} | head -c {PIECE} | base64 -w0"
+                )
+            )
+            data += base64.b64decode(piece.strip())
+        assert len(data) == int(size), f"{path}: {len(data)} of {size} bytes arrived"
+        assert hashlib.sha256(data).hexdigest() == digest, f"{path}: a piece was lost"
+        return data.decode("utf-8", "replace")
+
+    def guest_json(self, path: str) -> Any:
+        return json.loads(self.read_guest(path))
+
+    def now_ns(self) -> int:
+        """The guest's time, a tenth of a second ago. A file's times come from
+        the kernel's coarse clock, which is up to one tick (4 ms at 250 Hz)
+        behind the clock ``date`` reads: a read right after the reference
+        would carry a time before it."""
+        return int(self.machine.succeed("date +%s%N && sleep 0.1").strip())
+
+    def operator(self, command: str) -> str:
+        """``command`` as the operator types it in a terminal of the desktop."""
+        assignments = " ".join(
+            f"{k}={shlex.quote(v)}" for k, v in sorted(self.session_env.items())
+        )
+        # The shell starts with the desktop's environment, as a terminal's
+        # does, and stays (no exec of its last command): the gate reads
+        # XDG_CURRENT_DESKTOP from it where sudo drops it.
+        shell = shlex.quote(f"{command}\nexit $?")
+        inner = f"cd; exec env {assignments} sh -c {shell}"
+        return f"su {self.user} -c {shlex.quote(inner)}"
+
+    def login(self) -> None:
+        """Wait for the desktop session and read its environment."""
+        m = self.machine
+        m.wait_until_succeeds(
+            f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=900
+        )
+        uid = m.succeed(f"id -u {self.user}").strip()
+        m.wait_until_succeeds(f"test -S /run/user/{uid}/wayland-0", timeout=300)
+        m.wait_until_succeeds(f"test -S /run/user/{uid}/bus", timeout=300)
+        self.as_user = (
+            f"setpriv --reuid={uid} --regid=$(id -g {self.user}) --init-groups "
+            f"env XDG_RUNTIME_DIR=/run/user/{uid} "
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"
+        )
+        m.wait_until_succeeds(
+            self.quiet(
+                f"{self.as_user} systemctl --user show-environment"
+                " | grep -E '^XDG_CURRENT_DESKTOP='"
+            ),
+            timeout=300,
+        )
+        for line in m.succeed(
+            self.quiet(f"{self.as_user} systemctl --user show-environment")
+        ).splitlines():
+            key, _, value = line.partition("=")
+            if key in SESSION_VARS:
+                self.session_env[key] = value
+        print(f"the desktop session's environment: {self.session_env}")
+        self.report["desktop"] = self.desktop
+        self.report["session_env"] = self.session_env
+        assert self.desktop in self.session_env.get("XDG_CURRENT_DESKTOP", "").split(
+            ":"
+        ), self.session_env
+        assert self.session_env.get("WAYLAND_DISPLAY"), self.session_env
+        # The user manager's daily clean-up of temporary files first runs a few
+        # minutes after the login, which would land in one phase only.
+        m.succeed(
+            self.quiet(
+                f"{self.as_user} systemctl --user stop"
+                " systemd-tmpfiles-clean.timer || true"
+            )
+        )
+        # Close an overview the desktop opens at login, so the window shows.
+        m.send_key("esc")
+        m.succeed(f"mkdir -p {self.work}")
+        # The canary files, on the decoy disk (see CANARY_DIR).
+        m.succeed(
+            f"mkdir -p {CANARY_DIR} && echo canary > {CANARY_READ} && "
+            f"echo canary > {CANARY_WRITE}"
+        )
+        # What sudo keeps of the session's environment, which the gate reads.
+        kept = m.succeed(self.operator("sudo env")).splitlines()
+        self.report["sudo_keeps"] = sorted(
+            line.split("=", 1)[0] for line in kept if "=" in line
+        )
+        print(f"sudo keeps: {self.report['sudo_keeps']}")
+
+    def install(self, engine: str, window: str) -> None:
+        """Put the engine, the window's folder and a configuration on the
+        mounted hidden volume, as an operator who unpacked a release does."""
+        root = os.path.dirname(self.engine)
+        self.machine.succeed(
+            f"install -m 0755 {engine} {self.engine} && "
+            f"cp -R {window} {root}/gui && chown -R root:root {root}/gui && "
+            f"mkdir -p {os.path.dirname(self.config)} && "
+            f"printf 'hidden_volume_root = \"%s\"\\n' {root} > {self.config}"
+        )
+
+    def gate(self) -> None:
+        """The gate, with no hook, where the desktop is not admitted yet: a
+        clean posture, and a refusal of the desktop alone. An admitted
+        desktop's gate is the window phase's own: opened here as well, the
+        window would do its first start before the first control."""
+        if self.admitted:
+            self.report["gate"] = "asked by the window phase, with no hook"
+            return
+        m = self.machine
+        rc, out = m.execute(
+            self.operator(f"sudo {self.engine} --config {self.config} --json gui")
+        )
+        print(out)
+        answer = json.loads(out.strip().splitlines()[-1])
+        self.report["gate"] = answer
+        assert rc != 0 and answer["ok"] is False, answer
+        assert answer["error"]["code"] == "desktop_untested", answer
+        # The refusal names the desktop, from sudo's environment or the
+        # operator's shell. Judged with the verdict, so the phases still run
+        # where it does not.
+        self.report["gate_names_desktop"] = (
+            f"({self.session_env['XDG_CURRENT_DESKTOP']} in a "
+            in answer["error"]["message"]
+        )
+        m.wait_until_fails(f"pgrep -f '^{self.engine} .*helper'", timeout=60)
+
+    def _start_monitors(self, label: str) -> dict[str, str]:
+        files = {
+            "session_bus": f"{self.work}/{label}-session-bus.txt",
+            "system_bus": f"{self.work}/{label}-system-bus.txt",
+            "fatrace": f"{self.work}/{label}-fatrace.txt",
+        }
+        m = self.machine
+        m.succeed(
+            self.quiet(
+                f"setsid {self.as_user} {self.dbus_monitor} --session"
+                f" > {files['session_bus']} 2> {files['session_bus']}.err < /dev/null &"
+            )
+        )
+        m.succeed(
+            self.quiet(
+                f"setsid {self.dbus_monitor} --system > {files['system_bus']}"
+                f" 2> {files['system_bus']}.err < /dev/null &"
+            )
+        )
+        m.succeed(
+            self.quiet(
+                f"setsid {self.fatrace} -t -t -f '+WD<>' -o {files['fatrace']}"
+                " < /dev/null > /dev/null 2>&1 &"
+            )
+        )
+        m.wait_until_succeeds(
+            f"test -s {files['session_bus']} && test -s {files['system_bus']}",
+            timeout=60,
+        )
+        return files
+
+    def _stop_monitors(self) -> None:
+        self.machine.succeed("pkill -x dbus-monitor; pkill -x fatrace; true")
+        self.machine.wait_until_fails(
+            "pgrep -x dbus-monitor || pgrep -x fatrace", timeout=60
+        )
+
+    def _acquired(self) -> list[str]:
+        return self.machine.succeed(
+            self.quiet(
+                f"{self.as_user} busctl --user list --acquired --no-legend"
+                " | cut -d' ' -f1"
+            )
+        ).split()
+
+    def _open_neutral(self) -> str | None:
+        """Open the ordinary window, and return its process id."""
+        if not self.neutral:
+            return None
+        m = self.machine
+        name = os.path.basename(self.neutral.split()[0])
+        m.succeed(
+            self.operator(f"setsid {self.neutral} < /dev/null > /dev/null 2>&1 &")
+        )
+        pid = m.wait_until_succeeds(f"pgrep -u {self.user} -x {name[:15]}", timeout=60)
+        # The window shows before the command is typed
+        time.sleep(5)
+        return pid.split()[0]
+
+    def _close_neutral(self, pid: str | None) -> None:
+        if pid is None:
+            return
+        self.machine.succeed(f"kill {pid}")
+        self.machine.wait_until_fails(f"kill -0 {pid}", timeout=60)
+
+    def phase(
+        self, label: str, action: Callable[[str | None], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Age, settle, take the reference, record ``action`` and the time
+        after it until the phase ends, and collect what moved."""
+        m = self.machine
+        m.succeed(
+            self.quiet(f"{self.walk} age {AGE_SECONDS} {self.work}/{label}-aged.json")
+        )
+        # What the aging woke settles before the reference
+        time.sleep(SETTLE_SECONDS)
+        cursor = m.succeed(
+            self.quiet("journalctl -n 1 -o export | sed -n 's/^__CURSOR=//p'")
+        ).strip()
+        assert cursor, f"{label}: no journal cursor"
+        before = self._acquired()
+        files = self._start_monitors(label)
+        ref = self.now_ns()
+        start = time.monotonic()
+        # The canaries, from a plain process with access times on.
+        m.succeed(f"cat {CANARY_READ} > /dev/null && touch {CANARY_WRITE}")
+        neutral = self._open_neutral()
+        found = action(neutral)
+        self._close_neutral(neutral)
+        rest = PHASE_SECONDS - (time.monotonic() - start)
+        assert rest > 0, f"{label}: the action took longer than the phase"
+        # Every phase lasts as long, so the three compare
+        time.sleep(rest)
+        after = self._acquired()
+        self._stop_monitors()
+        m.succeed(
+            self.quiet(f"{self.walk} list {ref} {self.work}/{label}-listing.json")
+        )
+        m.succeed(
+            self.quiet(
+                f"journalctl --after-cursor={shlex.quote(cursor)} -o json"
+                f" > {self.work}/{label}-journal.jsonl"
+            )
+        )
+        listing = self.guest_json(f"{self.work}/{label}-listing.json")
+        journal = [
+            json.loads(line)
+            for line in self.read_guest(
+                f"{self.work}/{label}-journal.jsonl"
+            ).splitlines()
+            if line.strip()
+        ]
+        result = {
+            "ref": ref,
+            "mounts": listing["mounts"],
+            "walked": listing["walked"],
+            "reads": sorted(
+                e["path"] for e in listing["entries"] if e["read"] and not e["changed"]
+            ),
+            "changes": sorted(e["path"] for e in listing["entries"] if e["changed"]),
+            "read_any": sorted(e["path"] for e in listing["entries"] if e["read"]),
+            "journal": journal,
+            "session_bus": self.read_guest(files["session_bus"]),
+            "system_bus": self.read_guest(files["system_bus"]),
+            "fatrace": self.read_guest(files["fatrace"]),
+            "names_started": sorted(set(after) - set(before)),
+            "action": found,
+        }
+        assert result["walked"] > 300, (
+            f"{label}: only {result['walked']} entries walked"
+        )
+        self._assert_probes_live(label, result)
+        return result
+
+    def _assert_probes_live(self, label: str, result: dict[str, Any]) -> None:
+        """Every probe of the phase saw something, or the phase proves
+        nothing: the walk the canaries, on mounts that keep access times, and
+        both bus monitors traffic."""
+        m = self.machine
+        assert CANARY_READ in result["read_any"], (
+            f"{label}: the walk missed the read canary"
+        )
+        assert CANARY_WRITE in result["changes"], (
+            f"{label}: the walk missed the write canary"
+        )
+        for mount in result["mounts"]:
+            options = m.succeed(f"findmnt -no OPTIONS --target {shlex.quote(mount)}")
+            assert "noatime" not in options.split(","), (
+                f"{label}: {mount} keeps no access times: {options}"
+            )
+        for bus in ("session_bus", "system_bus"):
+            assert "method call" in result[bus], (
+                f"{label}: the {bus.replace('_', ' ')} monitor saw no traffic"
+            )
+        for kind in ("reads", "changes"):
+            result[kind] = [
+                path for path in result[kind] if not path.startswith(CANARY_DIR)
+            ]
+
+    def control_action(self, neutral: str | None) -> dict[str, Any]:
+        """``sudo <engine> --version``, what any command of the engine costs,
+        and the commands the window's start has its helper run
+        (:attr:`start_commands`), as the operator types them. The ordinary
+        window then gets the focus and the same keys the window
+        phase types, so what the focus and the keys cost lands here too."""
+        m = self.machine
+        ran = {}
+        for command in ("--version", *self.start_commands):
+            ran[command] = m.execute(
+                self.operator(f"sudo {self.engine} --config {self.config} {command}")
+            )
+            assert ran[command][0] == 0, f"{command}: {ran[command]}"
+        if neutral is not None:
+            self._focus(int(neutral))
+            self._keyboard(CLIP_CANARY)
+        # The terminal stays open as long as the window does
+        time.sleep(OPEN_SECONDS)
+        return {command: {"exit": rc, "out": out} for command, (rc, out) in ran.items()}
+
+    def window_action(self, neutral: str | None) -> dict[str, Any]:
+        """``sudo <engine> gui``: the window opens, shows the decoy's page,
+        gets the focus and the keyboard, stays open and is closed."""
+        return self._window(focused=True)
+
+    def unfocused_action(self, neutral: str | None) -> dict[str, Any]:
+        """The window opens, and the keys are typed before anything gives it
+        the focus, as a person who types without clicking it does."""
+        return self._window(focused=False)
+
+    def _window(self, focused: bool) -> dict[str, Any]:
+        m = self.machine
+        hook = "" if self.admitted else "NAILS_TEST_ADMIT_WINDOW=1 "
+        out = m.succeed(
+            self.operator(f"sudo {hook}{self.engine} --config {self.config} --json gui")
+        )
+        opened = json.loads(out.strip().splitlines()[-1])
+        assert opened["ok"] is True, opened
+        window_pid = opened["data"]["window_pid"]
+        helper_pid = opened["data"]["helper_pid"]
+        # The window draws its first page.
+        time.sleep(10)
+        m.succeed(f"kill -0 {window_pid}")
+        self._wait_for_page()
+        m.screenshot(self.shot)
+        m.succeed(f"kill -0 {window_pid} && kill -0 {helper_pid}")
+        mounts = m.succeed(self.quiet(f"cat /proc/{window_pid}/mountinfo"))
+        self._assert_noatime_namespace(window_pid, mounts)
+        # The keyboard, as a person uses it: to a field, a value typed, all
+        # of it selected and copied, and pasted back. Beside the decoy's
+        # desktop the window has no clipboard, so no clipboard manager gets
+        # the value: the walk and the image scan look for it.
+        if focused:
+            self._focus(window_pid)
+            self._keyboard(CLIP_CANARY)
+        else:
+            self._keyboard(UNFOCUSED_CANARY)
+        bus_names: dict[str, dict[str, set[str]]] = {
+            bus: {"window": set(), "helper": set()} for bus in ("user", "system")
+        }
+        # The window's bus names, looked up each few seconds while it is
+        # open: a connection it makes later is attributed too.
+        for _ in range(OPEN_SECONDS // BUS_POLL_SECONDS):
+            self._bus_names(bus_names, window_pid, helper_pid)
+            time.sleep(BUS_POLL_SECONDS)
+        self._bus_names(bus_names, window_pid, helper_pid)
+        print(f"the window's bus names: {bus_names}")
+        assert bus_names["user"]["window"], "the window has no session bus name"
+        m.succeed(f"kill {window_pid}")
+        m.wait_until_fails(f"kill -0 {window_pid}", timeout=60)
+        m.wait_until_fails(f"kill -0 {helper_pid}", timeout=60)
+        return {
+            "opened": opened,
+            "bus_names": {
+                bus: {who: sorted(names) for who, names in found.items()}
+                for bus, found in bus_names.items()
+            },
+            "window_mountinfo": mounts,
+        }
+
+    def _wait_for_page(self) -> None:
+        """Wait until the decoy's page is read off the screen. The driver's
+        wait_for_text also reads two processed copies of the screenshot, and
+        the text recognition of one of them did not end on GNOME's screen
+        (ten minutes and more, past its own timeout), so this reads the
+        screenshot as it is."""
+        deadline = time.monotonic() + PAGE_SECONDS
+        while True:
+            text = self.machine.get_screen_text()
+            if PAGE_TEXT.search(text):
+                return
+            assert time.monotonic() < deadline, (
+                f"the decoy's page did not show; the screen: {text!r}"
+            )
+            time.sleep(2)
+
+    def _focus(self, pid: int) -> None:
+        """Give the window of process ``pid`` the keyboard focus, as a click
+        on it does, through the compositor."""
+        m = self.machine
+        if self.focus == "gnome":
+            script = (
+                "global.get_window_actors().map(a => a.meta_window)"
+                f".filter(w => w.get_pid() == {pid})"
+                ".forEach(w => w.activate(global.get_current_time()));"
+                " const f = global.display.focus_window;"
+                " f ? f.get_pid() : 0"
+            )
+            out = m.succeed(
+                self.quiet(
+                    f"{self.as_user} gdbus call --session -d org.gnome.Shell "
+                    "-o /org/gnome/Shell -m org.gnome.Shell.Eval "
+                    f"{shlex.quote(script)}"
+                )
+            )
+            assert f"'{pid}'" in out, f"GNOME Shell did not focus {pid}: {out}"
+        elif self.focus == "kde":
+            path = f"{self.work}/focus-{pid}.js"
+            m.succeed(
+                f"cat > {path} <<'EOF'\n"
+                "for (const w of workspace.windowList()) {\n"
+                f"  if (w.pid == {pid}) {{ workspace.activeWindow = w; }}\n"
+                "}\n"
+                "EOF\n"
+                f"chmod 0644 {path}"
+            )
+            dbus = (
+                f"{self.as_user} dbus-send --session --print-reply --dest=org.kde.KWin"
+            )
+            out = m.succeed(
+                self.quiet(
+                    f"{dbus} /Scripting org.kde.kwin.Scripting.loadScript "
+                    f"string:{path} string:focus{pid}"
+                )
+            )
+            script_id = out.split()[-1]
+            m.succeed(
+                self.quiet(
+                    f"{dbus} /Scripting/Script{script_id} org.kde.kwin.Script.run"
+                )
+            )
+            m.succeed(
+                self.quiet(
+                    f"{dbus} /Scripting org.kde.kwin.Scripting.unloadScript"
+                    f" string:focus{pid}"
+                )
+            )
+        # The compositor moves the focus
+        time.sleep(2)
+
+    def _keyboard(self, value: str) -> None:
+        """Tab to a field, type ``value``, select, copy, paste and cut it."""
+        m = self.machine
+        for _ in range(3):
+            m.send_key("tab")
+        m.send_chars(value)
+        for key in ("ctrl-a", "ctrl-c", "end", "ctrl-v", "shift-home", "ctrl-x"):
+            m.send_key(key)
+
+    def _mount_of(self, path: str) -> str:
+        """The mount point ``path`` lies on, by the targets the phases started with."""
+        best = "/"
+        for target in self.mount_targets:
+            if (path == target or path.startswith(target.rstrip("/") + "/")) and len(
+                target
+            ) > len(best):
+                best = target
+        return best
+
+    def _bus_names(
+        self, found: dict[str, dict[str, set[str]]], window: int, helper: int
+    ) -> None:
+        """Add the unique names the window and the helper hold now."""
+        for bus in ("user", "system"):
+            prefix = self.as_user + " " if bus == "user" else ""
+            rows = [
+                row.split()
+                for row in self.machine.succeed(
+                    self.quiet(f"{prefix}busctl --{bus} list --unique --no-legend")
+                ).splitlines()
+            ]
+            for who, pid in (("window", window), ("helper", helper)):
+                found[bus][who] |= {
+                    r[0] for r in rows if len(r) > 1 and r[1] == str(pid)
+                }
+
+    def _assert_noatime_namespace(self, window_pid: int, mountinfo: str) -> None:
+        """The window runs in a mount namespace of its own, whose every disk
+        mount is noatime."""
+        m = self.machine
+        own = m.succeed(self.quiet(f"readlink /proc/{window_pid}/ns/mnt")).strip()
+        system = m.succeed(self.quiet("readlink /proc/1/ns/mnt")).strip()
+        assert own != system, f"the window shares PID 1's mount namespace ({own})"
+        for line in mountinfo.splitlines():
+            head, _, tail = line.partition(" - ")
+            fields, rest = head.split(), tail.split()
+            if len(fields) < 6 or not rest or rest[0] not in DISK_FSTYPES:
+                continue
+            assert "noatime" in fields[5].split(","), (
+                f"a disk mount of the window keeps access times: {line}"
+            )
+
+    def run_phases(self) -> None:
+        self.report["phases"] = {}
+        # With the volume mounted: what is written on it is not the decoy's.
+        self.mount_targets = self.machine.succeed("findmnt -rno TARGET").split()
+        assert any(
+            self.engine.startswith(target.rstrip("/") + "/")
+            for target in self.mount_targets
+            if target != "/"
+        ), f"the engine's volume is not mounted: {self.mount_targets}"
+        for label, action in (
+            ("control", self.control_action),
+            ("window", self.window_action),
+            ("control2", self.control_action),
+            ("unfocused", self.unfocused_action),
+        ):
+            self.phases[label] = self.phase(label, action)
+            self.report["phases"][label] = {
+                k: v
+                for k, v in self.phases[label].items()
+                if k not in ("session_bus", "system_bus", "journal")
+            }
+            self.keep()
+
+    def analyse(self) -> None:
+        """What only the window phase has, by kind, into the report."""
+        window = self.phases["window"]
+        controls = (self.phases["control"], self.phases["control2"])
+        for kind in ("reads", "changes"):
+            background: set[str] = set().union(*(set(c[kind]) for c in controls))
+            only = sorted(set(window[kind]) - background)
+            self.report[f"window_only_{kind}"] = only
+            print(f"FINDING: the window phase's {kind} no control has: {only}")
+            # Who wrote each, as fanotify saw it.
+            for line in window["fatrace"].splitlines():
+                if any(line.endswith(" " + path) for path in only):
+                    print(f"FINDING: writer: {line}")
+        # A path the controls change too still counts where the window phase
+        # changes it more often than every control, or later in its phase
+        # than any control does (fanotify, by path, count and time).
+        decoy = set(window["mounts"])
+        counts = {
+            label: {
+                path: times
+                for path, times in fatrace_events(self.phases[label]).items()
+                if self._mount_of(path) in decoy
+            }
+            for label in self.phases
+        }
+        more = []
+        for path, times in counts["window"].items():
+            if (
+                path.startswith(CANARY_DIR)
+                or path in self.report["window_only_changes"]
+            ):
+                continue
+            others = [counts[c].get(path, []) for c in ("control", "control2")]
+            if not any(others):
+                more.append({"path": path, "window": len(times), "controls": [0, 0]})
+            elif len(times) > max(len(o) for o in others) or (
+                max(times) > max(max(o) for o in others if o) + TIME_SLACK
+            ):
+                more.append(
+                    {
+                        "path": path,
+                        "window": [round(t, 1) for t in times],
+                        "controls": [[round(t, 1) for t in o] for o in others],
+                    }
+                )
+        self.report["window_more_writes"] = more
+        # What typing into an unfocused start leaves, reported and not judged:
+        # it is the desktop's (its search), and the reason the operator must
+        # click the window first (docs/gui.md).
+        if "unfocused" in self.phases:
+            unfocused = self.phases["unfocused"]
+            for kind in ("reads", "changes"):
+                background = set().union(*(set(c[kind]) for c in controls))
+                self.report[f"unfocused_only_{kind}"] = sorted(
+                    set(unfocused[kind]) - background - set(window[kind])
+                )
+            print(
+                "FINDING (not judged): typing before the window has the focus leaves: "
+                f"{self.report['unfocused_only_changes']}"
+            )
+        print(f"FINDING: paths the window phase writes more or later: {more}")
+        background_journal = {journal_key(e) for c in controls for e in c["journal"]}
+        only_journal = [
+            {
+                "key": journal_key(e),
+                "message": e.get("MESSAGE"),
+                "pid": e.get("_PID"),
+                "comm": e.get("_COMM"),
+                "unit": e.get("_SYSTEMD_UNIT") or e.get("_SYSTEMD_USER_UNIT"),
+            }
+            for e in window["journal"]
+            if journal_key(e) not in background_journal
+        ]
+        self.report["window_only_journal"] = only_journal
+        print(
+            "FINDING: the window phase's journal entries no control has: "
+            f"{json.dumps(only_journal, indent=1)}"
+        )
+        names = window["action"]["bus_names"]
+        window_sent = [
+            m
+            for m in messages(window["session_bus"])
+            if m["sender"] in names["user"]["window"]
+        ]
+        members = {(m["destination"], m["member"]) for m in window_sent}
+        self.report["window_bus_live"] = sorted(
+            f"{d} {n}"
+            for d, n in (("org.freedesktop.DBus", "Hello"), ("org.a11y.Bus", None))
+            if not any(
+                dest == d and (n is None or member == n) for dest, member in members
+            )
+        )
+        sent = [
+            m
+            for m in messages(window["session_bus"])
+            if m["sender"] in names["user"]["window"]
+        ]
+        calls = sorted(
+            {
+                (
+                    m["type"] or "",
+                    m["destination"] or "",
+                    m["interface"] or "",
+                    m["member"] or "",
+                )
+                for m in sent
+            }
+        )
+        self.report["window_session_bus"] = [list(c) for c in calls]
+        self.report["window_unexplained_calls"] = [
+            list(c)
+            for c in calls
+            if (c[0] == "method call" and (c[1], c[2], c[3]) not in EXPLAINED_CALLS)
+            or c[0] in ("signal", "error")
+        ]
+        print(f"FINDING: the window's session bus messages: {calls}")
+        self.report["window_system_bus"] = [
+            [m["type"], m["destination"], m["interface"], m["member"]]
+            for m in messages(window["system_bus"])
+            if m["sender"] in names["system"]["window"]
+        ]
+        started: set[str] = set().union(*(set(c["names_started"]) for c in controls))
+        self.report["window_only_services_started"] = sorted(
+            set(window["names_started"]) - started
+        )
+        print(
+            "FINDING: session bus names the window phase acquired that no control did: "
+            f"{self.report['window_only_services_started']}"
+        )
+        self.keep()
+
+    def end_session(self) -> None:
+        """End the operator's desktop session the normal way, so that a
+        clipboard manager that saves its history only when it quits (Klipper,
+        in plasmashell or on its own; a GNOME Shell extension) has saved it."""
+        m = self.machine
+        m.execute(
+            self.quiet(
+                f"{self.as_user} systemctl --user stop plasma-plasmashell.service "
+                "plasma-klipper.service app-org.kde.klipper@autostart.service; "
+                f"{self.as_user} sh -c 'command -v gnome-session-quit >/dev/null && "
+                "gnome-session-quit --logout --no-prompt'; "
+                f"pkill -TERM -u {self.user} -x klipper; true"
+            )
+        )
+        m.wait_until_fails(
+            f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=120
+        )
+        m.execute(f"loginctl terminate-user {self.user}; true")
+        m.wait_until_fails(f"pgrep -u {self.user} -x klipper", timeout=120)
+
+    def files_holding_the_clip_canary(self) -> list[str]:
+        """The files of the decoy disk's home, state and configuration that
+        hold what the keyboard phase copied, once the session ended (see
+        :meth:`end_session`), read with every mount noatime."""
+        self.end_session()
+        out = self.machine.succeed(
+            self.quiet(
+                f"grep -rlsF {CLIP_CANARY} -- /home /root /var /etc 2>/dev/null"
+                " | grep -v '^/var/log/journal' || true"
+            )
+        )
+        return sorted(line for line in out.splitlines() if line.strip())
+
+    def verdict(self, extra: dict[str, list[Any]] | None = None) -> None:
+        """Fail on every unexplained item, ``extra`` included."""
+        r = self.report
+        problems: dict[str, list[Any]] = {
+            "decoy disk reads": r["window_only_reads"],
+            "decoy disk changes": r["window_only_changes"],
+            "decoy disk writes more or later than every control": r[
+                "window_more_writes"
+            ],
+            "window bus calls the monitor did not see": r["window_bus_live"],
+            "journal entries": r["window_only_journal"],
+            "session bus calls": r["window_unexplained_calls"],
+            "system bus messages from the window": r["window_system_bus"],
+            "services started": r["window_only_services_started"],
+            "gate without the desktop's name": (
+                [] if r.get("gate_names_desktop", True) else [r["gate"]]
+            ),
+            **(extra or {}),
+        }
+        r["verdict"] = {k: len(v) for k, v in problems.items()}
+        self.keep()
+        failed = {k: v for k, v in problems.items() if v}
+        assert not failed, (
+            f"the window leaves a trace on {self.desktop}: "
+            f"{json.dumps(failed, indent=1)}"
+        )
