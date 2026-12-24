@@ -140,6 +140,10 @@ of this changelog for that version becomes the release notes word for word, and
   reads no unit file from the volume. Replace a panic unit made from an older guide.
 - The sleep guard is started again whenever it ends, with a watchdog. Each restart raises a desktop
   alert and a warning in `status`; a guard that keeps ending powers off.
+- The help of `init`, its refusal of a malformed source and the window's hint showed a configuration
+  under `/etc/nixos`, which is the decoy's folder. They now show the volume's, `/mnt/data/nixos`. If
+  you followed the old example, the decoy's disk holds your hidden configuration.
+- The help and `docs/cli.md` list only the exit codes each command returns.
 
 ## [0.4.0-rc.1] - 2026-12-11
 
