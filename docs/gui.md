@@ -128,7 +128,9 @@ Where the window opens:
   command that works instead.
 
 The desktop and session type are the ones `XDG_CURRENT_DESKTOP` and
-`XDG_SESSION_TYPE` name. Where sudo drops either, as Fedora's sudoers drops
+`XDG_SESSION_TYPE` name. Where logind knows the session at the seat, its type
+counts instead, and a session of another desktop refuses, as a shell in an old
+tmux may name an earlier login's. Where sudo drops either, as Fedora's sudoers drops
 the first and Debian's the second, the launcher reads both from the
 environment your own shell started with: the first process above sudo that
 runs as you alone. It reads procfs only, once, and checks that the process did

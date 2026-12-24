@@ -414,6 +414,38 @@ fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     wait_until_ended(helper);
 }
 
+/// Fedora's sudo drops the desktop's name. The gate reads it from the shell the
+/// line was typed in, and the window gets it too.
+#[test]
+fn the_window_gets_the_desktop_that_sudo_dropped() {
+    let bundle = Bundle::new(Some(
+        "printf %s \"$XDG_CURRENT_DESKTOP\" > \"$out/desktop\"\n: > \"$out/done\"\n",
+    ));
+    let output = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "env -u XDG_CURRENT_DESKTOP \"$0\" --no-log-file --config \"$1\" --json gui; exit $?",
+        ])
+        .arg(bundle.engine())
+        .arg(bundle.dir.path().join("nails.toml"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PKEXEC_UID", uid().to_string())
+        .env("NAILS_TEST_USER_RUNTIME_BASE", bundle.runtime_base.path())
+        .env("NAILS_TEST_ADMIT_WINDOW", "1")
+        .env("NAILS_TEST_UNJUDGED_FILES", "1")
+        .env("XDG_CURRENT_DESKTOP", "KDE")
+        .output()
+        .expect("run the launcher from a shell");
+    let envelope: Value = serde_json::from_slice(&output.stdout).expect("an envelope");
+    let _started = Started::from(&bundle, &envelope);
+    bundle.wait_for("done");
+    assert_eq!(
+        std::fs::read_to_string(bundle.out("desktop")).unwrap(),
+        "KDE"
+    );
+}
+
 #[test]
 fn a_window_of_another_release_is_refused_and_its_helper_ends() {
     let script = format!(

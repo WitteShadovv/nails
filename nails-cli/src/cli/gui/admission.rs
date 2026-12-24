@@ -15,6 +15,8 @@
 //! - the operator's runtime directory holds a Wayland socket of the
 //!   operator's: `XDG_SESSION_TYPE` may be left over from an earlier login
 //!   (a tmux server's), and the window gets no `DISPLAY` to fall back to;
+//! - the session at the seat is of the desktop the shell names, where logind
+//!   knows its name;
 //! - NAILS supports the system, which no image-based one is (ostree or
 //!   composefs: Fedora's Silverblue, Kinoite and the like share the `ID`,
 //!   `VERSION_ID` and desktop of the edition that was tested);
@@ -124,6 +126,7 @@ pub(super) fn decide(
         && facts.noatime
         && facts.wayland_socket
         && facts.unsupported.is_none()
+        && facts.other_desktop.is_none()
         && desktop_admitted
     {
         return Ok(());
@@ -176,6 +179,13 @@ pub(super) fn decide(
     if let Some(why) = &facts.unsupported {
         lines.push(format!(
             "The window has not been tested on this kind of system: {why}"
+        ));
+    }
+    if let Some(live) = &facts.other_desktop {
+        lines.push(format!(
+            "The desktop at the seat is another one ({}) than this shell names: it is older \
+             than your login, as in tmux. Use a new terminal.",
+            printable(Some(live), "?")
         ));
     }
     if !desktop_admitted {

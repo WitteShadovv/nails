@@ -20,6 +20,7 @@ fn decoy(persistence: &[&str], desktop: Option<&str>) -> DecoyFacts {
             })
             .collect(),
         desktop: desktop.map(str::to_string),
+        other_desktop: None,
         session_type: Some("wayland".to_string()),
         distribution: Some("debian".to_string()),
         release: Some("13".to_string()),
@@ -321,6 +322,19 @@ fn the_window_never_runs_as_root() {
     );
     let operator = TargetUser::for_test(1000, 100, "operator", "/home/operator", "/bin/sh");
     assert_eq!(refuse_root(operator, Path::new(ENGINE)).unwrap().uid, 1000);
+}
+
+#[test]
+fn a_shell_older_than_the_session_does_not_name_its_desktop() {
+    let mut facts = decoy(&[], Some("GNOME"));
+    assert!(decide_on_decoy(&facts, GNOME_ON_DEBIAN, Path::new(ENGINE)).is_ok());
+    facts.other_desktop = Some("KDE".to_string());
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
+    assert!(
+        refused.body.message.contains("(KDE)"),
+        "{}",
+        refused.body.message
+    );
 }
 
 #[test]

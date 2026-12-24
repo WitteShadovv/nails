@@ -75,6 +75,9 @@ pub(super) struct DecoyFacts {
     pub(super) persistence: Vec<PersistenceFinding>,
     /// `XDG_CURRENT_DESKTOP`, when set.
     pub(super) desktop: Option<String>,
+    /// The name logind has of the session at the seat, where it is another
+    /// desktop's than `desktop`: the shell is older than the session.
+    pub(super) other_desktop: Option<String>,
     /// `XDG_SESSION_TYPE`, when set.
     pub(super) session_type: Option<String>,
     /// The os-release `ID`, when the host names one.
@@ -104,8 +107,8 @@ pub(super) enum Place {
     Decoy,
 }
 
-/// Let the window open and say where, or refuse with every reason it does
-/// not: open in a hidden session, and on the decoy as [`decide_on_decoy`]
+/// Let the window open and say where, with the desktop it judged on the
+/// decoy, or refuse with every reason it does not: open in a hidden session, and on the decoy as [`decide_on_decoy`]
 /// decides on the facts, which are read only there. `runtime` is the
 /// operator's runtime directory, not judged yet.
 pub(super) fn admit(
@@ -113,9 +116,9 @@ pub(super) fn admit(
     engine: &Path,
     operator_uid: u32,
     runtime: &Path,
-) -> Result<Place, Refusal> {
+) -> Result<(Place, Option<String>), Refusal> {
     if in_kexec_session() {
-        return Ok(Place::HiddenSession);
+        return Ok((Place::HiddenSession, None));
     }
     // A test's waiver skips the decision alone: the gate still reads what it
     // reads, so a trace test sees those reads too.
@@ -123,7 +126,7 @@ pub(super) fn admit(
     if !decoy_gate_waived(env) {
         decide_on_decoy(&facts, ADMITTED_DESKTOPS, engine)?;
     }
-    Ok(Place::Decoy)
+    Ok((Place::Decoy, facts.desktop))
 }
 
 /// Whether the window that opens in `place` gets the variable `name` of the
@@ -182,12 +185,18 @@ fn decoy_facts(env: &RuntimeEnv, operator_uid: u32, runtime: &Path) -> DecoyFact
         desktop = desktop.or(shell.desktop);
         session_type = session_type.or(shell.session_type);
     }
-    let sessions = Path::new(super::invoker::SESSIONS);
-    let session_type = super::invoker::live_type(sessions, operator_uid).or(session_type);
+    let live = super::invoker::live(Path::new(super::invoker::SESSIONS), operator_uid);
+    let session_type = live.session_type.or(session_type);
+    let other_desktop = live.desktop.filter(|live| {
+        desktop
+            .as_deref()
+            .is_some_and(|desktop| super::invoker::contradicts(desktop, live))
+    });
     let profile = nails_core::platform::detect(&RealFilesystem).ok();
     DecoyFacts {
         persistence: DecoyPersistenceCheck::persistence(&RealFilesystem),
         desktop,
+        other_desktop,
         session_type,
         distribution: profile.as_ref().and_then(|p| p.id.clone()),
         release: profile
