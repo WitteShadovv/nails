@@ -332,7 +332,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kexec-target",
-        "systemd's kexec units are masked or missing. Unmask kexec.target and systemd-kexec.service.",
+        "systemd's power-off units are masked or missing. Unmask poweroff.target and systemd-poweroff.service.",
     ),
     (
         "kexec-unload",

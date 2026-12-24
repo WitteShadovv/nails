@@ -46,7 +46,7 @@ const FAULTS: &[Row] = &[
         "systemctl for the kexec units",
         "killed, overrun, not executable",
         "kexec-target",
-        Some("a_systemctl_that_does_not_answer_refuses_the_kexec_units"),
+        Some("a_systemctl_that_does_not_answer_refuses_the_power_off_units"),
     ),
     (
         "check(&volume)?",
@@ -451,7 +451,7 @@ fn passing() -> Facts {
     Facts {
         load_disabled: "0".into(),
         loaded: "0".into(),
-        kexec_units: Some("loaded\nloaded\n".into()),
+        power_off_units: Some("loaded\nloaded\n".into()),
         watchdogs: Some(Vec::new()),
         ..Facts::default()
     }
@@ -463,7 +463,7 @@ fn refused(facts: &Facts) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_systemctl_that_does_not_answer_refuses_the_kexec_units() {
+fn a_systemctl_that_does_not_answer_refuses_the_power_off_units() {
     let dir = tempfile::tempdir().expect("a directory");
     let base = passing();
     assert!(!refused(&base).contains(&"kexec-target"), "{:?}", refused(&base));
@@ -474,9 +474,9 @@ fn a_systemctl_that_does_not_answer_refuses_the_kexec_units() {
         .expect("chmod");
     for systemctl in [killed(dir.path(), "systemctl"), overrun(dir.path(), "slow"), not_executable]
     {
-        let units = checks::kexec_units(Some(&systemctl));
+        let units = checks::power_off_units(Some(&systemctl));
         assert_eq!(units, None, "{}", systemctl.display());
-        let facts = Facts { kexec_units: units, ..base.clone() };
+        let facts = Facts { power_off_units: units, ..base.clone() };
         assert!(refused(&facts).contains(&"kexec-target"), "{}", systemctl.display());
     }
 }

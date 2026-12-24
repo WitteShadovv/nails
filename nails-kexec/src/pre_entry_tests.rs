@@ -885,7 +885,7 @@ fn a_clean_system_passes_check_at() {
     let systemctl = dir.path().join("systemctl");
     // No accounting unit is held, and fapolicyd's file is off.
     let script = "#!/bin/sh\ncase \"$1\" in\nlist-units) echo a.mount loaded active x A ;;\n\
-                  *) echo kexec.target static -; echo fapolicyd.service disabled - ;;\nesac\n";
+                  *) echo poweroff.target static -; echo fapolicyd.service disabled - ;;\nesac\n";
     nails_sys::test_support::write_executable(&systemctl, script, 0o755);
     // An accounting file left from before, which nothing writes to now.
     let pacct = dir.path().join("pacct");

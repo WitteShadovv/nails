@@ -27,6 +27,9 @@ fn each_verb_parses_and_nothing_else_does() {
     assert_eq!(line(&["emergency"]), Some(Verb::Emergency));
     assert_eq!(line(&["listen"]), Some(Verb::Listen));
     assert_eq!(line(&["guard"]), Some(Verb::Guard));
+    let go = Verb::LetGo { entry: "7".into(), systemctl: "/s".into() };
+    assert_eq!(line(&["let-go", "7", "/s"]), Some(go));
+    assert_eq!(line(&["let-go"]), None);
     assert_eq!(line(&["status"]), Some(Verb::Status));
     assert_eq!(line(&["media"]), Some(Verb::Media));
     assert_eq!(line(&["refence"]), Some(Verb::Refence));

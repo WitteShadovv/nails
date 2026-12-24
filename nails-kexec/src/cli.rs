@@ -17,8 +17,9 @@
 //! init --clone [--with <directory>]...
 //! ```
 //!
-//! `guard` is the guard's own verb, which `activate` starts, and `refence`
-//! the session udev's ([`crate::media`]).
+//! `guard` is the guard's own verb, which `activate` starts, `let-go` that of
+//! the unit it has systemd start ([`crate::handover`]), and `refence` the
+//! session udev's ([`crate::media`]).
 
 use std::ffi::OsString;
 
@@ -41,6 +42,9 @@ pub enum Verb {
     Listen,
     /// The guard.
     Guard,
+    /// The unit's program that lets the network functions go: `activate`'s
+    /// process number and its `systemctl`.
+    LetGo { entry: String, systemctl: String },
     /// Show the last entry and whether a kernel is loaded.
     Status,
     /// In a session: list the disks ([`crate::media`]).
@@ -176,6 +180,9 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
         ["emergency"] => Some(Verb::Emergency),
         ["listen"] => Some(Verb::Listen),
         ["guard"] => Some(Verb::Guard),
+        [crate::handover::VERB, entry, systemctl] => {
+            Some(Verb::LetGo { entry: (*entry).into(), systemctl: (*systemctl).into() })
+        }
         ["status"] => Some(Verb::Status),
         ["init", "--clone", rest @ ..] => {
             let mut with = Vec::new();

@@ -271,16 +271,16 @@ and NAILS claims nothing about it.
   `kexec_loaded` and `systemctl is-system-running` read then. Waiting for the
   guard first keeps the trial load from counting. The row fails unless the
   mark reads 1 and not `stopping`, and unless the power-off comes within 30 s
-  of the mark: the guard's ten seconds from its start, and its looks. This is
+  of the mark: the guard's thirty seconds from its start, and its looks. This is
   the only run of the guard's real power-off.
 - **logind refuses after the load.** `activate` runs held at its question by
-  a FIFO. There the test masks `kexec.target` for the boot, then answers
+  a FIFO. There the test masks `poweroff.target` for the boot, then answers
   `yes`. The mask is a link to `/dev/null` in `/run/systemd/system.control`:
   NixOS links every unit in `/etc/systemd/system`, which outranks
   `/run/systemd/system`, so `systemctl mask --runtime` would not take there.
   The entry read that unit's load state before the question, and its later
   questions to logind do not ask it again, so it goes through the close and
-  the load, and logind refuses the reboot call. No race. The row
+  the load, and logind refuses the call. No race. The row
   fails unless the power-off comes within 10 s of the answer (the guard,
   started after the answer, powers off no earlier than thirty seconds after its
   start, so this power-off is `activate`'s own), and when the console shows

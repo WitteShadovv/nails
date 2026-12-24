@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The restart as the decoy's systemd sees it: an ordinary power-off, whose
+//! last step two units of ours, held only in memory, turn into the kexec.
+//!
+//! The first unit runs this program's copy in RAM ([`run`], the verb
+//! `let-go`). It waits for the SIGTERM of its stop. The shutdown stops it
+//! after every service, login prompt and session ([`before`]), so no program
+//! of the decoy's sees the network functions go: it lets them go, and ends
+//! well. Its good end is what has systemd queue the second unit
+//! (`OnSuccess=`), which has no command. That one waits for
+//! `systemd-poweroff.service`, whose last step sets systemd's end to a
+//! power-off, and right after it sets it to a kexec
+//! (`SuccessAction=kexec-force`, from systemd 254).
+//!
+//! So whatever fails on the way leaves the ordinary power-off that logind
+//! was asked for: a first unit that ends badly, is killed or overruns
+//! [`STOP`] queues no second one, and neither does one whose stop finds no
+//! kernel loaded. A stop with a kernel loaded that is no power-off's (a
+//! restart of the decoy, a stop by hand) powers off at once: the loaded
+//! image holds the keys, and a restart would leave them in memory
+//! ([`stopped`]).
+//!
+//! The units start before the final load ([`start`]): a systemd that takes
+//! them not refuses the entry with nothing loaded. The first unit's life
+//! hangs on `activate`: when that has ended and no kernel is loaded, the
+//! unit ends as failed, and nothing of it is left for a later shutdown.
+//!
+//! systemd reads no file of ours, since neither unit has one on the disk; it
+//! reads `systemd-poweroff.service`, which every power-off has it read, and
+//! never `kexec.target` or `systemd-kexec.service`.
+
+use crate::checks::{LIST_UNITS, listed};
+use crate::power::{self, Real};
+use nails_enter::{load, netdma};
+use nails_sys::proc::ProcessHandle;
+use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long systemd has to start the first unit, whose program then reports
+/// in, before the entry refuses.
+const START: Duration = Duration::from_secs(5);
+
+/// How long the first unit's stop may take. systemd kills it after that, and
+/// the shutdown stays a power-off.
+const STOP: Duration = Duration::from_secs(10);
+
+/// How often the program looks at what it waits for.
+const POLL: Duration = Duration::from_millis(100);
+
+/// The services that start before `sysinit.target`, and so stop after it, and
+/// see a network function go.
+const EARLY: [&str; 3] =
+    ["systemd-networkd.service", "systemd-resolved.service", "systemd-udevd.service"];
+
+/// The two units, by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Units {
+    /// The one that lets the network functions go.
+    pub first: String,
+    /// The one that turns the power-off into the kexec.
+    pub last: String,
+}
+
+impl Units {
+    /// The names for the random number `id`. They are no names of
+    /// systemd's, and say nothing of what the units do.
+    pub fn of(id: u32) -> Self {
+        Self { first: format!("run-{id:08x}.service"), last: format!("run-{id:08x}-1.service") }
+    }
+}
+
+/// What the first unit stops after: everything with systemd's default
+/// dependencies stops before `sysinit.target`, so services, login prompts and
+/// sessions, and of [`EARLY`] what `held`, the answer to [`LIST_UNITS`],
+/// names. A unit systemd does not hold would be read from the disk.
+pub fn before(held: &str) -> Vec<&'static str> {
+    let early = EARLY.into_iter().filter(|unit| listed(held, unit, 1) == Some("loaded"));
+    ["shutdown.target", "sysinit.target"].into_iter().chain(early).collect()
+}
+
+/// A property for `busctl`: its name, its type and the words of its value.
+fn property(name: &str, kind: &str, value: &[&str]) -> Vec<String> {
+    [name, kind].iter().chain(value).map(ToString::to_string).collect()
+}
+
+/// A property that is a list of units.
+fn units(name: &str, list: &[&str]) -> Vec<String> {
+    let mut words = property(name, "as", &[&list.len().to_string()]);
+    words.extend(list.iter().map(ToString::to_string));
+    words
+}
+
+/// The arguments of `busctl` that have systemd start the first of `names`,
+/// which runs `program` with `words`, and hold the second.
+pub fn start_args(names: &Units, program: &str, words: &[&str], before: &[&str]) -> Vec<String> {
+    let micros = |time: Duration| time.as_micros().to_string();
+    let mut command = vec!["1".to_string(), program.to_string(), words.len().to_string()];
+    command.extend(words.iter().map(ToString::to_string));
+    command.push("false".into());
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    let first = [
+        property("Type", "s", &["notify"]),
+        property("ExecStart", "a(sasb)", &command),
+        property("TimeoutStartUSec", "t", &[&micros(START)]),
+        property("TimeoutStopUSec", "t", &[&micros(STOP)]),
+        property("CollectMode", "s", &["inactive-or-failed"]),
+        // Without the default ones, which order it after `sysinit.target`.
+        property("DefaultDependencies", "b", &["false"]),
+        units("Conflicts", &["shutdown.target"]),
+        units("Before", before),
+        units("OnSuccess", &[&names.last]),
+    ];
+    let last = [
+        property("Type", "s", &["oneshot"]),
+        property("CollectMode", "s", &["inactive-or-failed"]),
+        property("DefaultDependencies", "b", &["false"]),
+        units("Requires", &["systemd-poweroff.service"]),
+        units("After", &["systemd-poweroff.service"]),
+        property("SuccessAction", "s", &["kexec-force"]),
+    ];
+    let manager = "org.freedesktop.systemd1.Manager";
+    let [service, path] = ["org.freedesktop.systemd1", "/org/freedesktop/systemd1"];
+    let call = ["call", service, path, manager, "StartTransientUnit", "ssa(sv)a(sa(sv))"];
+    let mut args: Vec<String> = call.iter().map(ToString::to_string).collect();
+    args.extend([names.first.clone(), "fail".into(), first.len().to_string()]);
+    args.extend(first.into_iter().flatten());
+    args.extend(["1".into(), names.last.clone(), last.len().to_string()]);
+    args.extend(last.into_iter().flatten());
+    args
+}
+
+/// Have systemd start the two units and wait until the first one's program
+/// has reported in. An error leaves at most a unit that ends by itself once
+/// this process has.
+pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
+    let systemctl = systemctl.ok_or_else(|| io::Error::other("no systemctl"))?;
+    let mut id = [0u8; 4];
+    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut id)?;
+    let names = Units::of(u32::from_ne_bytes(id));
+    let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)
+        .ok_or_else(|| io::Error::other("systemd did not say which units it holds"))?;
+    let own = std::process::id().to_string();
+    let tool = systemctl.to_str().ok_or_else(|| io::Error::other("systemctl's path"))?;
+    // Through this process's own link: the copy in RAM has no other path.
+    let program = format!("/proc/{own}/exe");
+    let args = start_args(&names, &program, &["copy", VERB, &own, tool], &before(&held));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if tools::run(busctl, &args, TOOL_BUDGET) != Outcome::Done {
+        return Err(io::Error::other("systemd did not take it"));
+    }
+    let deadline = Instant::now() + START;
+    while !alive(Some(systemctl), &names) {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("its program did not report in"));
+        }
+        std::thread::sleep(POLL);
+    }
+    Ok(names)
+}
+
+/// Whether the first unit runs, with its program reported in. Both units are
+/// ones systemd holds, so it reads nothing for the answer.
+pub fn alive(systemctl: Option<&Path>, names: &Units) -> bool {
+    let held = systemctl
+        .and_then(|systemctl| tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET))
+        .unwrap_or_default();
+    listed(&held, &names.first, 2) == Some("active")
+        && listed(&held, &names.last, 1) == Some("loaded")
+}
+
+/// The verb of the first unit's program.
+pub const VERB: &str = "let-go";
+
+/// The arguments of `systemctl` for the jobs systemd has queued.
+const LIST_JOBS: [&str; 5] = ["list-jobs", "--plain", "--no-legend", "--no-pager", "--full"];
+
+/// Whether `jobs`, one line each (number, unit, type, state), hold the start
+/// of a power-off.
+pub fn powers_off(jobs: &str) -> bool {
+    jobs.lines().any(|line| {
+        let mut words = line.split_whitespace().skip(1);
+        words.next() == Some("poweroff.target") && words.next() == Some("start")
+    })
+}
+
+/// What the first unit's program does at its stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// Let the network functions go: the second unit then runs.
+    LetGo,
+    /// Power off at once: a kernel is loaded and no power-off is under way.
+    PowerOff,
+    /// End as failed: with nothing loaded, a kexec would be a plain restart.
+    Fail,
+}
+
+/// What a stop of the first unit means, from systemd's `jobs` ([`LIST_JOBS`];
+/// `None` when it did not answer) and whether a kernel is `loaded`; one that
+/// does not read counts as loaded, but is never entered.
+pub fn stopped(jobs: Option<&str>, loaded: &io::Result<bool>) -> Stopped {
+    match (jobs.is_some_and(powers_off), loaded) {
+        (true, Ok(true)) => Stopped::LetGo,
+        (true, Err(_)) | (_, Ok(false)) => Stopped::Fail,
+        (false, Ok(true) | Err(_)) => Stopped::PowerOff,
+    }
+}
+
+/// What the program does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// It goes on waiting.
+    Wait,
+    /// Its unit is being stopped.
+    Stop,
+    /// `activate` has ended with nothing loaded: nothing is left to do.
+    Leave,
+}
+
+/// The next step, with a SIGTERM read (`term`), `activate` still there or not
+/// (`entry`), and whether a kernel is `loaded`. A state that does not read
+/// waits: it only ends the wait, and the stop looks again.
+pub fn next(term: bool, entry: bool, loaded: impl FnOnce() -> io::Result<bool>) -> Next {
+    if term {
+        Next::Stop
+    } else if !entry && matches!(loaded(), Ok(false)) {
+        Next::Leave
+    } else {
+        Next::Wait
+    }
+}
+
+/// Tell systemd that the program is ready, over the socket it names.
+fn report_in(socket: &std::ffi::OsStr) -> io::Result<()> {
+    let sender = std::os::unix::net::UnixDatagram::unbound()?;
+    sender.send_to(b"READY=1", socket).map(drop)
+}
+
+/// The first unit's program: wait for the unit's stop, let every network
+/// function go, and end well. Every other end is an error, after which
+/// systemd leaves the second unit alone. `entry` is `activate`'s process
+/// number and `systemctl` the tool `activate` found.
+pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGPIPE, SIGTERM};
+    // systemd counts an end by one of these four as a good one.
+    for signal in [SIGHUP, SIGINT, SIGPIPE] {
+        crate::ignore(signal)?;
+    }
+    let term = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(SIGTERM, Arc::clone(&term))?;
+    let entry = entry.parse().ok().and_then(ProcessHandle::open);
+    let entry = entry.ok_or_else(|| io::Error::other("the entry has ended"))?;
+    let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
+    report_in(&std::env::var_os("NOTIFY_SOCKET").ok_or_else(|| io::Error::other("no unit"))?)?;
+    loop {
+        match next(term.load(Ordering::SeqCst), entry.is_alive(), loaded) {
+            Next::Wait => std::thread::sleep(POLL),
+            Next::Leave => return Err(io::Error::other("the entry has ended")),
+            Next::Stop => break,
+        }
+    }
+    let jobs = tools::run_output(systemctl, &LIST_JOBS, TOOL_BUDGET);
+    match stopped(jobs.as_deref(), &loaded()) {
+        Stopped::LetGo => netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop),
+        Stopped::PowerOff => Err(power::off_then_unload(&Real, load::unload)),
+        Stopped::Fail => Err(io::Error::other("no kernel is loaded")),
+    }
+}
+
+#[cfg(test)]
+#[path = "handover_tests.rs"]
+mod tests;

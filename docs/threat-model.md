@@ -151,7 +151,7 @@ restart. There is no override. A refusal prints its identifier, and
   a shell that writes each command to its history as it runs, for sudo's own
   log file and for core dumps kept on a disk it only warns.
 - **What would stop the restart**: a program that blocks the shutdown, a
-  masked `kexec.target`, a container, a unit that stops when the shell ends, a
+  masked `poweroff.target`, a container, a unit that stops when the shell ends, a
   kernel load that is not allowed or already done.
 - **The hardware**: no IOMMU or one in passthrough, attached removable media, a
   volume's disk behind Thunderbolt or USB4, graphics that cannot start again
@@ -327,7 +327,6 @@ means that a fix is a pull request, not that it is in the code.
 
 | Severity | Finding | State |
 |---|---|---|
-| Medium | At the restart itself systemd reads the decoy's `kexec.target` and `systemd-kexec.service`, after the time in which NAILS keeps access times from changing. On a root mounted `relatime` a new access time on them could reach the disk and date the entry (found by reading the code, not measured). | in work |
 | Low | On x86 the entry disarms a wake alarm the decoy had set (found by reading the code). | open |
 
 ## What has not been validated

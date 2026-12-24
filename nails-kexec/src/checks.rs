@@ -65,10 +65,10 @@
 //! armed across the kexec, no hardware watchdog timer running (such as the
 //! chipset's `iTCO_wdt`, which firmware can start; one that does not show
 //! its state refuses too), no crash reporter that would keep a report of an
-//! oops on the disk, systemd's two units of a kexec restart loaded
-//! (`kexec.target` and `systemd-kexec.service`: logind refuses the reboot
-//! when the target is masked or missing), a systemd that is recent enough
-//! ([`systemd_version`]), and the program running in the
+//! oops on the disk, systemd's two units of a power-off loaded
+//! (`poweroff.target` and `systemd-poweroff.service`: logind refuses the
+//! power-off when the target is masked or missing), a systemd that is recent
+//! enough ([`systemd_version`]), and the program running in the
 //! computer's first process namespace. In a child namespace (a container,
 //! or `unshare`) its kills would not reach the shells outside, and a
 //! power-off would end only that namespace and leave the machine running,
@@ -335,10 +335,10 @@ pub struct Facts {
     pub system_conf: Vec<String>,
     /// The link `/proc/self/ns/pid`, as text.
     pub pid_ns: String,
-    /// The load states of `kexec.target` and `systemd-kexec.service`, a line
-    /// each, as `systemctl` prints them for [`KEXEC_UNITS`]; `None` when
-    /// systemd did not answer.
-    pub kexec_units: Option<String>,
+    /// The load states of `poweroff.target` and `systemd-poweroff.service`, a
+    /// line each, as `systemctl` prints them for [`POWER_OFF_UNITS`]; `None`
+    /// when systemd did not answer.
+    pub power_off_units: Option<String>,
     /// The hardware watchdogs under [`WATCHDOG_CLASS`]; `None` when the
     /// directory could not be read.
     pub watchdogs: Option<Vec<Watchdog>>,
@@ -474,8 +474,9 @@ pub fn judge_here(facts: &Facts) -> Vec<Refusal> {
     refused
 }
 
-/// The two units of a kexec restart.
-pub const KEXEC_UNITS: [&str; 2] = ["kexec.target", "systemd-kexec.service"];
+/// The two units of the power-off that becomes the restart
+/// ([`crate::handover`]).
+pub const POWER_OFF_UNITS: [&str; 2] = ["poweroff.target", "systemd-poweroff.service"];
 
 /// The arguments of `systemctl` for the units systemd holds, one line each:
 /// name, load state, active state. systemd answers from its memory. Asked
@@ -493,31 +494,31 @@ const LIST_FILES: [&str; 6] =
     ["--root=/", "list-unit-files", "--plain", "--no-legend", "--no-pager", "--full"];
 
 /// The word at `column` of the line of `list` that starts with `unit`.
-fn listed<'a>(list: &'a str, unit: &str, column: usize) -> Option<&'a str> {
+pub(crate) fn listed<'a>(list: &'a str, unit: &str, column: usize) -> Option<&'a str> {
     let line = list.lines().find(|line| line.split_whitespace().next() == Some(unit))?;
     line.split_whitespace().nth(column)
 }
 
 /// The state of `unit`'s file ([`LIST_FILES`]), empty when it has none;
-/// `None` when `systemctl` did not answer. [`KEXEC_UNITS`] are asked for too:
+/// `None` when `systemctl` did not answer. [`POWER_OFF_UNITS`] are asked for too:
 /// systemd ships both, so a list without either is no answer.
 pub fn file_state(systemctl: &Path, unit: &str) -> Option<String> {
     let mut args = LIST_FILES.to_vec();
-    args.extend(KEXEC_UNITS);
+    args.extend(POWER_OFF_UNITS);
     args.push(unit);
     let list = tools::run_output(systemctl, &args, TOOL_BUDGET)?;
-    KEXEC_UNITS.iter().find(|unit| listed(&list, unit, 1).is_some())?;
+    POWER_OFF_UNITS.iter().find(|unit| listed(&list, unit, 1).is_some())?;
     Some(listed(&list, unit, 1).unwrap_or_default().to_owned())
 }
 
-/// The load states of [`KEXEC_UNITS`], one line each: the one systemd holds,
+/// The load states of [`POWER_OFF_UNITS`], one line each: the one systemd holds,
 /// and for a unit it does not hold what its file says it would be. `None`
 /// with no `systemctl`, or when it did not answer.
-pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
+pub fn power_off_units(systemctl: Option<&Path>) -> Option<String> {
     let systemctl = systemctl?;
     let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)?;
     let mut states = String::new();
-    for unit in KEXEC_UNITS {
+    for unit in POWER_OFF_UNITS {
         let file = file_state(systemctl, unit)?;
         let on_disk = match file.as_str() {
             "" => "not-found",
@@ -533,9 +534,9 @@ pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
     Some(states)
 }
 
-/// Whether `text`, the answer of [`kexec_units`], says both units are
+/// Whether `text`, the answer of [`power_off_units`], says both units are
 /// loaded: two states, both `loaded`.
-fn kexec_units_loaded(text: &str) -> bool {
+fn power_off_units_loaded(text: &str) -> bool {
     let states: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     states == ["loaded", "loaded"]
 }
@@ -695,9 +696,9 @@ pub fn judge(facts: &Facts) -> Vec<Refusal> {
         refused.push(Refusal::new("watchdog", text));
     }
     refused.extend(hardware_watchdog(facts.watchdogs.as_deref()));
-    if facts.kexec_units.as_deref().map(kexec_units_loaded) != Some(true) {
-        let text = "systemd would not start the restart: kexec.target or systemd-kexec.service \
-                    is masked or missing, or systemd did not answer";
+    if facts.power_off_units.as_deref().map(power_off_units_loaded) != Some(true) {
+        let text = "systemd would not start the restart: poweroff.target or \
+                    systemd-poweroff.service is masked or missing, or systemd did not answer";
         refused.push(Refusal::new("kexec-target", text));
     }
     if facts.pid_ns.trim() != FIRST_PID_NS {

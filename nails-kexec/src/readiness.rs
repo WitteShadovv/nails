@@ -281,7 +281,7 @@ pub fn remedy(id: &str) -> Text {
         "load-kexec" => terminal!("set LOAD_KEXEC=false in /etc/default/kexec"),
         "kexec-target" => {
             terminal!(
-                "unmask both units: systemctl unmask kexec.target systemd-kexec.service; if one is missing, install the systemd package that holds it"
+                "unmask both units: systemctl unmask poweroff.target systemd-poweroff.service; if one is missing, install the systemd package that holds it"
             )
         }
         "systemd-version" => {

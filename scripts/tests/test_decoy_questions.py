@@ -51,8 +51,8 @@ ASKED: dict[str, tuple[int, str]] = {
     "nails-enter/src/gpu.rs": (1, WORD),
     "nails-enter/src/logind.rs": (
         5,
-        "logind's settings, logins and inhibitors, in memory; the reboot has "
-        "systemd load the units of a kexec restart, which is the entry itself",
+        "logind's settings, logins and inhibitors, in memory; the power-off has "
+        "systemd load what it loads at every power-off",
     ),
     "nails-forensics/src/verify/journal.rs": (1, "not reached by the entry"),
     "nails-kexec/src/activate.rs": (
@@ -71,6 +71,11 @@ ASKED: dict[str, tuple[int, str]] = {
     "nails-kexec/src/clone.rs": (1, WORD),
     "nails-kexec/src/entry.rs": (2, SESSION),
     "nails-kexec/src/guard.rs": (1, "systemd's own state, in memory"),
+    "nails-kexec/src/handover.rs": (
+        3,
+        "the call that starts two units with no file, which has systemd read "
+        "systemd-poweroff.service as every power-off does; the jobs in memory",
+    ),
     "nails-kexec/src/power.rs": (1, SESSION),
     "nails-kexec/src/pre_entry.rs": (1, "the find of the tool checks.rs runs"),
     "nails-kexec/src/readiness.rs": (3, "the finds of tools"),

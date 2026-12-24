@@ -64,6 +64,13 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
+        // It says nothing: its words would be in the decoy's journal.
+        Verb::LetGo { entry, systemctl } => {
+            return match crate::handover::run(&entry, Path::new(&systemctl)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
         Verb::Status => root().and_then(|()| {
             let systemctl = tools::find(None, "systemctl");
             let active = |unit: &str| unit_active(systemctl.as_deref(), unit);
@@ -126,6 +133,7 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
         | Verb::Emergency
         | Verb::Listen
         | Verb::Guard
+        | Verb::LetGo { .. }
         | Verb::Refence => None,
         Verb::Activate { .. }
         | Verb::Check { .. }

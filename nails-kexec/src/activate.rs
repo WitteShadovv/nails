@@ -13,14 +13,13 @@ use crate::waiting::{UPDATE_NOTE, update_waiting};
 use crate::wiped::Wiped;
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, battery, drives, firmware, guard, header, identity, iommu, journal, network,
-    offer, platform, pre_entry, report, settings, volume,
+    Cancel, Refusal, battery, drives, firmware, guard, handover, header, identity, iommu, journal,
+    network, offer, platform, pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{
-    attached, clock, close, crashlog, drive, gpu, initrd, kernel, load, logind, memfd, netdma,
-    stack,
+    attached, clock, close, crashlog, drive, gpu, initrd, kernel, load, logind, memfd, stack,
 };
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
@@ -323,7 +322,7 @@ pub(crate) fn judged() -> Result<Vec<Refusal>, Refusal> {
         cmdline,
         system_conf,
         pid_ns: read_link("/proc/self/ns/pid")?,
-        kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
+        power_off_units: checks::power_off_units(tools::find(None, "systemctl").as_deref()),
         watchdogs: checks::watchdogs(Path::new(checks::WATCHDOG_CLASS)).ok(),
     };
     let mut refused = checks::judge_here(&facts);
@@ -828,6 +827,7 @@ struct Real<'a> {
     busctl: &'a Path,
     systemctl: Option<&'a Path>,
     guard: Option<Child>,
+    units: Option<handover::Units>,
 }
 
 impl Machine for Real<'_> {
@@ -840,6 +840,13 @@ impl Machine for Real<'_> {
     fn start_guard(&mut self) -> io::Result<()> {
         self.guard = Some(guard::spawn(self.busctl, self.systemctl)?);
         Ok(())
+    }
+    fn hold_restart(&mut self) -> io::Result<()> {
+        self.units = Some(handover::start(self.busctl, self.systemctl)?);
+        Ok(())
+    }
+    fn restart_held(&mut self) -> bool {
+        self.units.as_ref().is_some_and(|held| handover::alive(self.systemctl, held))
     }
     fn guard_alive(&mut self) -> bool {
         self.guard.as_mut().is_some_and(guard::alive)
@@ -856,11 +863,8 @@ impl Machine for Real<'_> {
             Ok(()) | Err(_) => {}
         }
     }
-    fn unbind_network(&mut self) -> io::Result<()> {
-        netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)
-    }
-    fn reboot(&mut self) -> Outcome {
-        logind::reboot_via_kexec(self.busctl)
+    fn ask_power_off(&mut self) -> Outcome {
+        logind::power_off(self.busctl)
     }
     fn unload(&mut self) -> io::Result<bool> {
         load::unload().and_then(|()| load::loaded(Path::new(load::KEXEC_LOADED)))
@@ -1056,6 +1060,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         busctl: &busctl,
         systemctl: systemctl.as_deref(),
         guard: None,
+        units: None,
     };
     Ok(finish::finish(&mut machine))
 }

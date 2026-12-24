@@ -568,13 +568,17 @@ impl Machine for Race<'_> {
         Ok(())
     }
     fn zero_ram_disk(&mut self) {
-        self.acts.push("zero");
+        self.act("zero");
     }
-    fn unbind_network(&mut self) -> io::Result<()> {
-        self.act("unbind");
+    fn hold_restart(&mut self) -> io::Result<()> {
+        self.acts.push("hold");
         Ok(())
     }
-    fn reboot(&mut self) -> Outcome {
+    fn restart_held(&mut self) -> bool {
+        self.acts.push("held");
+        true
+    }
+    fn ask_power_off(&mut self) -> Outcome {
         self.acts.push("reboot");
         Outcome::Done
     }
@@ -623,7 +627,7 @@ fn race(cancel: &Cancel) -> (usize, usize) {
         match finish(&mut m) {
             Ended::Handed => handed += 1,
             Ended::Refused(why) => {
-                assert_eq!(m.acts, ["guard", "zero", "unload"], "{}", why.text);
+                assert_eq!(m.acts, ["hold", "guard", "zero", "unload"], "{}", why.text);
                 assert!(why.text.contains("did not report in"), "{}", why.text);
                 refused += 1;
             }
@@ -682,7 +686,7 @@ fn child_races_with_the_hangup_handled() {
 /// The end with a guard started and looked at for real, killed (as root or
 /// the OOM killer would) or stopped after its report: at the first kill,
 /// the look before the load refuses with nothing loaded, the RAM disk
-/// zeroed first; at the unbind, after the load, the look before the reboot
+/// zeroed first; at the zeroing after the load, the look before the reboot
 /// call powers off, and unloads first, since the guard that would power off
 /// for the image is gone. Neither asks for the reboot.
 #[test]
@@ -695,8 +699,8 @@ fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
     for (at, sent) in [
         ("kill", Signal::KILL),
         ("kill", Signal::STOP),
-        ("unbind", Signal::KILL),
-        ("unbind", Signal::STOP),
+        ("zero", Signal::KILL),
+        ("zero", Signal::STOP),
     ] {
         let ending = Some((at, sent));
         let mut m = Race {
@@ -712,12 +716,12 @@ fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
         let acts = match (at, ended) {
             ("kill", Ended::Refused(why)) => {
                 assert!(why.text.contains("stopped before the load"), "{case}: {}", why.text);
-                vec!["guard", "kill", "alive", "zero", "unload"]
+                vec!["hold", "guard", "kill", "alive", "zero", "unload"]
             }
-            ("unbind", Ended::PowerOff(why)) => {
+            ("zero", Ended::PowerOff(why)) => {
                 assert!(why.text.contains("stopped before the restart"), "{case}: {}", why.text);
-                let mut acts = vec!["guard", "kill", "alive", "load", "zero", "unbind", "kill"];
-                acts.extend(["alive", "alive", "unload"]);
+                let mut acts = vec!["hold", "guard", "kill", "alive", "held", "load", "zero"];
+                acts.extend(["kill", "alive", "alive", "unload"]);
                 acts
             }
             (_, ended) => panic!("{case}: {ended:?}"),

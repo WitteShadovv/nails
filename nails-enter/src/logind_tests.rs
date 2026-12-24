@@ -4,28 +4,32 @@
 use super::*;
 
 #[test]
-fn the_reboot_asks_logind_to_kexec() {
+fn the_end_asks_logind_for_a_power_off() {
     assert_eq!(
-        reboot_args(),
+        power_off_args(),
         [
             "call",
             "org.freedesktop.login1",
             "/org/freedesktop/login1",
             "org.freedesktop.login1.Manager",
-            "RebootWithFlags",
-            "t",
-            "2"
+            "PowerOff",
+            "b",
+            "false"
         ]
     );
 }
 
-/// The reboot call waits for logind's answer as long as the tool runner
+/// The call waits for logind's answer as long as the tool runner
 /// lets it: with a `--timeout` of its own, `busctl` gives up on a logind that
 /// answers late and ends with an error, which reads as a refusal while
 /// logind still acts on the call.
 #[test]
-fn the_reboot_call_sets_no_timeout_of_its_own() {
-    assert!(!reboot_args().iter().any(|arg| arg.starts_with("--timeout")), "{:?}", reboot_args());
+fn the_power_off_call_sets_no_timeout_of_its_own() {
+    assert!(
+        !power_off_args().iter().any(|arg| arg.starts_with("--timeout")),
+        "{:?}",
+        power_off_args()
+    );
 }
 
 #[test]

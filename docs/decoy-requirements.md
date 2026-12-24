@@ -56,7 +56,7 @@ computer afterwards.
 | Discards allowed on the volume | `backend-detect` | They can show or destroy hidden data ([backends.md](backends.md#discards-trim)). |
 
 What could stop the restart is refused too: a program that blocks the shutdown
-(`shutdown-blockers`), a masked `kexec.target` (`kexec-target`), a systemd older than 254
+(`shutdown-blockers`), a masked `poweroff.target` (`kexec-target`), a systemd older than 254
 (`systemd-version`), a kernel load
 that is not allowed (`kexec-disabled`, `kexec-limit`), a kexec-tools that loads
 its own kernel (`load-kexec`), a watchdog (`watchdog`, `hardware-watchdog`) and

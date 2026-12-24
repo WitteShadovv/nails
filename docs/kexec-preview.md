@@ -717,13 +717,21 @@ computer then turns off
 - **A refusal, up to the final load.** `activate` overwrites the RAM disk and
   stops. The running system keeps running, with the volume closed. (Should a
   kernel be loaded then that does not unload, it powers off instead.)
-- **The restart into the loaded kernel.**
+- **The restart into the loaded kernel.** `activate` asks logind for an ordinary
+  power-off. Two systemd units that `activate` started before the load, held in
+  memory only, turn its last step into the restart. The first one lets the
+  network cards go once every service, login prompt and session has ended, so no
+  program of the running system reads a file because a card went away. If one
+  of the two units fails, for one because a card does not let go within ten
+  seconds, the power-off stays an ordinary one. The units have names like
+  `run-1a2b3c4d.service`, which the running system's journal, in RAM only,
+  shows, and so does the screen when it lists what stops.
 - **A power-off, from the final load on.** While it loads, the running kernel
   copies the RAM disk into memory of its own, and it frees that memory as it
   is: when the load fails, and when the kernel is unloaded. Nothing `activate`
   can do wipes it. So once the final load has begun there is no way back to the
-  running system. A failed load, a signal, a network card that does not let go,
-  a guard that is gone, a restart that logind refuses: each powers the computer
+  running system. A failed load, a signal, a guard or a unit
+  that is gone, a power-off that logind refuses: each powers the computer
   off at once, after a sync of at most a second, with no orderly shutdown and
   with nothing printed first. Only when that power-off fails does `activate`
   unload the kernel and say why, and that the computer must be switched off by
@@ -748,8 +756,8 @@ file systems replay their journals at its next start, which dates an abrupt
 stop. Nothing records why the computer went off: no trace may go to the running
 system's disk, and the volume is closed. That is why
 `activate` makes its checks before the question or right after it. And on a computer where a
-network card needs more than the guard's 30 seconds to let go, every attempt
-ends in a power-off.
+network card needs more than ten seconds to let go, every attempt ends in a
+power-off, an orderly one.
 
 A second process, the guard, watches the restart. It stops watching when the
 shutdown that boots the kernel does not come within 30 seconds of its start,
@@ -766,7 +774,7 @@ says to power off with `emergency` if an entry stopped halfway.
 
 What would stop the restart and can be known before, `activate` refuses before
 the keys are formed. Before its question it refuses a program that blocks a
-shutdown, a masked or missing `kexec.target` or `systemd-kexec.service`, a
+shutdown, a masked or missing `poweroff.target` or `systemd-poweroff.service`, a
 container or another process namespace, a systemd unit that stops when the
 shell ends, a hardware clock that does not read (`/dev/rtc0`, which another
 program may hold open), and a kernel in the volume without a driver for that

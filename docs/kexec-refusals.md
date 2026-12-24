@@ -274,7 +274,7 @@ the advice.
 | `kexec-limit` | A kexec load limit counts the loads. | Remove `kernel.kexec_load_limit_reboot` from `/etc/sysctl.conf`, `/etc/sysctl.d/` and the kernel command line if it is set there, then restart. |
 | `kexec-load` | The kernel did not load, as when Secure Boot or lockdown refuse it. | Use a kernel this computer's Secure Boot and lockdown accept. |
 | `kexec-loaded` | A kernel is loaded already. | `activate --cancel`, which unloads it and powers off. |
-| `kexec-target` | `kexec.target` or `systemd-kexec.service` is masked or missing. | Unmask both. |
+| `kexec-target` | `poweroff.target` or `systemd-poweroff.service` is masked or missing. | Unmask both. |
 | `kexec-unload` | The kernel of the trial load did not unload. It holds no key. | Save your work, then `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | `load-kexec` | kexec-tools loads a kernel of its own at shutdown (`LOAD_KEXEC`). | Turn it off in `/etc/default/kexec` and its service. |
 | `systemd-version` | The decoy runs a systemd older than 254, or systemd did not tell its version. `init` refuses it too. | Use a release with systemd 254 or newer. |

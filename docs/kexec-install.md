@@ -228,8 +228,8 @@ distribution sections below give the commands.
   wait for it). No offline update may be pending when you clone (`clone-busy`).
 - **No kexec of its own.** No `LOAD_KEXEC=true` in `/etc/default/kexec`
   (`load-kexec`), no `kexec_load_disabled` and no load limit (`kexec-disabled`,
-  `kexec-limit`), and systemd's `kexec.target` and `systemd-kexec.service` not
-  masked (`kexec-target`).
+  `kexec-limit`), and systemd's `poweroff.target` and `systemd-poweroff.service`
+  not masked (`kexec-target`).
 - **systemd 254 or newer** (`systemd-version`). `init` refuses an older one too.
 - **No record of smartd's** (`smartd-log`): no attribute log or saved
   state in `/var/lib/smartmontools`, and no running smartd that writes one.

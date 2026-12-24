@@ -1382,12 +1382,12 @@ def _killed_after_load(machine: Any, boot: Boot) -> list[str]:
 
 
 def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
-    """logind refuses the restart after the final load: ``activate`` must
+    """logind refuses the power-off after the final load: ``activate`` must
     power the decoy off itself, at once, and write no word before it. At the
-    question the test masks ``kexec.target`` for this boot. The entry read
+    question the test masks ``poweroff.target`` for this boot. The entry read
     that unit's load state among the kexec facts before the question, and
     the questions it asks logind later do not ask it again, so it goes on
-    through the close and the load, and logind refuses the reboot call. No
+    through the close and the load, and logind refuses the call. No
     race: the power-off must come within :data:`ACTIVATE_OFF` of the answer,
     so it is ``activate``'s own, the only place its power-off arm runs, and
     the console must hold none of the words of that way out, which would
@@ -1405,12 +1405,13 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
     machine.wait_for_console_text(QUESTION, timeout=HOLD_WAIT)
     machine.succeed(
         "mkdir -p /run/systemd/system.control",
-        "ln -sf /dev/null /run/systemd/system.control/kexec.target",
+        "ln -sf /dev/null /run/systemd/system.control/poweroff.target",
         "systemctl daemon-reload",
     )
-    state = machine.succeed("systemctl show --property=LoadState --value kexec.target")
+    asking = "systemctl show --property=LoadState --value poweroff.target"
+    state = machine.succeed(asking)
     if state.strip() != "masked":
-        raise FlowError(f"kexec.target reads {state.strip()!r} after the mask")
+        raise FlowError(f"poweroff.target reads {state.strip()!r} after the mask")
     asked = len(machine.get_console_log())
     answered = time.monotonic()
     _answer(machine, "yes")
@@ -1424,7 +1425,7 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
             f"{ACTIVATE_OFF} s: not activate's own power-off"
         )
     after = machine.get_console_log()[asked:]
-    for words in ("logind refused the restart", "the power-off did not happen"):
+    for words in ("logind refused the power-off", "the power-off did not happen"):
         if words in after:
             failures.append(f"activate wrote {words!r} before its power-off")
     return failures

@@ -49,10 +49,11 @@
 //!      configuration, with the keys and the hardware clock's second
 //!      reading, which must have moved with the time since the first,
 //!      appended to the RAM disk, and the kernel's ring buffer emptied;
-//!   9. the end ([`finish`]): the guard started and its report
-//!      awaited, the operator's shells killed, the guard looked at, the final
-//!      load, every network function let go, the shells killed again, the
-//!      guard looked at again, and logind asked for the reboot that kexecs.
+//!   9. the end ([`finish`]): systemd starts the two units that turn a
+//!      power-off into the kexec ([`handover`]), the guard started and its
+//!      report awaited, the operator's shells killed, both looked at, the
+//!      final load, the shells killed again, both looked at again, and logind
+//!      asked for the power-off, in which the network functions are let go.
 //!      Up to the final load a way out refuses and the decoy keeps running;
 //!      from the final load on every way out is the kexec or a power-off,
 //!      since the running kernel may hold the keys by then and an unload
@@ -108,6 +109,7 @@ pub mod entry;
 pub mod finish;
 pub mod firmware;
 pub mod guard;
+pub mod handover;
 pub mod header;
 pub mod holders;
 pub mod identity;
