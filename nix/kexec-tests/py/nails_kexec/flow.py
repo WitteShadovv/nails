@@ -84,7 +84,17 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, expiry, handover, nvme, session, standby, usbguard, verdict
+from . import (
+    atimes,
+    bitmaps,
+    expiry,
+    handover,
+    nvme,
+    session,
+    standby,
+    usbguard,
+    verdict,
+)
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -1240,6 +1250,7 @@ def run_off(
         ("limit", _load_limit),
         ("loaded", _left_loaded),
         ("tainted", _tainted),
+        ("atimes", _access_times),
     )
     failures: list[str] = []
     for name, row in rows:
@@ -1522,6 +1533,30 @@ def _load_limit(machine: Any, boot: Boot) -> list[str]:
         failures.append(f"the limited entry left kexec_loaded at {loaded}")
     if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
         failures.append("the limited entry left the volume unmounted")
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=POWER_OFF)
+    return failures
+
+
+def _access_times(machine: Any, boot: Boot) -> list[str]:
+    """``check``, and ``activate`` answered no, on a decoy whose every access
+    time is three days old: neither may change one of a file, a directory or
+    a link of the decoy's root (:mod:`atimes`). The row then ends in the
+    decoy's own power-off, asked by the test."""
+    check = ACTIVATE.removesuffix("activate") + "check"
+    failures = atimes.scan(
+        machine,
+        _detached,
+        {
+            "check": (atimes.watched(check), "Ready: every check passed"),
+            "activate": (
+                f"printf 'no\\n' | {atimes.watched(ACTIVATE)}",
+                "(not-confirmed)",
+            ),
+        },
+    )
     machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
