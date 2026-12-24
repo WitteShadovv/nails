@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ci import kexec_distro
+from ci import kexec_calamares, kexec_distro
 
 GOOD = [
     "PROBE begin",
@@ -333,6 +333,43 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("install -y acct", str(refuses["setup"]))
         for name, spec in cells.items():
             self.assertLessEqual(set(spec), kexec_distro.SPEC_KEYS, name)
+
+    def test_the_calamares_decoy_has_the_stock_line(self) -> None:
+        self.assertTrue(kexec_distro.DISTROS["kexec-clone-d13-calamares"]["calamares"])
+        uuid = "0a1b2c3d-0000-4000-8000-000000000001"
+        # As calamares 3.3.14 prints it with Debian 13's crypttabOptions.
+        self.assertEqual(
+            kexec_calamares.crypttab_line(uuid),
+            f"luks-{uuid} UUID={uuid}     /crypto_keyfile.bin "
+            "luks,discard,keyscript=/bin/cat",
+        )
+        root = kexec_calamares.fstab(uuid, "AB12-34CD").splitlines()[1].split()
+        self.assertEqual(root[:3], [f"/dev/mapper/luks-{uuid}", "/", "ext4"])
+
+    def test_grubs_question_is_answered_once(self) -> None:
+        class Asked(kexec_distro.VM):
+            def __init__(self, work: Path) -> None:
+                self.work, self.lines, self.on_line = work, [], []
+                self.passphrase = "secret"
+
+        ours, guest = socket.socketpair()
+        with tempfile.TemporaryDirectory() as tmp:
+            vm = Asked(Path(tmp))
+            reader = threading.Thread(target=vm._read, args=(ours,), daemon=True)
+            reader.start()
+            guest.sendall(b"Welcome\nEnter passphrase for hd0,")
+            guest.sendall(b"msdos5 (0a1b): ")
+            typed = b""
+            guest.settimeout(10)
+            while not typed.endswith(b"\r"):
+                typed += guest.recv(64)
+            guest.settimeout(2)
+            with self.assertRaises(TimeoutError):
+                guest.recv(64)
+            guest.close()
+            reader.join(10)
+        ours.close()
+        self.assertEqual(typed, b"secret\r")
 
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec

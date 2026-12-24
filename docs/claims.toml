@@ -1129,6 +1129,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/recorded_tests.rs::sudos_settings_refuse_for_the_user_they_record", "nails-kexec/src/recorded_tests.rs::a_recorder_anywhere_above_refuses_and_a_script_of_that_name_does_not", "nails-kexec/src/recorded_tests.rs::it_is_asked_before_the_verbs_first_word"]
 
 [[claim]]
+id = "dr-installer-crypttab-lines"
+doc = "docs/decoy-requirements.md"
+anchor = "Any other `keyscript=` with a path as its key"
+kind = "rust-test"
+proof = ["nails-core/src/preflight/checks/backend_entries_forms_tests.rs::the_line_an_installer_writes_for_its_encrypted_system_passes", "nails-core/src/preflight/checks/backend_entries_forms_tests.rs::a_cat_keyscript_line_passes_only_for_a_plain_key_file", "nails-core/src/preflight/checks/backend_entries_forms_tests.rs::a_crypttab_line_with_text_after_its_options_is_refused"]
+
+[[claim]]
 id = "mg-gone-lines"
 doc = "docs/migration.md"
 anchor = "are refused with a line that names this guide"

@@ -91,7 +91,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from ci import kexec_decoy
+from ci import kexec_calamares, kexec_decoy
 
 #: Each cell's image, the packages it adds, and what makes it differ:
 #: ``secure_boot`` (OVMF with Microsoft's keys and Secure Boot on, so the
@@ -158,6 +158,15 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": kexec_decoy.PACKAGES,
         "checks": True,
+    },
+    # A decoy installed encrypted as Debian's live images install one
+    # (ci/kexec_calamares.py): /boot inside the LUKS1 root, the key file in
+    # the initramfs and `keyscript=/bin/cat` in crypttab. The whole flow, and
+    # the decoy started again after the session.
+    "kexec-clone-d13-calamares": {
+        "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
+        "packages": "cryptsetup perl python3-gi",
+        "calamares": True,
     },
     # Arch has no stock Hetzner image: its own cloud image is the one place
     # an Arch decoy runs. pacman installs without upgrading (an upgraded
@@ -360,6 +369,8 @@ SPEC_KEYS = {
     # Only the checks of ci/kexec_decoy.py run.
     "checks",
     "atimes",
+    # The decoy is installed encrypted, as Calamares does it on Debian.
+    "calamares",
 }
 
 #: Where the project's desktop test images are published
@@ -717,6 +728,10 @@ def run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, check=True, text=True, **kw)  # type: ignore[call-overload]
 
 
+#: GRUB's prompt for the passphrase of the partition its files are on.
+GRUB_ASKS = "Enter passphrase for "
+
+
 class VM:
     """One QEMU machine: the decoy disk, the second disk, its serial lines."""
 
@@ -740,6 +755,9 @@ class VM:
         self.vars = work / "OVMF_VARS.fd"
         self.seed = work / "seed.iso"
         self.port = 22200
+        #: What the firmware's console is answered when GRUB asks for the
+        #: passphrase of an encrypted decoy.
+        self.passphrase = ""
         self.lines: list[str] = []
         #: Called with each serial line, in the reader thread.
         self.on_line: list[object] = []
@@ -870,12 +888,28 @@ class VM:
         or the plain one."""
         return "OVMF_CODE_4M.secboot.fd" if self.secure_boot else "OVMF_CODE_4M.fd"
 
+    def _unlock(self, sock: socket.socket) -> None:
+        """Type the passphrase as a person would: the firmware's serial
+        console drops keys that come at once."""
+        time.sleep(1)
+        for key in self.passphrase + "\r":
+            sock.sendall(key.encode())
+            time.sleep(0.05)
+
     def _read(self, sock: socket.socket) -> None:
         partial = ""
+        asked = False
         with open(self.work / "serial.log", "a", encoding="utf-8") as out:
             while chunk := sock.recv(4096):
                 partial += chunk.decode("utf-8", "replace")
                 *done, partial = partial.split("\n")
+                if done:
+                    asked = False
+                if self.passphrase and not asked and GRUB_ASKS in partial:
+                    asked = True
+                    threading.Thread(
+                        target=self._unlock, args=(sock,), daemon=True
+                    ).start()
                 for line in done:
                     line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).rstrip("\r")
                     self.lines.append(line)
@@ -2019,6 +2053,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             raise CellFailed("\n".join(wrong))
         qmp.call("quit")
         return
+    if spec.get("calamares"):
+        qmp = install_encrypted(vm, qmp, str(spec.get("data", "12G")))
     if spec.get("fedora"):
         # No sssd (a warning of decoy-persistence) and the IOMMU through
         # grubby.
@@ -2307,6 +2343,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
 
     if spec.get("ending"):
         vm.on_line.append(at_ending)
+    crypt_files = vm.must(CRYPT_FILES) if spec.get("calamares") else ""
     store = vm.vars.read_bytes()
     started = len(vm.lines)
     vm.ssh(f"{enter} > /run/activate.log 2>&1 < /dev/null &", timeout=60)
@@ -2380,6 +2417,43 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     if wrong:
         raise CellFailed("; ".join(wrong))
+    if spec.get("calamares"):
+        # And back: the decoy starts as before, its files as it left them.
+        qmp = start_again(vm, clock=ZONE)
+        vm.must(kexec_calamares.INSTALLED)
+        if vm.must(CRYPT_FILES) != crypt_files:
+            raise CellFailed("the decoy's crypttab, key file or /boot changed")
+        settled(vm)
+        power_off(vm, qmp)
+
+
+#: The files the encrypted decoy starts by, by their contents.
+CRYPT_FILES = (
+    "sha256sum /etc/crypttab /etc/fstab /crypto_keyfile.bin "
+    "$(find /boot -xdev -type f | LC_ALL=C sort)"
+)
+
+
+def start_again(vm: VM, clock: str | None = None) -> Qmp:
+    """Start the machine again after QEMU ended, and wait for the decoy."""
+    vm.start(clock)
+    qmp = Qmp(vm.work / "qmp.sock")
+    qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
+    vm.wait_ssh(900)
+    return qmp
+
+
+def install_encrypted(vm: VM, qmp: Qmp, data: str) -> Qmp:
+    """Install the decoy onto the second disk as Calamares does, make that
+    disk the decoy's and give the machine a new, empty second disk."""
+    kexec_calamares.install(vm)
+    power_off(vm, qmp)
+    vm.disk1.replace(vm.disk0)
+    run(["qemu-img", "create", "-q", "-f", "qcow2", str(vm.disk1), data])
+    vm.passphrase = kexec_calamares.PASSPHRASE
+    fresh = start_again(vm)
+    vm.must(kexec_calamares.INSTALLED)
+    return fresh
 
 
 def restart(vm: VM, before: str) -> None:

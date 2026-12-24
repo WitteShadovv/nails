@@ -233,6 +233,9 @@ pub enum Unplain {
     /// (`header`) on the device the boot mounts for it holds a `..`, which can
     /// lead out of that mount.
     UpOutOfDevice(&'static str),
+    /// A crypttab line gives `keyscript=/bin/cat` and the key field `-`, by
+    /// which `cat` reads its input.
+    CatInput,
     /// A crypttab line holds more than four fields, whose rest systemd drops
     /// and Debian's boot scripts read as options.
     MoreFields,
@@ -307,6 +310,9 @@ impl Unplain {
                 "the path of its {what} on the device it mounts for it holds a .., which can lead \
                  out of that mount"
             ),
+            Unplain::CatInput => {
+                "it has /bin/cat read the key field -, its input, which names no key".to_string()
+            }
             Unplain::MoreFields => "it holds text after its options, which some boot scripts read \
                                     as options too"
                 .to_string(),
@@ -662,6 +668,10 @@ pub fn unplain_crypttab(entry: &CrypttabEntry, line: &str) -> Vec<Unplain> {
         why.push(Unplain::DevOtherwise);
     }
     why.extend(super::reads::unplain(entry));
+    // The entry tells `-` from `none` no more.
+    if fields.get(2) == Some(&"-") && entry.has_option("keyscript=/bin/cat") {
+        why.push(Unplain::CatInput);
+    }
     if !why
         .iter()
         .any(|reason| [Unplain::Quote, Unplain::Backslash].contains(reason))

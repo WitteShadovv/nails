@@ -214,7 +214,8 @@ pub const UNPLAIN_CRYPTTAB: &str = "Write such a crypttab line plainly long befo
      file and its header= name a device or a file in the same way, the path of a file on a device \
      (path:device) holds no .., and the line gives no keyscript=, but one of the \
      cryptsetup package's own on a line for an attached device that is not the volume's, with \
-     none or one word as its key field. Its options are ones NAILS reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
+     none or one word as its key field, or /bin/cat there with none or a file's plain absolute path. Its \
+     options are ones NAILS reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
      an absolute path. Then run the command again.";
 
 /// What the operator does about the options, by their names, that make lines

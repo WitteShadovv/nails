@@ -342,6 +342,11 @@ with `noauto`. The entry refuses while such a line is there
 (`backend-entries`). Remove it long before you use the volume again, since
 backups and snapshots of the file keep it.
 
+The lines an installer writes for an encrypted system pass. That includes the
+line of Debian's live images, which has `keyscript=/bin/cat` and the key file
+`/crypto_keyfile.bin`. Any other `keyscript=` with a path as its key, a key file
+in the volume, and text after a line's options are refused, a comment too.
+
 ### Encryption headers, high-entropy space and containers
 
 A LUKS header, a partition full of random-looking data and a large file with no
