@@ -363,6 +363,10 @@ class SelectTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(changes.select([path])["workflows"])
         self.assertEqual(changes.select(["ci/e2e/plan.py"]), only("workflows"))
+        # The hooks job runs the first and reuse lint reads the others.
+        for path in (".pre-commit-config.yaml", "REUSE.toml", "LICENSES/MIT.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(changes.select([path]), only("workflows"))
         # scripts/tests checks the stub `just new-fuzz-target` writes against
         # the fuzz-target check, so a change to it must run them.
         self.assertEqual(changes.select(["justfile"]), only("rust", "workflows"))
