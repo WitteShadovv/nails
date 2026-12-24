@@ -61,7 +61,7 @@ pkgs.runCommand "gui-bundle-check"
     if stored=$(LC_ALL=C grep -a -r -l /nix/store "$gui"); then
       fail "these files still name /nix/store: $stored"
     fi
-    for file in COPYING COPYING.LIB LICENSES; do
+    for file in COPYING.LESSERv2 COPYING.LIB LICENSES; do
       [ -f "$gui/share/licenses/glibc/$file" ] || fail "glibc's $file is not in the bundle"
     done
     rev=$(jq -r .nixpkgs.revision "$gui/share/doc/libraries.json")
