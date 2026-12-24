@@ -453,7 +453,9 @@ mod tests {
     fn exit_status_help_lists_the_codes_the_commands_return() {
         use crate::cli::output::ExitStatus;
 
-        let (_, table) = EXIT_STATUS_HELP.split_once("EXIT STATUS:\n").expect("the table");
+        let (_, table) = EXIT_STATUS_HELP
+            .split_once("EXIT STATUS:\n")
+            .expect("the table");
         let listed: Vec<&str> = table
             .lines()
             .filter_map(|line| line.split_whitespace().next())

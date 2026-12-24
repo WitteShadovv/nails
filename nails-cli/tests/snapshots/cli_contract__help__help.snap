@@ -92,17 +92,12 @@ EXAMPLES:
 
 EXIT STATUS:
   0    success
-  1    the operation failed, or an entry verb refused
+  1    the operation failed or was refused
   2    command-line usage error
-  3    the configuration file or environment was unusable
-  4    a pre-flight check refused the operation
-  5    the operation needs privileges it did not have
-  6    the on-disk state could not be trusted
-  7    a degraded or interrupted session, or an incomplete cleanup
-  8    the host is not one NAILS can operate on
-  9    completed, but with a warning the caller should act on
-  10   verify found warnings
-  11   verify found critical artifacts
-  130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)
+  3    verify, config: the configuration file could not be used
+  4    config set, config unset: refused for where the file lies
+  10   verify: found warnings
+  11   verify: found critical artifacts
+  130  verify, config: stopped by Ctrl+C
 
 ----- stderr -----

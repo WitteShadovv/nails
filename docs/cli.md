@@ -58,18 +58,13 @@ EXAMPLES:
 
 EXIT STATUS:
   0    success
-  1    the operation failed, or an entry verb refused
+  1    the operation failed or was refused
   2    command-line usage error
-  3    the configuration file or environment was unusable
-  4    a pre-flight check refused the operation
-  5    the operation needs privileges it did not have
-  6    the on-disk state could not be trusted
-  7    a degraded or interrupted session, or an incomplete cleanup
-  8    the host is not one NAILS can operate on
-  9    completed, but with a warning the caller should act on
-  10   verify found warnings
-  11   verify found critical artifacts
-  130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)
+  3    verify, config: the configuration file could not be used
+  4    config set, config unset: refused for where the file lies
+  10   verify: found warnings
+  11   verify: found critical artifacts
+  130  verify, config: stopped by Ctrl+C
 
 ###### **Subcommands:**
 
@@ -186,9 +181,13 @@ Install the hidden system onto the volume
 **Usage:** `nails init [OPTIONS] [FLAKE#CONFIGURATION]`
 
 EXAMPLES:
-  sudo /mnt/data/nails init /mnt/data/nixos#laptop   Install this NixOS configuration
+  sudo /mnt/data/nails init '/mnt/data/nixos#<name>'
+                                                Install this NixOS configuration
   sudo /mnt/data/nails init --clone             Copy the running system
   sudo /mnt/data/nails init --clone --with /opt Copy it with /opt
+
+Keep the NixOS configuration on the volume, never in the decoy's own
+configuration folder: there it would show the hidden system.
 
 ###### **Arguments:**
 
@@ -403,28 +402,32 @@ the hidden session leaves no completion file on the decoy.
 </i></small>
 ## Exit status
 
-Every command shares one set of exit codes.
+A code means the same for every command, and each command returns only its own.
+
+| Command | Codes |
+|---|---|
+| `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media`, `unfence` | 0, 1, 2 |
+| `verify` | 0, 1, 2, 3, 10, 11, 130 |
+| `config path`, `config show`, `config validate` | 0, 1, 2, 3, 130 |
+| `config set`, `config unset` | 0, 1, 2, 3, 4, 130 |
+| `completions` | 0, 1, 2 |
+| `gui` | 0, 1, 2, 3, 4, 5, 8 |
 
 | Code | Meaning |
-|------|---------|
-| 0 | Success |
-| 1 | The operation failed, or an entry verb refused |
+|---|---|
+| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found |
+| 1 | The operation failed or was refused. A refusal of the first row's commands ends with its id in parentheses |
 | 2 | Command-line usage error |
-| 3 | The configuration file or environment was unusable |
-| 4 | A pre-flight check refused the operation |
-| 5 | The operation needs privileges it did not have |
-| 6 | The on-disk state could not be trusted |
-| 7 | A degraded or interrupted session, or an incomplete cleanup |
-| 8 | The host is not one NAILS can operate on |
-| 9 | Completed, but with a warning the caller should act on |
+| 3 | The configuration file or the environment could not be used |
+| 4 | Refused: for `config`, for where the file lies; for `gui`, because this computer keeps records |
+| 5 | `gui` was not started as root |
+| 8 | `gui` was not tested on this desktop |
 | 10 | `verify` found warnings |
 | 11 | `verify` found critical artifacts |
-| 130 | Cancelled: a declined prompt, or a signal (SIGINT/SIGTERM) |
+| 130 | Stopped by Ctrl+C |
 
-Notable per-command codes: `verify` returns 0/10/11 for secure/warning/critical.
-The entry's verbs (`activate`, `check`, `deactivate`, `emergency`, `status`,
-`init`, `media`, `unfence`) return 0 on success, 1 when they refuse, with the
-refusal's words and its id, and 2 for a line they do not take.
+A command that a signal kills has no code of its own: the shell shows 128 plus
+the signal's number, so 130 for Ctrl+C.
 
 ## `nails gui` (preview)
 
