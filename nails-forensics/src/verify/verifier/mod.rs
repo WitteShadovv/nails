@@ -27,8 +27,8 @@ const PASSWD_FILE: &str = "/etc/passwd";
 
 /// Smallest uid treated as a real (non-system) login account on the hosts NAILS
 /// targets. Combined with a login shell, this selects the humans whose homes the
-/// deep scan should cover.
-const FIRST_LOGIN_UID: u32 = 1000;
+/// deep scan and the examiner cover.
+pub(super) const FIRST_LOGIN_UID: u32 = 1000;
 
 /// Per-home relative paths whose contents are searched for a reference to the
 /// configured hidden volume root.
@@ -592,6 +592,7 @@ mod crypt_open;
 #[cfg(test)]
 mod crypt_open_tests;
 mod deep_scan;
+pub(super) use deep_scan::is_login_shell;
 mod journal_scan;
 #[cfg(test)]
 mod journal_scan_tests;

@@ -600,6 +600,30 @@ fn a_history_longer_than_the_audit_reads_is_said_so() {
     );
 }
 
+/// A login account can have its home outside /home. One that cannot log in
+/// has no shell history of its own.
+#[test]
+fn a_history_in_a_login_home_outside_home_is_read() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/etc/passwd",
+        b"alice:x:1000:100::/srv/people/alice:/bin/bash\n\
+          web:x:1001:100::/srv/web:/usr/sbin/nologin\n",
+    );
+    for home in ["/srv/people/alice", "/srv/web"] {
+        let history = format!("{home}/.bash_history");
+        write(root.path(), &history, b"cryptsetup open /dev/sdb1 x\n");
+    }
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let found: Vec<_> = report
+        .findings()
+        .filter(|finding| finding.catalog_id == "container-history")
+        .map(|finding| finding.location.as_str())
+        .collect();
+    assert_eq!(found, ["/srv/people/alice/.bash_history"]);
+}
+
 #[test]
 fn a_store_with_nothing_to_read_is_said_so() {
     // A NixOS decoy whose /nix is a filesystem of its own that is not

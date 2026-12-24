@@ -308,7 +308,7 @@ fn not_resolved(what: &str, path: &Path) -> Finding {
 
 /// Whether `shell`, the last field of an `/etc/passwd` line, lets its account
 /// log in: set, and neither `nologin` nor `false`.
-pub(super) fn is_login_shell(shell: &str) -> bool {
+pub(in crate::verify) fn is_login_shell(shell: &str) -> bool {
     !shell.is_empty() && !shell.ends_with("/nologin") && !shell.ends_with("/false")
 }
 
