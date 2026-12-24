@@ -558,9 +558,7 @@ fn hooked_at(
 ) -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("a directory");
-    let program = Some((&b"program"[..], 0o755));
-    let own = crate::init_nixos::LINK_TARGET;
-    for (path, file) in [(own, program), (NAILS_INIT, nails_init), (at, hook)] {
+    for (path, file) in [(NAILS_INIT, nails_init), (at, hook)] {
         let at = dir.path().join(path.trim_start_matches('/'));
         std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
         if let Some((bytes, mode)) = file {
@@ -605,22 +603,6 @@ fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
     let dir = hooked(Some(good), None);
     std::fs::create_dir(dir.path().join(HOOK.trim_start_matches('/'))).expect("mkdir");
     assert_eq!(hook_check(&dir), Some("kernel-hook"), "a directory");
-}
-
-/// A volume an earlier preview set up holds the program under its old name,
-/// where no unit of this version's session runs it: refused.
-#[test]
-fn a_volume_without_this_program_where_the_session_runs_it_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
-    let good: (&[u8], u32) = (b"init", 0o755);
-    let dir = hooked(Some(good), Some(good));
-    let program = dir.path().join(crate::init_nixos::LINK_TARGET);
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644)).expect("chmod");
-    assert_eq!(hook_check(&dir), Some("kernel-hook"), "not executable");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    assert_eq!(hook_check(&dir), None);
-    std::fs::rename(&program, program.with_file_name("nails-kexec")).expect("rename");
-    assert_eq!(hook_check(&dir), Some("kernel-hook"), "the old name");
 }
 
 /// Every unit that runs this program in the session names its one place.

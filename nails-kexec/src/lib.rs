@@ -104,6 +104,7 @@ pub mod firmware;
 pub mod guard;
 pub mod header;
 pub mod init_nixos;
+pub mod installed;
 pub mod iommu;
 pub mod journal;
 pub mod kconfig;
