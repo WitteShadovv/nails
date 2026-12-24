@@ -187,9 +187,10 @@ closes the volume, shuts this system down and starts the volume's system.
   entry journal, and whether a kernel is loaded. When the last start did not
   finish, the page says to enter with the release it names, or to check the
   volume's system first. On the first start with a kernel and firmware, the
-  page says: if the screen stays dark after the restart, wait, the volume's
-  system powers off by itself within ten minutes, and never hold the power
-  button.
+  page says: if the screen stays dark after the restart, wait, the computer
+  turns off by itself within about ten minutes, or after two hours at the
+  latest when an update is waiting, and do not hold the power button before
+  that.
 - **Unload and Power Off…** shows when a kernel that an earlier entry left
   loaded may still hold the volume's keys (refusal `kexec-loaded`, or the
   status says a kernel is loaded). It runs `nails activate --cancel`

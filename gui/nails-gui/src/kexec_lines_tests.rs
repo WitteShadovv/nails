@@ -235,6 +235,24 @@ fn the_install_reads_only_known_refusals_as_refusals() {
     );
 }
 
+/// The page's advice for a first start gives the limits the program's notes
+/// name, for an ordinary start and for one that installs an update.
+#[test]
+fn the_advice_for_a_first_start_says_what_the_programs_notes_say() {
+    let advice = crate::text::KEXEC_TRIAL_FIX;
+    let journal = include_str!("../../../nails-kexec/src/journal.rs");
+    let activate = include_str!("../../../nails-kexec/src/activate.rs");
+    for phrase in [
+        "turns off by itself within about ten minutes",
+        "Do not hold the power button before that.",
+    ] {
+        assert!(advice.contains(phrase), "{advice}");
+        assert!(journal.contains(phrase), "journal.rs: {phrase:?}");
+    }
+    let update = "after two hours at the latest";
+    assert!(advice.contains(update) && activate.contains(update));
+}
+
 /// The status and trial phrases the page reads are the program's own.
 #[test]
 fn the_status_phrases_are_the_programs_own() {
