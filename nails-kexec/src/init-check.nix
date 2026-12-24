@@ -125,6 +125,19 @@ let
         || (unit.unitConfig.DefaultDependencies or true) != false;
       # The mode the settings ask for, whatever the configuration sets.
       "nails.network" = config.nails.network != settings.network;
+      "nails.identity" = config.nails.identity != settings.identity;
+    }
+    // lib.optionalAttrs (settings.identity == "shared") {
+      # What would show the network another computer than the decoy: a host
+      # name or a machine-id from the configuration, in a file, as the
+      # kernel's setting or as Avahi's.
+      "environment.etc.hostname" =
+        config.environment.etc ? hostname && config.environment.etc.hostname.enable;
+      "environment.etc.machine-id" =
+        config.environment.etc ? machine-id && config.environment.etc.machine-id.enable;
+      "boot.kernel.sysctl.kernel.hostname" =
+        (config.boot.kernel.sysctl."kernel.hostname" or null) != null;
+      "services.avahi.hostName" = config.services.avahi.enable && config.services.avahi.hostName != "";
     }
     // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true)
     // lib.genAttrs rawTimers (_: true)

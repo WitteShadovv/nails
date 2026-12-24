@@ -22,6 +22,8 @@
 //!   its unload; but only when no check before it refused, and with
 //!   SIGINT and SIGTERM read as a cancel between the steps, as in
 //!   `activate`, so the load never stays without its unload;
+//! - the network settings `activate` puts on the volume are read and judged,
+//!   not written;
 //! - the entry journal is read, and the line `activate` appends is not
 //!   written: a volume mounted read-only refuses instead.
 //!
@@ -235,6 +237,9 @@ pub fn remedy(id: &str) -> &'static str {
         | "kernel-modules" | "kernel-init" => {
             "install the kernel and its modules the text names into the volume's system"
         }
+        "identity" => {
+            "run `init` again, or accept a computer of its own on the network with the line `identity own` in the volume's settings"
+        }
         "kernel-hook" => "run `init` again so the volume holds copies of this start program",
         "module-missing" => {
             "install the distribution's extra kernel modules for that kernel (on Ubuntu \
@@ -331,6 +336,7 @@ fn volume_checks(
     activate::check_drive(&sys, stack.disk, &root)?;
     report.ready("drive", "the disk's drive keeps no event log the settings do not accept");
     let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
+    let wanted = crate::settings::read(&settings)?.identity;
     header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
     report
         .ready("header", "the volume's partition starts with no header the settings do not accept");
@@ -349,6 +355,14 @@ fn volume_checks(
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     report.ready("kernel-hook", "the volume's start program and power-off hook match");
     let clock = activate::clock_for(&start, activate::decoy_clock)?;
+    let identity = crate::identity::decide(rustix::fd::AsFd::as_fd(&root), &start, wanted)?;
+    match (wanted, identity.notes.as_slice()) {
+        (crate::settings::Identity::Own, _) => report.warn("identity", crate::identity::OWN_NOTE),
+        (_, []) => {
+            report.ready("identity", "the network will see this computer's name and addresses")
+        }
+        (_, notes) => notes.iter().for_each(|note| report.warn("identity", note)),
+    }
     let mut found =
         activate::resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     drop(view);

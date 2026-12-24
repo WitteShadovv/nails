@@ -200,6 +200,20 @@ const FAULTS: &[Row] = &[
         Some("a_clock_file_that_does_not_read_refuses"),
     ),
     (
+        "identity::decide(root.as_fd(), &start, settings.identity)?",
+        "the network settings",
+        "order only: identity_tests.rs has its faults",
+        "identity",
+        None,
+    ),
+    (
+        "identity.write(root.as_fd())?",
+        "the volume's network settings",
+        "order only: identity_tests.rs has its faults",
+        "identity",
+        None,
+    ),
+    (
         "check_hook(root.as_fd(), &init, hook)?",
         "nails-init and the hook",
         "EISDIR, EACCES",

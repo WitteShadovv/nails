@@ -21,6 +21,10 @@
 # default, and the hook, the timers' mask and UPower's critical action and
 # levels are as set here.
 #
+# The network identity: every entry hands the session the decoy's host name,
+# machine-id and network settings (nails-kexec's identity.rs), so this system
+# makes no host name of its own, unless `nails.identity` is "own".
+#
 # The marker: with GNOME (dconf on) or Plasma 6, the desktop and the lock
 # screen show a striped pattern in the colour `desktop.colour` names, GNOME's
 # login screen a small tile of it (GNOME Shell draws the logo at its own size,
@@ -36,6 +40,7 @@
 }:
 let
   usbguard = config.services.usbguard;
+  shared = config.nails.identity == "shared";
   # The operator's rule file as NixOS's daemon settings name it, and the
   # operator's rule folder where this NixOS has the option (newer ones do).
   ruleFile =
@@ -257,10 +262,20 @@ let
   };
 in
 {
-  options.desktop.colour = lib.mkOption {
-    type = lib.types.enum (builtins.attrNames colours);
-    default = "teal";
-    description = "The colour of the marker the session shows on the desktop, the lock screen and the login screen.";
+  options = {
+    desktop.colour = lib.mkOption {
+      type = lib.types.enum (builtins.attrNames colours);
+      default = "teal";
+      description = "The colour of the marker the session shows on the desktop, the lock screen and the login screen.";
+    };
+    nails.identity = lib.mkOption {
+      type = lib.types.enum [
+        "shared"
+        "own"
+      ];
+      default = "shared";
+      description = "Whose host name, machine-id and addresses the session shows the network: the decoy's, which every entry hands over, or its own. `init` sets it from the volume's settings (`identity own`); with \"own\" a router's log shows a second computer on the decoy's network card.";
+    };
   };
 
   config = {
@@ -345,6 +360,10 @@ in
     # UNIT). The match is sd disks alone. The fence keeps every other disk
     # read-only, and a stop writes no block.
     services = {
+      # Avahi announces the running system's host name, not one of the
+      # configuration's.
+      avahi.hostName = lib.mkIf shared (lib.mkForce "");
+
       udev.extraRules = ''
         ACTION=="add", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTR{manage_shutdown}="1"
       '';
@@ -384,9 +403,21 @@ in
       gdm.databases = [ (locked { "org/gnome/login-screen".logo = "${logo}"; }) ];
     };
 
-    environment = lib.mkIf config.services.desktopManager.plasma6.enable {
-      systemPackages = [ plasma ];
-      pathsToLink = [ "/etc/xdg" ];
-    };
+    environment = lib.mkMerge [
+      (lib.mkIf config.services.desktopManager.plasma6.enable {
+        systemPackages = [ plasma ];
+        pathsToLink = [ "/etc/xdg" ];
+      })
+      # The entry writes the decoy's /etc/hostname and /etc/machine-id into
+      # this root, plain files which systemd reads at its start: this
+      # configuration makes neither. `networking.hostName` keeps its value,
+      # which other modules of the configuration may read.
+      (lib.mkIf shared {
+        etc = {
+          hostname.enable = lib.mkForce false;
+          machine-id.enable = lib.mkForce false;
+        };
+      })
+    ];
   };
 }

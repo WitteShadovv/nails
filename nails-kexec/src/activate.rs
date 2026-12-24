@@ -10,8 +10,8 @@ pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, firmware, guard, header, journal, network, offer, platform, pre_entry, report,
-    settings, volume,
+    Cancel, Refusal, firmware, guard, header, identity, journal, network, offer, platform,
+    pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -961,6 +961,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
     let clock = clock_for(&start, decoy_clock)?;
+    let identity = identity::decide(root.as_fd(), &start, settings.identity)?;
     let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
     // here, or the volume's file system could not go away at the close.
@@ -999,6 +1000,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let update = update_waiting(root.as_fd())?;
+    identity.notes.iter().for_each(|note| say(note));
     confirm(&decoy, &listed, update)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
@@ -1012,6 +1014,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         return Err(mark);
     }
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
+    identity.write(root.as_fd())?;
     // The last write to the volume: the entry's attempt, which the session
     // completes with its arrival. A volume mounted read-only refuses here.
     write_attempt(root.as_fd(), &key)?;
