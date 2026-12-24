@@ -184,8 +184,9 @@ What the trace test does not cover, and what follows from how the window runs:
   wrote then for the window's name and for the path of `nails`; on the
   distributions other than NixOS also for the text the test typed. Other changes
   at a logout are not compared.
-- Plasma before 6.8 saves the name of every program with an open window at a
-  logout, restart or power-off, to start it again at the next login. Beside a
+- Plasma saves the name of every program with an open window at a logout,
+  restart or power-off, to start it again at the next login (read in 6.7 and
+  6.8). Beside a
   decoy's Plasma the window therefore carries Konsole's name (`org.kde.konsole`),
   and the taskbar shows it as one. If no Konsole was open, the next login opens
   one.

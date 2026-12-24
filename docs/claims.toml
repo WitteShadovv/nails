@@ -61,10 +61,18 @@ note = "In a VM: kexec-flow-p1."
 [[claim]]
 id = "tm-window-refuses-untested-desktops"
 doc = "docs/threat-model.md"
-anchor = "so the launcher refuses there on every desktop but those whose trace test passed"
+anchor = "so the launcher refuses there on every desktop but those your session names as one whose trace test passed"
 kind = "rust-test"
 proof = ["nails-cli/src/cli/gui/mod_tests.rs::no_desktop_is_admitted_on_the_decoy_before_its_trace_test", "nails-cli/src/cli/gui/mod_tests.rs::only_exactly_what_was_tested_opens", "nails-cli/src/cli/gui/mod_tests.rs::every_admitted_desktop_names_the_run_its_trace_test_passed_in"]
 note = "That a named run was clean is review: the tests hold the list to a run id and the match to the whole desktop, distribution and release."
+
+[[claim]]
+id = "tm-window-no-attach"
+doc = "docs/threat-model.md"
+anchor = "The kernel keeps them from attaching to a window that `sudo` started"
+kind = "unproven"
+proof = []
+note = "The window cells try it against a control that attaches (window_trace.py attach, exit_race); no run has passed on the code as it is. Unit tests hold the launcher to the modes, the group and fs.suid_dumpable it rests on."
 
 [[claim]]
 id = "tm-device-program"
