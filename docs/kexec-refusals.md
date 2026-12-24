@@ -303,7 +303,7 @@ by hand now with its power button.
 | Identifier | When | What to do |
 |---|---|---|
 | `cancel` | `activate --cancel` could not power off, or could not tell whether a kernel is loaded. | Power off with the power button, or with `nails emergency`. |
-| `close` | The volume could not be closed. | Close every program that uses it, mount it again and try again. |
+| `close` | The volume could not be closed: the text says whether it is still open or only unlocked. | Close every program that uses it, mount it again if it is not mounted, and try again. |
 | `deactivate` | The power-off through systemd did not start. | Switch the computer off by hand. |
 | `emergency` | The immediate power-off did not happen. | Switch the computer off by hand. |
 | `end` | The entry stopped at its end. | Read the text; if it does not say to switch off by hand, the volume is closed: mount it again to try again. |

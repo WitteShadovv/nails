@@ -103,7 +103,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "close",
-        "The volume could not be closed. Close every program that uses it, then mount it again and try again.",
+        "The volume could not be closed. The text says whether it is still open or only unlocked. Close every program that uses it, mount it again if it is not mounted, and try again.",
     ),
     (
         "close-align",
