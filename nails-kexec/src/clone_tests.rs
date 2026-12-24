@@ -1491,6 +1491,68 @@ fn a_clone_run_from_the_volumes_top_moves_both_programs_into_place() {
     assert!(!volume.path().join("nails-init").exists(), "one copy is left");
 }
 
+/// A clone is stopped after each of its steps in turn, as `init_by` runs them:
+/// `activate` takes the volume for set up only after the last one, also when
+/// an earlier run left its link there.
+#[test]
+fn a_clone_stopped_between_any_two_steps_never_counts_as_set_up() {
+    use rustix::fd::AsFd;
+    type Step<'a> = &'a dyn Fn() -> Result<(), Refusal>;
+    let finished = |volume: &Path| {
+        let root = kernel::open_root(volume).expect("open the volume");
+        crate::installed::check_finished(root.as_fd()).map_err(|refusal| refusal.id)
+    };
+    for earlier in [None, Some("usr/local/sbin/nails"), Some("usr/local/sbin/nails-kexec")] {
+        let volume = copied_system();
+        let volume = volume.path();
+        let origin = match earlier {
+            None => volume.join("nails"),
+            Some(target) => {
+                std::os::unix::fs::symlink(target, volume.join("nails")).expect("an earlier link");
+                volume.join("new/nails")
+            }
+        };
+        place(&origin);
+        let top = crate::volume_files::Top::open(volume).expect("the top");
+        let program = crate::init_nixos::program_id(&origin).expect("the program");
+        let steps: [(&str, Step<'_>); 5] = [
+            ("the old link", &|| crate::init_nixos::forget_link(&top, program)),
+            ("install", &|| install_as(volume, &origin, b"init", mine())),
+            ("relabel", &|| crate::selinux::relabel(volume)),
+            ("check", &|| check(volume, b"init")),
+            ("settle", &|| settle(volume, &top, program)),
+        ];
+        for (n, (step, run)) in steps.iter().enumerate() {
+            run().unwrap_or_else(|refusal| panic!("{step}: {refusal}"));
+            let wanted = if n + 1 == steps.len() { Ok(()) } else { Err("init-unfinished") };
+            assert_eq!(finished(volume), wanted, "stopped after: {step}, {earlier:?}");
+        }
+    }
+}
+
+/// The last step itself, stopped where the link gets its label.
+#[test]
+fn a_link_that_gets_no_label_never_takes_its_name() {
+    let volume = copied_system();
+    let origin = volume.path().join("nails");
+    place(&origin);
+    install_as(volume.path(), &origin, b"init", mine()).expect("installed");
+    let top = crate::volume_files::Top::open(volume.path()).expect("the top");
+    let program = crate::init_nixos::program_id(&origin).expect("the program");
+    let refused = crate::init_nixos::put_nails_link(&top, program, |new| {
+        let link = std::fs::read_link(volume.path().join(new)).expect("the new link");
+        assert_eq!(link, Path::new("usr/local/sbin/nails"));
+        Err(Refusal::new("selinux", "no label"))
+    });
+    assert_eq!(refused.err().map(|refusal| refusal.id), Some("selinux"));
+    assert!(!std::fs::symlink_metadata(&origin).expect("lstat").is_symlink());
+    let hidden = std::fs::read_dir(volume.path())
+        .expect("list")
+        .filter(|entry| entry.as_ref().expect("an entry").file_name().as_encoded_bytes()[0] == b'.')
+        .count();
+    assert_eq!(hidden, 0, "the unlabelled link is gone");
+}
+
 #[test]
 fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let source = include_str!("clone.rs");
@@ -1501,6 +1563,10 @@ fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     assert!(slot < at("new_password(&shadow, ask)?;"));
     assert!(!source.contains("unlinkat(&self.root"), "no link is made by removing a name");
     // The operator's two files are touched last, after every refusal.
+    // No link of an earlier run says "set up" while the copy is made.
+    let forgotten = at("    crate::init_nixos::forget_link(&top, program)?;\n");
+    assert!(slot < forgotten);
+    assert!(forgotten < at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)"));
     let settled = at("    settle(&root, &top, program)?;\n");
     for step in [
         "    install(&root, origin, &init)?;\n",

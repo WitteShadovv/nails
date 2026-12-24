@@ -215,7 +215,14 @@ const FAULTS: &[Row] = &[
         Some("a_clock_file_that_does_not_read_refuses"),
     ),
     (
-        "check_hook(root.as_fd(), &init, hook)?",
+        "installed::check_finished(",
+        "the link init makes last",
+        "ENOENT, EINVAL",
+        "init-unfinished",
+        Some("a_volume_without_the_last_link_refuses"),
+    ),
+    (
+        "check_hook(root.as_fd(), &init, ",
         "nails-init and the hook",
         "EISDIR, EACCES",
         "kernel-hook",
@@ -670,6 +677,16 @@ fn a_hook_that_does_not_read_refuses() {
     if !as_root() {
         assert_eq!(check_hook(root.as_fd(), init, HOOK).expect_err("EACCES").id, "kernel-hook");
     }
+}
+
+#[test]
+fn a_volume_without_the_last_link_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = File::open(dir.path()).expect("the root");
+    let refused = || crate::installed::check_finished(root.as_fd()).expect_err("refused");
+    assert_eq!(refused().id, "init-unfinished", "ENOENT");
+    std::fs::write(dir.path().join(crate::init_nixos::LINK), b"program").expect("write");
+    assert_eq!(refused().id, "init-unfinished", "EINVAL");
 }
 
 #[test]

@@ -897,7 +897,7 @@ fn configuration(
     (session, rtc): ([u8; 16], u64),
     stack: stack::Stack,
     first: Vec<u8>,
-    (init, hook): (String, &str),
+    init: String,
     [rtc_modules, modules, providers, noproviders, nobind]: [Vec<String>; 5],
 ) -> Conf {
     Conf {
@@ -906,8 +906,8 @@ fn configuration(
         disk: stack.range,
         first,
         crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
+        hook: kernel::hook_of(&init).into(),
         init,
-        hook: hook.into(),
         rtc_modules,
         modules,
         providers,
@@ -975,8 +975,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     if settings.network != settings::Network::None {
         network::fits(settings.network, network::marker_of(root.as_fd(), &start)?.as_deref())?;
     }
-    let hook = kernel::hook_of(&start);
-    check_hook(root.as_fd(), &init, hook)?;
+    crate::installed::check_finished(root.as_fd())?;
+    check_hook(root.as_fd(), &init, kernel::hook_of(&start))?;
     crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
     let clock = clock_for(&start, decoy_clock)?;
     let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
@@ -1061,7 +1061,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
             })?;
         let session = session_id().map_err(closed("no random session id"))?;
         let lists = [found.rtc, found.modules, found.providers, found.noproviders, nobind];
-        let conf = configuration((session, rtc), stack, first, (start, hook), lists);
+        let conf = configuration((session, rtc), stack, first, start, lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
         sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))?;
         Ok(bytes)

@@ -725,7 +725,7 @@ fn the_configuration_equals_the_harness_golden_file_for_the_same_inputs() {
         }])
     };
     let stack = stack::read(&sys, read, volume).expect("the stack");
-    let start = (kernel::PROFILE_INIT.to_string(), HOOK);
+    let start = kernel::PROFILE_INIT.to_string();
     let conf = configuration((session, rtc), stack, first, start, lists);
     let written = conf::write(&conf).expect("the configuration");
     let golden = std::fs::read(format!("{FIXTURES}/entry.conf")).expect("the golden file");

@@ -319,6 +319,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
 
 [[claim]]
+id = "kx-setup-finished"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` and `check` refuse a volume without that link (`init-unfinished`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::a_clone_stopped_between_any_two_steps_never_counts_as_set_up", "nails-kexec/src/entry_faults_tests.rs::a_volume_without_the_last_link_refuses", "nails-kexec/src/installed_tests.rs::the_report_looks_at_the_installed_program"]
+
+[[claim]]
 id = "kx-failure-powers-off"
 doc = "docs/kexec-preview.md"
 anchor = "each powers the computer off at once, after a sync of at most a second, with no orderly shutdown and with nothing printed first"

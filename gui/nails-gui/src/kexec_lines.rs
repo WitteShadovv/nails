@@ -238,6 +238,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The volume has too little free space to install the system, or it could not be read. See the text.",
     ),
     (
+        "init-unfinished",
+        "The volume was not set up to the end, or its program at the top was replaced since. On NixOS install the system again. A copy that was stopped must be made again on a new file system. A copy you entered before is complete: put both programs there as docs/kexec-install.md says and do not empty the volume.",
+    ),
+    (
         "init-version",
         "nails-init on the volume is not the version this program boots. Copy both from one build.",
     ),
@@ -267,7 +271,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-hook",
-        "The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files.",
+        "The volume's programs are not the ones this entry runs, or its power-off hook is not. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files.",
     ),
     (
         "kernel-init",

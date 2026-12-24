@@ -493,7 +493,7 @@ pub const LINK_TARGET: &str = "usr/local/sbin/nails";
 /// set up: read, and replaced by [`PROGRAM`].
 const OLD_PROGRAM: &str = "nails-kexec";
 /// Where that preview's link pointed.
-const OLD_TARGET: &str = "usr/local/sbin/nails-kexec";
+pub(crate) const OLD_TARGET: &str = "usr/local/sbin/nails-kexec";
 
 /// What [`link_slot`] found at the link's name and accepts there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -560,35 +560,64 @@ pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
 }
 
 /// Make `<volume>/nails` the link to the installed program, once that lies in
-/// [`SBIN`]. A free name is made with symlink(2), which never replaces. A link
-/// of an earlier preview, or the running program's own file, is swapped out
-/// and removed only when it is still what [`link_slot`] accepted
-/// ([`Top::swap_link`]). What is left at the top of both programs, or of
-/// an `init` killed in its swap, goes too ([`crate::installed::tidy`]).
-pub(crate) fn put_nails_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
-    match link_slot(volume, program)? {
-        Slot::Ours => {}
-        Slot::Free => create_link(volume, program)?,
-        Slot::Old | Slot::Program => {
+/// [`SBIN`]. A free name is taken with RENAME_NOREPLACE, which never
+/// replaces. A link of an earlier preview, or the running program's own file,
+/// is swapped out and removed only when it is still what [`link_slot`]
+/// accepted ([`Top::swap_in`]). What is left at the top of both programs, or
+/// of an `init` killed in its swap, goes too ([`crate::installed::tidy`]).
+///
+/// The link says that the volume is set up
+/// ([`crate::installed::check_finished`]), so `label` runs on it, under the
+/// name it is given, before it takes its own.
+pub(crate) fn put_nails_link(
+    volume: &Top,
+    program: FileId,
+    label: impl FnOnce(&str) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    let slot = link_slot(volume, program)?;
+    if slot != Slot::Ours {
+        let new = volume.new_link("", LINK, LINK_TARGET).map_err(install_failed)?;
+        if let Err(refusal) = label(&new) {
+            volume.drop_link("", &new, LINK_TARGET).map_err(install_failed)?;
+            return Err(refusal);
+        }
+        if slot == Slot::Free {
+            take_free_name(volume, &new, program)?;
+        } else {
             let accepted = |found: &Found| match found {
                 Found::Link(text) => text == OLD_TARGET.as_bytes(),
                 Found::File(id) => *id == program,
                 Found::Absent | Found::Other => false,
             };
-            volume.swap_link("", LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
+            volume.swap_in("", &new, LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
         }
     }
     crate::installed::tidy(volume).map_err(install_failed)
 }
 
-/// The write of [`put_nails_link`] after its look found the name free.
-fn create_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
-    match rustix::fs::symlinkat(LINK_TARGET, volume.fd(), LINK) {
+/// Give the new link its name, which [`put_nails_link`]'s look found free.
+fn take_free_name(volume: &Top, new: &str, program: FileId) -> Result<(), Refusal> {
+    match volume.name_link("", new, LINK, LINK_TARGET) {
         Ok(()) => Ok(()),
         // Something appeared between the look and the write: only the link
         // itself passes.
-        Err(rustix::io::Errno::EXIST) if link_slot(volume, program)? == Slot::Ours => Ok(()),
-        Err(e) => Err(install_failed(e.into())),
+        Err(e)
+            if e.kind() == io::ErrorKind::AlreadyExists
+                && link_slot(volume, program)? == Slot::Ours =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(install_failed(e)),
+    }
+}
+
+/// Take a link of `init`'s own away from `<volume>/nails` before a copy
+/// starts: it would say that the volume is set up while the copy is not.
+pub(crate) fn forget_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
+    match link_slot(volume, program)? {
+        Slot::Free | Slot::Program => Ok(()),
+        Slot::Ours => volume.drop_link("", LINK, LINK_TARGET).map_err(install_failed),
+        Slot::Old => volume.drop_link("", LINK, OLD_TARGET).map_err(install_failed),
     }
 }
 
@@ -602,7 +631,7 @@ pub fn install(volume: &Top, origin: &Path, init: &[u8], top: &str) -> Result<()
     let program = std::fs::read(origin).map_err(write)?;
     volume.write(SBIN, PROGRAM, &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
-    put_nails_link(volume, id)?;
+    put_nails_link(volume, id, |_| Ok(()))?;
     // An earlier preview's copy, which nothing runs any more: one name is left.
     volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
     volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;

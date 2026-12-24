@@ -427,6 +427,9 @@ fn system_remedy(id: &str) -> Option<Text> {
         "kernel-hook" => Some(terminal!(
             "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files"
         )),
+        "init-unfinished" => Some(terminal!(
+            "on NixOS run `init` again. A copy whose `init --clone` was stopped is not complete: make it again on a new file system. A copy that you entered before is complete: put the new program there as docs/kexec-install.md says, and do not empty the volume, which erases its files"
+        )),
         "module-missing" => Some(terminal!(
             "install the distribution's extra kernel modules for that kernel (on Ubuntu \
              linux-modules-extra-<kernel version>), then check again"
@@ -532,6 +535,7 @@ fn volume_checks(
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     iommu::check_volume(&sys.root, &k.release)?;
     report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");
+    crate::installed::check_finished(rustix::fd::AsFd::as_fd(&root))?;
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     let running = Path::new(nails_enter::memfd::SELF_EXE);
     crate::installed::check_program(rustix::fd::AsFd::as_fd(&root), running)?;

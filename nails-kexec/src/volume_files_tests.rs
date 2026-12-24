@@ -200,11 +200,15 @@ fn a_file_moved_onto_the_name_meanwhile_is_never_lost() {
                     // The name is gone: the file must lie somewhere in etc.
                 }
                 // Names come and go while this looks: a link put_link
-                // removes is no file of this thread's.
-                let found = std::fs::read_dir(&etc).unwrap().flatten().any(|entry| {
-                    let path = entry.path();
-                    std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
-                        && std::fs::read_to_string(&path).is_ok_and(|t| t == rounds.to_string())
+                // removes is no file of this thread's, and a file put_link
+                // renames can miss one listing. A lost file misses them all:
+                // only this thread writes one.
+                let found = (0..200).any(|_| {
+                    std::fs::read_dir(&etc).unwrap().flatten().any(|entry| {
+                        let path = entry.path();
+                        std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+                            && std::fs::read_to_string(&path).is_ok_and(|t| t == rounds.to_string())
+                    })
                 });
                 if !found {
                     lost.push(rounds);
@@ -380,4 +384,20 @@ fn a_swap_replaces_only_what_the_caller_accepts() {
     top.swap_link("", "p", "target", &|found| *found == Found::File(id)).unwrap();
     assert_eq!(std::fs::read_link(&at).unwrap(), Path::new("target"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left over");
+}
+
+/// What a failed swap back leaves gets a name that no clean-up removes, even
+/// when it holds the very bytes of the installed program.
+#[test]
+fn a_foreign_file_is_parked_where_no_clean_up_looks() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = Top::open(dir.path()).unwrap();
+    std::fs::create_dir_all(dir.path().join(crate::init_nixos::SBIN)).unwrap();
+    std::fs::write(dir.path().join(crate::init_nixos::LINK_TARGET), b"program").unwrap();
+    std::fs::write(dir.path().join(".nails.1-2.new"), b"program").unwrap();
+    let kept = park(top.fd(), ".nails.1-2.new", "nails");
+    assert!(kept.ends_with(".kept"), "{kept}");
+    crate::installed::tidy(&top).unwrap();
+    assert_eq!(std::fs::read(dir.path().join(&kept)).unwrap(), b"program");
+    assert_eq!(park(top.fd(), "absent", "nails"), "absent", "the name it still has");
 }

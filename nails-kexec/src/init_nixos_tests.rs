@@ -438,19 +438,21 @@ fn a_volume_of_the_earlier_preview_gets_the_one_name() {
 
 #[test]
 fn a_name_that_appears_after_the_look_is_never_replaced() {
-    // create_link runs once the look found the name free: what appeared in
+    // take_free_name runs once the look found the name free: what appeared in
     // between passes only when it is init's own link.
     for (what, make, intact) in shapes() {
         let (_dir, root, _) = taken(make);
-        assert_eq!(
-            create_link(&Top::open(&root).unwrap(), (0, 0)).unwrap_err().id,
-            "init-link-taken",
-            "{what}"
-        );
+        let volume = Top::open(&root).unwrap();
+        let new = volume.new_link("", LINK, LINK_TARGET).unwrap();
+        let refused = take_free_name(&volume, &new, (0, 0)).unwrap_err();
+        assert_eq!(refused.id, "init-link-taken", "{what}");
+        assert!(!root.join(&new).is_symlink(), "{what}: the new link is left");
         assert!(intact(&root.join(LINK)), "{what} was changed");
     }
     let (_dir, root, _) = taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails", p).unwrap());
-    create_link(&Top::open(&root).unwrap(), (0, 0)).unwrap();
+    let volume = Top::open(&root).unwrap();
+    let new = volume.new_link("", LINK, LINK_TARGET).unwrap();
+    take_free_name(&volume, &new, (0, 0)).unwrap();
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
 }
 

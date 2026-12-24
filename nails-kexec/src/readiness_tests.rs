@@ -59,6 +59,7 @@ const CHECKED: &[&str] = &[
     "kernel-init",
     "kernel-unreadable",
     "kernel-amd-graphics",
+    "init-unfinished",
     "kernel-hook",
     "kernel-storage",
     "disk-driver",
@@ -178,6 +179,7 @@ fn the_remedies_name_the_step_that_helps() {
     assert!(remedy("display-nvidia-only").shown().contains("hybrid"));
     assert!(remedy("kernel-none").shown().contains("`init`"));
     assert!(remedy("kernel-hook").shown().contains("Do not empty the volume"));
+    assert!(remedy("init-unfinished").shown().contains("do not empty the volume"));
     for id in ["drive-log", "settings-line", "visible-header"] {
         assert!(
             remedy(id).shown().contains(nails_enter::drive::SETTINGS),

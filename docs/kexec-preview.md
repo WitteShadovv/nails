@@ -167,6 +167,11 @@ system, and leave `<mount>/nails` as a link to the first. So `<mount>/nails` on
 the decoy and `/nails` in the session are the same program, before and after
 `init`. The two copies at the top are gone afterwards.
 
+For a copy the link is the last thing `init --clone` makes, once the copy is
+labelled and has passed every check; a link of its own that was there before is
+taken away before the copy starts. `activate` and `check` refuse a volume without that link
+(`init-unfinished`), so a clone that was stopped on the way is never entered.
+
 `init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the
 volume is anything but that link or the running program itself: another
 program, a directory, a FIFO or a link to somewhere else. It never replaces

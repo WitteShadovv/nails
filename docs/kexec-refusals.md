@@ -174,6 +174,7 @@ same.
 | `init-password` | A password was not taken: it opens an account of the decoy, the two differ, or none was read. | Choose one that opens no account of this computer and type it twice the same. |
 | `init-source` | The source is not one `init` takes. | Give `<flake directory>#<configuration>`. |
 | `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space, or use a larger volume. |
+| `init-unfinished` | `<mount>/nails` is not the link that `init` makes at its end: the set-up was stopped, or the program there was replaced since. | On NixOS run `init` again. A copy whose `init --clone` was stopped: make a new file system and run it again. A copy you entered before: put the programs in place as [kexec-install.md](kexec-install.md#after-an-update) says; emptying the volume erases its files. |
 | `init-version` | `nails-init` beside the program is of another version. | Copy both programs from one build. |
 | `init-write` | Set up could not write to the volume, or a link on the way leads out of it. | Mount the volume read-write; use a volume you prepared yourself. |
 | `selinux` | The copy's SELinux configuration cannot be read for certain, or labelling failed. | Keep `/etc/selinux/config` in the form Fedora writes; install `policycoreutils` for `setfiles`. |

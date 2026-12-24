@@ -80,9 +80,25 @@ fn unlink_if_there(dir: BorrowedFd<'_>, name: &str) -> io::Result<()> {
 /// link is made there exclusively, so nothing already there is ever removed
 /// or written through.
 fn spare(name: &str) -> String {
+    unused(name, "new")
+}
+
+/// [`spare`] with the ending `end`.
+fn unused(name: &str, end: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!(".{name}.{}-{n}.new", rustix::process::getpid().as_raw_nonzero())
+    format!(".{name}.{}-{n}.{end}", rustix::process::getpid().as_raw_nonzero())
+}
+
+/// Give what lies at `new` in `dir`, which is not init's, a name that no
+/// clean-up of init's touches (`.<name>.<process>-<number>.kept`), and say
+/// which name it has now: `new` still, should the rename fail.
+fn park(dir: BorrowedFd<'_>, new: &str, name: &str) -> String {
+    let kept = unused(name, "kept");
+    match rustix::fs::renameat_with(dir, new, dir, &kept, RenameFlags::NOREPLACE) {
+        Ok(()) => kept,
+        Err(_) => new.to_string(),
+    }
 }
 
 fn refused(what: &str) -> io::Error {
@@ -177,8 +193,8 @@ impl Top {
     /// replaces. A link of ours is replaced by swapping a new link in
     /// (RENAME_EXCHANGE) and removing what came out only when that is still a
     /// link of ours: anything that took the name meanwhile is swapped back,
-    /// or, should that fail, left at the new link's name, which the refusal
-    /// names. Nothing is removed blind.
+    /// or, should that fail, left beside it under a name nothing of init's
+    /// removes ([`park`]), which the refusal names. Nothing is removed blind.
     pub fn put_link(
         &self,
         rel: &str,
@@ -214,39 +230,73 @@ impl Top {
         target: &str,
         ours: &dyn Fn(&Found) -> bool,
     ) -> io::Result<()> {
-        let dir = self.dir(rel)?;
-        let foreign =
-            || refused(&format!("{rel}/{name} holds nothing init may replace, and stays"));
-        if !ours(&look(dir.as_fd(), name)?) {
-            return Err(foreign());
+        if !ours(&look(self.dir(rel)?.as_fd(), name)?) {
+            return Err(refused(&format!(
+                "{rel}/{name} holds nothing init may replace, and stays"
+            )));
         }
+        let new = self.new_link(rel, name, target)?;
+        self.swap_in(rel, &new, name, target, ours)
+    }
+
+    /// Make a link to `target` beside `name` in the directory `rel`, under
+    /// the name of its own that this returns, for [`Top::swap_in`] or
+    /// [`Top::drop_link`].
+    pub fn new_link(&self, rel: &str, name: &str, target: &str) -> io::Result<String> {
         let new = spare(name);
-        rustix::fs::symlinkat(target, &dir, &new)?;
-        let mine = |dir: &OwnedFd| -> io::Result<()> {
-            match look(dir.as_fd(), &new)? {
-                Found::Link(text) if text == target.as_bytes() => {
-                    unlink_if_there(dir.as_fd(), &new)
-                }
-                _ => Ok(()),
-            }
-        };
-        if let Err(e) = rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
-            mine(&dir)?;
+        rustix::fs::symlinkat(target, self.dir(rel)?, &new)?;
+        Ok(new)
+    }
+
+    /// Remove `new` from the directory `rel` when it is still a link to
+    /// `target`.
+    pub fn drop_link(&self, rel: &str, new: &str, target: &str) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        match look(dir.as_fd(), new)? {
+            Found::Link(text) if text == target.as_bytes() => unlink_if_there(dir.as_fd(), new),
+            _ => Ok(()),
+        }
+    }
+
+    /// Give the link `new` to `target` ([`Top::new_link`]) the name `name`
+    /// where that is free: nothing is ever replaced.
+    pub fn name_link(&self, rel: &str, new: &str, name: &str, target: &str) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        if let Err(e) = rustix::fs::renameat_with(&dir, new, &dir, name, RenameFlags::NOREPLACE) {
+            self.drop_link(rel, new, target)?;
             return Err(e.into());
         }
-        if ours(&look(dir.as_fd(), &new)?) {
-            return unlink_if_there(dir.as_fd(), &new);
+        Ok(())
+    }
+
+    /// Swap the link `new` to `target` ([`Top::new_link`]) with what `name`
+    /// in the directory `rel` holds, as [`Top::swap_link`] says.
+    pub fn swap_in(
+        &self,
+        rel: &str,
+        new: &str,
+        name: &str,
+        target: &str,
+        ours: &dyn Fn(&Found) -> bool,
+    ) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        let swap = || rustix::fs::renameat_with(&dir, new, &dir, name, RenameFlags::EXCHANGE);
+        if let Err(e) = swap() {
+            self.drop_link(rel, new, target)?;
+            return Err(e.into());
         }
-        match rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
-            Ok(()) => {
-                mine(&dir)?;
-                Err(foreign())
-            }
-            Err(e) => Err(refused(&format!(
+        if ours(&look(dir.as_fd(), new)?) {
+            return unlink_if_there(dir.as_fd(), new);
+        }
+        if let Err(e) = swap() {
+            let kept = park(dir.as_fd(), new, name);
+            return Err(refused(&format!(
                 "{rel}/{name} changed while init replaced its link: what took the name now \
-                 lies at {rel}/{new} ({e})"
-            ))),
+                 lies at {rel}/{kept} ({e})"
+            )));
         }
+        self.drop_link(rel, new, target)?;
+        Err(refused(&format!("{rel}/{name} holds nothing init may replace, and stays")))
     }
 
     /// Make the empty regular file `name` in the directory `rel` unless one

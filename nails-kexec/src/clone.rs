@@ -865,6 +865,7 @@ fn init_by(
     // Looked at again: the questions may have waited for long.
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     stopped(&cancel, "nothing was copied")?;
+    crate::init_nixos::forget_link(&top, program)?;
     check_idle(Path::new("/"))?;
     let copied = ahead::with_progress(&root, crate::init_nixos::EVERY, || {
         copy(tar, &list, Path::new("/"), &root, &cancel)
@@ -1084,16 +1085,18 @@ fn install_as(
 /// The clone's last step, once every check of the copy has passed: the link
 /// at the volume's top takes the program's name, and the start program beside
 /// it goes, since both lie in the copy now. Before it, a clone that refuses
-/// leaves both where the operator put them. The link is made after the copy
-/// was labelled, so it gets its label here. It never replaces anything but
-/// init's own link and the running program (init-link-taken).
+/// leaves both where the operator put them. `activate` takes the link for the
+/// word that the volume is set up ([`crate::installed::check_finished`]), so
+/// a clone stopped anywhere before is refused there. The link is made after
+/// the copy was labelled, so it is labelled here, before it gets its name. It
+/// never replaces anything but init's own link and the running program
+/// (init-link-taken).
 fn settle(
     root: &Path,
     top: &crate::volume_files::Top,
     program: crate::init_nixos::FileId,
 ) -> Result<(), Refusal> {
-    crate::init_nixos::put_nails_link(top, program)?;
-    crate::selinux::relabel_one(root, crate::init_nixos::LINK)
+    crate::init_nixos::put_nails_link(top, program, |new| crate::selinux::relabel_one(root, new))
 }
 
 /// What `activate` will ask of the copy, its kernel's lockdown module

@@ -461,6 +461,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-password",
     "init-source",
     "init-space",
+    "init-unfinished",
     "init-version",
     "init-write",
     "iommu-off",

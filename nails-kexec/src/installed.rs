@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What `init` put in place on the volume, looked at again: that the program
-//! the session's units run is the one that runs now, and what a copied or an
-//! interrupted `init` left at the volume's top.
+//! What `init` put in place on the volume, looked at again: that it finished,
+//! that the program the session's units run is the one that runs now, and
+//! what a copied or an interrupted `init` left at the volume's top.
 
 use crate::Refusal;
-use crate::init_nixos::{LINK, LINK_TARGET, SBIN};
+use crate::init_nixos::{LINK, LINK_TARGET, OLD_TARGET, PROGRAM, SBIN};
 use crate::volume_files::Top;
 use nails_enter::kernel::{executable, open_in};
 use nails_enter::memfd::same_bytes;
@@ -40,19 +40,32 @@ pub fn check_program(root: BorrowedFd<'_>, running: &Path) -> Result<(), Refusal
     ))
 }
 
+/// Refuse a volume whose set-up did not finish: `init` makes the link at the
+/// volume's top last, for a copy only once every other step is done and
+/// checked. The link of an earlier preview passes here, since
+/// [`check_program`] then says what that volume lacks.
+pub fn check_finished(root: BorrowedFd<'_>) -> Result<(), Refusal> {
+    let text = rustix::fs::readlinkat(root, LINK, Vec::new());
+    let made = [LINK_TARGET, OLD_TARGET].map(str::as_bytes);
+    if text.is_ok_and(|text| made.contains(&text.as_bytes())) {
+        return Ok(());
+    }
+    // The text names no link: refusals reach the decoy's terminal.
+    Err(Refusal::new(
+        "init-unfinished",
+        "the volume's top lacks what the last step of setting it up puts there: that was \
+         stopped before its end, or something was copied over it since",
+    ))
+}
+
 /// Remove what is left at the volume's top once both programs are in place:
 /// a start program that is the installed one, byte for byte (the file looked
-/// at is the file removed), and the new names an `init` that was killed in
-/// the middle of its swap left there ([`left_by_a_swap`]). Anything else
-/// stays.
+/// at is the file removed), and what an `init` that was killed in the middle
+/// of its swap left under a new link's name ([`left_by_a_swap`]): a link of
+/// `init`'s own, or a copy of the installed program. Anything else stays,
+/// under such a name too.
 pub fn tidy(volume: &Top) -> io::Result<()> {
-    let name = "nails-init";
-    if let Some(copy) = regular(volume.fd(), name)? {
-        let installed = open_in(volume.fd(), &[SBIN, name].join("/"), OFlags::RDONLY)?;
-        if same_bytes(&mut &copy, &mut File::from(installed))? {
-            remove_file(volume.fd(), name, &copy)?;
-        }
-    }
+    remove_copy(volume, "nails-init", "nails-init")?;
     let top = open_in(volume.fd(), ".", OFlags::RDONLY | OFlags::DIRECTORY)?;
     let mut left = Vec::new();
     for entry in rustix::fs::Dir::read_from(&top)? {
@@ -62,11 +75,20 @@ pub fn tidy(volume: &Top) -> io::Result<()> {
         }
     }
     for name in left {
-        let stat = rustix::fs::statat(volume.fd(), &name, AtFlags::SYMLINK_NOFOLLOW)?;
-        let kind = FileType::from_raw_mode(stat.st_mode);
-        if matches!(kind, FileType::Symlink | FileType::RegularFile) {
-            rustix::fs::unlinkat(volume.fd(), &name, AtFlags::empty())?;
-        }
+        volume.drop_link("", &name, LINK_TARGET)?;
+        volume.drop_link("", &name, OLD_TARGET)?;
+        remove_copy(volume, &name, PROGRAM)?;
+    }
+    Ok(())
+}
+
+/// Remove the regular file `name` at the top when it holds what the
+/// installed `program` holds.
+fn remove_copy(volume: &Top, name: &str, program: &str) -> io::Result<()> {
+    let Some(copy) = regular(volume.fd(), name)? else { return Ok(()) };
+    let installed = open_in(volume.fd(), &[SBIN, program].join("/"), OFlags::RDONLY)?;
+    if same_bytes(&mut &copy, &mut File::from(installed))? {
+        remove_file(volume.fd(), name, &copy)?;
     }
     Ok(())
 }
