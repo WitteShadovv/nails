@@ -414,7 +414,8 @@ fn a_cycle_through_an_include_dir_terminates() {
     let drop_in = dir.path().join("sudoers.d/10-back");
     std::fs::write(drop_in, "@includedir ../sudoers.d\n").unwrap();
     let logging = scan_sudoers(&RealFilesystem, &main);
-    assert_eq!(logging.unread.len(), 1, "{logging:?}");
+    let what: Vec<&str> = logging.unread.iter().map(|u| u.what.as_str()).collect();
+    assert_eq!(what, ["includes too deep in /etc/sudoers"]);
 }
 
 #[test]
