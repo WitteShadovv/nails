@@ -1107,6 +1107,14 @@ class Trace:
             for target in self.mount_targets
             if target != "/"
         ), f"the engine's volume is not mounted: {self.mount_targets}"
+        # The operator's terminal on Plasma is a Konsole, whose name the window
+        # has there (docs/gui.md): one is open in every phase.
+        if self.focus == "kde":
+            self.machine.succeed(self.operator("setsid konsole >/dev/null 2>&1 &"))
+            self.machine.wait_until_succeeds(
+                f"pgrep -u {self.user} -f '[k]onsole'", timeout=60
+            )
+            time.sleep(SETTLE_SECONDS)
         for label, action in (
             ("control", self.control_action),
             ("window", self.window_action),
