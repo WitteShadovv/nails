@@ -372,8 +372,8 @@ file system, and the system's own GNU tar (`/usr/bin/tar`) then reads exactly
 that list, without recursion of its own. tar runs on both sides in a mount
 namespace whose mounts keep no access time, with a clean environment, with extended attributes, ACLs, file capabilities,
 sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
-`/usr/local`, `/etc` without `fstab`, `crypttab`, `clonetab`, `veritytab` and
-`integritytab`, `/boot` without `grub`,
+`/usr/local`, `/etc` without `fstab`, `crypttab`, `crypttab.initramfs`, `clonetab`,
+`veritytab` and `integritytab`, `/boot` without `grub`,
 Fedora's `grub2` and `loader` (its boot entries) and `efi`, the merged-usr links, and these state directories of `/var/lib`: the
 package databases (`dpkg`, `apt`, `ucf`, `pacman`), NetworkManager, iwd, dhcpcd,
 Bluetooth,

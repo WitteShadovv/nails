@@ -16,9 +16,9 @@
 //! - `hidden-volume`: a second mount of the volume stays reachable to the
 //!   decoy's desktop and indexers until the close, and its names reach the
 //!   journal lines of the unmount and of the crypt layers' removal.
-//! - `backend-entries`: a line of the decoy's fstab or crypttab that opens or
-//!   mounts the volume, or one of its clonetab, veritytab or integritytab,
-//!   names it on the decoy's disk, `noauto` or not, and the decoy's next boot
+//! - `backend-entries`: a line of the decoy's fstab or crypttab, the one for
+//!   the initramfs too, that opens or mounts the volume, or one of its
+//!   clonetab, veritytab or integritytab, names it on the decoy's disk, `noauto` or not, and the decoy's next boot
 //!   may open it, or write to it for a clonetab line. The attach gate of
 //!   `hidden-volume` lets such a line be, since it makes no write to the volume
 //!   land elsewhere.

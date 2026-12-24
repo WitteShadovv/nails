@@ -140,6 +140,9 @@
 //! the TrueCrypt options. The check names what it could not read, and the
 //! options it does not read, and says to write the line plainly.
 //!
+//! `/etc/crypttab.initramfs`, which mkinitcpio copies into the initramfs as
+//! its crypttab, is read by the same rules.
+//!
 //! The lines of the other tables of device mappings its boot sets up,
 //! `/etc/clonetab`, `/etc/veritytab` and `/etc/integritytab`, are judged by
 //! every device and path they name ([`separation::table_entries`]), and
@@ -433,7 +436,7 @@ fn entries_failure(
         }
         if untold
             .iter()
-            .any(|f| f.not_plain && f.file == separation::CRYPTTAB)
+            .any(|f| f.not_plain && separation::CRYPTTABS.contains(&f.file))
         {
             fix.push(UNPLAIN_CRYPTTAB);
         }
@@ -475,7 +478,7 @@ fn decoys_own_lines(root: &Path, own: &[&EntryFinding]) -> String {
         .collect();
     let unlocked: Vec<String> = own
         .iter()
-        .filter(|f| f.file == separation::CRYPTTAB)
+        .filter(|f| separation::CRYPTTABS.contains(&f.file))
         .map(|f| format!("'{}'", f.line))
         .collect();
     let lines = |count: usize| if count == 1 { "line" } else { "lines" };

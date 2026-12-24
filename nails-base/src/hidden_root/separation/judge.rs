@@ -16,9 +16,9 @@ use super::reads::{
     overwrite_why,
 };
 use super::{
-    CRYPTTAB, Claimed, DeviceMap, EntryFinding, EntryKind, Extra, FSTAB, FileHolder, Judgement,
-    LoopFile, Node, NodeKind, SYSTEM_MOUNTS, Scene, Severity, Sharing, UnplainLine, Untraced,
-    Verdict, counts_as_system_folder, is_system_folder,
+    Claimed, DeviceMap, EntryFinding, EntryKind, Extra, FSTAB, FileHolder, Judgement, LoopFile,
+    Node, NodeKind, SYSTEM_MOUNTS, Scene, Severity, Sharing, UnplainLine, Untraced, Verdict,
+    counts_as_system_folder, is_system_folder,
 };
 use crate::filesystem::mountinfo::{MountEntry, top_mount_at};
 use crate::fstab::FstabEntry;
@@ -713,6 +713,7 @@ fn crypttab_claims(
         own_device,
     } = *drive;
     for (index, entry) in scene.crypttab.iter().enumerate() {
+        let file = scene.crypttab_file(index);
         let line = format!("{} {}", entry.name, entry.source);
         let source = devices.node_of_spec(&entry.source);
         let mapping = devices.node_of_spec(&format!("/dev/mapper/{}", entry.name));
@@ -738,7 +739,7 @@ fn crypttab_claims(
         let by_path = opens_a_file(entry) || is_untold_device(scene.paths, &entry.source);
         let placed = by_path.then(|| {
             let line = Line {
-                file: CRYPTTAB,
+                file,
                 shown: line.clone(),
                 named: Named::Opened,
                 boot_needs: needed,
@@ -748,7 +749,7 @@ fn crypttab_claims(
         // What it reads besides its source: its key file, its header, or a
         // device the boot mounts for one of them (see the `reads` module).
         let (read, read_holders) =
-            super::reads::judged(scene, hidden, entry, &line, hidden_drive, needed);
+            super::reads::judged(scene, hidden, entry, (file, &line), hidden_drive, needed);
         // The findings for this line, and whether it claims what it opens.
         let mut found = Vec::new();
         let claimed = 'line: {
@@ -763,7 +764,7 @@ fn crypttab_claims(
                     .is_none_or(|s| stack.iter().any(|n| n == s) || same_drive(devices, s, stack))
             {
                 found.push(blocking(
-                    CRYPTTAB,
+                    file,
                     line,
                     "it opens the hidden volume of a TrueCrypt or VeraCrypt container".to_string(),
                     needed,
@@ -800,7 +801,7 @@ fn crypttab_claims(
                 let system_folder = own_place.filter(|_| own).map(Path::to_path_buf);
                 found.push(EntryFinding {
                     system_folder,
-                    ..blocking(CRYPTTAB, line, why, needed)
+                    ..blocking(file, line, why, needed)
                 });
                 // One that opens only another device of the root's btrfs
                 // filesystem claims it all the same.
@@ -820,11 +821,11 @@ fn crypttab_claims(
                     &hidden.mount_point,
                 )
             }) {
-                found.push(blocking(CRYPTTAB, line, why, needed));
+                found.push(blocking(file, line, why, needed));
                 break 'line true;
             }
             if entry.is_tcrypt() && source.is_some_and(|s| same_drive(devices, s, stack)) {
-                found.push(outer_warning(line));
+                found.push(outer_warning(file, line));
                 break 'line false;
             }
             true
@@ -842,7 +843,7 @@ fn crypttab_claims(
                 if found.is_empty()
                     && source.is_some()
                     && keyscript_is_told(entry, &unplain.why, entry_names) => {}
-            Some(unplain) => entries.push(not_plain_finding(CRYPTTAB, unplain)),
+            Some(unplain) => entries.push(not_plain_finding(file, unplain)),
             None => entries.append(&mut found),
         }
         if claimed {
@@ -868,13 +869,13 @@ fn crypttab_claims(
     }
 }
 
-/// The warning for the crypttab line that reads `line`, which opens a
+/// The warning for the line `line` of the crypttab `file`, which opens a
 /// TrueCrypt or VeraCrypt volume on the hidden volume's drive other than the
 /// device the volume is opened from.
-fn outer_warning(line: String) -> EntryFinding {
+fn outer_warning(file: &'static str, line: String) -> EntryFinding {
     EntryFinding {
         kind: EntryKind::OuterWarning,
-        file: CRYPTTAB,
+        file,
         line,
         why: "the decoy is configured to open storage on this drive".to_string(),
         boot_needs: false,

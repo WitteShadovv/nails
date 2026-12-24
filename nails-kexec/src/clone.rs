@@ -32,7 +32,8 @@
 //!    --xattrs-include='*' --acls --sparse --one-file-system
 //!    --numeric-owner`, no `--selinux`). Copied: `/usr` (without
 //!    `/usr/local`), `/etc` (without `fstab` and the tables of device
-//!    mappings: `crypttab`, `clonetab`, `veritytab` and `integritytab`), `/boot`
+//!    mappings: `crypttab`, `crypttab.initramfs`, `clonetab`, `veritytab` and
+//!    `integritytab`), `/boot`
 //!    (without `grub`, Fedora's `grub2` and `loader` entries, and `efi`, which
 //!    disarms every boot loader script),
 //!    the merged-usr links, and from `/var/lib` a closed list of state
@@ -111,9 +112,10 @@ pub const VAR_LIB: [&str; 19] = [
 pub const OPTIONAL: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
 
 /// What the copy leaves out, as tar matches it from `/`.
-pub const EXCLUDED: [&str; 12] = [
+pub const EXCLUDED: [&str; 13] = [
     "etc/fstab",
     "etc/crypttab",
+    "etc/crypttab.initramfs",
     "etc/clonetab",
     "etc/veritytab",
     "etc/integritytab",

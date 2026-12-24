@@ -64,6 +64,7 @@ PLANTS = {
     PROBE: "probe",
     "/etc/clonetab": "# no device",
     "/etc/crypttab": "# no device",
+    "/etc/crypttab.initramfs": "# no device",
     "/etc/default/kexec": "# no setting",
     "/etc/integritytab": "# no device",
     "/etc/veritytab": "# no device",

@@ -574,9 +574,9 @@ kernel did not start the lockdown module.
   Containers and images of Docker or Podman, virtual machines of libvirt,
   databases, mail and the users' crontabs are not in the copy. A service that
   needs its files there may not start until you set it up again in a session.
-- `/etc` is copied without `fstab`, `crypttab`, `clonetab`, `veritytab` and
-  `integritytab`, which name the decoy's drives. The copy has the decoy's host
-  name, network settings and SSH host keys.
+- `/etc` is copied without `fstab`, `crypttab`, `crypttab.initramfs`,
+  `clonetab`, `veritytab` and `integritytab`, which name the decoy's drives. The
+  copy has the decoy's host name, network settings and SSH host keys.
 - On GNOME and KDE Plasma the copy shows a locked dark teal pattern on the
   desktop and the lock screen, so you can tell it from the decoy at a glance.
   GNOME's login screen shows only a small tile of it, and KDE Plasma's shows

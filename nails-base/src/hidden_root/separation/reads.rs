@@ -535,8 +535,8 @@ pub(super) fn judge_reads<'a>(
     (findings, holders)
 }
 
-/// The findings of what the crypttab line `entry`, shown as `shown`, reads
-/// besides its source ([`reads`]), judged against `hidden`, the visible
+/// The findings of what the line `entry` of the crypttab `file`, shown as
+/// `shown`, reads besides its source ([`reads`]), judged against `hidden`, the visible
 /// mount at the hidden root, and its drive, `drive` ([`judge_reads`]), and
 /// the mounts that hold the files it reads, which the line claims.
 /// `boot_needs` tells whether the decoy's own boot needs the line.
@@ -544,13 +544,13 @@ pub(super) fn judged<'a>(
     scene: &Scene<'a>,
     hidden: &MountEntry,
     entry: &CrypttabEntry,
-    shown: &str,
+    (file, shown): (&'static str, &str),
     drive: &HiddenDrive<'_>,
     boot_needs: bool,
 ) -> (Vec<EntryFinding>, Vec<&'a MountEntry>) {
     let reads = Reads {
         line: Line {
-            file: super::CRYPTTAB,
+            file,
             shown: shown.to_string(),
             named: Named::KeyFile,
             boot_needs,
