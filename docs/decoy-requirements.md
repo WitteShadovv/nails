@@ -325,7 +325,8 @@ does, because the desktop sees it:
 
 - a desktop, distribution and release whose trace test passed. **None is
   admitted today**, so the window does not open on a decoy yet;
-- a Wayland session, no swap on a disk, and no record kept on a disk;
+- a Wayland session, no swap on a disk, and no journal, syslog or audit log on a
+  disk (the [whole list](gui.md#opening-the-window));
 - no program you added that records windows, commands or the clipboard: the
   trace test ran a default installation, and the launcher does not look for
   such programs;
