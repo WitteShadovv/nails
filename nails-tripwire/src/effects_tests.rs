@@ -20,7 +20,7 @@ fn a_clean_world_passes_every_row() {
 #[test]
 fn each_row_fails_on_its_own_effect() {
     type Spoil = fn(&World);
-    let cases: [(u8, Spoil); 9] = [
+    let cases: [(u8, Spoil); 10] = [
         (1, |w| std::fs::remove_file(w.dir.path().join(format!("sys/dev/block/{DISK}"))).unwrap()),
         (2, |w| w.open.set(true)),
         (2, |w| std::fs::remove_file(w.dir.path().join("proc/devices")).unwrap()),
@@ -32,11 +32,29 @@ fn each_row_fails_on_its_own_effect() {
         // read-only.
         (6, |w| put(w, "sys/bus/nvmem/devices/eeprom0/x", "")),
         (7, |w| put(w, "sys/bus/pci/drivers/nvme/0000:01:00.0", "")),
+        // A switch that takes no write: the keys would stay the kernel's.
+        (8, |w| std::fs::create_dir(w.dir.path().join(CAD)).unwrap()),
     ];
     for (want, spoil) in cases {
         let w = World::new(1, None);
         spoil(&w);
         assert_eq!(check(&w, &base(), 0), Err(Alarm::Effect(want)), "row {want}");
+    }
+}
+
+/// The kernel's switch for Ctrl+Alt+Del, below the world's root.
+const CAD: &str = "proc/sys/kernel/ctrl-alt-del";
+
+/// Each run of the rows leaves the kernel's own restart at Ctrl+Alt+Del
+/// off, whatever turned it on since the last one: systemd-shutdown does at
+/// its start, and a restart then is no power-off.
+#[test]
+fn every_check_turns_the_kernels_ctrl_alt_del_off() {
+    let w = World::new(1, None);
+    for before in ["1\n", "0\n"] {
+        put(&w, CAD, before);
+        assert_eq!(check(&w, &base(), 0), Ok(()));
+        assert_eq!(std::fs::read_to_string(w.dir.path().join(CAD)).unwrap(), "0");
     }
 }
 
