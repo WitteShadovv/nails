@@ -20,19 +20,11 @@ from ci import changes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
-# The crates of the root workspace that the nails binary never links: flake.nix
-# builds it from their manifests alone, so their sources cannot change a VM
-# test, and a change to them must not boot one.
-NOT_IN_THE_BINARY = frozenset(
-    {
-        "nails-enter",
-        "nails-fence",
-        "nails-init",
-        "nails-kexec",
-        "nails-oracle",
-        "nails-tripwire",
-    }
-)
+# The crates of the root workspace that neither the nails binary links nor the
+# kexec cells boot (nails-init): the cells are built from their manifests
+# alone, so their sources cannot change a VM test, and a change to them must
+# not boot one.
+NOT_IN_THE_BINARY = frozenset({"nails-oracle"})
 
 NOTHING = {
     "rust": False,
@@ -104,10 +96,13 @@ def workspace_members() -> list[str]:
 
 
 def e2e_filter() -> re.Pattern[str] | None:
-    """The path filter of e2e.yml's plan job, or None when it has none."""
-    workflow = REPO_ROOT / ".github" / "workflows" / "e2e.yml"
+    """The path filter of kexec.yml's entry groups (flow and clone, which
+    e2e.yml and distro-e2e.yml call), or None when it has none."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "kexec.yml"
     text = workflow.read_text(encoding="utf-8")
-    match = re.search(r"^\s*relevant='([^']+)'$", text, re.MULTILINE)
+    match = re.search(
+        r"^\s*flow \| clone \| ''\)\n\s*relevant='([^']+)'", text, re.MULTILINE
+    )
     return re.compile(match[1]) if match else None
 
 
@@ -413,12 +408,13 @@ class SelectTest(unittest.TestCase):
 
 
 class E2EFilterTest(unittest.TestCase):
-    """The path filter of e2e.yml covers everything the binary is built from."""
+    """The path filter of the entry's cells covers everything the binary and
+    the nails-init they boot are built from."""
 
     def setUp(self) -> None:
         relevant = e2e_filter()
         if relevant is None:
-            self.fail("e2e.yml has no relevant='...' path filter")
+            self.fail("kexec.yml has no path filter for its flow and clone groups")
         self.relevant = relevant
 
     def test_every_workspace_crate_of_the_binary_runs_the_suite(self) -> None:

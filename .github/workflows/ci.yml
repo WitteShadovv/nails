@@ -647,8 +647,7 @@ jobs:
         run: result-gui/bin/session --version
 
   # The CI tooling tests and the cheap flake checks: nixfmt, statix, deadnix,
-  # shellcheck, actionlint, zizmor, the ci/ Python lints and the E2E shard
-  # weights. A warm run takes 2 to 5 minutes, but with a cold cache the GUI's
+  # shellcheck, actionlint, zizmor and the ci/ Python lints. A warm run takes 2 to 5 minutes, but with a cold cache the GUI's
   # flake checks alone can take more than 10.
   lint-misc:
     name: lint-misc
@@ -663,13 +662,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the CI and E2E tooling
+      - name: Test the CI and VM-test tooling
         run: |
           python3 -m unittest discover -s scripts/tests -v
           python3 -m unittest discover -s ci/tests -t . -v
-
-      - name: Lint E2E synchronisation patterns
-        run: python3 -m ci.e2e_sync_lint
 
       - name: Set up Nix
         uses: ./.github/actions/setup-nix

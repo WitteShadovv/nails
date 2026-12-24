@@ -1,37 +1,23 @@
 name: E2E
 
-# The NixOS VM suite, planned and run by the ci.e2e package. One workflow
-# serves every lane; only the selection and the runner differ:
+# The NixOS entry's VM tests: the flow and init cells of the kexec harness
+# (kexec-flow-*, kexec-init-*), in which a NixOS decoy runs `nails activate`,
+# the endings and `nails init`, judged by the strict oracle. kexec.yml plans
+# and runs them (group flow); this workflow calls it and reports e2e-result,
+# the status to require.
 #
-#   pull request to main  affected: the ci group plus every test whose
-#   or next               derivation changed, but the heavy group
-#                         ('full-e2e' label: all)
-#   push to main or next  all; tests unchanged since a passed run are
-#                         substituted from the binary cache
-#   nightly schedule      execute: every test driver runs, cache or not,
-#                         durations are refreshed, the performance tests run
-#                         without blocking and red runs open an issue; for
-#                         next, next-nightly.yml dispatches such a run
-#   dispatch or call      any mode on any runner (`runner` is runs-on JSON);
-#                         release.yml calls it with mode all and cache false
-#                         for a tag. `tests` limits the run to the named
-#                         tests and groups, in mode all or execute
-#
-# With `cache` false (dispatch or call only), the run neither reads nor writes
-# the project's binary cache: no pass is substituted, so every selected test
-# boots, and every shard compiles nails itself. A test that does not boot all
-# the same, because the runner's own Nix settings or store held its result,
-# fails the shard.
-#
-# Only the nightly (or a dispatched 'execute') run times anything: every other
-# lane leaves the performance group out, unless `tests` names it. The heavy
-# group, tests that record what software outside NAILS does, stays out of a
-# pull request's affected selection; the runs of the whole suite (pushes, the
-# nightly run, the full-e2e label) include it.
+#   pull request to main  every flow cell when the change touches a crate,
+#   or next               nix/, ci/, the flake or the locks, or the pull
+#                         request has the 'kexec' label; otherwise nothing,
+#                         and e2e-result says so
+#   push to main or next  every flow cell
+#   nightly schedule      every flow cell, and a red run opens an issue
+#   dispatch or call      `cells`: all (the default), rotating or cell names;
+#                         release.yml calls it with cache false for a tag,
+#                         so every cell boots on the tagged commit
 #
 # No secret reaches code that nobody vetted: fork and Dependabot pull requests
-# run like any other, with a read-only cache. `e2e-result` is the one status
-# to require; it is green when the path filter found nothing to test.
+# run with a read-only cache.
 
 on:
   # The merge queue of next (docs/ci.md, The merge queue).
@@ -39,9 +25,7 @@ on:
     types: [checks_requested]
   pull_request:
     branches: [main, next]
-    # 'labeled' lets the full-e2e label take effect without a new push. Any
-    # other label runs the same selection again, which is correct, merely
-    # redundant.
+    # 'labeled' lets the kexec label take effect without a new push.
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
     branches: [main, next]
@@ -50,62 +34,27 @@ on:
     - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
-      mode:
-        description: Which tests run
-        type: choice
+      cells:
+        description: all, rotating or the names of flow and init cells
+        type: string
         default: all
-        options: [affected, ci, all, execute]
       report-status:
         description: >-
-          Report the outcome of a run of the whole suite (mode all or execute)
-          in the CI red issue of main or next, as their unattended runs do;
-          the nightly run of next sets it
+          Report the outcome in the CI red issue of main or next, as their
+          unattended runs do; the nightly run of next sets it
         type: boolean
         default: false
-      runner:
-        description: >-
-          runs-on for the shards, as JSON: "ubuntu-26.04" or a label list such
-          as ["self-hosted","nails-e2e"]
-        type: string
-        default: '"ubuntu-26.04"'
-      max-shards:
-        description: >-
-          Upper bound on parallel shards; use 1 for a single-use self-hosted
-          runner
-        type: number
-        default: 10
-      tests:
-        description: >-
-          Run only these tests and groups (names separated by spaces or
-          commas; mode all or execute); empty runs the whole mode
-        type: string
-        default: ''
       cache:
         description: >-
-          Use the project's binary cache; untick to boot every selected test,
-          as a release run does
+          Use the project's binary cache; untick to boot every cell, as a
+          release run does
         type: boolean
         default: true
-      media:
-        description: >-
-          Run only the media test media-readme-demo and upload its
-          screenshots (the README's animation); no other test runs
-        type: boolean
-        default: false
   workflow_call:
     inputs:
-      mode:
+      cells:
         type: string
         default: all
-      runner:
-        type: string
-        default: '"ubuntu-26.04"'
-      max-shards:
-        type: number
-        default: 10
-      tests:
-        type: string
-        default: ''
       cache:
         type: boolean
         default: true
@@ -118,507 +67,33 @@ permissions:
 
 concurrency:
   group: e2e-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.report-status && '-report' || '' }}
-  # A merge group's ref is the queue's own gh-readonly-queue/next/... branch
-  # and its event its own, so it shares no group with a pull request's runs.
   # A new push supersedes a pull request's run; runs on main and next always
-  # finish, because each one fills the cache for the run after it. A
-  # dispatched run that reports, such as the nightly run of next, waits in a
-  # group of its own, as the scheduled run of main does: GitHub keeps one
-  # waiting run per group, so another dispatched run on the same branch
-  # would replace it before it started.
+  # finish, and a dispatched run that reports waits in a group of its own.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  plan:
-    name: Plan
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    outputs:
-      mode: ${{ steps.select.outputs.mode }}
-      runner: ${{ steps.select.outputs.runner }}
-      tests: ${{ steps.select.outputs.tests }}
-      cache: ${{ steps.select.outputs.cache }}
-      matrix: ${{ steps.matrix.outputs.matrix }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          # Full history: the path filter and the affected selection compare
-          # against the base revision.
-          fetch-depth: 0
-          persist-credentials: false
-
-      # The single path filter of the suite. A change outside these paths
-      # cannot alter a test, so the run is skipped and e2e-result passes.
-      # It filters this workflow's own pull request and push runs only: a
-      # dispatch or a call (which sets MODE_INPUT) asked for its tests.
-      # CACHE_INPUT is empty for the events that have no inputs, which use
-      # the cache. The Rust paths are what flake.nix builds the binary from
-      # (sourceFiles): the crates it links, the manifests alone of
-      # nails-enter, nails-fence, nails-init, nails-kexec and nails-oracle,
-      # .cargo/, the workspace manifest and lock and the toolchain pin;
-      # ci/tests checks every crate of the workspace against them.
-      - name: Select mode, runner, tests, cache and base revision
-        id: select
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          MODE_INPUT: ${{ inputs.mode }}
-          RUNNER_INPUT: ${{ inputs.runner }}
-          MAX_SHARDS_INPUT: ${{ inputs.max-shards }}
-          TESTS_INPUT: ${{ inputs.tests }}
-          CACHE_INPUT: ${{ inputs.cache }}
-          MEDIA_INPUT: ${{ inputs.media }}
-          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-e2e') }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-
-          mode=${MODE_INPUT:-}
-          if [ -z "$mode" ]; then
-            case "$EVENT_NAME" in
-              schedule) mode=execute ;;
-              push) mode=all ;;
-              pull_request) if [ "$FULL_LABEL" = true ]; then mode=all; else mode=affected; fi ;;
-              # A merge group carries no labels: it runs what an unlabelled
-              # pull request of the same change runs.
-              merge_group) mode=affected ;;
-              *) mode=ci ;;
-            esac
-          fi
-          case "$mode" in
-            affected | ci | all | execute) ;;
-            *) echo "::error::unknown mode '$mode'"; exit 1 ;;
-          esac
-
-          case "$EVENT_NAME" in
-            pull_request) base=HEAD^1 ;; # first parent of the PR merge commit
-            merge_group) base=$MERGE_GROUP_BASE ;; # next before the group
-            push) base=$PUSH_BEFORE ;;
-            *) base=origin/main ;;
-          esac
-          if [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
-            base=
-          fi
-
-          # A media run boots its one test in the media job instead.
-          if [ "${MEDIA_INPUT:-false}" = true ]; then
-            echo "Media run: the media job runs media-readme-demo alone."
-            mode=skip
-          fi
-
-          if [ -z "$MODE_INPUT" ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = merge_group ] || [ "$EVENT_NAME" = push ]; }; then
-            relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-enter/Cargo\.toml$|nails-fence/Cargo\.toml$|nails-forensics/|nails-init/Cargo\.toml$|nails-kexec/Cargo\.toml$|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-sys/|nails-teardown/|nails-tripwire/Cargo\.toml$|\.cargo/|nix/|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/e2e\.yml$|scripts/run-e2e-tests\.sh$|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
-            # An unknown base (new branch, force push) counts as a change.
-            if [ -n "$base" ] && ! git diff --name-only "$base" HEAD | grep -qE "$relevant"; then
-              echo "No change under the E2E paths since $base; nothing to test."
-              mode=skip
-            fi
-          fi
-          if [ "$mode" = affected ] && [ -z "$base" ]; then
-            mode=all
-          fi
-
-          runner=$(python3 -c 'import json, sys; print(json.dumps(json.loads(sys.argv[1]), separators=(",", ":")))' "${RUNNER_INPUT:-\"ubuntu-26.04\"}")
-          max_shards=${MAX_SHARDS_INPUT:-10}
-          if ! [[ "$max_shards" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::max-shards must be a positive integer, got '$max_shards'"
-            exit 1
-          fi
-
-          # Named tests replace the selection of the mode, which then only
-          # says how they run: built (all) or each driver run (execute).
-          # Commas, spaces, tabs and line breaks separate the names: read
-          # takes one line, so a line break left as it is would drop every
-          # name after it. A name starts with a letter or digit, so that none
-          # passes as an option of ci.e2e plan.
-          read -ra named <<< "${TESTS_INPUT//[$',\n\r\t']/ }"
-          for name in "${named[@]}"; do
-            if ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
-              echo "::error::tests takes test and group names: letters, digits, - and _, starting with a letter or digit"
-              exit 1
-            fi
-          done
-          tests="${named[*]}"
-          if [ -n "$tests" ] && [ "$mode" != all ] && [ "$mode" != execute ]; then
-            echo "::error::tests names the tests to run; use it with mode all or execute, not $mode"
-            exit 1
-          fi
-          cache=${CACHE_INPUT:-true}
-          case "$cache" in
-            true | false) ;;
-            *) echo "::error::cache must be true or false, got '$cache'"; exit 1 ;;
-          esac
-
-          {
-            echo "mode=$mode"
-            echo "runner=$runner"
-            echo "tests=$tests"
-            echo "cache=$cache"
-            echo "base=$base"
-            echo "max-shards=$max_shards"
-          } >> "$GITHUB_OUTPUT"
-          echo "Mode: $mode, runner: $runner, tests: ${tests:-none named}, cache: $cache, base: ${base:-none}, max shards: $max_shards"
-
-      - name: Set up Nix
-        if: steps.select.outputs.mode != 'skip'
-        uses: ./.github/actions/setup-nix
-        with:
-          cache: ${{ steps.select.outputs.cache }}
-          # Fork pull requests and Dependabot receive no secrets, and the
-          # action pushes only for trusted events, so the token needs no
-          # environment.
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
-
-      # Built once here, so the shards substitute it from the cache instead
-      # of each compiling it (when a cache is configured). Without the cache
-      # every shard compiles it anyway.
-      - name: Build nails
-        if: steps.select.outputs.mode != 'skip' && steps.select.outputs.cache == 'true'
-        run: nix build -L --no-link .#nails
-
-      # --affected evaluates every test of both revisions in parallel
-      # batches, unless nails changed: nearly every test boots it, so every
-      # test is selected then.
-      - name: Plan shards
-        id: matrix
-        if: steps.select.outputs.mode != 'skip'
-        env:
-          MODE: ${{ steps.select.outputs.mode }}
-          TESTS: ${{ steps.select.outputs.tests }}
-          CACHE: ${{ steps.select.outputs.cache }}
-          BASE: ${{ steps.select.outputs.base }}
-          MAX_SHARDS: ${{ steps.select.outputs.max-shards }}
-        run: |
-          set -euo pipefail
-          if [ -n "$TESTS" ]; then
-            # Exactly the named tests, performance tests too when named.
-            read -ra targets <<< "$TESTS"
-          else
-            case "$MODE" in
-              # The heavy group would lengthen the pipeline of every pull
-              # request that changes nails; pushes, the nightly run and the
-              # full-e2e label (mode all) run it.
-              affected) targets=(--affected "$BASE" --exclude heavy) ;;
-              ci) targets=(ci) ;;
-              all | execute) targets=(all) ;;
-            esac
-            # Timing budgets on shared runners cannot gate a merge, so the
-            # performance tests never run in a shard, not even when a pull
-            # request changes them; the nightly performance job runs them.
-            targets+=(--exclude performance)
-          fi
-          matrix=$(python3 -m ci.e2e plan "${targets[@]}" --max-shards "$MAX_SHARDS" --format github-matrix)
-          # Only the affected selection can rightly be empty. Any other mode
-          # without a test would pass, a release included, having run nothing.
-          if [ "$MODE" != affected ] && ! jq -e '[.include[].tests[]] | length > 0' <<< "$matrix" > /dev/null; then
-            echo "::error::Mode $MODE selected no test"
-            exit 1
-          fi
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          heading="$MODE"
-          if [ "$CACHE" = false ]; then
-            heading="$MODE, without the project cache: every test boots"
-          fi
-          {
-            echo "## E2E plan ($heading)"
-            echo
-            echo "| Shard | Tests | Timeout (min) |"
-            echo "|---|---|---:|"
-            jq -r '.include[] | "| \(.index)/\(.count) | \(.tests | map("`" + . + "`") | join(" ")) | \(.timeout) |"' <<< "$matrix"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  shard:
-    name: Shard ${{ matrix.index }}/${{ matrix.count }}
-    needs: plan
-    if: needs.plan.outputs.mode != 'skip'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runner) }}
-    # About 1.5 times the shard's weighted test time plus setup; see
-    # shard_timeout_minutes in ci/e2e/plan.py.
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      # install-nix-action (inside setup-nix) opens /dev/kvm to the runner
-      # user on hosted runners; self-hosted runners must provide KVM.
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cache: ${{ needs.plan.outputs.cache }}
-          # Pushes passed tests (trusted events only), so later runs
-          # substitute them instead of booting them again.
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
-
-      # Failed tests run once more; a pass on that retry is reported as FLAKY
-      # in the summary and as a warning, never silently turned green.
-      #
-      # In execute mode the drivers run in this shell, outside the Nix
-      # sandbox, and inherit its limits. virtiofsd asks for 1,000,000 open
-      # files, and the job's hard limit of 65,536 runs out in the tests that
-      # copy a whole NixOS closure through the host store, so the shell first
-      # takes the limit nix-daemon gives a build. ci.e2e runs as a child of
-      # this shell to inherit it; a later step would start from the job's
-      # limit again. The block after it records the free space where the VM
-      # disks could go, the memory and the limits.
-      #
-      # Without the project cache, every test must boot here. setup-nix
-      # configures Nix only on a runner that has none, so a self-hosted
-      # runner keeps its own substituters and its store, which may hold a
-      # pass from an earlier run; --require-boot fails such a test instead of
-      # counting it.
-      #
-      # --job-timeout is this job's timeout-minutes. ci.e2e ends the run five
-      # minutes before it and stops a test after half of the rest (the other
-      # half is for its retry), so a test that hangs fails by name, its driver
-      # and VMs stopped and its log kept for the upload below, instead of the
-      # job being cancelled with nothing recorded.
-      - name: Run tests
-        env:
-          MODE: ${{ needs.plan.outputs.mode }}
-          CACHE: ${{ needs.plan.outputs.cache }}
-          TESTS: ${{ join(matrix.tests, ' ') }}
-          INDEX: ${{ matrix.index }}
-          COUNT: ${{ matrix.count }}
-          JOB_TIMEOUT: ${{ matrix.timeout }}
-        run: |
-          set -euo pipefail
-          if [ "$MODE" = execute ]; then
-            if ! sudo -n prlimit --pid $$ --nofile=1048576:1048576; then
-              echo "::warning title=Open-file limit::Could not raise the hard open-file limit ($(ulimit -Hn)); virtiofsd may run out of descriptors."
-            fi
-            echo "::group::Disk space, memory and open-file limits"
-            df -h / "$RUNNER_TEMP" "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" /mnt || true
-            free -m || true
-            echo "Open files: soft $(ulimit -Sn), hard $(ulimit -Hn)"
-            echo "::endgroup::"
-          fi
-          read -ra tests <<< "$TESTS"
-          if [ "${#tests[@]}" -eq 0 ]; then
-            echo "No tests selected for this shard."
-            exit 0
-          fi
-          args=(
-            run "${tests[@]}"
-            --retries 1
-            --job-timeout "$JOB_TIMEOUT"
-            --durations-out "$RUNNER_TEMP/e2e-durations/shard-$INDEX.jsonl"
-            --log-dir "$RUNNER_TEMP/e2e-logs"
-            --summary "$GITHUB_STEP_SUMMARY"
-            --heading "E2E shard $INDEX/$COUNT ($MODE)"
-            --github
-          )
-          if [ "$MODE" = execute ]; then
-            args+=(--execute)
-          fi
-          if [ "$CACHE" = false ]; then
-            args+=(--require-boot)
-          fi
-          python3 -m ci.e2e "${args[@]}"
-
-      # Drift is reported, never enforced, because runner types differ.
-      - name: Report shard weight drift
-        if: ${{ !cancelled() }}
-        env:
-          INDEX: ${{ matrix.index }}
-        run: |
-          durations="$RUNNER_TEMP/e2e-durations/shard-$INDEX.jsonl"
-          if [ ! -s "$durations" ]; then
-            echo "No per-test durations were recorded for this shard."
-            exit 0
-          fi
-          python3 -m ci.e2e drift \
-            --weights nix/e2e-tests/shard-durations.json \
-            --heading "E2E shard $INDEX weight drift" \
-            --summary "$GITHUB_STEP_SUMMARY" \
-            --github \
-            "$durations"
-
-      - name: Upload durations
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: e2e-durations-shard-${{ matrix.index }}
-          path: ${{ runner.temp }}/e2e-durations/
-          if-no-files-found: ignore
-          retention-days: 90
-
-      # Only the logs of failed tests, and of the failed attempt of a test
-      # that passed on its retry, which a green shard keeps too, and the
-      # block-write oracle's report of every test (<test>.block-writes.txt);
-      # the rest of the runner stays private.
-      - name: Upload failure logs
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: e2e-logs-shard-${{ matrix.index }}
-          path: ${{ runner.temp }}/e2e-logs/
-          if-no-files-found: ignore
-          retention-days: 14
-
-  # The README's animation: on demand only, the media test media-readme-demo
-  # (nix/e2e-tests/tests/media/), whose screenshots are its deliverable. Its
-  # driver runs outside the Nix sandbox, as in execute mode, so its output
-  # directory is kept and uploaded; docs/media/README.md says how the frames
-  # become the animation.
-  media:
-    name: Media
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.media }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      # install-nix-action (inside setup-nix) opens /dev/kvm to the runner
-      # user on hosted runners.
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cache: true
-
-      - name: Run media-readme-demo
-        run: |
-          set -euo pipefail
-          nix build -L .#legacyPackages.x86_64-linux.e2e.media-readme-demo.driver -o "$RUNNER_TEMP/demo-driver"
-          mkdir -p "$RUNNER_TEMP/media-out" "$RUNNER_TEMP/media-tmp"
-          TMPDIR="$RUNNER_TEMP/media-tmp" "$RUNNER_TEMP/demo-driver/bin/nixos-test-driver" \
-            --output_directory "$RUNNER_TEMP/media-out"
-
-      - name: Upload the screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: media-readme-demo
-          path: ${{ runner.temp }}/media-out/*.png
-          if-no-files-found: error
-          retention-days: 14
-
-  # Informational: timing thresholds on shared runners are noisy, so a red
-  # performance run never fails the workflow or opens an issue.
-  performance:
-    name: Performance (informational)
-    needs: plan
-    # A run that names its tests runs those only.
-    if: needs.plan.outputs.mode == 'execute' && needs.plan.outputs.tests == ''
-    runs-on: ${{ fromJSON(needs.plan.outputs.runner) }}
-    timeout-minutes: 60
-    continue-on-error: true
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cache: ${{ needs.plan.outputs.cache }}
-
-      # The same open-file limit and record as an execute shard's, and the
-      # same time limit, from this job's timeout-minutes (see the shard's Run
-      # tests step).
-      - name: Run the performance tests
-        run: |
-          if ! sudo -n prlimit --pid $$ --nofile=1048576:1048576; then
-            echo "::warning title=Open-file limit::Could not raise the hard open-file limit ($(ulimit -Hn)); virtiofsd may run out of descriptors."
-          fi
-          echo "::group::Disk space, memory and open-file limits"
-          df -h / "$RUNNER_TEMP" "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" /mnt || true
-          free -m || true
-          echo "Open files: soft $(ulimit -Sn), hard $(ulimit -Hn)"
-          echo "::endgroup::"
-          python3 -m ci.e2e run performance --execute --job-timeout 60 \
-            --durations-out "$RUNNER_TEMP/e2e-durations/performance.jsonl" \
-            --log-dir "$RUNNER_TEMP/e2e-logs" \
-            --summary "$GITHUB_STEP_SUMMARY" \
-            --heading "E2E performance (informational)" \
-            --github
-
-      - name: Upload durations
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: e2e-durations-performance
-          path: ${{ runner.temp }}/e2e-durations/
-          if-no-files-found: ignore
-          retention-days: 90
-
-  # The nightly run boots every test, so its durations are the freshest
-  # weights there are. The regenerated file is offered as an artifact and a
-  # diff; committing it stays a deliberate change.
-  weights:
-    name: Refresh shard weights
-    needs: [plan, shard, performance]
-    if: ${{ !cancelled() && needs.plan.outputs.mode == 'execute' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Download durations
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: e2e-durations-*
-          path: ${{ runner.temp }}/durations
-          merge-multiple: true
-
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cache: ${{ needs.plan.outputs.cache }}
-
-      - name: Regenerate the weights
-        run: |
-          set -euo pipefail
-          mapfile -t samples < <(find "$RUNNER_TEMP/durations" -name '*.jsonl' -size +0 | sort)
-          if [ "${#samples[@]}" -eq 0 ]; then
-            echo "No durations were recorded; the weights stay as they are."
-            exit 0
-          fi
-          python3 -m ci.e2e regen-weights --weights nix/e2e-tests/shard-durations.json "${samples[@]}"
-          {
-            echo "## Shard weights"
-            echo
-            if git diff --quiet -- nix/e2e-tests/shard-durations.json; then
-              echo "The recorded durations match the checked-in weights."
-            else
-              echo "Download the \`shard-durations\` artifact to commit these weights:"
-              echo
-              echo '```diff'
-              git diff -- nix/e2e-tests/shard-durations.json
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload the weights
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: shard-durations
-          path: nix/e2e-tests/shard-durations.json
-          retention-days: 30
+  cells:
+    name: Flow cells
+    # GitHub refuses a call that grants less than any job of the called
+    # workflow declares; kexec.yml's report-status job (the weekly Secure
+    # Boot run's alone) declares issues: write.
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/kexec.yml
+    with:
+      group: flow
+      # Empty for an event (no inputs): kexec.yml plans a pull request and a
+      # merge group by their change and runs every cell of the group on a
+      # push or a schedule; a dispatch or call names the cells.
+      cells: ${{ inputs.cells }}
+      cache: ${{ inputs.cache != false }}
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
   e2e-result:
     name: e2e-result
-    needs: [plan, shard]
+    needs: [cells]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -626,36 +101,24 @@ jobs:
     steps:
       - name: Check the outcome
         env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          MODE: ${{ needs.plan.outputs.mode }}
-          SHARD_RESULT: ${{ needs.shard.result }}
+          CELLS_RESULT: ${{ needs.cells.result }}
         run: |
-          echo "plan: $PLAN_RESULT, mode: ${MODE:-unknown}, shards: $SHARD_RESULT"
-          if [ "$PLAN_RESULT" != success ]; then
-            echo "::error::Planning the E2E run failed."
+          echo "flow cells: $CELLS_RESULT"
+          # kexec-result inside the call passes when no cell had to run, so
+          # the call succeeds then too; anything else is a failure.
+          if [ "$CELLS_RESULT" != success ]; then
+            echo "::error::The flow cells failed, did not finish or were not planned."
             exit 1
           fi
-          if [ "$MODE" = skip ]; then
-            echo "No E2E-relevant change; nothing had to run."
-            exit 0
-          fi
-          if [ "$SHARD_RESULT" != success ]; then
-            echo "::error::One or more E2E shards failed or did not finish."
-            exit 1
-          fi
-          echo "Every E2E shard passed."
+          echo "The flow cells passed, or none had to run."
 
-  # Pushes to main and next and the nightly runs of both are unattended: a
-  # red one opens or comments on the 'CI red: E2E' issue, 'CI red: E2E
-  # (next)' for next, and a later green run on that branch closes it. The
-  # nightly run of next is a dispatch from next-nightly.yml with report-status
-  # set; any run of the whole suite (mode all or execute) dispatched on main
-  # or next with it reports the same way. A run of fewer tests never reports,
-  # so it cannot close an issue about a test it left out.
+  # Pushes to main and next and the nightly runs are unattended: a red one
+  # opens or comments on the 'CI red: E2E' issue, 'CI red: E2E (next)' for
+  # next, and a later green run on that branch closes it.
   report-status:
     name: Report status
-    needs: [plan, shard]
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.report-status && (inputs.mode == 'all' || inputs.mode == 'execute'))) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next'))) }}
+    needs: [cells]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.report-status && inputs.cells == 'all')) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next'))) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

@@ -123,6 +123,16 @@ class MainTest(unittest.TestCase):
             {"include": [{"shard": "1/1", "cells": "kexec-fence-f1"}]},
         )
 
+    def test_the_groups_split_the_lane(self) -> None:
+        names = kexec.cells()
+        groups = [kexec.in_group(names, g) for g in kexec.GROUPS]
+        self.assertEqual(sorted(n for group in groups for n in group), names)
+        self.assertTrue(all(groups))
+        self.assertEqual(kexec.in_group(names, None), names)
+        self.assertIn("kexec-init-n1", kexec.in_group(names, "flow"))
+        with self.assertRaises(kexec.PlanError):
+            kexec.in_group(names, "soft-reboot")
+
     def test_a_bad_plan_exits_2(self) -> None:
         out = io.StringIO()
         with redirect_stdout(out):
@@ -177,6 +187,7 @@ class PullRequestScopeTest(unittest.TestCase):
         labelled: str = "false",
         event: str = "pull_request",
         cells: str = "",
+        group: str = "",
     ) -> dict[str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -215,6 +226,7 @@ class PullRequestScopeTest(unittest.TestCase):
                     "EVENT_NAME": event,
                     "LABELLED": labelled,
                     "CELLS_INPUT": cells,
+                    "GROUP_INPUT": group,
                     "RUN_NUMBER": "1",
                     "GITHUB_OUTPUT": str(output),
                     "GITHUB_STEP_SUMMARY": str(repo / "summary"),
@@ -233,6 +245,19 @@ class PullRequestScopeTest(unittest.TestCase):
         self.assertEqual(self.select("nails-init/src/main.rs"), "true")
         self.assertEqual(self.select("Cargo.lock"), "true")
 
+    def test_the_entry_groups_run_on_a_change_to_any_crate(self) -> None:
+        for group in ("flow", "clone"):
+            got = self.outputs("nails-cli/src/main.rs", group=group)
+            self.assertEqual(got["run"], "true", group)
+            self.assertEqual(self.outputs("docs/ci.md", group=group)["run"], "false")
+        self.assertEqual(self.select("nails-cli/src/main.rs"), "false")
+
+    def test_a_group_plans_only_its_cells(self) -> None:
+        got = self.outputs("nails-cli/src/main.rs", group="clone")
+        self.assertIn("kexec-clone-", got["matrix"])
+        self.assertNotIn("kexec-fence-", got["matrix"])
+        self.assertNotIn("kexec-flow-", got["matrix"])
+
     def test_another_change_runs_none_without_the_label(self) -> None:
         self.assertEqual(self.select("docs/ci.md"), "false")
         self.assertEqual(self.select("docs/ci.md", labelled="true"), "true")
@@ -250,6 +275,32 @@ class PullRequestScopeTest(unittest.TestCase):
         )
         self.assertEqual(other["run"], "true")
         self.assertEqual(other["max-parallel"], "256")
+
+
+class RequiredChecksTest(unittest.TestCase):
+    """e2e-result and distro-result report the entry's cells: each workflow
+    calls kexec.yml with its group, and its result job reads that call."""
+
+    def test_each_required_check_runs_its_group(self) -> None:
+        workflows = kexec.REPO_ROOT / ".github" / "workflows"
+        for name, job, group in (
+            ("e2e", "e2e-result", "flow"),
+            ("distro-e2e", "distro-result", "clone"),
+        ):
+            with self.subTest(workflow=name):
+                text = (workflows / f"{name}.yml").read_text(encoding="utf-8")
+                call = re.search(
+                    r"(?ms)^  cells:\n.*?^    uses: \./\.github/workflows/kexec\.yml\n"
+                    r"    with:\n      group: (\w+)$",
+                    text,
+                )
+                assert call is not None, f"{name}.yml does not call kexec.yml"
+                self.assertEqual(call[1], group)
+                self.assertIn(group, kexec.GROUPS)
+                self.assertRegex(
+                    text, rf"(?m)^  {job}:\n    name: {job}\n    needs: \[cells\]$"
+                )
+                self.assertIn('if [ "$CELLS_RESULT" != success ]; then', text)
 
 
 class SecureBootTest(unittest.TestCase):
