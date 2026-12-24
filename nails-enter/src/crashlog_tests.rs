@@ -10,6 +10,9 @@ fn muted(backend: &str) -> Facts {
         console_size: None,
         efi_disable: None,
         erst_open: false,
+        ipmi_panic_op: None,
+        mtdoops_dev: None,
+        hyperv: false,
         tainted: "0\n".into(),
     }
 }

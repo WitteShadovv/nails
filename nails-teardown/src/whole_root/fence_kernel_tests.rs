@@ -276,7 +276,8 @@ fn the_crash_store_is_read_from_and_muted_in_sysfs_with_the_modprobe_drop_in() {
     assert_eq!(std::fs::read_to_string(&switch).unwrap(), "Y");
     assert_eq!(
         std::fs::read_to_string(&dropin).unwrap(),
-        "options pstore kmsg_bytes=0\noptions efi_pstore pstore_disable=Y\n"
+        "options pstore kmsg_bytes=0\noptions efi_pstore pstore_disable=Y\n\
+         options ipmi_msghandler panic_op=none\n"
     );
 }
 

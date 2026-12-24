@@ -286,6 +286,9 @@ pub fn as_muted(store: crash_store::Facts, tainted: String) -> crashlog::Facts {
         console_size: store.console_size,
         efi_disable: store.efi_disable.map(|_| "Y".to_string()),
         erst_open: store.erst_open,
+        ipmi_panic_op: store.ipmi_panic_op,
+        mtdoops_dev: store.mtdoops_dev,
+        hyperv: store.hyperv,
         tainted,
     }
 }
