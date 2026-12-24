@@ -20,7 +20,9 @@ name: Kexec lane
 #           calls this workflow for them (distro-result).
 #
 #   push to next         four cells of the group in turn, when the push
-#                        changes a file of the group's paths
+#                        changes a file of the group's paths, unless a
+#                        successful run has passed those very cells on the
+#                        same tree (ci/tree_skip.py)
 #   pull request         every cell of the group, when the change touches a
 #   to main or next      path of the group or the pull request has the 'kexec'
 #                        label; otherwise nothing, and the result says so
@@ -230,20 +232,6 @@ jobs:
             echo "No change under the paths of the ${group:-whole} lane and no 'kexec' label: no cell has to run."
             exit 0
           fi
-          # A push to next whose tree a successful run of this workflow has
-          # tested boots nothing (ci/tree_skip.py). Nothing else skips: not
-          # main, a tag, a dispatch or the nightly.
-          if [ "$EVENT_NAME" = push ] && [ "${REF:-}" = refs/heads/next ]; then
-            if tree=$(git rev-parse 'HEAD^{tree}') &&
-              proof=$(python3 -m ci.tree_skip --repo "$GITHUB_REPOSITORY" \
-                --workflow-ref "$WORKFLOW_REF" --tree "$tree" --before "$BEFORE"); then
-              echo "run=false" >> "$GITHUB_OUTPUT"
-              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$proof"
-              echo "::notice::Run $proof already passed this tree ($tree): no cell runs. $url"
-              echo "Run [$proof]($url) already passed this tree (\`$tree\`): no cell runs." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
           read -ra spec <<< "$cells"
           matrix=$(python3 -m ci.kexec plan "${spec[@]}" ${group:+--group "$group"} --key "$RUN_NUMBER" --format github-matrix)
           if [ "$(jq '.include | length' <<< "$matrix")" = 0 ]; then
@@ -257,6 +245,22 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The lane has no cell for '$cells'; nothing ran."
             exit 0
+          fi
+          # A push to next boots nothing when a successful run of this
+          # workflow has passed every cell it would run on the same tree
+          # (ci/tree_skip.py). Nothing else skips: not main, a tag, a dispatch
+          # or the nightly.
+          if [ "$EVENT_NAME" = push ] && [ "${REF:-}" = refs/heads/next ]; then
+            planned=$(jq -r '[.include[].cells] | join(" ")' <<< "$matrix")
+            if tree=$(git rev-parse 'HEAD^{tree}') &&
+              proof=$(python3 -m ci.tree_skip --repo "$GITHUB_REPOSITORY" \
+                --workflow-ref "$WORKFLOW_REF" --tree "$tree" --before "$BEFORE" --cells "$planned"); then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$proof"
+              echo "::notice::Run $proof already passed this tree ($tree): no cell runs. $url"
+              echo "Run [$proof]($url) already passed this tree (\`$tree\`): no cell runs." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
           # The weekly Secure Boot run takes at most two runners at a time,
           # so it never crowds the pull requests' lanes out of the

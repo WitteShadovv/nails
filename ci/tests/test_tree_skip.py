@@ -8,6 +8,7 @@ import contextlib
 import io
 import re
 import unittest
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ci import kexec, tree_skip
@@ -26,6 +27,29 @@ def run_of(**changes: Any) -> dict[str, Any]:
         "head_repository": {"full_name": REPO},
         **changes,
     }
+
+
+def workflow_files() -> list[Path]:
+    return sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
+
+
+def calls(texts: dict[str, str]) -> tuple[list[str], list[str]]:
+    """The jobs that call kexec.yml or e2e.yml, and those of them that do not
+    grant ``actions: read``."""
+    callers: list[str] = []
+    lacking: list[str] = []
+    for name, text in texts.items():
+        for job in re.split(r"(?m)^  (?=[\w-]+:$)", text.partition("jobs:\n")[2]):
+            if not re.search(
+                r"(?m)^    uses: \./\.github/workflows/(kexec|e2e)\.yml$", job
+            ):
+                continue
+            where = f"{name}:{job.partition(':')[0]}"
+            callers.append(where)
+            granted = r"(?m)^    permissions:\n(?:      .*\n)*?      actions: read\b"
+            if not re.search(granted, job):
+                lacking.append(where)
+    return callers, lacking
 
 
 class Api:
@@ -48,8 +72,10 @@ class Api:
         return {"workflow_runs": [self.run]}
 
 
-def found(api: tree_skip.Fetch) -> int | None:
-    return tree_skip.proving_run(REPO, "e2e.yml", "tree", "before", api)
+def found(
+    api: tree_skip.Fetch, wanted: tuple[str, ...] = ("kexec-flow-a1",)
+) -> int | None:
+    return tree_skip.proving_run(REPO, "e2e.yml", "tree", "before", wanted, api)
 
 
 class ProvingRunTest(unittest.TestCase):
@@ -73,9 +99,39 @@ class ProvingRunTest(unittest.TestCase):
             "a head behind main": Api(run_of(), status={"main": "behind"}),
             "no cell ran": Api(run_of(), jobs=(("kexec-result", "success"),)),
             "a skipped cell": Api(run_of(), jobs=(("1/1 kexec-flow-a1", "skipped"),)),
+            "a passed and a failed cell": Api(
+                run_of(),
+                jobs=(
+                    ("1/2 kexec-flow-a1", "success"),
+                    ("2/2 kexec-flow-m1", "failure"),
+                ),
+            ),
         }.items():
             with self.subTest(why):
                 self.assertIsNone(found(api))
+
+
+class CellsTest(unittest.TestCase):
+    def test_a_clone_cell_counts(self) -> None:
+        api = Api(
+            run_of(),
+            jobs=(("Clone cells / 1/16 kexec-clone-u2604-sb", "success"),),
+        )
+        self.assertEqual(found(api, ("kexec-clone-u2604-sb",)), 7)
+
+    def test_every_cell_the_push_would_run_must_have_passed(self) -> None:
+        rotated = Api(
+            run_of(event="push"),
+            jobs=(("1/1 kexec-fence-a1 kexec-fence-a2", "success"),),
+        )
+        self.assertEqual(found(rotated, ("kexec-fence-a2", "kexec-fence-a1")), 7)
+        self.assertIsNone(found(rotated, ("kexec-fence-a3", "kexec-fence-a4")))
+        self.assertIsNone(found(rotated, ("kexec-fence-a1", "kexec-fence-a3")))
+        self.assertIsNone(found(rotated, ()))
+
+    def test_a_cut_name_counts_no_part_of_a_cell(self) -> None:
+        name = "1/1 kexec-fence-e1 kexec-fence-w1..."
+        self.assertEqual(tree_skip.cells_of(name), ["kexec-fence-e1"])
 
 
 class MainTest(unittest.TestCase):
@@ -88,6 +144,8 @@ class MainTest(unittest.TestCase):
         "tree",
         "--before",
         "before",
+        "--cells",
+        "kexec-flow-a1",
     ]
 
     def call(self, api: tree_skip.Fetch) -> tuple[int, str]:
@@ -119,27 +177,30 @@ class WorkflowTest(unittest.TestCase):
         )
 
     def test_every_caller_grants_the_lookup(self) -> None:
-        # GitHub refuses a call that grants less than the called jobs declare,
-        # and with it the whole workflow. e2e.yml hands on what kexec.yml asks.
-        uses = re.compile(r"(?m)^    uses: \./\.github/workflows/(?:kexec|e2e)\.yml$")
-        callers = []
-        for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job in re.split(r"(?m)^  (?=[\w-]+:$)", path.read_text("utf-8")):
-                if not uses.search(job):
-                    continue
-                name = f"{path.name}#{job.split(':', 1)[0]}"
-                callers.append(name)
-                with self.subTest(name):
-                    self.assertRegex(job, r"(?m)^      actions: read\b")
-        for name in ("release.yml#e2e", "release.yml#fence", "release.yml#clone"):
-            self.assertIn(name, callers)
+        # GitHub refuses a call that grants less than the called jobs declare.
+        texts = {p.name: p.read_text(encoding="utf-8") for p in workflow_files()}
+        callers, lacking = calls(texts)
+        self.assertEqual(lacking, [])
+        self.assertLessEqual(
+            {"e2e.yml:cells", "distro-e2e.yml:cells", "release.yml:e2e"}
+            | {"release.yml:fence", "release.yml:clone"},
+            set(callers),
+        )
+
+    def test_a_caller_without_the_grant_is_found(self) -> None:
+        job = (
+            "jobs:\n"
+            "  fence:\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "    uses: ./.github/workflows/kexec.yml\n"
+            "  other:\n"
+            "    permissions:\n"
+            "      actions: read\n"
+            "    uses: ./.github/workflows/e2e.yml\n"
+        )
         self.assertEqual(
-            len(callers),
-            sum(
-                len(re.findall(r"uses: \./\.github/workflows/(?:kexec|e2e)\.yml", text))
-                for text in (p.read_text("utf-8") for p in WORKFLOWS.glob("*.yml"))
-            ),
-            "a call this test does not see",
+            calls({"x.yml": job}), (["x.yml:fence", "x.yml:other"], ["x.yml:fence"])
         )
 
 
