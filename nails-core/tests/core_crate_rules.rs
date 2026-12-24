@@ -923,7 +923,14 @@ fn denied_on_the_terminal(text: &str) -> Option<&'static str> {
 fn decoy_visible_strings_name_nothing_denied() {
     let (mut named, mut seen) = (Vec::new(), 0);
     for path in decoy_side_files() {
-        let (rest, shown) = split_terminal(&std::fs::read_to_string(&path).expect("a source file"));
+        let mut text = std::fs::read_to_string(&path).expect("a source file");
+        if relative(&path) == "nails-kexec/src/checks.rs" {
+            // The entry's own copy of this list, compared and never printed.
+            let list = format!("pub const WITHHELD: [&str; {}] =\n    {DENIED:?};", DENIED.len());
+            assert_eq!(text.matches(&list).count(), 1, "WITHHELD is not DENIED");
+            text = text.replace(&list, "");
+        }
+        let (rest, shown) = split_terminal(&text);
         for literal in string_literals(&rest) {
             if NOT_PRINTED.contains(&literal.as_str()) {
                 continue;
