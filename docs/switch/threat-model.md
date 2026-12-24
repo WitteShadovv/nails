@@ -270,11 +270,11 @@ switch lands.
 
 | Severity | Finding | State |
 |---|---|---|
-| High | `unfence` can open a decoy disk that the session's kernel found only after the fence (a slow USB disk, for one): such a disk counts as new, and a write to it was shown in a VM | fix in work |
+| High | `unfence` can open a decoy disk that the session's kernel found only after the fence (a slow USB disk, for one): such a disk counts as new, and a write to it was shown in a VM | fix in review (#440) |
 | Medium | On a cloned system no listener runs, so the chord ends nothing there; and the lid ends nothing while the desktop holds the lid lock (KDE Plasma) | fix in review (#436) |
 | Medium | Tor mode: the desktop user can reach the network past the packet filter through NetworkManager, without root (found by reading) | fix in review (#432) |
 | Medium | A process whose leader thread ended was not judged by the check of the window before the entry | fix in review (#435) |
-| Medium-low | A media change in a card reader opened with `unfence` revokes nothing | open |
+| Medium-low | A media change in a card reader opened with `unfence` revokes nothing | fix in review (#440) |
 | Low-medium | `init --clone` replaces whatever is at `<volume>/nails`, the engine included | fix in review (#438) |
 | Low | The quick endings (the chord, the lid, `emergency`) leave a wake alarm the session set armed | fix in review (#436) |
 | Low | On x86 the entry itself disarms a wake alarm the decoy had set (found by reading) | open |
