@@ -25,9 +25,9 @@ The steps are in [kexec-install.md](kexec-install.md), the routine in the
 **Not supported:** image-based systems (Fedora Silverblue and Kinoite, CoreOS,
 bootc images), systems without systemd, a volume in a container file, a disk
 behind Thunderbolt or USB4, and computers whose only display hangs on an NVIDIA
-GPU or on an AMD Raven, Raven2, Dali or Picasso APU. A decoy with AMD graphics
-needs a kernel older than Linux 7.4 ([why](threat-model.md#open-findings)). NAILS has not been tested
-on other distributions or releases, and does not always say so.
+GPU or on an AMD Raven, Raven2, Dali or Picasso APU. With AMD graphics the
+decoy and the volume each need a kernel older than Linux 7.4
+([why](kexec-preview.md#how-the-entry-ends)). NAILS has not been tested on other distributions or releases, and does not always say so.
 
 `nails check` tells you what is missing on your computer.
 [kexec-refusals.md](kexec-refusals.md) explains each answer.

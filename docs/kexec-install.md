@@ -52,8 +52,8 @@ it needs; the identifier is what it prints when one is missing.
   firmware, and add `intel_iommu=on` (Intel) or `amd_iommu=force_isolation`
   (AMD) to the decoy's kernel command line. Do not use `iommu=pt` or
   `iommu.passthrough=1`. Each distribution's section shows where the word
-  goes. A computer with AMD graphics also needs a decoy kernel older than
-  Linux 7.4, the long-term 6.18 or 6.12 for one: from 7.4 on the kernel
+  goes. A computer with AMD graphics also needs a kernel older than Linux 7.4 in
+  the decoy and in the volume, the long-term 6.18 or 6.12 for one: from 7.4 on the kernel
   leaves those graphics out of the IOMMU whatever the word says
   ([why](kexec-preview.md#how-the-entry-ends)).
 - **ACPI ERST off** (`crash-collector`), on firmware that has the table
