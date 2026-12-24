@@ -554,7 +554,7 @@ def session(
         # Unjudged, for whoever reads a failure.
         state = machine.succeed(
             "systemctl --failed --no-legend --plain; "
-            "stat -c '%a %U %n' /var /var/lib{,/*,/systemd/*} 2>&1 || true; "
+            "stat -c '%a %U %z %n' / /var /var/lib{,/*,/systemd/*} 2>&1 || true; "
             # timesyncd and networkctl were refused these two.
             "namei -l /var/lib/systemd/timesync/clock /var/lib/systemd/network 2>&1 "
             "|| true; "
