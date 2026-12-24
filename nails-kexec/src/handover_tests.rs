@@ -21,6 +21,23 @@ fn the_first_unit_stops_after_what_systemd_holds_and_names_nothing_else() {
     assert_eq!(before(""), ["shutdown.target", "sysinit.target"]);
 }
 
+/// Every unit that manages a card and has no default dependencies ends before
+/// the card goes, or a server on the network misses its last word.
+#[test]
+fn the_first_unit_stops_after_every_early_manager_of_a_card() {
+    let managers = [
+        "systemd-networkd.service",
+        "connman.service",
+        "networking.service",
+        "ifup@enp1s0.service",
+        "netscript.service",
+        "netscript@eth0.service",
+    ];
+    let held: String =
+        managers.iter().map(|unit| format!("{unit} loaded active exited x\n")).collect();
+    assert_eq!(before(&held).get(2..), Some(&managers[..]));
+}
+
 /// The whole call, word for word: `busctl` reads each value by its type.
 #[test]
 fn the_call_starts_the_first_unit_and_holds_the_second() {

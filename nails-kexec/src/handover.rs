@@ -67,9 +67,22 @@ const UDEVD: Duration = Duration::from_secs(5);
 /// How often the program looks at what it waits for.
 const POLL: Duration = Duration::from_millis(100);
 
-/// The services that start before `sysinit.target`, and so stop after it, and
-/// see a network function go.
-const EARLY: [&str; 2] = ["systemd-networkd.service", "systemd-resolved.service"];
+/// What the names of the units begin with that manage a network card without
+/// systemd's default dependencies, so that nothing else has them stop before
+/// the first unit. One that still ran would see the card go, and its last word
+/// to the network, such as a DHCP release, could be lost. NetworkManager,
+/// dhcpcd, iwd and wpa_supplicant have the default dependencies.
+const EARLY: [&str; 7] = [
+    "systemd-networkd.service",
+    "systemd-resolved.service",
+    "connman.service",
+    // Debian's ifupdown, ifupdown2 and ifupdown-ng, one unit for all cards and
+    // one for each.
+    "networking.service",
+    "ifup@",
+    "netscript.service",
+    "netscript@",
+];
 
 /// What the names of the units begin with whose stop removes a device mapping
 /// and waits until systemd-udevd has seen it go. They stop first: without
@@ -101,7 +114,7 @@ impl Units {
 /// disk.
 pub fn before(held: &str) -> Vec<&str> {
     let early = names(held).filter(|unit| {
-        let named = EARLY.contains(unit) || MAPPINGS.iter().any(|start| unit.starts_with(start));
+        let named = EARLY.iter().chain(&MAPPINGS).any(|start| unit.starts_with(start));
         named && listed(held, unit, 1) == Some("loaded")
     });
     ["shutdown.target", "sysinit.target"].into_iter().chain(early).collect()
