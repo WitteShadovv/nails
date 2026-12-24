@@ -152,6 +152,8 @@ let
   # booted by UEFI firmware on a computer with an IOMMU, as `activate` needs,
   # with the entry harness's hidden system on a second disk.
   restart =
+    # `end`: how the window ends the session of a hidden system with a
+    # desktop ("end" or "emergency"), or null for one without.
     name: desktop: end:
     pkgs.testers.runNixOSTest {
       name = "window-restart-${name}";
@@ -175,7 +177,7 @@ let
             drives = [
               {
                 name = "volume";
-                file = "${volume (hiddenDesktop desktop)}/disk.qcow2";
+                file = "${volume (if end == null then null else hiddenDesktop desktop)}/disk.qcow2";
                 driveExtraOpts = {
                   format = "qcow2";
                   snapshot = "on";
@@ -185,6 +187,12 @@ let
             ];
           };
         };
+        # The disk holds the system alone, not the host's store.
+        system.extraDependencies = [
+          parts.noatimeRun
+          parts.bundle
+          parts.hold
+        ];
         boot = {
           loader = {
             systemd-boot.enable = true;
@@ -240,7 +248,7 @@ let
                     user="kexec",
                     shot="session-on-${name}",
                 ),
-                end="${end}",
+                end=${if end == null then "None" else ''"${end}"''},
             )
       '';
     };
@@ -394,6 +402,9 @@ in
 lib.mapAttrs (name: desktop: hostDriver (test name desktop)) desktops
 // {
   nixos-26-11-gnome-restart = hostDriver (
+    restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome null
+  );
+  nixos-26-11-gnome-session = hostDriver (
     restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome "end"
   );
 }

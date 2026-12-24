@@ -460,9 +460,13 @@ class Trace:
         uid = m.succeed(f"id -u {self.user}").strip()
         # The socket has the name the compositor took: a login screen of the
         # same account may hold wayland-0.
-        socket = f"find /run/user/{uid} -maxdepth 1 -type s -name 'wayland-*'"
+        # No `find`: it fails on the FUSE folders beside the socket.
+        socket = (
+            f"sh -c 'for at in /run/user/{uid}/wayland-*; do "
+            "if test -S $at; then exit 0; fi; done; exit 1'"
+        )
         try:
-            m.wait_until_succeeds(f"{socket} | grep -q .", timeout=300)
+            m.wait_until_succeeds(socket, timeout=300)
         except Exception:
             print(m.execute(f"ls -la /run/user/{uid}; loginctl list-sessions")[1])
             raise
