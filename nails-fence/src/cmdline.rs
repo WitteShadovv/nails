@@ -129,9 +129,9 @@ pub fn is_output(word: &str) -> bool {
 }
 
 /// The carried words: a storage driver's parameter or how udev names the
-/// network cards, by its name as the kernel reads it (dashes are underscores), the bytes its value may hold
-/// (no quote, no backslash, no space) and their most: 9 digits keep a
-/// number inside the driver's range, so it never fails after the kexec.
+/// network cards, by its name as the kernel reads it (dashes are
+/// underscores), the bytes its value may hold (no quote, no backslash, no
+/// space) and their most: 9 digits keep a number inside the driver's range, so it never fails after the kexec.
 pub const CARRIED: [(&str, &[u8], usize); 8] = [
     ("usb_storage.quirks", LIST, 64),
     ("usbcore.quirks", LIST, 64),
@@ -149,8 +149,7 @@ const LIST: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz:.,";
 /// The name of `word`'s parameter as the kernel reads it and its value,
 /// when `word` is carried.
 fn carried(word: &str) -> Option<(String, &str)> {
-    let (name, value) = word.split_once('=')?;
-    let name = name.replace('-', "_");
+    let (name, value) = word.split_once('=').map(|(n, v)| (n.replace('-', "_"), v))?;
     let fits = |set: &[u8], most| {
         (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b))
     };
