@@ -217,6 +217,10 @@ pub fn quiet_modes(termios: &mut rustix::termios::Termios) {
     termios.special_codes[SpecialCodeIndex::VEOL] = INTERRUPT;
 }
 
+/// Why both `init`s refuse a NUL byte in a password: `chpasswd` and the
+/// programs one logs in with read C strings, which end there.
+pub const NUL_BYTE: &str = "the password holds a NUL byte (Ctrl+Space or Ctrl+@)";
+
 /// A line read by `read`, one byte at a time, into a buffer of [`MAX`] bytes.
 pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Secret> {
     let mut line = Secret::new(Vec::with_capacity(MAX));
@@ -231,6 +235,9 @@ pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Re
             Ok(_) if byte[0] == b'\n' => break Ok(()),
             Ok(_) if byte[0] == INTERRUPT => {
                 break Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            Ok(_) if byte[0] == 0 => {
+                break Err(io::Error::new(io::ErrorKind::InvalidInput, NUL_BYTE));
             }
             Ok(_) if line.0.len() == MAX => {
                 break Err(io::Error::new(io::ErrorKind::InvalidInput, "password too long"));

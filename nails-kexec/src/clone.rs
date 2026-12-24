@@ -699,7 +699,8 @@ impl Drop for Clear {
 /// Read one line from `fd` into the caller's `clear`, a byte at a time (no
 /// buffer of the standard library holds it, and the password is never
 /// moved, so no copy of it stays behind): up to the newline, which is not
-/// kept. Ctrl+C (with `ISIG` off, the byte 3), Ctrl+\\ (28) or Ctrl+Z (26) or the end of input refuses.
+/// kept. Ctrl+C (with `ISIG` off, the byte 3), Ctrl+\\ (28), Ctrl+Z (26),
+/// a NUL byte or the end of input refuses.
 pub fn read_password(fd: rustix::fd::BorrowedFd<'_>, clear: &mut Clear) -> io::Result<()> {
     let mut byte = [0u8; 1];
     loop {
@@ -708,6 +709,7 @@ pub fn read_password(fd: rustix::fd::BorrowedFd<'_>, clear: &mut Clear) -> io::R
             _ => match byte[0] {
                 b'\n' | b'\r' => break,
                 3 | 26 | 28 => return Err(io::Error::other("cancelled")),
+                0 => return Err(io::Error::other(password::NUL_BYTE)),
                 value => {
                     if !clear.push(value) {
                         return Err(io::Error::other("the password is too long"));
