@@ -43,8 +43,9 @@ design A session runs a system of its own and does not read that layer.
    hardware: an IOMMU, graphics that start again warm, no hardware watchdog,
    no firmware event log. Read [the decoy requirements](decoy-requirements.md)
    and prepare the decoy before you unlock the volume.
-4. **Build both programs** on another machine or in a session, from one
-   build: `nix build .#nails` and `nix build .#nails-init`.
+4. **Get both programs**, `nails` and `nails-init`, from one release archive,
+   verified somewhere else than on the decoy
+   ([The programs](../kexec-install.md#the-programs)).
 
 ## Path 1: keep the volume (NixOS, a volume of the right shape)
 
@@ -57,7 +58,9 @@ link and the program itself.
 2. Copy both programs over the engine, root's:
 
    ```bash
-   sudo install -m0755 nails/bin/nails init/bin/nails-init /mnt/data/
+   release=nails-<version>-x86_64-unknown-linux-musl
+   sudo tar -xzf /path/to/verified/$release.tar.gz -C /mnt/data \
+     --strip-components=1 $release/nails $release/nails-init
    ```
 
 3. Nothing reads the engine's configuration (`<mount>/config/nails.toml`) for

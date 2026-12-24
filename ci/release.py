@@ -36,6 +36,11 @@ sbom-check
     of at most 16 MiB with a non-empty ``bomFormat``, ``serialNumber`` and
     ``specVersion``, the rules of the release that ``ATTEST_VERSION`` names.
     The attest job would otherwise fail only after the E2E suite.
+sbom-init
+    Adds nails-init to the completed SBOM: the release ships it beside the
+    binary. Its crates come from cargo-cyclonedx's SBOM of that program
+    (``--init-sbom``), merged by ``bom-ref`` with the binary's, and it
+    depends on the same musl, which ``sbom-libc`` must have added.
 sbom-window
     Adds the window to the completed SBOM: the release archive carries it in
     ``gui/`` beside the binary. Its crates come from cargo-cyclonedx's SBOM
@@ -93,6 +98,7 @@ SBOM_ASSET = "sbom.cdx.json"
 VEX_ASSET = "musl.openvex.json"
 _OPENVEX_CONTEXT = "https://openvex.dev/ns/v0.2.0"
 BINARY = "nails"
+INIT = "nails-init"
 _TRIPLE_PROPERTY = "cdx:rustc:sbom:target:triple"
 # What actions/attest requires of an SBOM (src/sbom.ts): at most 16 MiB, and
 # for CycloneDX these three fields, each with a value. Of a predicate file such
@@ -411,6 +417,70 @@ def _triples(sbom: dict[str, Any]) -> set[Any]:
     }
 
 
+def _merge_program(
+    sbom: dict[str, Any], program_sbom: dict[str, Any], description: str
+) -> dict[str, Any]:
+    """Add the program ``program_sbom`` describes, its crates and their
+    dependencies to ``sbom``, each once by its ``bom-ref``; the program's
+    component is returned."""
+    program = dict(program_sbom["metadata"]["component"])
+    components = sbom.setdefault("components", [])
+    refs = {component.get("bom-ref") for component in components}
+    if program.get("bom-ref") in refs:
+        raise ReleaseError(f"the SBOM already lists {program.get('name')}")
+    program["description"] = description
+    for component in [program, *program_sbom.get("components", [])]:
+        if component.get("bom-ref") not in refs:
+            components.append(component)
+            refs.add(component.get("bom-ref"))
+    dependencies = sbom.setdefault("dependencies", [])
+    by_ref = {entry.get("ref"): entry for entry in dependencies}
+    for entry in program_sbom.get("dependencies", []):
+        known = by_ref.get(entry["ref"])
+        if known is None:
+            known = {"ref": entry["ref"], "dependsOn": []}
+            dependencies.append(known)
+            by_ref[entry["ref"]] = known
+        depends = known.setdefault("dependsOn", [])
+        depends.extend(d for d in entry.get("dependsOn", []) if d not in depends)
+    if program["bom-ref"] not in by_ref:
+        dependencies.append({"ref": program["bom-ref"], "dependsOn": []})
+    return program
+
+
+def add_init(
+    sbom: dict[str, Any], version: str, init_sbom: dict[str, Any], musl_version: str
+) -> None:
+    """Record nails-init, its crates and the musl it links.
+
+    ``init_sbom`` is cargo-cyclonedx's SBOM of nails-init for the musl
+    target. nails boots only the nails-init of its own version.
+    """
+    program = init_sbom.get("metadata", {}).get("component", {})
+    if program.get("name") != INIT or program.get("version") != version:
+        raise ReleaseError(
+            f"nails-init's SBOM describes {program.get('name')} "
+            f"{program.get('version')}, not {INIT} {version}"
+        )
+    if _triples(init_sbom) != {TARGET_TRIPLE}:
+        raise ReleaseError(
+            f"nails-init's SBOM was generated for "
+            f"{sorted(map(str, _triples(init_sbom)))}, not {TARGET_TRIPLE}"
+        )
+    musl = musl_purl(musl_version)
+    if all(c.get("bom-ref") != musl for c in sbom.get("components", [])):
+        raise ReleaseError(
+            f"the SBOM lists no musl {musl_version}; run sbom-libc first"
+        )
+    added = _merge_program(
+        sbom,
+        init_sbom,
+        f"The PID 1 of the volume's system, shipped beside {BINARY} ({TARGET_TRIPLE})",
+    )
+    entry = next(d for d in sbom["dependencies"] if d["ref"] == added["bom-ref"])
+    entry["dependsOn"].append(musl)
+
+
 def add_window(
     sbom: dict[str, Any],
     version: str,
@@ -665,6 +735,14 @@ def _read_json(path: Path) -> Any:
         raise OSError(f"cannot read {path}: {err}") from err
 
 
+def _sbom_init(args: argparse.Namespace) -> int:
+    sbom = _read_json(args.sbom)
+    add_init(sbom, args.version, _read_json(args.init_sbom), args.musl_version)
+    args.output.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
+    print(f"{args.output}: added {INIT} {args.version}", file=sys.stderr)
+    return 0
+
+
 def _sbom_window(args: argparse.Namespace) -> int:
     sbom = _read_json(args.sbom)
     window_sbom = _read_json(args.window_sbom)
@@ -749,6 +827,19 @@ def main(argv: list[str] | None = None) -> int:
     libc.add_argument("--tag", required=True, help="the release tag, v<version>")
     libc.add_argument("--output", type=Path, required=True, help="completed SBOM")
     libc.set_defaults(run=_sbom_libc)
+
+    init = sub.add_parser("sbom-init", help="add nails-init and its crates")
+    init.add_argument("--sbom", type=Path, required=True, help="the completed SBOM")
+    init.add_argument("--version", required=True, help="the nails version")
+    init.add_argument(
+        "--init-sbom",
+        type=Path,
+        required=True,
+        help="cargo-cyclonedx output for nails-init",
+    )
+    init.add_argument("--musl-version", required=True, help="the linked musl")
+    init.add_argument("--output", type=Path, required=True, help="completed SBOM")
+    init.set_defaults(run=_sbom_init)
 
     win = sub.add_parser(
         "sbom-window", help="add the window, its crates and its libraries"

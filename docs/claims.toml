@@ -819,7 +819,7 @@ doc = "docs/kexec-preview.md"
 anchor = "the check's identifier (the one `activate` would refuse with) and its text, and under each refusal a `fix:` line"
 kind = "rust-test"
 proof = ["nails-kexec/src/readiness_tests.rs::a_refusal_carries_its_id_text_and_remedy", "nails-kexec/src/readiness_tests.rs::every_refusal_the_report_can_give_has_a_remedy_of_its_own", "nails-kexec/src/readiness_tests.rs::a_kept_check_keeps_its_name_and_remediation"]
-note = "Unit tests of the Report lines and their rendering; no VM cell runs nails-kexec check."
+note = "Unit tests of the Report lines and their rendering; the init and clone cells also require `nails check` to say ready (init_cell.py, kexec_distro.py)."
 
 [[claim]]
 id = "kx5-check-exit-0-only-when-all-pass"

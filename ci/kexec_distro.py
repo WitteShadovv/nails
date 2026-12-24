@@ -5,7 +5,8 @@ NixOS as the decoy, its system copied onto a second disk with
 A cell boots the image under QEMU with KVM and UEFI (split pflash, the
 variable store its own file), provisions it over ssh (cloud-init: a key for
 root, an operator account with a password, ``cryptsetup``), makes a LUKS2
-volume over the whole second disk, puts both programs on it and runs:
+volume over the whole second disk, unpacks both programs of the release
+archive onto it and runs:
 
 1. ``init --clone`` with the hidden password on its standard input;
 2. a probe unit in the clone only (enabled in the clone's ``/etc``), which
@@ -56,8 +57,9 @@ Every cell that enters also compares the firmware's variable store before
 ``activate`` with the one after the session's power-off: not one byte may
 differ, so neither the decoy's shutdown nor the session wrote a variable.
 
-Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
-where ``<dir>`` holds ``nails`` and ``nails-init``.
+Usage: ``python3 -m ci.kexec_distro run <cell> --archive <file> --work <dir>``,
+where ``<file>`` is the release archive (``nix build .#nails-release``): the
+cell sets the volume up from it as docs/kexec-install.md tells a user to.
 """
 
 from __future__ import annotations
@@ -70,6 +72,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tarfile
 import sys
 import threading
 import time
@@ -1338,7 +1341,41 @@ def verdict(
     return wrong
 
 
-def cell(name: str, bins: Path, work: Path) -> None:
+def unpack_command(archive: str) -> str:
+    """The guest's command that puts the two programs of the release archive
+    at ``MNT``/release.tar.gz, named ``archive``, at the volume's top."""
+    directory = archive.removesuffix(".tar.gz")
+    if directory == archive or not re.fullmatch(r"nails-[0-9A-Za-z._-]+", directory):
+        raise CellFailed(f"{archive} is no release archive's name")
+    return (
+        f"set -e; tar -xzf {MNT}/release.tar.gz -C {MNT} --strip-components=1 "
+        f"{directory}/nails {directory}/nails-init; rm {MNT}/release.tar.gz; "
+        f'test "$(stat -c %u:%g:%a {MNT}/nails {MNT}/nails-init | sort -u)" = 0:0:755'
+    )
+
+
+def programs(archive: Path) -> dict[str, bytes]:
+    """The two programs of the release ``archive``, by name."""
+    directory = archive.name.removesuffix(".tar.gz")
+    out = {}
+    with tarfile.open(archive, "r:gz") as tar:
+        for name in ("nails", "nails-init"):
+            held = tar.extractfile(f"{directory}/{name}")
+            if held is None:
+                raise CellFailed(f"{archive.name} holds no program {name}")
+            out[name] = held.read()
+    return out
+
+
+#: The volume's layout after the clone: one place per program, and the link.
+LAYOUT = (
+    f'cd {MNT} && test "$(readlink nails)" = usr/local/sbin/nails && '
+    "test -x usr/local/sbin/nails && test -x usr/local/sbin/nails-init && "
+    "test ! -e nails-init"
+)
+
+
+def cell(name: str, archive: Path, work: Path) -> None:
     spec = DISTROS[name]
     work.mkdir(parents=True, exist_ok=True)
     image = work / "base.qcow2"
@@ -1367,11 +1404,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
     if spec.get("checks"):
-        programs = {
-            "nails": (bins / "nails-kexec").read_bytes(),
-            "nails-init": (bins / "nails-init").read_bytes(),
-        }
-        if wrong := kexec_decoy.cell(vm, programs):
+        if wrong := kexec_decoy.cell(vm, programs(archive)):
             raise CellFailed("\n".join(wrong))
         qmp.call("quit")
         return
@@ -1481,8 +1514,13 @@ def cell(name: str, bins: Path, work: Path) -> None:
                 60,
             ).stdout,
         )
-    for program in ("nails", "nails-init"):
-        vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
+    log(
+        "archive",
+        archive.name,
+        run(["sha256sum", str(archive)], capture_output=True).stdout.split()[0],
+    )
+    vm.put(archive.read_bytes(), f"{MNT}/release.tar.gz")
+    vm.must(unpack_command(archive.name))
     if spec.get("ubuntu"):
         # A running snapd holds its state: the clone refuses and names the
         # way to stop it, then copies once it is stopped.
@@ -1504,6 +1542,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
     vm.must("sync; " + SNAPSHOT.format(name="after"))
+    vm.must(LAYOUT)
     moved = changed(vm.must("cat /run/cell-before"), vm.must("cat /run/cell-after"))
     (work / "setup-window.txt").write_text("\n".join(sorted(moved)) + "\n")
     log("setup window", f"{len(moved)} entries changed: {sorted(moved)[:20]}")
@@ -1575,6 +1614,11 @@ def cell(name: str, bins: Path, work: Path) -> None:
             raise CellFailed("; ".join(wrong))
         refused(vm, str(spec["refuse"]), work)
         return
+    # The readiness report first, as the guide says: it must say ready.
+    ready = vm.ssh(f"systemd-run --scope --quiet {MNT}/nails check 2>&1", timeout=600)
+    (work / "check.log").write_text(ready.stdout)
+    if ready.returncode != 0:
+        raise CellFailed(f"check ended {ready.returncode}: {ready.stdout.strip()}")
     # The session window: cleared from the serial reader the moment the
     # kexec shows, read once the hidden system has powered off (QEMU stays
     # with -no-shutdown), so it cannot be missed.
@@ -1716,11 +1760,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="verb", required=True)
     runner = sub.add_parser("run")
     runner.add_argument("cell", choices=sorted(DISTROS))
-    runner.add_argument("--bin", type=Path, required=True)
+    runner.add_argument("--archive", type=Path, required=True)
     runner.add_argument("--work", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        cell(args.cell, args.bin, args.work)
+        cell(args.cell, args.archive, args.work)
     except (CellFailed, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         log("FAIL", args.cell, e)
         return 1

@@ -115,6 +115,21 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --tag "$TAG" --epoch "$(git log -1 --format=%ct)" \
             --output "$RUNNER_TEMP/release-sbom/musl.openvex.json"
 
+      # The release ships nails-init beside nails, a program of its own with
+      # crates of its own, linked against the same musl.
+      - name: Add nails-init to the SBOM
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          MUSL_VERSION: ${{ steps.musl.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo cyclonedx \
+            --manifest-path nails-init/Cargo.toml --format json --spec-version 1.5 \
+            --target x86_64-unknown-linux-musl --describe binaries --no-build-deps
+          python3 -m ci.release sbom-init --sbom "$RUNNER_TEMP/release-sbom/sbom.cdx.json" \
+            --version "$VERSION" --init-sbom nails-init/nails-init_bin.cdx.json \
+            --musl-version "$MUSL_VERSION" \
+            --output "$RUNNER_TEMP/release-sbom/sbom.cdx.json"
+
       # The release archive carries the window in gui/: its program's crates,
       # resolved for the glibc target it is built for, and the C libraries
       # its bundle carries, as nix/gui-bundle lists them (an evaluation;

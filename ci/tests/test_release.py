@@ -915,6 +915,66 @@ def window_sbom(
     }
 
 
+def init_sbom(
+    version: str = "0.3.0", triple: str = release.TARGET_TRIPLE
+) -> dict[str, Any]:
+    """Return the skeleton of a cargo-cyclonedx SBOM of nails-init."""
+    root = "path+file:///work/nails-init#" + version
+    return {
+        "metadata": {
+            "component": {
+                "type": "application",
+                "bom-ref": root,
+                "name": "nails-init",
+                "version": version,
+            },
+            "properties": [{"name": "cdx:rustc:sbom:target:triple", "value": triple}],
+        },
+        "components": [
+            {"type": "library", "bom-ref": "registry#clap@4.6.1", "name": "clap"},
+            {"type": "library", "bom-ref": "registry#rustix@1.1.3", "name": "rustix"},
+        ],
+        "dependencies": [
+            {"ref": root, "dependsOn": ["registry#rustix@1.1.3"]},
+            {"ref": "registry#rustix@1.1.3", "dependsOn": []},
+        ],
+    }
+
+
+class InitTest(unittest.TestCase):
+    def test_nails_init_its_crates_and_musl_join_the_sbom(self) -> None:
+        bom = sbom()
+        release.add_musl(bom, "0.3.0", "1.2.6")
+        release.add_init(bom, "0.3.0", init_sbom(), "1.2.6")
+        names = [component["name"] for component in bom["components"]]
+        # clap is in both graphs and listed once.
+        self.assertEqual(names, ["clap", "musl", "nails-init", "rustix"])
+        depends = {d["ref"]: d["dependsOn"] for d in bom["dependencies"]}
+        self.assertEqual(
+            depends["path+file:///work/nails-init#0.3.0"],
+            ["registry#rustix@1.1.3", "pkg:generic/musl@1.2.6"],
+        )
+        with self.assertRaisesRegex(ReleaseError, "already lists nails-init"):
+            release.add_init(bom, "0.3.0", init_sbom(), "1.2.6")
+
+    def test_an_sbom_of_another_version_target_or_program_fails(self) -> None:
+        other = init_sbom()
+        other["metadata"]["component"]["name"] = "nails"
+        for wrong, text in (
+            (init_sbom("0.2.0"), "describes nails-init 0.2.0"),
+            (init_sbom(triple=release.WINDOW_TRIPLE), "unknown-linux-gnu"),
+            (other, "describes nails 0.3.0"),
+        ):
+            bom = sbom()
+            release.add_musl(bom, "0.3.0", "1.2.6")
+            with self.assertRaisesRegex(ReleaseError, text):
+                release.add_init(bom, "0.3.0", wrong, "1.2.6")
+
+    def test_musl_comes_first(self) -> None:
+        with self.assertRaisesRegex(ReleaseError, "run sbom-libc first"):
+            release.add_init(sbom(), "0.3.0", init_sbom(), "1.2.6")
+
+
 LIBRARIES: list[dict[str, Any]] = [
     {
         "name": "glibc",
