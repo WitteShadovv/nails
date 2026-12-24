@@ -61,6 +61,14 @@ pub struct Facts {
     pub erst_open: bool,
 }
 
+/// What to do about an open ERST, for every way a supported system sets its
+/// kernel command line.
+pub const ERST_REMEDY: &str = "add erst_disable to the kernel command line, then restart: in a \
+    Nix configuration, boot.kernelParams = [ \"erst_disable\" ]; and rebuild; with \
+    /etc/default/grub, add it to GRUB_CMDLINE_LINUX there, then run update-grub or \
+    grub-mkconfig -o /boot/grub/grub.cfg; with grubby, grubby --update-kernel=ALL \
+    --args=erst_disable; with systemd-boot, add it to the options line of the boot entry";
+
 /// What could keep a crash report ([`keeps`], [`backend_keeps`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Keeps {

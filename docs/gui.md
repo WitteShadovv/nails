@@ -280,7 +280,7 @@ detail. This is what the window tells you for each one:
 | `close` | The volume could not be closed. Close every program that uses it, then mount it again and try again. |
 | `close-align` | The volume's range on the disk is not aligned as the entry needs. Recreate the volume with aligned offsets. |
 | `copy` | The program could not run from a copy in memory. Start it from the volume itself, not through a link. |
-| `crash-collector` | A crash collector would keep a report on this system's disk. Turn it off and try again. |
+| `crash-collector` | A crash collector would keep a report on this system's disk. Turn it off and try again. For ACPI ERST, add erst_disable to the kernel command line and restart (see the install guide). |
 | `crash-kernel` | A crash kernel is loaded. Unload it and try again. |
 | `crash-reporter` | A crash reporter would keep a report on this system's disk. Turn it off and try again. |
 | `crypt-cipher` | The volume uses a cipher mode the entry refuses (LRW). Use a volume with another mode. |

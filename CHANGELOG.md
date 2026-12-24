@@ -31,7 +31,10 @@ of this changelog for that version becomes the release notes word for word, and
 
 - `nails-kexec activate` and the soft-reboot entry refuse a machine whose firmware has an ACPI ERST
   table unless the decoy booted with `erst_disable`, whatever pstore's backend reads: the kernel
-  writes the record of a fatal machine check into ERST past pstore. A backend turned off with
+  writes the record of a fatal machine check into ERST past pstore. On such a machine add
+  `erst_disable` to the decoy's kernel command line: `boot.kernelParams` on NixOS,
+  `/etc/default/grub` and `update-grub` on Debian and Ubuntu, `grubby` on Fedora, the boot loader's
+  entry or `/etc/default/grub` on Arch (`docs/kexec-install.md`). A backend turned off with
   `pstore.backend=none` or an empty value is no longer refused by name.
 - Nix builds, checks and parses the hidden system with NAILS' settings only, written on the hidden
   volume, on the soft-reboot entry and in `nails-kexec init` alike. The decoy's `/etc/nix/nix.conf`,

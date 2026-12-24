@@ -84,9 +84,10 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         }
         // Not `pstore.backend=none`: the kernel writes a fatal machine
         // check into ERST itself, past pstore (`apei_write_mce`).
-        Some(Keeps::Backend(erst)) if erst == "erst" => Err(refused(
-            "the crash store erst cannot be muted for the entry; add erst_disable to the kernel command line and restart",
-        )),
+        Some(Keeps::Backend(erst)) if erst == "erst" => Err(refused(&format!(
+            "the crash store erst cannot be muted for the entry; {}",
+            crash_store::ERST_REMEDY
+        ))),
         Some(Keeps::Backend(other)) => Err(refused(&format!(
             "the crash store {other} cannot be muted for the entry; add pstore.backend=none to the kernel command line and restart"
         ))),

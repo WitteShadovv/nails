@@ -861,12 +861,11 @@ fn crash_store_refusal(kept: &Keeps) -> String {
         // pstore's dumps into ERST are muted as into the EFI backend, but on
         // a fatal machine check the kernel writes the check's record, with
         // the time, into ERST itself (`apei_write_mce`), past pstore.
-        Keeps::Backend(erst) if erst == "erst" => "the kernel keeps its crash records in the \
-                                                   firmware's ERST, where it also writes the \
-                                                   record of a fatal machine check itself, \
-                                                   past the mute; boot the decoy with \
-                                                   erst_disable on its kernel command line"
-            .to_string(),
+        Keeps::Backend(erst) if erst == "erst" => format!(
+            "the kernel keeps its crash records in the firmware's ERST, where it also writes \
+             the record of a fatal machine check itself, past the mute; {}",
+            crash_store::ERST_REMEDY
+        ),
         Keeps::Backend(other) => format!(
             "the kernel keeps its crash records in {other}, which NAILS cannot mute for the \
              session; boot the decoy with pstore.backend=none on its kernel command line"
