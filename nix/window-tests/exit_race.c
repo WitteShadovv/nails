@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <poll.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +62,10 @@ static void thief(struct shared *s, int me, uid_t uid, gid_t gid) {
       }
       // Its descriptors are gone, or it is.
       if (errno != EPERM) break;
-      refused++;
+      // A kernel with the fix refuses for a process that ended too. A pidfd
+      // reads as ready once its descriptors are gone.
+      struct pollfd ended = {.fd = process, .events = POLLIN};
+      if (++refused % 64 == 0 && poll(&ended, 1, 0) > 0) break;
     }
     if (process >= 0) close(process);
     atomic_fetch_add(&s->refused, refused);
