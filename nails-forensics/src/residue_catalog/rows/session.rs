@@ -289,7 +289,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         preflight: Probe::Check("suspicious-nails-reference"),
         preflight_blocks: true,
         verify: Probe::Check("artifact-files"),
-        mitigation: "Deactivate normally; `nails recover` finishes an interrupted teardown.",
+        mitigation: "The entry writes none of these. Remove what verify names; what lies in /run goes with a power-off. Keep a configuration of the volume's own on the volume, never in the decoy's /etc/nixos.",
         doc_anchor: "threat-model.md#invariant",
         e2e: E2e::None(
             "the soft-reboot VM test `verify-seeded-artifacts` went with the soft-reboot engine; no kexec cell asserts this row yet",
@@ -326,15 +326,17 @@ pub(super) const ROWS: &[ResidueClass] = &[
         ),
         platforms: Platforms::ALL,
         risk: "The root overlay covers only the root filesystem: the hidden systemd would mount every other decoy filesystem directly and read-write, and activate decoy swap.",
-        preflight: Probe::Check("fstab-policy"),
-        preflight_blocks: true,
+        preflight: Probe::None(
+            "no session opens it: the hidden system is no overlay over the decoy, and its command line sets fstab=no",
+        ),
+        preflight_blocks: false,
         verify: Probe::None("verify cannot tell what a session wrote to another filesystem"),
-        mitigation: "NAILS binds the ESP and boot filesystems read-only, overlays other mounted decoy filesystems with an upper on the hidden volume, keeps swap and unmounted disks off, a noauto line's disk whatever pulls it in (masked, or skipped where NAILS reads that a boot target requires it, so that the target is still reached), refuses the activation for an entry at or below the hidden root, which the hidden systemd would mount over the hidden volume or inside it (in the fstab the hidden /etc holds in place of the decoy's, an activation without a build keeps such an entry off with a warning instead, so the session entered to remove it starts), decides the units the boot targets link outside the fstab the same way (a zram swap without a backing device stays on), and masks systemd's GPT auto-generator (which would mount partitions the fstab does not list) and zram-generator before the switch.",
+        mitigation: "The hidden system mounts no file system of the decoy: its command line sets fstab=no and systemd.gpt_auto=0, and the fence refuses to open every disk but the volume's.",
         doc_anchor: "decoy-requirements.md#writes-that-bypass-the-overlays",
         e2e: E2e::None(
             "the soft-reboot VM test `soft-reboot-mechanics` went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
-        residual: false,
+        residual: true,
         conclusion: None,
     },
     ResidueClass {
@@ -386,10 +388,12 @@ pub(super) const ROWS: &[ResidueClass] = &[
         ),
         platforms: Platforms::ALL,
         risk: "A populated /run/nextroot would be entered by the next soft-reboot, and the runtime directory names the hidden volume, in RAM.",
-        preflight: Probe::Check("session-state"),
-        preflight_blocks: true,
+        preflight: Probe::None(
+            "the entry prepares no next root and leaves no unit in /run, so there is nothing to look for before it",
+        ),
+        preflight_blocks: false,
         verify: Probe::Check("session-leftovers"),
-        mitigation: "The transition's unit is installed before the next root is populated, so an unarmed entry is disarmed by any soft-reboot; `nails recover` removes the leftovers.",
+        mitigation: "Only the soft-reboot engine left these. They are in RAM, and a power-off removes them.",
         doc_anchor: "threat-model.md#residual-channels",
         e2e: E2e::None(
             "the soft-reboot VM test `session-interrupted-entry` went with the soft-reboot engine; no kexec cell asserts this row yet",
@@ -568,7 +572,9 @@ pub(super) const ROWS: &[ResidueClass] = &[
         channel: Channel::Mechanism("DRAM contents until power-off"),
         platforms: Platforms::ALL,
         risk: "RAM holds hidden-session data until the machine is powered off; a warm reboot does not clear it.",
-        preflight: Probe::Check("memory-wipe"),
+        preflight: Probe::None(
+            "the entry does not judge the decoy kernel's setting: the hidden kernel's command line sets init_on_free=1",
+        ),
         preflight_blocks: false,
         verify: Probe::Check("memory-swap"),
         mitigation: "Every session ends in a power-off. Leave the machine off for a few minutes before you hand it over, and boot the decoy with init_on_free=1. A warm reboot (`nails emergency --reboot`) does not clear RAM.",

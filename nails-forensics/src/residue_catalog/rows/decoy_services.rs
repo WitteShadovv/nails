@@ -147,17 +147,19 @@ pub(super) const ROWS: &[ResidueClass] = &[
         ),
         platforms: Platforms::ALL,
         risk: "A soft-reboot starts the service manager again, and its generators run in the new root as at a boot. A link the hidden root shows, the decoy's own or one a session staged in the upper, would turn the start of the hidden session into the update: the decoy's updater would install it into the upper on the hidden volume and then reboot or power off the machine, ending the session. That run deletes the link only in the upper, so the decoy keeps its own and installs the update itself at its next boot. A link a session stages stays in the upper: the decoy boots from its own root after the power-off, which does not show it, so the decoy starts as usual.",
-        preflight: Probe::Check("pending-offline-update"),
-        preflight_blocks: true,
+        preflight: Probe::None(
+            "the entry does not look: a staged update runs only at the decoy's next boot, on the decoy",
+        ),
+        preflight_blocks: false,
         verify: Probe::None(
             "a link staged on the decoy is on the decoy disk, where a scan sees it, but it is the decoy's own state, not a trace of a session; a link a session staged sits in the upper on the hidden volume, where the next activation finds it and refuses",
         ),
-        mitigation: "Activation refuses while a link is staged on the decoy or in the upper: install or cancel the decoy's pending update before activating, and delete a link a session staged with `nails discard`.",
+        mitigation: "Install or cancel the decoy's pending update before you enter; a staged one installs at the decoy's next boot, as it would without a session.",
         doc_anchor: "decoy-requirements.md#pending-offline-updates",
         e2e: E2e::None(
             "the soft-reboot VM test `preflight-checks` went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
-        residual: false,
+        residual: true,
         conclusion: None,
     },
     ResidueClass {

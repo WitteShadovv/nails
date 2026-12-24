@@ -340,7 +340,7 @@ fn the_lines_the_attach_gate_lets_be_are_refused_here() {
             "'/dev/mapper/data /mnt ext4'",
         ),
     ] {
-        let decoy = decoy().file(file, &text);
+        let decoy = decoy().encrypted().file(file, &text);
         let gate = HiddenRoot::assess(&decoy.fs, Path::new("/mnt")).unwrap();
         assert!(matches!(gate, Assessment::Attached), "{text}: {gate:?}");
         let result = decoy.run();
