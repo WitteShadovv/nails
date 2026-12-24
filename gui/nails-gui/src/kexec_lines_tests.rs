@@ -195,7 +195,7 @@ fn a_fix_line_belongs_to_the_line_above_it() {
     assert!(matches!(&read[2], Line::Note(_)), "{read:?}");
     assert!(matches!(&read[3], Line::Refusal { id, .. } if id == "iommu-off"));
     assert!(
-        matches!(&read[4], Line::Unknown(said) if said.ends_with("; do this")),
+        matches!(&read[4], Line::Unknown(said) if said.ends_with(". Fix: do this")),
         "{read:?}"
     );
     assert_eq!(read.len(), 5, "{read:?}");

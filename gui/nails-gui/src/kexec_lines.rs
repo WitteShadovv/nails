@@ -67,7 +67,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "cancelled",
-        "The entry was stopped. The volume is still open; start again when ready.",
+        "The entry was stopped. The volume is still open. Start again when ready.",
     ),
     (
         "clock",
@@ -299,7 +299,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-none",
-        "No kernel was found on the volume. If it holds no system yet, install one; otherwise install a kernel in its system. Emptying a volume erases its files.",
+        "No kernel was found on the volume. If it holds no system yet, install one. Otherwise install a kernel in its system. Emptying a volume erases its files.",
     ),
     (
         "kernel-pci-stub",
@@ -525,7 +525,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "media-fence",
-        "The session's fence did not change, so the disk stays closed. See the text; if it says the power-off returned, switch the computer off by hand now.",
+        "The session's fence did not change, so the disk stays closed. See the text. If it says the power-off returned, switch the computer off by hand now.",
     ),
     (
         "media-identity",
@@ -682,7 +682,7 @@ pub fn read(lines: &[String]) -> Vec<Line> {
                 }) => *slot = Some(fix.to_string()),
                 Some(Line::Refusal { .. }) => {}
                 Some(Line::Unknown(said)) => {
-                    said.push_str("; ");
+                    said.push_str(". Fix: ");
                     said.push_str(fix);
                 }
                 _ => out.push(Line::Note(line.clone())),
