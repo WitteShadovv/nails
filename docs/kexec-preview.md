@@ -163,8 +163,14 @@ one, which dates the entry: mount the decoy's root `noatime`.
 Turn the desktop's automount of encrypted and removable disks off long before
 the first unlock. If the desktop mounts the mapping all the same, it does so in
 the system's first mount namespace. `activate` looks there too, and refuses
-(`mount-elsewhere`). To check without entering, put `check` in place of
-`activate`.
+(`mount-elsewhere`). By then udisks can have left the name of that mount on the
+decoy: on Debian and Ubuntu it keeps it in `/var/lib/udisks2`.
+
+To check without entering, put `check` in place of `activate`. When a fix needs
+the volume open, such as a line in its settings file, put
+`tee -a /run/data/etc/nails/kexec.conf` in place of `/run/data/nails activate`,
+type the line, and end with Enter and Ctrl+D. The end of the line then closes
+the volume as always.
 
 For a VeraCrypt volume give `cryptsetup open` its type, its hash and its
 cipher, such as `--type tcrypt --tcrypt-hidden --hash sha512 --cipher aes`:

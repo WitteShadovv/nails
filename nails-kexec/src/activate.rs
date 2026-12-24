@@ -1025,8 +1025,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
     ready(&busctl, systemctl.as_deref())?;
-    // A disk plugged in, or a window opened on the volume, while the
-    // operator read the question.
+    // A disk plugged in, a window opened on the volume, or a mount of it by
+    // the desktop, while the operator read the question.
     attached::check(&sys, stack.disk)?;
     let target = pre_entry::target(&volume.root, volume.dev)?;
     if let Some(mark) = pre_entry::marks(target)?.into_iter().next() {
