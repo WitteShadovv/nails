@@ -18,9 +18,9 @@ of this changelog for that version becomes the release notes word for word, and
 A release candidate of alpha software, and a new design: NAILS now enters the hidden system by
 kexec, and the soft-reboot entry of the earlier releases is gone. **No real computer has run a
 session yet**: every test runs in a virtual machine. Read the
-[threat model](docs/switch/threat-model.md) and the known limits below before you rely on it. If
+[threat model](docs/threat-model.md) and the known limits below before you rely on it. If
 you have a volume from an earlier release, read the
-[migration guide](docs/switch/migration.md) before you replace the program on it.
+[migration guide](docs/migration.md) before you replace the program on it.
 
 ### What changes for you
 
@@ -41,7 +41,7 @@ you have a volume from an earlier release, read the
   option of `activate`, `check`, `deactivate`, `emergency`, `status` and `init` from earlier
   releases, `--json` among them. Change scripts, shortcuts and panic units that name them. A
   command line whose verb is `emergency` still powers off, whatever options it holds. The
-  [migration guide](docs/switch/migration.md) says what replaces what.
+  [migration guide](docs/migration.md) says what replaces what.
 - **`nails.toml` no longer configures the entry.** Only `verify` and `config` read it. The entry
   reads `etc/nails/kexec.conf` on the volume
   ([settings](docs/kexec-install.md#the-settings-file)).
@@ -88,7 +88,7 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
 - What the decoy records before the kexec stays on it: keep its journal in RAM and type `activate`
   with shell history off. The drive's counters, the firmware's own logs and what other machines
   saw on the network are outside NAILS
-  ([residue catalog](docs/switch/residue-catalog.md)).
+  ([residue catalog](docs/residue-catalog.md)).
 - The write fence stops programs, not a root user of the session who sets out to undo it.
 - On a cloned system the Ctrl+Alt+Backspace chord and the lid end nothing, and with KDE Plasma the
   lid can end nothing: use `emergency`.
@@ -100,7 +100,7 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
 - The window opens in a session. On the decoy no desktop has passed its trace test, so it opens
   on none.
 - The other open findings of the last review are listed in the
-  [threat model](docs/switch/threat-model.md#open-findings).
+  [threat model](docs/threat-model.md#open-findings).
 
 ### Security
 
