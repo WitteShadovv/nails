@@ -216,7 +216,8 @@ fn the_volumes_own_path_is_searched_or_listed_as_not_checked() {
         ("254:3 / /elsewhere rw - ext4 /dev/mapper/data rw", false),
     ] {
         let fs = MockFilesystem::new();
-        let line = format!("40 1 {on}\n").replace("ROOT", &root.display().to_string());
+        let line = format!("20 1 8:2 / / rw - ext4 /dev/sda2 rw\n40 20 {on}\n")
+            .replace("ROOT", &root.display().to_string());
         fs.mock_add_file("/proc/self/mountinfo", &line);
         let entry = format!("<bookmark href=\"file://{}/x.odt\"/>", root.display());
         fs.mock_add_file("/root/.local/share/recently-used.xbel", &entry);
