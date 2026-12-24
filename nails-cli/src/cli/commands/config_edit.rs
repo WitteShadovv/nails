@@ -205,6 +205,18 @@ Wrote /mnt/data/config/nails.toml.
         );
     }
 
+    /// A key this version no longer reads has no default to fall back on.
+    #[test]
+    fn a_removed_retired_key_promises_no_default() {
+        let retired = Change {
+            key: "gone.key".to_string(),
+            before: Some("x".into()),
+            after: None,
+        };
+        let text = human(&applied(vec![retired], true));
+        assert!(text.starts_with("gone.key removed (was \"x\")\n"), "{text}");
+    }
+
     #[test]
     fn an_unknown_key_or_a_bad_value_is_a_usage_error_before_any_file_is_read() {
         let missing = Path::new("/nonexistent/config/nails.toml");
