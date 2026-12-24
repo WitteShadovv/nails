@@ -8,16 +8,12 @@ for the CI layout, [docs/ci.md](ci.md).
 
 ## Crates
 
-The library is split into crates along the session's boundaries (see the
-[architecture overview](architecture.md#crates)), from the bottom up:
-`nails-sys`, `nails-base`, `nails-platform`, `nails-session`,
-`nails-forensics` and `nails-core`, with `nails-cli` on top. A crate depends
-only on crates below it; `nails-core/tests/crate_graph.rs` fails on a new edge,
-`nails-forensics/tests/boundary.rs` keeps verification read-only, and
-`nails-sys/tests/boundary.rs` keeps the leaf modules' dependencies
-to a reviewed list. Code
-outside the library crates uses the `nails_core::` paths: `nails-core`
-re-exports every module of the crates below.
+The [architecture overview](architecture.md#crates) lists the crates and how they
+depend on each other. `nails-core/tests/crate_graph.rs` fails on a new edge,
+`nails-core/tests/core_crate_rules.rs` keeps the crates that run while keys are in
+memory small, and `nails-forensics/tests/boundary.rs` keeps verification
+read-only. Code outside the library crates uses the `nails_core::` paths:
+`nails-core` re-exports every module of the crates below.
 
 When you add a crate:
 
@@ -31,7 +27,7 @@ When you add a crate:
   the orphan module check and the file size check cover every such directory;
 - add its directory wherever the crate directories are listed: `sourceFiles` in
   `flake.nix`, the `nails-source` check in `nix/checks.nix` and the `relevant`
-  filter in `.github/workflows/e2e.yml`. A `ci/tests` case fails when a member
+  filters in `.github/workflows/kexec.yml`. A `ci/tests` case fails when a member
   of the workspace is missing from either path filter.
 
 `unit_test_mode!` keeps a crate's unit tests off the host: the base crate's
@@ -45,8 +41,8 @@ for them are not marked: they skip host interaction only when the
 ## Test tiers
 
 Most of the suite is unprivileged and runs with a plain `cargo test
---workspace`: it drives the mount and overlay logic through `MockFilesystem` and
-temporary directories, so it needs neither root nor an overlayfs-capable kernel.
+--workspace`: it drives file system logic through `MockFilesystem` and temporary
+directories, so it needs no root.
 
 A second tier exercises the real mount path — a live overlayfs with bind and
 tmpfs submounts, a lazy unmount of a busy overlay and reverse-order teardown,
@@ -73,15 +69,8 @@ mounts of a reload change no access time, where a plain read does. They are `#[i
 runs them in the dedicated `privileged-mounts` job of `ci.yml` on every PR,
 which `gate` aggregates.
 
-The whole-root session's mechanics have a rootless real-kernel tier of their
-own, `nails-core/tests/whole_root_kernel.rs`. Each test re-runs itself in a
-private user and mount namespace and builds a decoy root with its own ESP, a
-hidden volume and a `/run` with a next root on scratch tmpfs, then drives the
-production mount primitives, the transition step and the cgroup kill against
-them. It runs in the normal `cargo test` and skips, with a message, where user
-namespaces or a delegated cgroup are not available. Only the soft-reboot itself
-and the power-off that ends a session need a VM. Those are the session tests
-under `nix/e2e-tests/tests/session/`.
+What needs a booted system, the kexec and the power-off that ends a session among it,
+runs in the VM cells ([testing-strategy.md](testing-strategy.md)).
 
 ## Tests and the process environment
 
@@ -126,8 +115,8 @@ RUSTC_BOOTSTRAP=1 cargo test --workspace -- -Z unstable-options --shuffle
 
 ## Running the root-only mount tests
 
-The six root-only tests mount real filesystems and need `CAP_SYS_ADMIN` in
-the initial user namespace: four set `trusted.*` xattrs, and two bind loop
+The three root-only tests mount real filesystems and need `CAP_SYS_ADMIN` in
+the initial user namespace: one sets `trusted.*` xattrs, and two bind loop
 devices and need `mkfs.btrfs` on `PATH` and `/dev/fuse` (see
 [Test tiers](#test-tiers)). They run inside a
 private mount namespace, which keeps every mount invisible to

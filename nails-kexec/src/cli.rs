@@ -104,7 +104,7 @@ const GONE: [&str; 7] =
 
 /// The guide that says what replaces the soft-reboot engine's commands and
 /// options.
-pub const MIGRATION: &str = "docs/switch/migration.md";
+pub const MIGRATION: &str = "docs/migration.md";
 
 /// What a line that stops short still needs: a new operator's slip, which has
 /// nothing to do with the options of the soft-reboot engine.

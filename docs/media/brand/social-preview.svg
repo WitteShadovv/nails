@@ -3,7 +3,7 @@
 <!-- Social preview for the GitHub repository, 1280x640. social-preview.png is
      rendered from this file (see README.md in this directory). Its text repeats
      the README banner's line and the alpha status the README states. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="NAILS: a hidden session on a decoy Linux system, entered with a soft-reboot. Alpha security software, GPL-3.0-or-later.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="NAILS: a hidden system beside a decoy Linux system, on an encrypted volume. Alpha security software, GPL-3.0-or-later.">
   <rect width="1280" height="640" fill="#0b4f4a"/>
   <rect y="560" width="1280" height="80" fill="#000000" fill-opacity="0.25"/>
   <svg x="110" y="150" width="300" height="300" viewBox="0 0 64 64">
@@ -25,8 +25,8 @@
   <g font-family="system-ui, -apple-system, 'Segoe UI', 'DejaVu Sans', Helvetica, Arial, sans-serif">
     <text x="460" y="268" font-size="124" font-weight="600" letter-spacing="14" fill="#f2f8f7">NAILS</text>
     <line x1="464" y1="306" x2="1170" y2="306" stroke="#5f948e" stroke-width="2"/>
-    <text x="464" y="364" font-size="32" fill="#d6ebe8">A hidden session on a decoy Linux system,</text>
-    <text x="464" y="408" font-size="32" fill="#d6ebe8">entered with a soft-reboot.</text>
+    <text x="464" y="364" font-size="32" fill="#d6ebe8">A hidden system beside a decoy Linux system,</text>
+    <text x="464" y="408" font-size="32" fill="#d6ebe8">on an encrypted volume.</text>
     <text x="110" y="610" font-size="26" fill="#b5d3cf">Alpha security software · GPL-3.0-or-later · nails.run</text>
   </g>
 </svg>

@@ -236,7 +236,7 @@ fn warns_when_root_path_hints_at_hidden_storage() {
     // The volume is still reported as usable and the message routes the
     // operator to the residue guidance.
     assert!(msg.contains("/mnt/hidden-volume"), "{msg}");
-    assert!(msg.contains("pre-activation residue"), "{msg}");
+    assert!(msg.contains("common host traces"), "{msg}");
 }
 
 #[test]
