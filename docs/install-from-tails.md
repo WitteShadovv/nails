@@ -55,7 +55,8 @@ has the design these documents describe, so until 0.4.0 is out there is nothing
 to download here: build the programs on another computer instead
 ([The programs](kexec-install.md#the-programs)) and skip to step 5.
 
-Open Tor Browser and download the release archive and `checksums.txt` for the release you are installing from the
+Open Tor Browser and download the release archive, `checksums.txt` and
+`provenance.sigstore.json` for the release you are installing from the
 Releases page into a folder in your Home folder. In Tails that folder is in memory and is gone at
 shutdown. Do not save the files in the Persistent Storage, if you have one: it would keep them on
 the Tails stick.
@@ -73,11 +74,15 @@ Open a terminal (Apps ▸ System Tools ▸ Console), change to that folder and f
 
 ## 5. Copy NAILS onto the hidden volume
 
+Unpack the two programs from the archive you checked, in the folder it is in:
+
 ```bash
-sudo install -m0755 nails nails-init /media/amnesia/data/
+release=nails-<version>-x86_64-unknown-linux-musl
+sudo tar -xzf $release.tar.gz -C /media/amnesia/data \
+  --strip-components=1 $release/nails $release/nails-init
 ```
 
-`install` run with `sudo` leaves the programs owned by root and writable by root
+`tar` run with `sudo` leaves the programs owned by root and writable by root
 alone. The volume's top directory must be root's too: if your account owns it,
 run `sudo chown root:root /media/amnesia/data`.
 

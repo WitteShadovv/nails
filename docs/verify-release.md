@@ -45,19 +45,25 @@ earlier releases are verified as their own tags' documentation says (see
 
 ## 1. Download
 
-For most people four files are enough: `nails`, `nails-init`, `checksums.txt` and
-`provenance.sigstore.json`.
-Download them from the release page with the browser of the live environment, or:
+Take the release archive, `checksums.txt` and `provenance.sigstore.json`. The archive holds
+everything you install: both programs, the guides and the window. Download the three files from
+the release page with the browser of the live environment into a new folder, or:
 
 ```bash
-cd /mnt/data
+mkdir release && cd release
 tag=v0.4.0
-for file in nails nails-init checksums.txt provenance.sigstore.json; do
+archive=nails-${tag#v}-x86_64-unknown-linux-musl.tar.gz
+for file in "$archive" checksums.txt provenance.sigstore.json; do
   curl -fsSLO "https://github.com/WitteShadovv/nails/releases/download/$tag/$file"
 done
 ```
 
-Neither way needs a GitHub account. The commands below use `$tag` as well.
+Neither way needs a GitHub account. The commands below use `$tag` and `$archive` as well. Never
+download straight onto the volume's top: on a volume that is set up, `nails` there is a link, and
+a download by that name would write through it into the volume's system.
+
+`nails` and `nails-init` are on the release page as files of their own too. They are the same two
+programs as in the archive, and you need neither.
 
 ## 2. Check the checksum
 
@@ -65,8 +71,8 @@ Neither way needs a GitHub account. The commands below use `$tag` as well.
 sha256sum --check --ignore-missing checksums.txt
 ```
 
-It prints `nails: OK` and `nails-init: OK`. `--ignore-missing` skips the entries of `checksums.txt` whose files you did
-not download; the command still fails when none of them is present.
+It prints the archive's name and `OK`. `--ignore-missing` skips the entries of `checksums.txt`
+whose files you did not download; the command still fails when none of them is present.
 
 A matching checksum shows that the download is complete and unchanged relative to
 `checksums.txt`. It says nothing about who built the file, because `checksums.txt` comes from the
@@ -91,7 +97,7 @@ cosign fetches Sigstore's current public keys from `tuf-repo-cdn.sigstore.dev` e
 so it needs a network connection. It asks GitHub for nothing. To check without a connection, give
 it the keys as a file instead (see [Without a network connection](#without-a-network-connection)).
 
-### Check the binary
+### Check the archive
 
 ```bash
 identity="https://github.com/WitteShadovv/nails/.github/workflows/release.yml@refs/tags/$tag"
@@ -101,7 +107,7 @@ cosign verify-blob-attestation \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "$identity" \
   --check-claims=true \
-  nails
+  "$archive"
 ```
 
 It prints `Verified OK` only when all of this holds:
@@ -117,11 +123,15 @@ It prints `Verified OK` only when all of this holds:
   passes.
 
 The identity must name the tag exactly as you downloaded it: an attestation from a run for another
-tag or for a branch does not match. To check the archive, put its name in place of `nails`.
+tag or for a branch does not match.
+
+The archive is what the check covers, so it covers every file in it, `nails` and `nails-init`
+among them. Unpack the programs from the archive you checked, as
+[The programs](kexec-install.md#the-programs) says.
 
 ### Check the SBOM and the VEX document
 
-`sbom.sigstore.json` binds the SBOM, which it contains, to the binary and the archive, and
+`sbom.sigstore.json` binds the SBOM, which it contains, to the two programs and the archive, and
 `vex.sigstore.json` does the same for the VEX document. To check them, download them as in step 1
 and run the same command with their bundle and type, in the same shell as above:
 
@@ -132,7 +142,7 @@ cosign verify-blob-attestation \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "$identity" \
   --check-claims=true \
-  nails
+  "$archive"
 
 cosign verify-blob-attestation \
   --bundle vex.sigstore.json \
@@ -140,7 +150,7 @@ cosign verify-blob-attestation \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "$identity" \
   --check-claims=true \
-  nails
+  "$archive"
 ```
 
 The VEX document needs the full type: cosign's short name `openvex` stands for
@@ -180,7 +190,7 @@ check a newer release.
 
 ```bash
 identity="https://github.com/WitteShadovv/nails/.github/workflows/release.yml@refs/tags/$tag"
-gh attestation verify nails --repo WitteShadovv/nails \
+gh attestation verify "$archive" --repo WitteShadovv/nails \
   --bundle provenance.sigstore.json \
   --cert-identity "$identity"
 ```
@@ -198,7 +208,7 @@ fetches the attestation from GitHub instead, which needs a GitHub login (`gh aut
   build platform. It is not Build Level 3, because the build does not run in a separate,
   isolated reusable workflow. Before it drafted the release, the workflow checked every bundle
   with the commands above.
-- **Reproducibility:** before attesting, the release workflow built the binary and the archive a
+- **Reproducibility:** before attesting, the release workflow built the programs and the archive a
   second time on a fresh runner and compared them and `checksums.txt` byte for byte. To repeat
   that comparison yourself, see [release-artifact-reproducibility.md](release-artifact-reproducibility.md).
 
