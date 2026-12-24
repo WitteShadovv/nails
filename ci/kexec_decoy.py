@@ -491,18 +491,23 @@ def warnings(vm: VM, found: Findings) -> None:
 WITHHELD = ("other system", "hidden", "protected", "written", "nails", "decoy")
 
 
-def recorded_wrong(output: str) -> list[str]:
-    """What a verb's output gets wrong while sudo is set to log the output of
-    what it runs: it must fail with that one refusal and name nothing."""
+#: All that each verb may say there: ``check`` its report, ``activate`` a line.
+RECORDED = r"sudo is set to record this terminal \([^)\n]*log_output[^)\n]*\); [^\n]*"
+ALONE = {
+    "check": rf"refused +terminal-recorded: {RECORDED}\n +fix: [^\n]+\n"
+    r"Not ready: 1 refused, 0 not checked\.[^\n]*",
+    "activate": rf"{RECORDED} \(terminal-recorded\)",
+}
+
+
+def recorded_wrong(verb: str, output: str) -> list[str]:
+    """What ``verb``'s output gets wrong while sudo is set to log the output
+    of what it runs: it must fail with that one refusal and name nothing."""
     wrong = []
     if status(output) in (0, -1):
         wrong.append(f"ended={status(output)}, want a failure")
     said = re.sub(r"^ended=\d+$", "", output, flags=re.M).strip()
-    if not re.fullmatch(
-        r"sudo is set to record this terminal \([^)]*log_output[^)]*\); .*"
-        r" \(terminal-recorded\)",
-        said,
-    ):
+    if not re.fullmatch(ALONE[verb], said):
         wrong.append(f"not the one refusal terminal-recorded: {said!r}")
     named = [word for word in WITHHELD if word in said.lower()]
     if named:
@@ -515,7 +520,7 @@ def recorded(vm: VM, found: Findings) -> None:
     no longer once the setting is gone."""
     vm.must("echo 'Defaults log_output' > /etc/sudoers.d/cell-io")
     for verb in ("check", "activate"):
-        wrong = recorded_wrong(program(vm, MNT, verb))
+        wrong = recorded_wrong(verb, program(vm, MNT, verb))
         what = f"{verb} with sudo's log_output: {'; '.join(wrong)}"
         found.expect(not wrong, what, "sudo-io-log")
     vm.must("rm /etc/sudoers.d/cell-io")

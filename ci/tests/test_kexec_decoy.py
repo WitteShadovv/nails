@@ -72,21 +72,32 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(decoy.activate_wrong(later, (SWAP,)))
 
     def test_a_recorded_terminal_gets_one_refusal_that_names_nothing(self) -> None:
-        good = (
+        text = (
             "sudo is set to record this terminal (log_output); take that out of "
             "/etc/sudoers and /etc/sudoers.d, delete the records in "
-            "/var/log/sudo-io (or iolog_dir), and run this in a new terminal "
-            "(terminal-recorded)\n\nended=1\n"
+            "/var/log/sudo-io (or iolog_dir), and run this in a new terminal"
         )
-        self.assertEqual(decoy.recorded_wrong(good), [])
-        for bad in (
-            good.replace("ended=1", "ended=0"),
-            good.replace("log_output", "log_input"),
-            good.replace("(terminal-recorded)", "(kept-check)"),
-            good.replace("run this", "run nails"),
-            "ready    root: the program runs as root\n" + good,
-        ):
-            self.assertTrue(decoy.recorded_wrong(bad), bad)
+        good = {
+            "activate": f"{text} (terminal-recorded)\n\nended=1\n",
+            "check": f"refused  terminal-recorded: {text}\n"
+            "         fix: take the setting the text names out of sudo's "
+            "configuration, or end the recording program, then use a new terminal\n"
+            "Not ready: 1 refused, 0 not checked. Fix the first refusal, then "
+            "check again.\n\nended=1\n",
+        }
+        for verb, output in good.items():
+            self.assertEqual(decoy.recorded_wrong(verb, output), [])
+            for bad in (
+                output.replace("ended=1", "ended=0"),
+                output.replace("log_output", "log_input"),
+                output.replace("terminal-recorded", "kept-check"),
+                output.replace("run this", "run nails"),
+                "ready    root: the program runs as root\n" + output,
+            ):
+                self.assertTrue(decoy.recorded_wrong(verb, bad), bad)
+        self.assertTrue(decoy.recorded_wrong("check", good["activate"]))
+        more = good["check"].replace("1 refused", "2 refused")
+        self.assertTrue(decoy.recorded_wrong("check", more))
 
     def test_the_retired_options_are_found(self) -> None:
         self.assertTrue(decoy.GONE.findall("or pass --allow-persistent-decoy"))
