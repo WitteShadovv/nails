@@ -136,6 +136,11 @@ pub fn harden_menu_entry_start(engine: &Path) -> Result<(), String> {
     restart_on_allowlist(&window_env::runtime_dir_of(uid), uid, &restart, &env)
 }
 
+/// The runtime directory in a message: what it is for and how to find it. Its
+/// path is not printed, since it ends in the account's number.
+const RUNTIME_DIR: &str = "your runtime directory (/run/user/ and the number `id -u` prints; \
+     the window keeps its files there)";
+
 /// How the window starts itself again.
 #[derive(Debug, Clone, Copy)]
 pub struct Restart<'a> {
@@ -163,17 +168,13 @@ pub fn restart_on_allowlist(
     if runs_on_allowlist(env, runtime) {
         return Ok(());
     }
-    let facts = facts_of(runtime)
-        .map_err(|error| format!("{} cannot be used: {error}", runtime.display()))?;
-    window_env::judge(&facts, uid)
-        .map_err(|why| format!("{} cannot be used: {why}", runtime.display()))?;
+    let facts =
+        facts_of(runtime).map_err(|error| format!("{RUNTIME_DIR} cannot be used: {error}"))?;
+    window_env::judge(&facts, uid).map_err(|why| format!("{RUNTIME_DIR} cannot be used: {why}"))?;
     let input = input_pipe(restart.input)
         .map_err(|error| format!("the window could not hand itself its engine: {error}"))?;
     let own = make_own_dir(runtime).map_err(|error| {
-        format!(
-            "the window's directory in {} could not be made: {error}",
-            runtime.display()
-        )
+        format!("the window's own directory could not be made in {RUNTIME_DIR}: {error}")
     })?;
     let vars = window_env::vars(pairs(env), runtime, &own);
     // Not `no_new_privs` yet, which `exec` would keep as well: the window

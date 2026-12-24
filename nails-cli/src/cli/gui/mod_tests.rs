@@ -307,8 +307,7 @@ fn a_missing_runtime_directory_names_the_operator_and_the_way_in() {
             "No desktop session of operator to open the window in: {} cannot be used (",
             dir.path().join("4242").display()
         )),
-        "{}",
-        refused.body.message
+        "the message names the operator and the directory"
     );
 }
 

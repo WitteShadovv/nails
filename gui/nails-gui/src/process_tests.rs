@@ -195,7 +195,7 @@ fn a_runtime_directory_the_window_may_not_use_starts_nothing() {
     );
     let missing = runtime.path().join("missing");
     let refused = restart_on_allowlist(&missing, uid(), &restart, &desktop()).unwrap_err();
-    assert!(refused.starts_with(&format!("{} cannot be used: ", missing.display())));
+    assert!(refused.starts_with(&format!("{RUNTIME_DIR} cannot be used: ")));
     // Nothing was made in either.
     assert_eq!(std::fs::read_dir(runtime.path()).unwrap().count(), 0);
 }
