@@ -160,8 +160,10 @@ impl Report {
         self.0.iter().all(|line| matches!(line.mark, Mark::Ready | Mark::Warning))
     }
 
-    /// The report as the operator reads it.
-    pub fn render(&self) -> String {
+    /// The report as the operator reads it, with the kernel release `wanted`
+    /// where `--kernel` names one: the ready line names the `activate` that
+    /// takes the kernel checked.
+    pub fn render(&self, wanted: Option<&str>) -> String {
         let mut out = String::new();
         for line in &self.0 {
             let mark = match line.mark {
@@ -181,7 +183,12 @@ impl Report {
         }
         let count = |mark| self.0.iter().filter(|line| line.mark == mark).count();
         if self.is_ready() {
-            out.push_str("Ready: every check passed; `activate` may still refuse on what changes before it runs.\n");
+            let option = wanted
+                .map(|release| format!(" --kernel {}", release.escape_debug()))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "Ready: every check passed; `activate{option}` may still refuse on what changes before it runs.\n"
+            ));
         } else {
             let (refused, skipped) = (count(Mark::Refused), count(Mark::Skipped));
             out.push_str(&format!(

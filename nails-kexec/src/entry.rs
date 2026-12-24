@@ -253,7 +253,7 @@ fn check(kernel: Option<&str>) -> ExitCode {
             report
         }
     };
-    let shown = std::io::Write::write_all(&mut std::io::stdout(), report.render().as_bytes());
+    let shown = std::io::Write::write_all(&mut std::io::stdout(), report.render(kernel).as_bytes());
     if report.is_ready() && shown.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 

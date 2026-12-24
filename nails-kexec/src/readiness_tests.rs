@@ -114,7 +114,7 @@ fn a_refusal_carries_its_id_text_and_remedy() {
     assert_eq!(line.id, "crash-kernel");
     assert_eq!(line.text, "a crash kernel is loaded");
     assert!(line.remedy == Some(Fix::Own(remedy("crash-kernel"))));
-    let shown = report.render();
+    let shown = report.render(None);
     assert!(shown.contains("refused  crash-kernel: a crash kernel is loaded\n"), "{shown}");
     assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel").shown())), "{shown}");
     assert!(
@@ -132,15 +132,18 @@ fn only_ready_and_warning_lines_are_ready_and_a_skip_is_not() {
     report.ready("clock", "the hardware clock reads");
     report.warn("crash-reporter", "abrt runs");
     assert!(report.is_ready());
-    assert!(report.render().ends_with(
+    assert!(report.render(None).ends_with(
         "Ready: every check passed; `activate` may still refuse on what changes before it runs.\n"
+    ));
+    assert!(report.render(Some("6.18.2")).ends_with(
+        "Ready: every check passed; `activate --kernel 6.18.2` may still refuse on what changes before it runs.\n"
     ));
     let mut skipped = Report::default();
     skipped.ready("clock", "reads");
     skipped.skipped("the checks after it", "stack-disk");
     assert!(!skipped.is_ready(), "a check not made fails closed");
     assert_eq!(skipped.0[1].text, "not checked, since stack-disk refused");
-    assert!(skipped.render().contains("Not ready: 0 refused, 1 not checked."));
+    assert!(skipped.render(None).contains("Not ready: 0 refused, 1 not checked."));
     let mut refused = Report::default();
     refused.refused(&Refusal::new("clock", "no"));
     assert!(!refused.is_ready());
@@ -219,7 +222,7 @@ fn a_kept_check_keeps_its_name_and_remediation() {
         (Mark::Refused, "other", Some(Fix::Own(remedy("other")))),
     ];
     assert!(lines == wanted, "{lines:?}");
-    assert!(report.render().contains("fix: turn it off\n"));
+    assert!(report.render(None).contains("fix: turn it off\n"));
 }
 
 #[test]
