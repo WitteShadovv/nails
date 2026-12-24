@@ -109,6 +109,9 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
   and the two hardware ones the line that accepts them. On battery, `activate` warns first.
 - `check` warns while logs from before are on the decoy's disk (`old-records`). A logger you turn off
   leaves them there, and the fix says how to delete them.
+- The `swap` check now fails for encrypted swap that crypttab opens with `none swap`, with a key file
+  or with Debian's `decrypt_derived`, because its key is the same at each start. Only swap with a new
+  random key at each start still gets a warning instead.
 - `check` and `activate` name the programs that keep the volume open (`volume-busy`), a shell that
   stands in one of its folders among them.
 - `init --clone` refuses a new password that opens an account of the decoy.

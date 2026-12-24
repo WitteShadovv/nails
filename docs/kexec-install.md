@@ -277,7 +277,7 @@ Add this to the decoy's configuration, rebuild and restart (use
 {
   # erst_disable: only needed with an ERST table, harmless without one
   boot.kernelParams = [ "intel_iommu=on" "erst_disable" ];
-  services.journald.settings.Journal.Storage = "volatile";
+  services.journald.storage = "volatile";
   systemd.coredump.settings.Coredump = { Storage = "none"; ProcessSizeMax = 0; };
   swapDevices = lib.mkForce [ ];
 }
@@ -709,3 +709,6 @@ is loaded.
     ```
 
     No VM test covers this. Run `check` afterwards.
+  - If you use the window, unpack `gui/` of the same release again too, as
+    [Installing the window](gui.md#installing-the-window) says. `nails` refuses a window
+    of another release.

@@ -43,8 +43,12 @@ You do not need this file. Only `verify` and `nails config` read it. They look f
 names. Where `init` put the program in `usr/local/sbin`, the file is at the top of the
 volume instead.
 
-An old file keeps loading, so nothing breaks if it is still there. A key that nothing
-reads any more is left out with a warning ([below](#keys-nothing-reads-any-more)).
+A file from 0.3.0 keeps loading with one exception. If it has the line
+`accept_persistent_decoy`, delete that line by hand. There is no such override any more,
+and `verify` and `nails config` refuse the file with it (exit code 3). A file from an older
+release can have more keys that are refused. The message names the key each time. Every
+other key that nothing reads any more is left out with a warning
+([below](#keys-nothing-reads-any-more)).
 
 ```toml
 # the only key you may want: where the volume is, if nails is not on its top
