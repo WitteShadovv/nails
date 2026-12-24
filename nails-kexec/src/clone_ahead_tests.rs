@@ -94,6 +94,8 @@ fn what_a_copy_needs_is_counted_from_the_root() {
     let dir = tempfile::tempdir().expect("a directory");
     let file = dir.path().join("a");
     std::fs::write(&file, vec![7_u8; 1 << 20]).expect("write");
+    // Settled before it is measured, as above.
+    std::fs::File::open(&file).and_then(|f| f.sync_all()).expect("sync");
     let list = [file.as_os_str().as_encoded_bytes(), b"\0"].concat();
     // Paths of the walk are below `/`, without it.
     let need = fits(dir.path(), &list[1..]).expect("room for a MiB and what a copy leaves");
