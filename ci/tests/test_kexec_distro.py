@@ -31,6 +31,8 @@ GOOD = [
     "PROBE zone=../usr/share/zoneinfo/Asia/Tokyo",
     "PROBE decoy-password=no",
     "PROBE hidden-password=yes",
+    "PROBE status-exit=0",
+    "PROBE status-start=1",
     "PROBE end",
 ]
 
@@ -61,6 +63,10 @@ class ProbeTest(unittest.TestCase):
             ("PROBE zone=../usr/share/zoneinfo/Etc/UTC", "zone"),
             ("PROBE decoy-password=yes", "decoy-password"),
             ("PROBE hidden-password=no", "hidden-password"),
+            ("PROBE status-exit=1", "status-exit"),
+            ("PROBE status-start=0", "status-start"),
+            ("PROBE verify-exit=1", "verify"),
+            ("PROBE end-missed", "the session's end ended nothing"),
             ("PROBE foreign-homes=1", "foreign-homes"),
         ]:
             key = line.split()[1].split("=")[0]
@@ -96,6 +102,18 @@ class ProbeTest(unittest.TestCase):
         wrong = kexec_distro.verdict(kexec_distro.probe_results(lines), extra)
         self.assertEqual(wrong, ["lockdown=['none'] (want integrity)"])
 
+    def test_a_person_ends_the_session_on_every_distribution(self) -> None:
+        ends = {}
+        for name, spec in kexec_distro.DISTROS.items():
+            script = kexec_distro.probe(spec)
+            self.assertNotIn("ENDCOMMAND", script)
+            (line,) = re.findall(r"^(.*) > /run/cell-end 2>&1$", script, re.M)
+            ends[name] = line
+        for name in ("d13", "arch-deactivate", "f44-deactivate", "u2604"):
+            self.assertEqual(ends[f"kexec-clone-{name}"], "person deactivate")
+        self.assertEqual(ends["kexec-clone-u2404"], "person emergency")
+        self.assertEqual(ends["kexec-clone-arch"], "systemctl reboot -f")
+
     def test_the_wants_follow_the_cell(self) -> None:
         decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
@@ -110,11 +128,10 @@ class ProbeTest(unittest.TestCase):
                 "endings": "active",
                 "pvpanic": "unbound,unbound,",
                 "local-owner": owner,
-                "status-exit": "0",
-                "status-start": "1",
+                "config-exit": "0",
             },
         )
-        for key in ("pvpanic", "local-owner", "status-exit", "status-start"):
+        for key in ("pvpanic", "local-owner", "config-exit"):
             del plain[key]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)

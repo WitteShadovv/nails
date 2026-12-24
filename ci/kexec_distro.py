@@ -151,7 +151,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "account_local": True,
         # The decoy's access times around the clone and after the session.
         "atimes": True,
-        "status": True,
+        "verbs": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
@@ -192,6 +192,12 @@ DISTROS: dict[str, dict[str, object]] = {
         "arch": True,
         "end": "halt -f",
     },
+    # And the end the guide gives, which the cells above do not take.
+    "kexec-clone-arch-deactivate": {
+        "image": ARCH,
+        "packages": "cryptsetup perl",
+        "arch": True,
+    },
     # Fedora's cloud images, SELinux enforcing: the newest image of each
     # release directory. As on Arch, each forced end of the session
     # (reboot, kexec, halt) must still power the machine off.
@@ -220,6 +226,13 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
         "end": "halt -f",
+    },
+    "kexec-clone-f44-deactivate": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
     },
     "kexec-clone-f45": {
         "index": FEDORA.format(45),
@@ -300,6 +313,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": NOBLE,
         "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
+        "end": "emergency",
     },
     # It enters by the daily line of docs/kexec-preview.md. A stock 26.04
     # loads no AppArmor profile for the line's `unshare`; the log names any.
@@ -377,8 +391,8 @@ SPEC_KEYS = {
     "calamares",
     # `check`, then the entry, by the page's daily line (:func:`daily_line`).
     "daily",
-    # The session runs `sudo /nails status`, as the guide says.
-    "status",
+    # The session runs `config` and `verify` too.
+    "verbs",
 }
 
 #: Where the project's desktop test images are published
@@ -476,6 +490,9 @@ PROBE = (
 # The cell's probe, in the clone only.
 out() { printf '\nPROBE %s\n' "$*" > /dev/ttyS0; }
 [ -e /etc/cell-marker ] || exit 0
+# The session's program as the guide has a person run it: logged in, by sudo,
+# with the password they gave the copy.
+person() { echo 'HIDDEN' | runuser -l op -c "sudo -S -p '' /nails $1"; }
 out begin
 state=$(timeout 600 systemctl is-system-running --wait)
 out state=$state
@@ -538,11 +555,16 @@ if [ -e /etc/cell-posture ]; then
   fi
 fi
 out endings=$(systemctl is-active nails-endings.service)
-if [ -e /etc/cell-status ]; then
-  sudo /nails status > /run/cell-status 2>&1
-  out status-exit=$?
-  out status-start=$(grep -c "^This session's start " /run/cell-status)
-  while read -r line; do out status-line="$line"; done < /run/cell-status
+person status > /run/cell-status 2>&1
+out status-exit=$?
+out status-start=$(grep -c "^This session's start " /run/cell-status)
+while read -r line; do out status-line="$line"; done < /run/cell-status
+if [ -e /etc/cell-verbs ]; then
+  person 'config path' > /run/cell-config 2>&1
+  out config-exit=$?
+  person verify > /run/cell-verify 2>&1
+  out verify-exit=$?
+  tail -n 5 /run/cell-verify | while read -r line; do out verify-line="$line"; done
 fi
 # For the forensic oracle's images: what the session writes on its own disk
 # and the decoy's image must not hold.
@@ -634,7 +656,14 @@ if [ -e /etc/cell-ending ]; then
   sleep 120
   out ending-missed
 fi
-systemctl ENDVERB
+ENDCOMMAND > /run/cell-end 2>&1
+out end-exit=$?
+# The power-off stops this script. One that never came fails the cell.
+sleep 120 && {
+  out end-missed
+  while read -r line; do out end-line="$line"; done < /run/cell-end
+  systemctl poweroff
+}
 """.replace("DECOY", DECOY_PASSWORD)
     .replace("PVSTATE", PVPANIC_STATE)
     .replace("HIDDEN", HIDDEN_PASSWORD)
@@ -642,6 +671,18 @@ systemctl ENDVERB
     .replace("MASKED", POSTURE_MASKED)
     .replace("in TMPFS", "in " + POSTURE_TMPFS)
 )
+
+#: The session's own ends, which a person runs; any other ``end`` is a verb of
+#: systemctl's, which root runs.
+OWN_ENDS = ("deactivate", "emergency")
+
+
+def probe(spec: Mapping[str, object]) -> str:
+    """The probe of the cell ``spec``, which ends the session as it says."""
+    end = str(spec.get("end", "deactivate"))
+    command = f"person {end}" if end in OWN_ENDS else f"systemctl {end}"
+    return PROBE.replace("ENDCOMMAND", command)
+
 
 #: The lid cell's switch: a uinput device with SW_LID, open at its start,
 #: which closes once ``/run/cell-lid-close`` exists (the probe makes it right
@@ -1648,8 +1689,8 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
         out |= {"release": decoy["release"]}
     if spec.get("account_local"):
         out |= {"local-owner": "root:root:755 root:root:755"}
-    if spec.get("status"):
-        out |= {"status-exit": "0", "status-start": "1"}
+    if spec.get("verbs"):
+        out |= {"config-exit": "0"}
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     if spec.get("ending") == "chord":
@@ -1774,6 +1815,9 @@ def verdict(
         "hidden-password": "yes",
         "root-dm": "yes",
         "rtc": "LOCAL",
+        # `sudo /nails status`, as the person who logs in runs it.
+        "status-exit": "0",
+        "status-start": "1",
         **(extra or {}),
     }
     wrong = [
@@ -1786,6 +1830,14 @@ def verdict(
         wrong.append(f"zone={zones} (want the decoy's Asia/Tokyo)")
     if "end" not in found:
         wrong.append("no PROBE end")
+    if "end-missed" in found:
+        wrong.append(
+            f"the session's end ended nothing: {found.get('end-exit')} "
+            f"{found.get('end-line')}"
+        )
+    # 10 and 11 are its findings; anything else is a run that broke off.
+    if any(code not in ("0", "10", "11") for code in found.get("verify-exit", [])):
+        wrong.append(f"verify in the session ended {found['verify-exit']}")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
     wrong += [f"not the account's: {path}" for path in found.get("foreign-home", [])]
     return wrong
@@ -2156,7 +2208,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     vm.must(
         f"useradd -m -s /bin/bash op && echo 'op:{DECOY_PASSWORD}' | chpasswd && "
-        "mkdir -p /opt/vendor && touch /opt/vendor/agent"
+        "mkdir -p /opt/vendor && touch /opt/vendor/agent && "
+        "echo 'op ALL=(ALL:ALL) ALL' > /etc/sudoers.d/op && chmod 440 /etc/sudoers.d/op"
     )
     if spec.get("account_local"):
         vm.must(
@@ -2244,7 +2297,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone " + ZONE)
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
-        stdin=PROBE.replace("ENDVERB", str(spec.get("end", "poweroff"))),
+        stdin=probe(spec),
     )
     vm.must(
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
@@ -2253,7 +2306,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; "
         + (f"touch {MNT}/etc/cell-posture; " if spec.get("posture") else "")
-        + (f"touch {MNT}/etc/cell-status; " if spec.get("status") else "")
+        + (f"touch {MNT}/etc/cell-verbs; " if spec.get("verbs") else "")
         + (
             f"echo {spec['ending']} > {MNT}/etc/cell-ending; "
             if spec.get("ending")

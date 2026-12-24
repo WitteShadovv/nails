@@ -167,8 +167,8 @@ Do not upgrade the kernel between the restart and the clone. The clone boots
 with `lockdown=integrity`, so modules from outside the kernel's package (DKMS,
 `nvidia-open`) do not load in the session.
 
-Tested by `kexec-clone-arch`, `kexec-clone-arch-kexec` and
-`kexec-clone-arch-halt`.
+Tested by `kexec-clone-arch`, `kexec-clone-arch-kexec`,
+`kexec-clone-arch-halt` and `kexec-clone-arch-deactivate`.
 
 ## Background on single rules
 

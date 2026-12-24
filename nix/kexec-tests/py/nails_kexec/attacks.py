@@ -99,7 +99,7 @@ def _end(
 
 
 #: The hidden system's copy of the program, which the session's own ends run.
-HIDDEN_KEXEC = "/usr/local/sbin/nails"
+HIDDEN_KEXEC = "sudo /nails"
 #: The command of the end row the host sends over QMP, not the guest's shell.
 CHORD = "qmp: send-key ctrl-alt-backspace, twice"
 #: The guest's lid switch (hidden-system.nix): SIGUSR1 closes it, SIGUSR2

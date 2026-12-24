@@ -47,7 +47,7 @@ from collections.abc import Callable
 from typing import Any
 
 #: The hidden system's program.
-KEXEC = "/usr/local/sbin/nails"
+KEXEC = "sudo /nails"
 #: The root port a ``revoke`` cell's QEMU adds for the internal disk.
 PORT = "hp0"
 #: Its ``-device`` argument.
