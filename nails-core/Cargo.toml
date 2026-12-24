@@ -29,8 +29,8 @@ path = "src/lib.rs"
 # systemctl path overrides, the shell-cleanup protected-PID handoff and the
 # service exemption. Off by default, so none of these hooks (nor the NAILS_TEST_*
 # environment strings) exist in a shipped binary. This crate's own unit tests get
-# it implicitly through cfg(test); integration tests, nails-cli and the packaged
-# nails-e2e build turn it on through this feature.
+# it implicitly through cfg(test); the integration tests and nails-cli's tests
+# turn it on through this feature.
 test-hooks = [
     "nails-base/test-hooks",
     "nails-platform/test-hooks",

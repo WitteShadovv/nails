@@ -1,6 +1,6 @@
 # Pre-flight Checks
 
-This directory contains the pre-flight checks that live in `nails-core`. Each check validates a specific aspect of the system before NAILS activation. The checks of other areas live with their area: the swap check with the framework in `nails-base`, the NixOS configuration checks in `nails-platform`, the session's checks in `nails-session` and the residue-catalog check in `nails-forensics` (see [the crates](../../../../docs/architecture.md#crates)). `nails_core::preflight::checks` re-exports all of them.
+This directory contains the pre-flight checks that live in `nails-core`. Each check validates a specific aspect of the system before NAILS activation. The checks of other areas live with their area: the swap check with the framework in `nails-base`, the NixOS configuration checks in `nails-platform` and the residue-catalog check in `nails-forensics` (see [the crates](../../../../docs/architecture.md#crates)). `nails_core::preflight::checks` re-exports all of them.
 
 ## Overview
 

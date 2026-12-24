@@ -5,9 +5,7 @@
 //!
 //! `systemd-fstab-generator` turns every entry into a `.mount` or `.swap`
 //! unit. The one parser here, and the classes of filesystem an entry belongs
-//! to, are shared by every reader of a decoy's fstab: the session policy in
-//! `nails-session` decides each entry before the switch, and its unit names
-//! for an entry live there too.
+//! to, are shared by every reader of a decoy's fstab.
 
 use std::path::{Path, PathBuf};
 
