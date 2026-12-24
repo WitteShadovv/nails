@@ -188,7 +188,7 @@ impl Cancel {
     /// SIGTSTP, SIGTTIN and SIGTTOU are ignored the same way, so that the
     /// terminal cannot stop `activate` between two steps: stopped after the
     /// guard's start (the operator's Ctrl-Z before the shells are killed,
-    /// then `fg` later), it could go on past the guard's ten seconds, when
+    /// then `fg` later), it could go on past the guard's 30 seconds, when
     /// an unarmed guard has stopped watching. Nothing in `activate` stops
     /// itself or waits to be stopped. Its question to the operator then
     /// reads no answer from the background, where it would have stopped,

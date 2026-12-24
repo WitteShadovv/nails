@@ -39,13 +39,13 @@
 //! (under a tracer, or in a frozen cgroup) reads as running. nails-enter's
 //! `guard` names what each leaves.
 //!
-//! The guard's ten seconds are a budget for `activate`. An unarmed guard
+//! The guard's 30 seconds are a budget for `activate`. An unarmed guard
 //! stops at its first look that begins
 //! [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) or more after its start
 //! and sees no shutdown; a look that sees the shutdown arms it, early or
 //! late. So everything from the guard's start to the reboot call (the
 //! report, the shell kills, the load, the network functions let go) must
-//! fit well inside the ten seconds, for the shutdown that call begins to be
+//! fit well inside the 30 seconds, for the shutdown that call begins to be
 //! under way when such a look comes. The flow cells fail when the time from
 //! the guard's start to the reboot call passes five seconds
 //! (`nix/kexec-tests`), and `activate` ignores the terminal's stop signals
