@@ -884,3 +884,146 @@ class MuslVexTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def window_sbom(
+    version: str = "0.3.0", triple: str = release.WINDOW_TRIPLE
+) -> dict[str, Any]:
+    """Return the skeleton of a cargo-cyclonedx SBOM of the window's program."""
+    root = "path+file:///work/gui/nails-gui#" + version
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "metadata": {
+            "component": {
+                "type": "application",
+                "bom-ref": root,
+                "name": "session",
+                "version": version,
+            },
+            "properties": [{"name": "cdx:rustc:sbom:target:triple", "value": triple}],
+        },
+        "components": [
+            {"type": "library", "bom-ref": "registry#clap@4.6.1", "name": "clap"},
+            {"type": "library", "bom-ref": "registry#slint@1.18.1", "name": "slint"},
+        ],
+        "dependencies": [
+            {"ref": root, "dependsOn": ["registry#slint@1.18.1"]},
+            {"ref": "registry#slint@1.18.1", "dependsOn": ["registry#clap@4.6.1"]},
+            {"ref": "registry#clap@4.6.1", "dependsOn": []},
+        ],
+    }
+
+
+LIBRARIES: list[dict[str, Any]] = [
+    {
+        "name": "glibc",
+        "version": "2.44",
+        "license": "LGPL-2.1-or-later",
+        "homepage": "https://www.gnu.org/software/libc/",
+        "source": "mirror://gnu/glibc/glibc-2.44.tar.xz",
+    },
+    {
+        "name": "zlib",
+        "version": "1.3.2",
+        "license": "Zlib",
+        "homepage": None,
+        "source": None,
+    },
+]
+
+
+class WindowTest(unittest.TestCase):
+    def test_the_window_its_crates_and_its_libraries_join_the_sbom(self) -> None:
+        bom = sbom()
+        release.add_window(bom, "0.3.0", window_sbom(), LIBRARIES)
+        names = [component["name"] for component in bom["components"]]
+        # clap is in both graphs and listed once.
+        self.assertEqual(names, ["clap", "session", "slint", "glibc", "zlib"])
+        glibc = bom["components"][3]
+        self.assertEqual(glibc["bom-ref"], "pkg:generic/glibc@2.44")
+        self.assertEqual(glibc["licenses"], [{"expression": "LGPL-2.1-or-later"}])
+        self.assertEqual(
+            [ref["type"] for ref in glibc["externalReferences"]],
+            ["website", "distribution"],
+        )
+        self.assertNotIn("externalReferences", bom["components"][4])
+        depends = {d["ref"]: d["dependsOn"] for d in bom["dependencies"]}
+        window = "path+file:///work/gui/nails-gui#0.3.0"
+        self.assertEqual(
+            depends[window],
+            [
+                "registry#slint@1.18.1",
+                "pkg:generic/glibc@2.44",
+                "pkg:generic/zlib@1.3.2",
+            ],
+        )
+        self.assertEqual(depends["registry#clap@4.6.1"], [])
+        self.assertEqual(
+            sum(1 for d in bom["dependencies"] if d["ref"] == "registry#clap@4.6.1"), 1
+        )
+
+    def test_an_sbom_of_another_program_fails(self) -> None:
+        other = window_sbom()
+        other["metadata"]["component"]["name"] = "nails"
+        with self.assertRaisesRegex(ReleaseError, "not the window's program session"):
+            release.add_window(sbom(), "0.3.0", other, LIBRARIES)
+
+    def test_the_window_keeps_its_own_version(self) -> None:
+        bom = sbom()
+        release.add_window(bom, "0.3.0", window_sbom("0.1.0"), LIBRARIES)
+        self.assertEqual(bom["components"][1]["version"], "0.1.0")
+
+    def test_a_window_sbom_of_the_musl_target_fails(self) -> None:
+        with self.assertRaisesRegex(ReleaseError, "x86_64-unknown-linux-musl"):
+            release.add_window(
+                sbom(), "0.3.0", window_sbom(triple=release.TARGET_TRIPLE), LIBRARIES
+            )
+
+    def test_the_window_is_added_once(self) -> None:
+        bom = sbom()
+        release.add_window(bom, "0.3.0", window_sbom(), LIBRARIES)
+        with self.assertRaisesRegex(ReleaseError, "already lists the window"):
+            release.add_window(bom, "0.3.0", window_sbom(), LIBRARIES)
+
+    def test_a_library_without_a_licence_or_with_an_unknown_key_fails(self) -> None:
+        library: dict[str, Any]
+        for library in (
+            {"name": "zlib", "version": "1.3.2"},
+            {"name": "zlib", "version": "1.3.2", "license": "Zlib", "cpe": "x"},
+            {"name": "zlib", "version": "1.3.2", "license": ""},
+        ):
+            with self.subTest(library=library):
+                with self.assertRaises(ReleaseError):
+                    release.add_window(sbom(), "0.3.0", window_sbom(), [library])
+
+    def test_command_writes_the_completed_sbom(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        paths = {
+            name: root / f"{name}.json" for name in ("in", "window", "libs", "out")
+        }
+        paths["in"].write_text(json.dumps(sbom()))
+        paths["window"].write_text(json.dumps(window_sbom()))
+        paths["libs"].write_text(json.dumps(LIBRARIES))
+        argv = [
+            "sbom-window",
+            "--sbom",
+            str(paths["in"]),
+            "--version",
+            "0.3.0",
+            "--window-sbom",
+            str(paths["window"]),
+            "--libraries",
+            str(paths["libs"]),
+            "--output",
+            str(paths["out"]),
+        ]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(release.main(argv), 0)
+        self.assertIn("2 bundled libraries", err.getvalue())
+        names = [c["name"] for c in json.loads(paths["out"].read_text())["components"]]
+        self.assertIn("glibc", names)
+        paths["libs"].write_text("[]")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(release.main(argv), 1)

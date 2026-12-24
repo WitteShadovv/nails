@@ -1,8 +1,9 @@
 name: SBOM
 
 # Writes the release SBOM and checks it: a CycloneDX SBOM of the binary for
-# the musl target, musl included, and an OpenVEX document that marks the CVEs
-# nixpkgs patches musl against as fixed. Nothing here is attested.
+# the musl target, musl included, and of the window the archive carries (its
+# crates and its bundle's C libraries), and an OpenVEX document that marks the
+# CVEs nixpkgs patches musl against as fixed. Nothing here is attested.
 #
 #   release.yml   the SBOM of the tag, which its attest job attests and its
 #                 draft carries
@@ -51,7 +52,8 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: python3 -m ci.release sbom-release ${TAG:+--tag "$TAG"} >> "$GITHUB_OUTPUT"
 
-      # Only to read the musl of the pinned nixpkgs; nothing is built here.
+      # Only to read the musl of the pinned nixpkgs and the window bundle's
+      # libraries; nothing is built here.
       - name: Set up Nix
         uses: ./.github/actions/setup-nix
         with:
@@ -112,6 +114,25 @@ jobs:
           python3 -m ci.release musl-vex --musl-version "$MUSL_VERSION" "${cve_args[@]}" \
             --repo "$GITHUB_REPOSITORY" --tag "$TAG" --epoch "$(git log -1 --format=%ct)" \
             --output "$RUNNER_TEMP/release-sbom/musl.openvex.json"
+
+      # The release archive carries the window in gui/: its program's crates,
+      # resolved for the glibc target it is built for, and the C libraries
+      # its bundle carries, as nix/gui-bundle lists them (an evaluation;
+      # nothing is built).
+      - name: Add the window to the SBOM
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          cargo metadata --locked --format-version 1 --manifest-path gui/Cargo.toml > /dev/null
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo cyclonedx \
+            --manifest-path gui/nails-gui/Cargo.toml --format json --spec-version 1.5 \
+            --target x86_64-unknown-linux-gnu --describe binaries --no-build-deps
+          nix eval --json .#nails-gui-bundle.passthru.libraries --option accept-flake-config false \
+            > "$RUNNER_TEMP/bundle-libraries.json"
+          python3 -m ci.release sbom-window --sbom "$RUNNER_TEMP/release-sbom/sbom.cdx.json" \
+            --version "$VERSION" --window-sbom gui/nails-gui/session_bin.cdx.json \
+            --libraries "$RUNNER_TEMP/bundle-libraries.json" \
+            --output "$RUNNER_TEMP/release-sbom/sbom.cdx.json"
 
       # actions/attest takes the SBOM for CycloneDX only with a bomFormat, a
       # serialNumber and a specVersion. Without one, the attest job of a

@@ -6,10 +6,10 @@ files:
 | File | What it is |
 |---|---|
 | `nails` | The static `x86_64-unknown-linux-musl` binary |
-| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same binary with `LICENSE` and `README.md` |
+| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same binary with `LICENSE`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
 | `checksums.txt` | SHA-256 of the binary and the archive |
 | `provenance.sigstore.json` | The signed build provenance of the binary and the archive |
-| `sbom.cdx.json` | CycloneDX SBOM of the binary: every crate it is built from, and musl |
+| `sbom.cdx.json` | CycloneDX SBOM of the binary: every crate it is built from, and musl; and of the window in the archive's `gui/`: its crates and every C library its bundle carries |
 | `sbom.sigstore.json` | The signed attestation that binds the SBOM to the binary and the archive |
 | `musl.openvex.json` | OpenVEX statements that the musl in the binary is patched against the CVEs it names |
 | `vex.sigstore.json` | The signed attestation that binds the VEX document to the binary and the archive |

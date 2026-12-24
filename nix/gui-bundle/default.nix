@@ -11,7 +11,8 @@
 #   gui/share/doc/libraries.json
 #                          each bundled project: version, licence, source,
 #                          files and their sizes
-#   gui/share/licenses/    the licence text of each SPDX id they name
+#   gui/share/licenses/    the licence text of each SPDX id they name, and
+#                          each project's own licence files
 #
 # No library of the computer the window runs on is loaded: the program and
 # every library find their libraries in gui/lib alone, and every Nix store
@@ -38,17 +39,20 @@ let
 
   # Every project a bundled library comes from, in the order the libraries
   # are looked for. `license` overrides nixpkgs' meta where the upstream SPDX
-  # expression is more precise than nixpkgs records it.
+  # expression is more precise than nixpkgs records it; `notices = false`
+  # skips the licence files of a source whose licence is a standard text.
   projects = [
     {
       name = "glibc";
       package = pkgs.glibc;
       license = "LGPL-2.1-or-later";
+      notices = false;
     }
     {
       name = "gcc-runtime";
       package = pkgs.gcc.cc.lib;
       license = "GPL-3.0-or-later WITH GCC-exception-3.1";
+      notices = false;
     }
     {
       name = "fontconfig";
@@ -155,12 +159,24 @@ let
   ];
 
   licenseIds = license: map (l: l.spdxId or "LicenseRef-${l.shortName}") (lib.toList license);
+  # The source a project's library was built from, as a URL anyone can
+  # fetch: nixpkgs' mirror:// names resolve to their first mirror.
+  mirrors = import "${pkgs.path}/pkgs/build-support/fetchurl/mirrors.nix";
+  resolve =
+    url:
+    let
+      parts = builtins.match "mirror://([^/]+)/(.*)" url;
+    in
+    if url == null || parts == null then
+      url
+    else
+      lib.head mirrors.${lib.elemAt parts 0} + lib.elemAt parts 1;
   sourceUrl =
     package:
     let
       src = package.src or { };
     in
-    src.url or (lib.head (src.urls or [ null ]));
+    resolve (src.url or (lib.head (src.urls or [ null ])));
 
   # What the SBOM and the manifest record of each project.
   libraries = map (project: {
@@ -286,13 +302,39 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
     find "$gui" -type f -exec nuke-refs {} +
 
     ${lib.concatMapStringsSep "\n" (id: ''
-      text=${pkgs.spdx-license-list-data}/text/${id}.txt
+      text=${pkgs.spdx-license-list-data.text}/text/${id}.txt
       if [ ! -e "$text" ]; then
         echo "no licence text for ${id}" >&2
         exit 1
       fi
       install -m0644 "$text" "$gui/share/licenses/${id}.txt"
     '') allIds}
+
+    # Each project's own licence files from its source, with the copyright
+    # notices its licence asks to keep. glibc's and the GCC runtime's are
+    # the standard texts above.
+    ${lib.concatMapStringsSep "\n" (
+      project:
+      lib.optionalString (project.notices or true) ''
+        notices=$gui/share/licenses/${project.name}
+        mkdir -p "$notices"
+        src=${project.package.src}
+        if [ -d "$src" ]; then
+          find "$src" -maxdepth 1 -type f \( -iname 'COPYING*' -o -iname 'LICEN[CS]E*' \
+            -o -iname 'COPYRIGHT*' -o -iname 'NOTICE*' \) -exec install -m0644 {} "$notices/" \;
+        else
+          unpacked=$TMPDIR/src-${project.name}
+          mkdir -p "$unpacked"
+          tar -xf "$src" -C "$unpacked" --wildcards --no-wildcards-match-slash \
+            '*/COPYING*' '*/LICENSE*' '*/LICENCE*' '*/COPYRIGHT*' '*/NOTICE*' 2> /dev/null || true
+          find "$unpacked" -mindepth 2 -maxdepth 2 -type f -exec install -m0644 {} "$notices/" \;
+        fi
+        if [ -z "$(ls -A "$notices")" ]; then
+          echo "no licence file in the source of ${project.name}" >&2
+          exit 1
+        fi
+      ''
+    ) projects}
 
     # The manifest: each project with its files and their sizes.
     files=$(while read -r soname name; do

@@ -287,19 +287,24 @@ class SelectTest(unittest.TestCase):
         for path in (
             "setup/Cargo.toml",
             "setup/nails-setup/Cargo.toml",
-            "gui/Cargo.toml",
-            "gui/nails-gui/Cargo.toml",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("side", "deps"))
+        # The window ships in the release, so its manifests are SBOM inputs.
+        for path in ("gui/Cargo.toml", "gui/nails-gui/Cargo.toml"):
+            with self.subTest(path=path):
+                self.assertEqual(changes.select([path]), only("side", "deps", "sbom"))
         self.assertEqual(changes.select(["docs/setup/notes.md"]), only("docs"))
 
     def test_gui_graph_and_policy_are_dependency_changes(self) -> None:
         # gui/ has a cargo-deny policy of its own, which the advisory check
         # covers; setup/ has none, so its lock above is no dependency change.
-        for path in ("gui/Cargo.lock", "gui/deny.toml"):
-            with self.subTest(path=path):
-                self.assertEqual(changes.select([path]), only("side", "deps", "lock"))
+        self.assertEqual(
+            changes.select(["gui/Cargo.lock"]), only("side", "deps", "lock", "sbom")
+        )
+        self.assertEqual(
+            changes.select(["gui/deny.toml"]), only("side", "deps", "lock")
+        )
 
     def test_source_file_is_not_a_dependency_change(self) -> None:
         self.assertEqual(changes.select(["nails-core/src/state.rs"]), only("rust"))
@@ -373,6 +378,10 @@ class SelectTest(unittest.TestCase):
             "rust-toolchain.toml",
             "flake.nix",
             "flake.lock",
+            "gui/Cargo.toml",
+            "gui/Cargo.lock",
+            "gui/nails-gui/Cargo.toml",
+            "nix/gui-bundle/default.nix",
             "ci/release.py",
             ".github/workflows/release.yml",
             ".github/workflows/sbom.yml",
@@ -390,8 +399,6 @@ class SelectTest(unittest.TestCase):
             "fuzz/Cargo.toml",
             "fuzz/Cargo.lock",
             "deny.toml",
-            "gui/Cargo.toml",
-            "gui/Cargo.lock",
             "gui/deny.toml",
             "nix/checks.nix",
             "ci/docs_check.py",

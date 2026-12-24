@@ -115,6 +115,13 @@ them, and nobody else may be able to write them or a directory above them:
 sudo install -m0755 kexec/bin/nails-kexec init/bin/nails-init /mnt/data/
 ```
 
+To check, install and enter from the window instead of a terminal, the engine
+and its window's folder `gui/` go on the volume too, in the folder that holds
+both programs ([Sharing a volume with the engine](#sharing-a-volume-with-the-engine)):
+[Installing the window](gui.md#installing-the-window) has the command, and
+`nails gui` finds the window beside the engine. The window runs the
+`nails-kexec` beside the engine.
+
 Always run `nails-kexec` from its own file on the mounted volume, by its path,
 as root (`binary-location`, `volume-mount`). Run it from a terminal of a local
 login, a text console or ssh, not from a service or a container (`unit`,
