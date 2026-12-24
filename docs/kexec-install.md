@@ -245,7 +245,7 @@ distribution sections below give the commands.
   (`incremental-history-flush`, a warning only): no `INC_APPEND_HISTORY` in zsh, no
   `history -a` or `history -w` in bash's `PROMPT_COMMAND`.
 - **The volume mounted once**, read-write, from its own crypt layer
-  (`hidden-volume`, `unreadable`). An outer volume of the same device that is
+  (`hidden-volume`, `journal-write`), with some space free (`volume-full`). An outer volume of the same device that is
   open for writing only warns (`outer-volume`): close it.
 
 ## NixOS

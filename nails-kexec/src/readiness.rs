@@ -23,7 +23,7 @@
 //!   SIGINT and SIGTERM read as a cancel between the steps, as in
 //!   `activate`, so the load never stays without its unload;
 //! - the entry journal is read, and the line `activate` appends is not
-//!   written: a volume mounted read-only refuses instead.
+//!   written: a volume mounted read-only or full refuses instead.
 //!
 //! The report fails closed: a check that refused, and one that was not
 //! made because an earlier one refused, both mean "not ready".
@@ -222,6 +222,16 @@ pub fn remedy(id: &str) -> Text {
         "volume-mount" | "copy" | "binary-location" => {
             terminal!(
                 "mount the volume read-write and run the program from its own file on it, by its path, with no link on the way"
+            )
+        }
+        "journal-write" => {
+            terminal!(
+                "mount the volume read-write, and see that var/lib/entry/journal on it is a file root can write"
+            )
+        }
+        "volume-full" => {
+            terminal!(
+                "free space on the volume: delete files you no longer need there, then check again"
             )
         }
         "init-missing" | "init-version" => {
@@ -583,9 +593,15 @@ pub fn trial(
     Ok(())
 }
 
+/// Whether the volume would take the attempt's line, which the report does
+/// not write: a volume mounted read-only or full refuses.
+fn journal_room(report: &mut Report, root: &Path) {
+    let text = "the volume is mounted read-write and has room for the entry's journal line, which the check does not write";
+    report.step("journal-write", text, journal::room(root));
+}
+
 /// The entry journal on the volume, as `activate` reads it before its
-/// question, and whether the volume would take the attempt's line, which
-/// the report does not write: a volume mounted read-only refuses.
+/// question.
 fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(), Refusal> {
     let (past, skipped) =
         journal::read(rustix::fd::AsFd::as_fd(root)).map_err(unreadable("the entry journal"))?;
@@ -601,20 +617,7 @@ fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(),
         report.ready("journal", "the entry journal reads");
     }
     notices.iter().for_each(|line| report.warn("journal", line));
-    let flags = rustix::fs::fstatvfs(root).map_err(|e| unreadable("the volume")(e.into()))?.f_flag;
-    if read_only(flags) {
-        return Err(Refusal::new(
-            "unreadable",
-            "the volume is mounted read-only, and the entry writes its journal there: mount it read-write",
-        ));
-    }
-    report.ready("journal-write", "the volume is mounted read-write for the entry's journal line, which the check does not write");
     Ok(())
-}
-
-/// Whether the mount flags `flags` say read-only.
-pub fn read_only(flags: rustix::fs::StatVfsMountFlags) -> bool {
-    flags.contains(rustix::fs::StatVfsMountFlags::RDONLY)
 }
 
 /// The report for the program whose file is `origin`, started as `arg0`.
@@ -662,6 +665,7 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
         Err(refusal) => report.refused(&refusal),
     }
+    journal_room(&mut report, &volume.root);
     // The window before the entry, judged as `activate` judges it with the
     // kexec facts.
     match crate::pre_entry::target(&volume.root, volume.dev).and_then(crate::pre_entry::check) {

@@ -70,6 +70,8 @@ const CHECKED: &[&str] = &[
     "kexec-load",
     "kexec-unload",
     "close-align",
+    "journal-write",
+    "volume-full",
     "tools",
     "shutdown-blockers",
     "shutdown-under-way",
@@ -260,15 +262,6 @@ fn the_trial_load_runs_only_on_a_clean_report() {
     assert_eq!(refused.map_err(|r| r.id), Err("kexec-load"));
 }
 
-#[test]
-fn a_read_only_mount_is_told_apart() {
-    use rustix::fs::StatVfsMountFlags as F;
-    assert!(read_only(F::RDONLY));
-    assert!(read_only(F::RDONLY | F::NOSUID));
-    assert!(!read_only(F::NOSUID));
-    assert!(!read_only(F::empty()));
-}
-
 /// Tests that mount a tmpfs in a user and mount namespace.
 mod kernel_tests {
     use super::*;
@@ -301,7 +294,8 @@ mod kernel_tests {
             let before = files(volume.path());
             let root = File::open(volume.path()).expect("open the volume");
             let mut report = Report::default();
-            journal_checks(&mut report, &root, "6.18.2").expect("a writable volume passes");
+            journal_checks(&mut report, &root, "6.18.2").expect("the journal reads");
+            journal_room(&mut report, volume.path());
             assert!(
                 report.0.iter().any(|l| l.id == "journal-write" && l.mark == Mark::Ready),
                 "{report:?}"
@@ -317,12 +311,11 @@ mod kernel_tests {
             )
             .expect("remount the volume read-only");
             // Read-only: refused, as `activate` would refuse at its attempt.
-            let root = File::open(volume.path()).expect("open the volume");
             let mut report = Report::default();
-            let refusal = journal_checks(&mut report, &root, "6.18.2").unwrap_err();
-            assert_eq!(refusal.id, "unreadable", "{}", refusal.text);
-            assert!(refusal.text.contains("read-only"), "{}", refusal.text);
-            assert!(!report.0.iter().any(|l| l.id == "journal-write"), "{report:?}");
+            journal_room(&mut report, volume.path());
+            let [line] = report.0.as_slice() else { panic!("{report:?}") };
+            assert_eq!((line.id.as_str(), line.mark), ("journal-write", Mark::Refused));
+            assert!(line.text.contains("read-only"), "{line:?}");
             assert_eq!(files(volume.path()), before);
         });
     }

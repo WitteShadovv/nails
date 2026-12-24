@@ -1327,7 +1327,8 @@ mod kernel_tests {
             };
             // Writable, the attempt is taken.
             let root = File::open(volume.path()).expect("open the volume");
-            write_attempt(root.as_fd(), &key).expect("a writable volume takes the attempt");
+            journal::write_attempt(root.as_fd(), &key)
+                .expect("a writable volume takes the attempt");
             drop(root);
             nix::mount::mount(
                 None::<&str>,
@@ -1338,8 +1339,8 @@ mod kernel_tests {
             )
             .expect("remount the volume read-only");
             let root = File::open(volume.path()).expect("open the volume");
-            let refusal = write_attempt(root.as_fd(), &key).unwrap_err();
-            assert_eq!(refusal.id, "unreadable", "{}", refusal.text);
+            let refusal = journal::write_attempt(root.as_fd(), &key).unwrap_err();
+            assert_eq!(refusal.id, "journal-write", "{}", refusal.text);
             assert!(refusal.text.contains("entry journal"), "{}", refusal.text);
             // Nothing was added to the journal.
             let (past, _) = journal::read(root.as_fd()).expect("read the journal");

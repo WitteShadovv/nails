@@ -464,6 +464,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-version",
     "init-write",
     "iommu-off",
+    "journal-write",
     "kept-check",
     "kernel-amd-graphics",
     "kernel-header",
@@ -533,6 +534,7 @@ const REFUSAL_IDS: &[&str] = &[
     "visible-header",
     "vmd",
     "watch-mark",
+    "volume-full",
     "volume-mount",
     "watchdog",
 ];

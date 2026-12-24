@@ -260,3 +260,23 @@ fn the_offer_asks_once_and_takes_an_empty_answer_as_yes() {
         assert!(!accepts(no), "{no:?}");
     }
 }
+
+#[test]
+fn a_volume_with_no_room_or_no_write_refuses_before_the_question() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let good = rustix::fs::statvfs(dir.path()).expect("statvfs");
+    let judged = |change: &dyn Fn(&mut StatVfs)| {
+        let mut stat = StatVfs { f_flag: StatVfsMountFlags::empty(), ..good };
+        (stat.f_frsize, stat.f_bfree, stat.f_files, stat.f_ffree) = (4096, 16, 100, INODES);
+        change(&mut stat);
+        judge_room(&stat).err().map(|refusal| refusal.id)
+    };
+    assert_eq!(judged(&|_| {}), None, "exactly enough");
+    assert_eq!(judged(&|stat| stat.f_bfree = 15), Some("volume-full"));
+    assert_eq!(judged(&|stat| stat.f_ffree = INODES - 1), Some("volume-full"));
+    // btrfs counts no inodes.
+    assert_eq!(judged(&|stat| (stat.f_files, stat.f_ffree) = (0, 0)), None);
+    // Only root may use the rest, and root it is.
+    assert_eq!(judged(&|stat| stat.f_bavail = 0), None);
+    assert_eq!(judged(&|stat| stat.f_flag = StatVfsMountFlags::RDONLY), Some("journal-write"));
+}

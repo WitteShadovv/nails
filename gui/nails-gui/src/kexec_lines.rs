@@ -250,6 +250,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware. With AMD graphics on Linux 7.4 or newer, start an older kernel instead, as the text says.",
     ),
     (
+        "journal-write",
+        "The volume does not take the entry's own record. Mount it read-write, then try again. See the text.",
+    ),
+    (
         "kept-check",
         "One or more checks of this system refused. Fix each one listed above, then check again.",
     ),
@@ -433,6 +437,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "vmd",
         "Intel VMD drives other disks on this computer, and the volume's disk is not behind it. Turn VMD off in the firmware.",
+    ),
+    (
+        "volume-full",
+        "The volume is full. Delete files you no longer need on it, then try again.",
     ),
     (
         "volume-mount",

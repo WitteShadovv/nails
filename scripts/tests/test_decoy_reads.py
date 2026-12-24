@@ -55,7 +55,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-base/src/filesystem/real/dir_ops.rs": (2, OFFLINE),
     "nails-base/src/filesystem/real/file_ops/mod.rs": (
         8,
-        "behind the kept copy, two that write, a free-space look",
+        "behind the kept copy, one that writes, looks at space and access",
     ),
     "nails-base/src/filesystem/real/file_ops/secure_delete.rs": (3, OFFLINE),
     "nails-base/src/filesystem/real/file_ops/user_write.rs": (1, OFFLINE),
@@ -105,6 +105,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/init_nixos.rs": (5, VOLUME),
     "nails-kexec/src/installed.rs": (4, "/proc/self/exe and the volume"),
     "nails-kexec/src/iommu.rs": (7, KERNEL),
+    "nails-kexec/src/journal.rs": (1, "the volume's free space, no file"),
     "nails-kexec/src/media.rs": (9, "/proc, /sys, /run and /dev in the session"),
     "nails-kexec/src/network.rs": (1, "the session's own marker"),
     "nails-kexec/src/platform.rs": (1, KERNEL),

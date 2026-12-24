@@ -22,14 +22,16 @@
 //!
 //! Every name is looked up through the volume's root with `RESOLVE_IN_ROOT`,
 //! so no link on the volume leads a read or the write onto another disk.
-//! A volume mounted read-only cannot take the attempt, and the entry is
-//! refused there.
+//! A volume mounted read-only or full cannot take the attempt: [`room`] says
+//! so before the question, and [`write_attempt`] when it changed since.
 
+use nails_enter::Refusal;
 use rustix::fd::{BorrowedFd, OwnedFd};
-use rustix::fs::{Mode, OFlags, ResolveFlags};
+use rustix::fs::{Mode, OFlags, ResolveFlags, StatVfs, StatVfsMountFlags};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::FileExt;
+use std::path::Path;
 
 /// The journal, relative to the volume's root.
 pub const PATH: &str = "var/lib/entry/journal";
@@ -281,6 +283,59 @@ pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
     let start = if last == *b"\n" { "" } else { "\n" };
     file.write_all(format!("{start}attempted {}\n", key.words()).as_bytes())?;
     file.sync_all()
+}
+
+/// What the attempt needs free on the volume: far more than its line, its
+/// file and their directories take.
+const BYTES: u64 = 64 * 1024;
+const INODES: u64 = 8;
+
+/// The refusal of a volume with no room left.
+fn full(text: String) -> Refusal {
+    Refusal::new("volume-full", text)
+}
+
+/// Refuse a volume mounted at `root` that would not take the attempt, by what
+/// statvfs(2) says of it: nothing is written.
+pub fn room(root: &Path) -> Result<(), Refusal> {
+    let stat = rustix::fs::statvfs(root).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot read the volume's free space: {e}"))
+    })?;
+    judge_room(&stat)
+}
+
+/// [`room`]'s judgment. Root may use the blocks a file system reserves, so
+/// all that is free counts. A file system that counts no inodes (btrfs) has
+/// none to run out of.
+fn judge_room(stat: &StatVfs) -> Result<(), Refusal> {
+    if stat.f_flag.contains(StatVfsMountFlags::RDONLY) {
+        let text = "the volume is mounted read-only, and the entry writes its journal there";
+        return Err(Refusal::new("journal-write", text));
+    }
+    let free = stat.f_bfree.saturating_mul(stat.f_frsize);
+    if free < BYTES {
+        return Err(full(format!(
+            "the volume is full ({free} bytes free), and the entry writes its journal there"
+        )));
+    }
+    if stat.f_files > 0 && stat.f_ffree < INODES {
+        return Err(full(format!(
+            "the volume can hold no more files ({} free), and the entry writes its journal there",
+            stat.f_ffree
+        )));
+    }
+    Ok(())
+}
+
+/// [`attempt`], refused when the volume does not take it.
+pub fn write_attempt(root: BorrowedFd<'_>, key: &Key) -> Result<(), Refusal> {
+    attempt(root, key).map_err(|e| {
+        let text = format!("cannot write the entry journal on the volume: {e}");
+        match e.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => full(text),
+            _ => Refusal::new("journal-write", text),
+        }
+    })
 }
 
 #[cfg(test)]

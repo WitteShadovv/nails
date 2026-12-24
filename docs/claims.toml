@@ -544,9 +544,9 @@ proof = ["nails-kexec/src/checks_tests.rs::each_kexec_fact_refuses_with_its_own_
 [[claim]]
 id = "kx-readonly-volume-refused"
 doc = "docs/kexec-preview.md"
-anchor = "A volume mounted read-only cannot take it, and the entry is refused there"
+anchor = "A volume mounted read-only or full cannot take it, and `activate` refuses before its question."
 kind = "rust-test"
-proof = ["nails-kexec/src/activate_tests.rs::a_volume_mounted_read_only_refuses_the_entry_at_its_attempt"]
+proof = ["nails-kexec/src/journal_tests.rs::a_volume_with_no_room_or_no_write_refuses_before_the_question", "nails-kexec/src/entry_faults_tests.rs::an_entry_journal_on_a_full_filesystem_refuses", "nails-kexec/src/activate_tests.rs::a_volume_mounted_read_only_refuses_the_entry_at_its_attempt"]
 
 [[claim]]
 id = "kx-flow-cells-declined-entries"
@@ -846,10 +846,10 @@ note = "The keyless RAM disk and the unload inside load::dry_run (nails-enter/sr
 [[claim]]
 id = "kx5-check-journal-read-only-refused"
 doc = "docs/kexec-preview.md"
-anchor = "It reads the entry journal on the volume and does not write the attempt's line: a volume mounted read-only is refused instead."
+anchor = "It reads the entry journal on the volume and does not write the attempt's line: a volume mounted read-only or full is refused instead."
 kind = "rust-test"
-proof = ["nails-kexec/src/readiness_tests.rs::the_journal_check_writes_nothing_and_refuses_a_volume_mounted_read_only"]
-note = "A kernel test: on a tmpfs volume the journal step passes and leaves the volume unchanged, and after a read-only remount it refuses with unreadable."
+proof = ["nails-kexec/src/readiness_tests.rs::the_journal_check_writes_nothing_and_refuses_a_volume_mounted_read_only", "nails-kexec/src/journal_tests.rs::a_volume_with_no_room_or_no_write_refuses_before_the_question"]
+note = "A kernel test: on a tmpfs volume the journal step passes and leaves the volume unchanged, and after a read-only remount it refuses with journal-write."
 
 [[claim]]
 id = "kx5-check-pass-is-no-promise"

@@ -458,7 +458,7 @@ make the trial load and its unload, as `activate` does, with a RAM disk that
 holds no key, but only when no check before it refused, and with Ctrl-C read
 between the steps so the load never stays without its unload. It reads the
 entry journal on the volume and does not write the attempt's line: a volume
-mounted read-only is refused instead. A pass is no promise: `activate` checks again, and what changes in
+mounted read-only or full is refused instead. A pass is no promise: `activate` checks again, and what changes in
 between (a stick plugged in, a shutdown blocker) still refuses there.
 
 ## The Tor mode
@@ -1007,7 +1007,7 @@ and the session adds one:
 - `activate` appends `attempted`, with the entry's key: the running
   kernel's release, the entered kernel's release and the firmware's version.
   It is the last write to the volume before it closes. A volume mounted
-  read-only cannot take it, and the entry is refused there.
+  read-only or full cannot take it, and `activate` refuses before its question.
 - In the session, the tripwire appends `arrived`, with whether a display and
   a Wi-Fi device have a driver, once a user's process runs in a login
   session. When none comes within ten minutes, it appends `no-arrival` and

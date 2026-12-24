@@ -186,6 +186,7 @@ same.
 | `cancelled` | A signal stopped the run. | Start again when ready. |
 | `copy` | The program could not run from its copy in RAM. | Start it from the volume itself, not through a link. |
 | `core-dump` | The program could not turn its core dumps off, so a crash could write its memory to a disk. | Run it as root on the computer itself, not in a container or sandbox. `emergency` and the other verbs that end a session go on. |
+| `journal-write` | The volume is mounted read-only, or does not take the entry's line in its journal. | Mount it read-write; `var/lib/entry/journal` on it must be a file root can write. |
 | `kept-check` | One or more kept checks refused. | Fix each one listed above it. |
 | `memory` | The program could not lock its memory. | Run it as root, with no memory lock limit below its size. |
 | `not-confirmed` | A question was not answered `yes`. | Nothing was started: `activate` leaves the volume open, `init --clone` copied nothing, and after `activate --cancel` the kernel is still loaded. The question is on standard error, so do not redirect it. |
@@ -197,7 +198,8 @@ same.
 | `signals` | The program could not set its signal handlers. | Run it from a terminal where it may. |
 | `tools` | `busctl` or `systemctl` is missing from the system's directories. | Install systemd's `busctl` and `systemctl`. |
 | `unit` | It runs inside a service, or in a login whose programs logind ends with it. | Run it from a local login, a text console or ssh, or with `systemd-run --scope`. |
-| `unreadable` | Something a check needs could not be read, or the volume is mounted read-only. | Make it readable as root; mount the volume read-write. |
+| `unreadable` | Something a check needs could not be read. | Make it readable as root. |
+| `volume-full` | The volume has no free space, or can hold no more files, for the entry's line in its journal. | Delete files you no longer need on the volume, then check again. |
 | `volume-mount` | The program does not run from the mounted volume; or, at `init`, the volume is mounted at a place of this system's own, such as `/home` or `/opt`. | Mount the volume at a place of its own, such as `/mnt/data`, and start the program from it. |
 
 ### The decoy's own records

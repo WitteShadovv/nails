@@ -633,6 +633,13 @@ def state(vm: VM, case: Case) -> str:
     return seen
 
 
+def opened(vm: VM, case: Case) -> str:
+    """The access time of the file that holds the storage. It is told and not
+    judged: starting the program from there reads the file through its loop
+    device, which can move that time."""
+    return vm.must(f"stat -c %x {case.image}").strip() if case.image else ""
+
+
 def settled(vm: VM, case: Case) -> str:
     """:func:`state` once it stays the same: the program has been run from
     there, so the kernel's own mark of that (the file's access time, which it
@@ -656,6 +663,7 @@ def gate(vm: VM, found: Findings) -> None:
             f"set -e; {case.setup}; cp {MNT}/nails {MNT}/nails-init {case.at}/; sync"
         )
         before = settled(vm, case)
+        read = opened(vm, case)
         output = program(vm, case.at, "check")
         checked = state(vm, case)
         lines = [x for x in report(output).get(case.refusal, []) if x.mark == "refused"]
@@ -670,6 +678,8 @@ def gate(vm: VM, found: Findings) -> None:
             f"activate from {case.name} does not refuse ({by}): {entered}",
         )
         after = state(vm, case)
+        if (now := opened(vm, case)) != read:
+            print(f"info: {case.image} last read {read}, now {now}", flush=True)
         for verb, old, new in (
             ("check", before, checked),
             ("activate", checked, after),

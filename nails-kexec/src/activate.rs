@@ -292,6 +292,7 @@ fn check(volume: &volume::Volume) -> Result<(), Refusal> {
     let root = volume.root.as_path();
     checks::report(&checks::kept(root)?)?;
     let mut refused = judged()?;
+    refused.extend(journal::room(root).err());
     refused.extend(pre_entry::check(pre_entry::target(root, volume.dev)?)?);
     // The last is returned, and the caller prints it: each once, in order.
     let last = refused.pop();
@@ -915,14 +916,6 @@ fn configuration(
     }
 }
 
-/// Write the entry's attempt to the journal on the volume at `root`. A
-/// volume mounted read-only cannot take it, and the entry is refused there.
-fn write_attempt(root: rustix::fd::BorrowedFd<'_>, key: &journal::Key) -> Result<(), Refusal> {
-    journal::attempt(root, key).map_err(|e| {
-        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
-    })
-}
-
 /// `activate` from the copy in RAM made from the file `origin`, with the
 /// kernel release `wanted`.
 pub fn activate(origin: &Path, wanted: Option<&str>) -> Ended {
@@ -1041,8 +1034,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     }
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     // The last write to the volume: the entry's attempt, which the session
-    // completes with its arrival. A volume mounted read-only refuses here.
-    write_attempt(root.as_fd(), &key)?;
+    // completes with its arrival. A volume that cannot take it refuses here.
+    journal::write_attempt(root.as_fd(), &key)?;
     drop(root);
     // The copy of the mounts holds the volume's too.
     drop(quiet);

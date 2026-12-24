@@ -322,14 +322,14 @@ const FAULTS: &[Row] = &[
         "write_attempt(root.as_fd(), &key)?",
         "the entry journal's write",
         "ENOTDIR, EISDIR",
-        "unreadable",
+        "journal-write",
         Some("an_entry_journal_that_does_not_read_or_write_refuses"),
     ),
     (
         "write_attempt(root.as_fd(), &key)?",
         "the entry journal's write",
         "ENOSPC",
-        "unreadable",
+        "volume-full",
         Some("an_entry_journal_on_a_full_filesystem_refuses"),
     ),
 ];
@@ -715,13 +715,19 @@ fn an_entry_journal_that_does_not_read_or_write_refuses() {
     std::fs::create_dir_all(entry.parent().expect("a parent")).expect("mkdir");
     std::fs::write(&entry, "").expect("write");
     let root = File::open(dir.path()).expect("the root");
-    assert_eq!(write_attempt(root.as_fd(), &key()).expect_err("ENOTDIR").id, "unreadable");
+    assert_eq!(
+        journal::write_attempt(root.as_fd(), &key()).expect_err("ENOTDIR").id,
+        "journal-write"
+    );
     // The journal is a directory: it neither reads nor takes the attempt.
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(dir.path().join(journal::PATH)).expect("mkdir");
     let root = File::open(dir.path()).expect("the root");
     assert!(journal::read(root.as_fd()).is_err());
-    assert_eq!(write_attempt(root.as_fd(), &key()).expect_err("no file").id, "unreadable");
+    assert_eq!(
+        journal::write_attempt(root.as_fd(), &key()).expect_err("no file").id,
+        "journal-write"
+    );
 }
 
 #[test]
@@ -782,8 +788,9 @@ mod kernel_tests {
                 let tmpfs = ScratchTmpfs::new("size=4k");
                 std::fs::write(tmpfs.path().join("filler"), [0u8; 4096]).expect("fill");
                 let root = File::open(tmpfs.path()).expect("the root");
-                let refusal = write_attempt(root.as_fd(), &key()).expect_err("ENOSPC");
-                assert_eq!(refusal.id, "unreadable");
+                assert_eq!(journal::room(tmpfs.path()).expect_err("full").id, "volume-full");
+                let refusal = journal::write_attempt(root.as_fd(), &key()).expect_err("ENOSPC");
+                assert_eq!(refusal.id, "volume-full");
                 let enospc = io::Error::from_raw_os_error(libc::ENOSPC).to_string();
                 assert!(refusal.text.contains(&enospc), "{refusal}");
             });
