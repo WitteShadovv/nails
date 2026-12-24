@@ -28,6 +28,9 @@ real decoy the volume's opening has dated them already, and the closing dates
 them again only a day later, with or without NAILS; here the opening comes
 before the times are set back. The comparison cannot see a second event of the
 entry's own that dates the same directories.
+What each ordinary power-off stamps must not be missing after a session either.
+The login records are compared too, and a listener shows whether a login prompt
+still waited when the network card went away (:data:`LISTEN`).
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ import struct
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from itertools import groupby
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -541,9 +545,136 @@ def offline(raw: Path, tools: dict[str, str], begun: int) -> set[str]:
     return found
 
 
+#: Read when a network card goes away, and when a login prompt still waits then.
+GONE = "/etc/kexec-link-gone"
+GETTY = "/etc/kexec-link-getty"
+#: Succeeds while a login prompt waits.
+WAITS = "grep -qsx -e agetty -e .agetty-wrapped /proc/[0-9]*/comm"
+#: Waits for the card's end as agetty does, which reads ``/etc/issue`` again.
+#: That read shows only when the ordinary power-off had none by chance; these
+#: two show each time.
+LISTEN = (
+    f"echo gone > {GONE}; echo getty > {GETTY}; "
+    "ip -o monitor link | while read -r what _; do "
+    '[ "$what" = Deleted ] || continue; '
+    f"! {WAITS} || read -r _ < {GETTY}; "
+    f"read -r _ < {GONE}; done"
+)
+
+
+def judge_link(name: str, run: set[str], entry: bool) -> list[str]:
+    """What :data:`LISTEN` shows of the power-off ``name``, an entry's or an
+    ordinary one's, which lets no card go."""
+    if entry and GONE not in run:
+        return [f"{name}: the listener saw no network card go"]
+    if not entry and GONE in run:
+        return [f"{name}: a network card went away"]
+    if GETTY in run:
+        return [f"{name}: a login prompt still waited when the network card went"]
+    return []
+
+
+def missing(name: str, runs: list[set[str]], controls: list[set[str]]) -> list[str]:
+    """The failure of ``name`` for what an ordinary power-off stamps and it does
+    not: every path each of ``controls`` stamped and none of ``runs`` did."""
+    left = sorted(set.intersection(*controls).difference(*runs))
+    if not left:
+        return []
+    more = f" and {len(left) - SHOWN} more" if len(left) > SHOWN else ""
+    paths = ", ".join(left[:SHOWN])
+    return [f"{name} leaves out {len(left)} access times: {paths}{more}"]
+
+
+#: Written to the kernel log right before the power-off or the entry.
+ORDER_FROM = "kexec-atimes: the end begins"
+#: A line of the kernel log or of the journal on the console, with its time.
+CONSOLE = re.compile(r"\[\s*\d+\.\d+\] (.*)")
+#: logind's word that a power-off or a restart was asked for.
+REQUEST = re.compile(r"systemd-logind\[\d+\]: .*requested from client")
+
+
+def before_request(console: list[str]) -> list[str]:
+    """What the decoy logged from :data:`ORDER_FROM` up to the request to end,
+    without times and process numbers. An ordinary power-off logs nothing for
+    its end there. The log must hold both ends of that stretch."""
+    said: list[str] | None = None
+    for line in console:
+        text = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if ORDER_FROM in text:
+            said = []
+        elif said is not None and (found := CONSOLE.search(text)):
+            if REQUEST.search(found[1]):
+                return said
+            said.append(re.sub(r"\[\d+\]:", ":", found[1]).strip())
+    raise ValueError("the console shows no request to end after the mark")
+
+
+#: The files of the login records on a disk. ``utmp`` is in ``/run``.
+WTMP = "/var/log/wtmp"
+LOGINS = (WTMP, "/var/log/btmp", "/var/log/lastlog")
+#: glibc's ``struct utmp`` on x86-64: its size, and the type, terminal, id,
+#: user, signal and status in it.
+UTMP = 384
+RECORD = struct.Struct("<h2x4x32s4s32s256xhh")
+BOOT_TIME, DEAD_PROCESS = 2, 8
+
+Record = tuple[int, str, str, str, int, int]
+
+
+def last_boot(data: bytes) -> list[Record]:
+    """The records of ``wtmp`` from the last start on, without their times and
+    process numbers. Prompts end side by side, so the ends that follow each
+    other are sorted."""
+    records: list[Record] = []
+    for at in range(0, len(data) - UTMP + 1, UTMP):
+        kind, line, name, user, signal, status = RECORD.unpack_from(data, at)
+        if kind == BOOT_TIME:
+            records = []
+        text = [part.split(b"\0")[0].decode("latin-1") for part in (line, name, user)]
+        records.append((kind, text[0], text[1], text[2], signal, status))
+    ordered: list[Record] = []
+    for dead, group in groupby(records, lambda record: record[0] == DEAD_PROCESS):
+        run = list(group)
+        ordered += sorted(run) if dead else run
+    return ordered
+
+
+def logins(raw: Path, tools: dict[str, str]) -> dict[str, Any]:
+    """The login records on the raw disk ``raw``: ``wtmp``'s of the last start,
+    and the others as they are."""
+    found: dict[str, Any] = {}
+    for start, _, _ in blockwrites.partitions(str(raw), tools):
+        device = f"{raw}?offset={start}" if start else str(raw)
+        if blockwrites._layout(device, tools)[0] is None:
+            continue
+        for path in LOGINS:
+            out = subprocess.run(
+                [tools["debugfs"], "-R", f"cat {path}", device],
+                check=True,
+                capture_output=True,
+            ).stdout
+            if out:
+                found[path] = last_boot(out) if path == WTMP else out
+    return found
+
+
+def judge_logins(name: str, control: dict[str, Any], run: dict[str, Any]) -> list[str]:
+    """The failures of ``name``'s login records against an ordinary
+    power-off's."""
+    ends = [record for record in control.get(WTMP, []) if record[0] == DEAD_PROCESS]
+    if not ends:
+        return ["an ordinary power-off recorded no end of a login prompt"]
+    return [
+        f"{name} leaves other records in {path}: {run.get(path)!r}, "
+        f"not {control.get(path)!r}"
+        for path in LOGINS
+        if run.get(path) != control.get(path)
+    ]
+
+
 #: What an ordinary power-off must not read, or taking it off would hide the
-#: entry's own read: the tool it calls after the question, and the units the
-#: restart has systemd load.
+#: entry's own read: the tool it calls after the question, and the units of a
+#: stock kexec restart, which the entry must not have systemd load.
 AFTER_YES = ("/bin/busctl", "/kexec.target", "/systemd-kexec.service")
 
 

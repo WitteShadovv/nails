@@ -37,7 +37,7 @@ STOCK = (
     "[55.31] systemd-logind[612]: Removed session 3.",
 )
 REQUEST = (
-    "[55.01] systemd-logind[612]: \x1b[0;1;39mkexec requested from client PID 757 "
+    "[55.01] systemd-logind[612]: \x1b[0;1;39mpoweroff requested from client PID 757 "
     "('busctl') (unit session-3.scope)...\x1b[0m"
 )
 ABANDONED = f"[55.02] {SCOPE} Killing process 812 (exe) with signal SIGTERM."
@@ -137,7 +137,7 @@ class NormalizeTest(unittest.TestCase):
         )
         self.assertEqual(
             session.normalize(REQUEST),
-            "systemd-logind[#]: kexec requested from client PID # ('busctl') "
+            "systemd-logind[#]: poweroff requested from client PID # ('busctl') "
             "(unit session-#.scope)...",
         )
 
@@ -166,7 +166,7 @@ class JudgeTest(unittest.TestCase):
             ABANDONED.replace("(exe)", "(n/a)").replace("SIGTERM", "SIGHUP"),
             ABANDONED.replace("SIGTERM", "SIGINT"),
             REQUEST.replace("busctl", "dbus-send"),
-            REQUEST.replace("kexec", "reboot"),
+            REQUEST.replace("poweroff", "reboot"),
         ):
             entry = session.read(console(odd, *ENTRY), HOLD)
             failures = session.judge(self.control(), entry)
@@ -208,17 +208,17 @@ class JudgeTest(unittest.TestCase):
         entry = session.read(console(ABANDONED, *STOCK[1:]), HOLD)
         self.assertEqual(
             session.judge(self.control(), entry),
-            ["the entry's journal: no note of logind's reboot request by busctl"],
+            ["the entry's journal: no note of logind's poweroff request by busctl"],
         )
         asked = session.read(console(ABANDONED, *STOCK), HOLD)
         self.assertIn(
-            "the entry's journal: no note of logind's reboot request by busctl",
+            "the entry's journal: no note of logind's poweroff request by busctl",
             session.judge(self.control(), asked),
         )
         control = session.read(console(*STOCK[1:]), HOLD)
         self.assertEqual(
             session.judge(control, session.read(console(*ENTRY), HOLD)),
-            ["the control's journal: no note of logind's reboot request by systemctl"],
+            ["the control's journal: no note of logind's kexec request by systemctl"],
         )
 
     def test_spans_with_no_session_line_fail_inside_the_bound(self) -> None:
@@ -227,9 +227,8 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(
             session.judge(empty, empty),
             [
-                "the control's journal: no note of logind's reboot request by "
-                "systemctl",
-                "the entry's journal: no note of logind's reboot request by busctl",
+                "the control's journal: no note of logind's kexec request by systemctl",
+                "the entry's journal: no note of logind's poweroff request by busctl",
             ],
         )
 

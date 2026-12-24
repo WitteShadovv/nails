@@ -339,6 +339,84 @@ class AtimesTest(unittest.TestCase):
         self.assertIn("/a", found)
         self.assertFalse({"/b", "/c"} & found, found)
 
+    def test_a_card_goes_only_in_an_entry_and_after_the_prompts(self) -> None:
+        self.assertEqual(atimes.judge_link("s", {atimes.GONE}, True), [])
+        self.assertEqual(atimes.judge_link("s", set(), False), [])
+        waited = {atimes.GONE, atimes.GETTY}
+        self.assertIn("still waited", atimes.judge_link("s", waited, True)[0])
+        self.assertIn("saw no", atimes.judge_link("s", set(), True)[0])
+        self.assertIn("went away", atimes.judge_link("s", {atimes.GONE}, False)[0])
+
+    def test_the_listener_tells_a_waiting_prompt_from_none(self) -> None:
+        events = "2: eth0: <BROADCAST>\\nDeleted 2: eth0: <BROADCAST>\\n"
+        names = {"agetty": True, ".agetty-wrapped": True, "login": False}
+        for name, wanted in names.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                comm = Path(tmp, "1", "comm")
+                comm.parent.mkdir()
+                comm.write_text(f"{name}\n")
+                script = atimes.LISTEN.replace("/proc/", f"{tmp}/")
+                script = script.replace("ip -o monitor link", f"printf '{events}'")
+                for path, read in ((atimes.GONE, "G"), (atimes.GETTY, "P")):
+                    script = script.replace(f"read -r _ < {path}", f"echo {read}")
+                    script = script.replace(path, f"{tmp}/{read}")
+                out = subprocess.run(
+                    ["sh", "-c", script], check=True, capture_output=True, text=True
+                )
+                self.assertEqual(out.stdout.split(), ["P", "G"] if wanted else ["G"])
+
+    def test_what_the_decoy_logs_before_the_request_is_told(self) -> None:
+        mark = f"[   12.900000] {atimes.ORDER_FROM}"
+        ask = "[   14.03] systemd-logind[466]: \x1b[0;1;39mkexec requested from client"
+        lines = [
+            "[   10.000000] systemd[1]: before the mark",
+            mark,
+            "no time, no line of the log",
+            "[   14.475509] e1000e 0000:00:02.0 eth0: NIC Link is Down",
+            "[   14.009615] systemd-networkd[327]: eth0: Link DOWN\x1b[0m",
+            ask,
+            "[   14.106842] systemd[1]: Stopping Getty on tty1...",
+        ]
+        wanted = [
+            "e1000e 0000:00:02.0 eth0: NIC Link is Down",
+            "systemd-networkd: eth0: Link DOWN",
+        ]
+        self.assertEqual(atimes.before_request(lines), wanted)
+        self.assertEqual(atimes.before_request([mark, ask]), [])
+        for broken in ([mark], [ask]):
+            with self.assertRaises(ValueError):
+                atimes.before_request(broken)
+
+    def test_a_stamp_every_power_off_sets_must_not_be_missing(self) -> None:
+        controls = [{"/a", "/b"}, {"/a"}]
+        self.assertEqual(atimes.missing("s", [{"/a"}], controls), [])
+        found = atimes.missing("s", [{"/b"}, set()], controls)
+        self.assertEqual(found, ["s leaves out 1 access times: /a"])
+
+    @staticmethod
+    def _record(kind: int, line: str = "", ended: tuple[int, int] = (0, 0)) -> bytes:
+        name = line[-4:].encode()
+        packed = atimes.RECORD.pack(kind, line.encode(), name, b"", *ended)
+        return packed.ljust(atimes.UTMP, b"\0")
+
+    def test_the_login_records_of_the_last_start_are_compared(self) -> None:
+        start, end = self._record(2), self._record(1)
+        one, two = (self._record(8, tty, (2, 15)) for tty in ("tty1", "tty2"))
+        old = start + self._record(8, "tty9", (2, 9))
+        control = {atimes.WTMP: atimes.last_boot(old + start + one + two + end)}
+        self.assertEqual(
+            control[atimes.WTMP][1], (8, "tty1", "tty1", "", 2, 15), control
+        )
+        same = {atimes.WTMP: atimes.last_boot(start + two + one + end)}
+        self.assertEqual(atimes.judge_logins("s", control, same), [])
+        killed = self._record(8, "tty2", (2, 9))
+        for data in (start + one + end, start + one + killed + end):
+            run = {atimes.WTMP: atimes.last_boot(data)}
+            self.assertIn("/var/log/wtmp", atimes.judge_logins("s", control, run)[0])
+        failed = {**control, "/var/log/btmp": b"x"}
+        self.assertIn("btmp", atimes.judge_logins("s", control, failed)[0])
+        self.assertIn("no end", atimes.judge_logins("s", {}, {})[0])
+
     def test_the_namespace_is_entered_in_a_form_every_sh_knows(self) -> None:
         # Debian's sh is dash: `$(< file)` is empty there, and nsenter got no
         # pid.
@@ -386,6 +464,7 @@ class AtimesTest(unittest.TestCase):
             atimes.close("/v", "true"),
             atimes.close("/v", "true", nixos=False),
             atimes.aged("true"),
+            atimes.LISTEN,
             *atimes.plant(),
         ]
         for line in lines:

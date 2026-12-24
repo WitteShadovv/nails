@@ -1502,13 +1502,17 @@ class Times:
         self.wrong += self.at.judge(name, [own], control)
 
     def judge_session(self, cell: str, own: set[str], control: set[str]) -> None:
-        """Judge a whole session. The paths listed as known and unfixed are
-        printed and fail the release, not the cell; any other fails the cell."""
+        """A whole session against an ordinary power-off, which must stamp the
+        same: nothing more, and nothing less. The paths listed as known and
+        unfixed are printed and fail the release, not the cell; any other
+        fails the cell."""
         known, rest = harness("known_open").split(cell, own - control)
         for line in harness("known_open").told(cell, known):
             log(line)
         besides = " besides the known open ones" if known else ""
         self.judge(f"a whole session{besides}", rest, control)
+        log(f"access times: a whole session left out {sorted(control - own)}")
+        self.wrong += self.at.missing("a whole session", [own], [control])
 
 
 def access_times(

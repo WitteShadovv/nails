@@ -1267,6 +1267,9 @@ def run_off(
     rows: tuple[tuple[str, Callable[[Any, Boot], list[str]]], ...] = (
         ("killed", _killed_after_load),
         ("refused", _refused_after_load),
+        ("not-held", _restart_not_held),
+        ("not-queued", _restart_not_queued),
+        ("card-stays", _card_that_stays),
         ("limit", _load_limit),
         ("loaded", _left_loaded),
         ("tainted", _tainted),
@@ -1408,8 +1411,9 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
         "ln -sf /dev/null /run/systemd/system.control/poweroff.target",
         "systemctl daemon-reload",
     )
-    asking = "systemctl show --property=LoadState --value poweroff.target"
-    state = machine.succeed(asking)
+    state = machine.succeed(
+        "systemctl show --property=LoadState --value poweroff.target"
+    )
     if state.strip() != "masked":
         raise FlowError(f"poweroff.target reads {state.strip()!r} after the mask")
     asked = len(machine.get_console_log())
@@ -1429,6 +1433,111 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
         if words in after:
             failures.append(f"activate wrote {words!r} before its power-off")
     return failures
+
+
+#: The entry's two units ask for this file before they start, once
+#: :func:`_conditioned` ran: without it systemd leaves the start out.
+ALLOWED = "/run/kexec-flow-allowed"
+#: What systemd says when the units are there, and what ``activate`` says when
+#: they are not.
+NOT_HELD = "systemd does not hold the restart"
+#: systemd-shutdown's last word before an orderly power-off. A power-off by the
+#: guard or by ``activate`` itself does not come by it.
+ORDERLY = re.compile(r"systemd-shutdown\[1\]: .*Powering off")
+#: From the answer to an orderly power-off, in seconds.
+ORDERLY_OFF = 60.0
+
+
+def _conditioned(machine: Any) -> None:
+    """Make the two units the entry has systemd start (``run-<number>.service``)
+    depend on :data:`ALLOWED`."""
+    unit = "/run/systemd/system/run-.service.d"
+    machine.succeed(
+        f"mkdir -p {unit}",
+        f"printf '[Unit]\\nConditionPathExists={ALLOWED}\\n' > {unit}/flow.conf",
+        "systemctl daemon-reload",
+    )
+
+
+def _after_load(machine: Any, command: str) -> None:
+    """Run ``command`` right after the final load: once the guard runs, so
+    that the trial load does not count, and a kernel is loaded."""
+    _detached(
+        machine,
+        "kexec-flow-after-load",
+        "until pgrep -o -x -f 'copy guard' >/dev/null; do sleep 0.01; done; "
+        'until read -r loaded < /sys/kernel/kexec_loaded && [ "$loaded" = 1 ]; '
+        f"do :; done; {command}; echo 'kexec-flow: broken' > /dev/ttyS0",
+    )
+
+
+def _enter_to_orderly_off(machine: Any, boot: Boot) -> list[str]:
+    """Enter, and hold the decoy to an orderly power-off: with the restart's
+    last step broken after the load, what is left is the power-off logind was
+    asked for. The console must show the break and systemd-shutdown's word."""
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.execute(
+        f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
+    )
+    boot.window.wait_for_power_off(boot.qmp, timeout=ORDERLY_OFF)
+    console = machine.get_console_log()
+    failures = []
+    if "kexec-flow: broken" not in console:
+        failures.append("the restart was not broken after the load")
+    if ORDERLY.search(console) is None:
+        failures.append("the power-off was not systemd's orderly one")
+    return failures
+
+
+def _restart_not_held(machine: Any, boot: Boot) -> list[str]:
+    """systemd does not start the unit before the load: ``activate`` refuses,
+    no kernel is loaded, the decoy runs on, and nothing of the units is left in
+    systemd or in ``/run``. The test then asks for the power-off."""
+    _conditioned(machine)
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    status, said = machine.execute(
+        f"printf 'yes\\n' | {_scoped(ACTIVATE)} 2>&1", timeout=120
+    )
+    failures = []
+    if status == 0 or NOT_HELD not in said:
+        failures.append(f"activate did not refuse for the units: {status} {said!r}")
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "0":
+        failures.append(f"kexec_loaded reads {loaded!r} after the refusal")
+    time.sleep(1)
+    left = machine.succeed(
+        "systemctl list-units --all --plain --no-legend 'run-*.service'; "
+        "find /run/systemd -name 'run-*.service*' ! -name 'run-.service.d'"
+    ).strip()
+    if left:
+        failures.append(f"the refused entry left {left!r}")
+    machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=ORDERLY_OFF)
+    return failures
+
+
+def _restart_not_queued(machine: Any, boot: Boot) -> list[str]:
+    """The first unit lets the network go, and systemd does not run the second
+    one, which would turn the power-off into the kexec."""
+    _conditioned(machine)
+    machine.succeed(f"touch {ALLOWED}")
+    _after_load(machine, f"rm {ALLOWED}")
+    return _enter_to_orderly_off(machine, boot)
+
+
+def _card_that_stays(machine: Any, boot: Boot) -> list[str]:
+    """A network card that does not let go in the power-off: the list of PCI
+    devices is replaced after the load by one whose card stays bound."""
+    card = "/run/kexec-flow-pci/0000:00:1f.0"
+    machine.succeed(
+        f"mkdir -p {card} /run/kexec-flow-driver",
+        f"echo 0x020000 > {card}/class",
+        f"ln -s /run/kexec-flow-driver {card}/driver",
+    )
+    _after_load(machine, "mount --bind /run/kexec-flow-pci /sys/bus/pci/devices")
+    return _enter_to_orderly_off(machine, boot)
 
 
 def run_expiry(
@@ -1773,10 +1882,10 @@ def _times_after(
     log: Callable[[str], None],
     name: str,
     entry: bool,
-) -> set[str]:
+) -> tuple[set[str], dict[str, Any]]:
     """One boot of the aged decoy to its power-off, an ordinary one or, for an
     ``entry``, that of the session it entered: the paths of its root with a
-    new access time, read from the drive."""
+    new access time and its login records, read from the drive."""
     boot = _boot(create_machine, inputs, work, name, log)
     machine = boot.machine
     _open(machine, layout, inputs.stack, inputs)
@@ -1784,11 +1893,20 @@ def _times_after(
         f"mkdir -p {MNT}/etc/nails",
         f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
     )
+    # A second prompt, as at a terminal the operator once switched to.
+    machine.succeed("systemctl start getty@tty2.service")
+    # Or the listener would find none at the end and prove nothing.
+    machine.wait_until_succeeds(atimes.WAITS, timeout=60)
+    # grep fails when a process ends before its turn, so its status says nothing.
+    names = machine.execute("grep -hs agetty /proc/[0-9]*/comm")[1]
+    log(f"kexec atimes: login prompts that wait: {names.split()}")
+    _detached(machine, "kexec-link", atimes.LISTEN)
     atimes.prepare(machine, _detached, MNT)
     begun = atimes.since(lambda command: str(machine.succeed(command, timeout=600)))
     if not entry:
         machine.succeed(atimes.close(MNT, _close(inputs.stack)))
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.succeed(f"echo {shlex.quote(atimes.ORDER_FROM)} > /dev/kmsg")
     if entry:
         machine.execute(
             f"(printf 'yes\\n' | {atimes.watched(ACTIVATE)}) "
@@ -1807,13 +1925,18 @@ def _times_after(
     boot.window.finish(boot.qmp)
     _quit(boot)
     boot.window.closed()
+    # Not judged: systemd names the unit it starts before the request. The
+    # decoy's journal is in RAM only.
+    early = atimes.before_request(machine.get_console_log().splitlines())
+    log(f"kexec atimes: {name} logged before the request to end: {early}")
     raw = work / "atimes.raw"
     subprocess.run(
         [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
         check=True,
     )
     try:
-        return atimes.offline(raw, inputs.tools, begun)
+        stamps = atimes.offline(raw, inputs.tools, begun)
+        return stamps, atimes.logins(raw, inputs.tools)
     finally:
         raw.unlink()
 
@@ -1825,22 +1948,34 @@ def _session_times(
     work: Path,
     log: Callable[[str], None],
 ) -> list[str]:
-    """A whole session, answered ``yes`` and powered off, may change no access
-    time of the decoy's root that an ordinary power-off leaves alone. As in
-    :func:`atimes.scan`, a path counts only when every run stamped it."""
+    """A whole session, answered ``yes`` and powered off, must change the
+    access times of the decoy's root that an ordinary power-off changes, no
+    other one and none less, and leave the same login records. As in
+    :func:`atimes.scan`, a path counts only when every run stamped it, or when
+    every ordinary power-off did."""
+    records: list[dict[str, Any]] = []
+    failures: list[str] = []
 
     def ran(name: str, entry: bool) -> set[str]:
-        return _times_after(create_machine, inputs, layout, work, log, name, entry)
+        stamps, logins = _times_after(
+            create_machine, inputs, layout, work, log, name, entry
+        )
+        records.append(logins)
+        said = "a session" if entry else "an ordinary power-off"
+        log(f"{bitmaps.MARK}: atimes: {said} stamped {sorted(stamps)}")
+        log(f"{bitmaps.MARK}: atimes: {said} recorded {logins.get(atimes.WTMP)}")
+        failures.extend(atimes.judge_link(name, stamps, entry))
+        failures.extend(atimes.judge_logins(name, records[0], logins))
+        return stamps - {atimes.GONE, atimes.GETTY}
 
     try:
         control = ran("atimes-off", False)
-        log(f"{bitmaps.MARK}: atimes: an ordinary power-off stamped {sorted(control)}")
         if "/etc/issue" in control:
             log(
                 "kexec atimes: /etc/issue is in the ordinary power-off too, so this "
                 "row cannot tell whether an entry's login prompt reads it"
             )
-        failures = atimes.judge_off(control)
+        failures += atimes.judge_off(control)
         runs: list[set[str]] = []
         while len(runs) < atimes.TRIES and (
             not runs or set.intersection(*runs) - control
@@ -1857,8 +1992,12 @@ def _session_times(
         for line in known_open.told(inputs.cell, known):
             log(line)
         failures += atimes.judge("a whole session", [rest], control)
+        controls = [control]
+        while len(controls) < atimes.TRIES and atimes.missing("", runs, controls):
+            controls.append(ran(f"atimes-off-{len(controls)}", False))
+        failures += atimes.missing("a whole session", runs, controls)
     except Exception as e:  # noqa: BLE001 - the cell's other rows are reported too
-        failures = [f"broke off: {type(e).__name__}: {e}"]
+        failures.append(f"broke off: {type(e).__name__}: {e}")
     return [f"the session-atimes row: {failure}" for failure in failures]
 
 

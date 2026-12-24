@@ -280,12 +280,19 @@ and NAILS claims nothing about it.
   `/run/systemd/system`, so `systemctl mask --runtime` would not take there.
   The entry read that unit's load state before the question, and its later
   questions to logind do not ask it again, so it goes through the close and
-  the load, and logind refuses the call. No race. The row
+  the load, and logind refuses the power-off. No race. The row
   fails unless the power-off comes within 10 s of the answer (the guard,
   started after the answer, powers off no earlier than thirty seconds after its
   start, so this power-off is `activate`'s own), and when the console shows
   the words of that way out, which would mean `activate` wrote before it
   powered off. This is the only run of `activate`'s power-off.
+- **The restart's units fail**, a row per step. A condition on the units that
+  does not hold: `activate` must refuse before the load, with no kernel loaded
+  and nothing of the units left in systemd or `/run`. The same condition
+  broken right after the load: the network goes, the second unit does not run,
+  and the decoy must power off in systemd's orderly way. A network card that
+  stays bound (a list of PCI devices put over the real one after the load): the
+  same orderly power-off.
 - **A load limit.** The test sets `kexec_load_limit_reboot` to 2, which the
   kernel lets go only down, then runs `activate` answered `yes`. The row fails
   unless it refuses and names the setting, with `kexec_loaded` at 0 and the
