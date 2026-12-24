@@ -15,6 +15,10 @@ volume over the whole second disk, puts both programs on it and runs:
    disc is taken out of its drive (QMP; ``activate`` refuses a drive that
    holds a disc) and the guest sees the drive empty.
 
+The distribution's periodic jobs ([`PERIODIC`]) are stopped and masked for
+the running boot before step 1, so that none of them writes to the decoy
+inside a measured window.
+
 The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
@@ -266,6 +270,36 @@ POSTURE_TMPFS = (
 #: (nails-init's ``hook::ALARM_CLEARED``).
 ALARM_CLEARED = "nails-init: wake alarm cleared"
 
+#: The distributions' periodic jobs, each the stem of a timer and its
+#: service, with what it writes. One that fires while ``init --clone`` runs
+#: changes the decoy's files for reasons of its own, so every family's decoy
+#: stops and masks them all before the setup window (a unit a family does not
+#: ship is masked to no effect).
+PERIODIC = {
+    "dpkg-db-backup": "Debian, Ubuntu: copies dpkg's database to /var/backups",
+    "apt-daily": "Debian, Ubuntu: refreshes apt's lists and cache",
+    "apt-daily-upgrade": "Debian, Ubuntu: unattended upgrades",
+    "apt-listchanges": "Debian: rebuilds its record of changelogs seen",
+    "man-db": "Debian, Ubuntu, Arch: rebuilds the manual page index",
+    "logrotate": "all: rotates /var/log and writes its state file",
+    "fstrim": "all: discards free blocks on the decoy drive",
+    "e2scrub_all": "Debian, Ubuntu, Arch: checks ext4 file systems",
+    "systemd-tmpfiles-clean": "all: deletes old files under /var/tmp",
+    "dnf-makecache": "Fedora: refreshes dnf's metadata cache",
+    "unbound-anchor": "Fedora: rewrites the DNSSEC root trust anchor",
+    "plocate-updatedb": "Fedora, Arch: rebuilds the locate database",
+    "mlocate-updatedb": "Fedora: the older locate database",
+    "raid-check": "Fedora: checks md arrays",
+    "shadow": "Arch: verifies the password and group files",
+    "archlinux-keyring-wkd-sync": "Arch: refreshes pacman's keyring",
+    "fwupd-refresh": "Ubuntu, Fedora: downloads firmware metadata",
+    "motd-news": "Ubuntu: fetches the login message's news",
+    "update-notifier-download": "Ubuntu: retries package data downloads",
+    "update-notifier-motd": "Ubuntu: looks for a newer release",
+    "ua-timer": "Ubuntu: the Ubuntu Pro client's jobs",
+    "apport-autoreport": "Ubuntu: files crash reports",
+}
+
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
@@ -359,6 +393,32 @@ ExecStart=/usr/local/sbin/cell-probe
 [Install]
 WantedBy=multi-user.target
 """
+
+
+def quiet_command() -> str:
+    """Stop and mask [`PERIODIC`]'s timers and services. The masks are
+    runtime ones, in /run, which ``init --clone`` does not copy: the hidden
+    system keeps the image's own timers."""
+    units = " ".join(f"{job}.timer {job}.service" for job in PERIODIC)
+    # stop fails on a unit the family does not ship: still_active judges.
+    return (
+        f"systemctl stop {units} 2>/dev/null; "
+        f"systemctl mask --runtime --quiet {units}"
+    )
+
+
+def still_active_command() -> str:
+    """Print each unit of [`PERIODIC`] that is not masked or still runs, and
+    fail if there is one."""
+    units = " ".join(f"{job}.timer {job}.service" for job in PERIODIC)
+    return (
+        f"bad=0; for u in {units}; do "
+        's=$(systemctl show -P ActiveState "$u"); '
+        'l=$(systemctl show -P LoadState "$u"); '
+        'case "$l:$s" in masked:inactive|masked:failed) ;; '
+        '*) echo "periodic unit not quiet: $u load=$l active=$s"; bad=1 ;; '
+        "esac; done; [ $bad = 0 ]"
+    )
 
 
 def log(*parts: object) -> None:
@@ -1028,6 +1088,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
         if busy.returncode == 0 or "(clone-busy)" not in busy.stdout + busy.stderr:
             raise CellFailed(f"the clone did not refuse a running snapd: {busy}")
         vm.must("systemctl stop snapd.socket snapd.service")
+    # No periodic job of the decoy's own may write inside the setup window.
+    vm.must(quiet_command())
+    vm.must(still_active_command())
     # The setup window: every file of the decoy's root file system, with
     # its change and modification times, before and after init --clone.
     vm.must("sync; " + SNAPSHOT.format(name="before"))
