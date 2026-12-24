@@ -16,7 +16,9 @@ fn muted(backend: &str) -> Facts {
 #[test]
 fn a_muted_store_with_a_backend_that_keeps_nothing_passes() {
     assert!(judge(&Facts { tainted: "0".into(), ..Facts::default() }).is_ok(), "no pstore");
-    assert!(judge(&muted("(null)")).is_ok());
+    for off in ["(null)", "none", ""] {
+        assert!(judge(&muted(off)).is_ok(), "{off:?}");
+    }
     assert!(judge(&Facts { efi_disable: Some("Y\n".into()), ..muted("efi_pstore") }).is_ok());
     assert!(judge(&muted("efi_pstore")).is_ok(), "a kernel without the switch, muted");
     assert!(judge(&Facts { console_size: Some("0\n".into()), ..muted("ramoops") }).is_ok());
@@ -42,6 +44,13 @@ fn anything_that_could_keep_a_crash_report_refuses() {
     ] {
         assert_eq!(judge(&facts).err().map(|r| r.id), Some("crash-collector"), "{facts:?}");
     }
+}
+
+#[test]
+fn a_backend_refusal_names_its_remedy() {
+    let text = |backend: &str| judge(&muted(backend)).expect_err(backend).text;
+    assert!(text("pstore_blk").contains("pstore.backend=none"));
+    assert!(text("erst").contains("erst_disable"));
 }
 
 #[test]

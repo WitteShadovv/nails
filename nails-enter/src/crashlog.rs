@@ -10,7 +10,7 @@
 //! `kmsg_bytes=0` (reconfigured where it is mounted at `/sys/fs/pstore`,
 //! made unmounted otherwise), so a crash dump writes no byte, and the
 //! value is read back. Where efi_pstore has its `pstore_disable` switch,
-//! it is set and read back. Then the backend must be none, efi_pstore
+//! it is set and read back. Then the backend must be none (by name too), efi_pstore
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
 //! backend refuse. The mute and that rule are nails-teardown's
@@ -79,9 +79,14 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         Some(Keeps::RamoopsConsole) => {
             Err(refused("ramoops keeps a console region, which survives a warm reboot"))
         }
-        Some(Keeps::Backend(other)) => {
-            Err(refused(&format!("the crash store {other} cannot be muted for the entry")))
-        }
+        // Not `pstore.backend=none`: the kernel writes a fatal machine
+        // check into ERST itself, past pstore (`apei_write_mce`).
+        Some(Keeps::Backend(erst)) if erst == "erst" => Err(refused(
+            "the crash store erst cannot be muted for the entry; add erst_disable to the kernel command line and restart",
+        )),
+        Some(Keeps::Backend(other)) => Err(refused(&format!(
+            "the crash store {other} cannot be muted for the entry; add pstore.backend=none to the kernel command line and restart"
+        ))),
     }
 }
 

@@ -83,6 +83,28 @@ fn a_store_that_is_not_muted_or_a_backend_the_mute_does_not_reach_keeps_a_report
 }
 
 #[test]
+fn each_value_the_backend_parameter_reads_is_judged_from_sysfs() {
+    let judged = |backend: &str| {
+        let dir = tree(&[
+            ("module/pstore/parameters/kmsg_bytes", "0\n"),
+            ("module/pstore/parameters/backend", backend),
+        ]);
+        keeps(&mute(dir.path()).unwrap())
+    };
+    for off in ["(null)\n", "none\n", "\n", "", "efi_pstore\n"] {
+        assert_eq!(judged(off), None, "{off:?}");
+    }
+    assert_eq!(judged("ramoops\n"), Some(Keeps::RamoopsConsole));
+    for name in ["erst", "pstore_blk", "mtdpstore", "None", "nonesuch"] {
+        assert_eq!(
+            judged(&format!("{name}\n")),
+            Some(Keeps::Backend(name.into())),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn the_backend_alone_says_what_the_mute_cannot_reach() {
     // Before the mute: kmsg_bytes and the EFI switch are what the mute sets.
     let unmuted = |backend: &str| Facts {
