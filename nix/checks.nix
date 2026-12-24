@@ -234,11 +234,12 @@ in
   #
   # The engine carries the window's launcher and root helper (the `gui`
   # feature), since the archive carries the window: both are commands of it,
-  # not usage errors (exit 2), and the helper does not wait on a closed
-  # standard input. The launcher's gate still refuses the window on a decoy
-  # desktop whose trace test has not passed (ADMITTED_DESKTOPS in
-  # nails-cli/src/cli/gui/gate.rs), before it starts anything: on this build
-  # machine, a decoy to the engine, it refuses an untested desktop.
+  # not usage errors (exit 2), and neither waits on a closed standard input.
+  # Started unprivileged here, `gui` refuses before it starts anything: it
+  # needs root, and as root its gate refuses a decoy desktop whose trace test
+  # has not passed (ADMITTED_DESKTOPS in nails-cli/src/cli/gui/gate.rs, whose
+  # unit tests hold it), so on a build machine it ends with one of those
+  # refusals and never with an open window.
   #
   # The archive's window is the bundle beside the engine, where `nails gui`
   # looks for it: gui/bin/session and the rest of nails-gui-bundle, file for
@@ -286,14 +287,14 @@ in
           < /dev/null > gui.json 2> /dev/null || status=$?
         code=$(jq -r '.error.code // empty' gui.json)
         case "$code" in
-          desktop_untested | decoy_persistent | no_operator) ;;
+          needs_root | desktop_untested | decoy_persistent | no_operator) ;;
           *)
             echo "the release binary's gui on an untested desktop: exit $status, code '$code'" >&2
             cat gui.json >&2
             exit 1
             ;;
         esac
-        echo "gui on an untested desktop: refused ($code)"
+        echo "gui on an untested desktop, unprivileged: refused ($code)"
         touch "$out"
       '';
 

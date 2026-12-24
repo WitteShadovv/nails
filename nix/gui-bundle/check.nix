@@ -65,14 +65,14 @@ pkgs.runCommand "gui-bundle-check"
     Xvfb :42 -screen 0 1024x768x24 -nolisten tcp > xvfb.log 2>&1 &
     xvfb=$!
     for _ in $(seq 50); do [ -e /tmp/.X11-unix/X42 ] && break; sleep 0.1; done
-    DISPLAY=:42 python3 -I ${./run-window.py} ${bundle} "$PWD/out" x11
+    DISPLAY=:42 python3 -I ${./run-window.py} ${bundle} "$PWD/out" x11 ${toString bundle.loaderFd}
     kill "$xvfb"
 
     weston --backend=headless --socket=wayland-check --idle-time=0 > weston.log 2>&1 &
     weston=$!
     for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-check" ] && break; sleep 0.1; done
     [ -S "$XDG_RUNTIME_DIR/wayland-check" ] || { cat weston.log >&2; fail "weston did not start"; }
-    WAYLAND_DISPLAY=wayland-check python3 -I ${./run-window.py} ${bundle} "$PWD/out" wayland
+    WAYLAND_DISPLAY=wayland-check python3 -I ${./run-window.py} ${bundle} "$PWD/out" wayland ${toString bundle.loaderFd}
     kill "$weston"
 
     echo "bundle: $(jq .bytes "$gui/share/doc/libraries.json") bytes, $(du -sb "$gui" | cut -f1) on disk"
