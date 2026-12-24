@@ -528,16 +528,45 @@ class BtrfsTimesTest(unittest.TestCase):
     def test_a_stamp_since_counts_on_a_file_that_was_there(self) -> None:
         listing = "\0".join(
             [
-                "200.5 10.1 /root/etc/x y",
-                "200.5 199.0 /root/etc/new",
-                "50.0 10.0 /root/etc/old",
-                "120.0 10.0 /root",
-                "120.0 10.0 /home/op/.bashrc",
+                "200.5 10.1 ./root/etc/x y",
+                "200.5 199.0 ./root/etc/new",
+                "50.0 10.0 ./root/etc/old",
+                "120.0 10.0 ./root",
+                "120.0 10.0 ./home/op/.bashrc",
                 "",
             ]
         )
         found = kexec_distro.stamped_since(listing, 100)
         self.assertEqual(found, {"/etc/x y", "/", "/home/op/.bashrc"})
+
+    def test_a_time_reads_in_every_form_find_prints(self) -> None:
+        for stamp, whole in (
+            ("1798136415.5408904740", 1798136415),
+            ("1798136415", 1798136415),
+            ("0", 0),
+            ("-1.-000000010", -1),
+            ("-", None),
+            ("", None),
+        ):
+            self.assertEqual(kexec_distro.seconds(stamp), whole, stamp)
+        for stamp in ("x", "1.", "1.2.3", "--1.0", "nan"):
+            with self.assertRaises(ValueError):
+                kexec_distro.seconds(stamp)
+
+    def test_an_unknown_making_counts_as_old(self) -> None:
+        for made in ("", "-", "-1.-000000010"):
+            listing = f"200.5 {made} ./root/etc/x\0" + f"50.0 {made} ./root/etc/y\0"
+            found = kexec_distro.stamped_since(listing, 100)
+            self.assertEqual(found, {"/etc/x"}, made)
+
+    def test_an_access_time_before_1970_is_no_stamp(self) -> None:
+        listing = "-1.-000000010 10.0 ./root/etc/x\0"
+        self.assertEqual(kexec_distro.stamped_since(listing, 100), set())
+
+    def test_an_entry_that_does_not_read_fails_with_its_path(self) -> None:
+        for entry in ("- 10.0 ./root/etc/x", "1.0 x ./root/etc/x", "1.0 ./root/etc/x"):
+            with self.assertRaisesRegex(kexec_distro.CellFailed, "/root/etc/x"):
+                kexec_distro.stamped_since(f"{entry}\0", 100)
 
 
 class Mirror(kexec_distro.VM):

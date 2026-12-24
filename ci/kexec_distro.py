@@ -1131,7 +1131,8 @@ def setup_verdict(paths: set[str]) -> list[str]:
 
 #: List every file of the first btrfs of the disk image ``$1``, read-only and
 #: with no log replayed: its access time, when it was made, and its path below
-#: the subvolume it is in.
+#: the subvolume it is in. ``stat`` lists them: Ubuntu 24.04's ``find`` does
+#: not know when any file was made.
 BTRFS_TIMES = """set -eu
 loop=$(losetup --read-only --partscan --find --show "$1"); at=$(mktemp -d)
 trap 'umount "$at" 2>/dev/null || :; rmdir "$at"; losetup -d "$loop"' EXIT
@@ -1139,7 +1140,7 @@ udevadm settle
 for part in "$loop"p*; do
   [ "$(blkid -o value -s TYPE "$part")" = btrfs ] || continue
   mount -t btrfs -o ro,noatime,subvolid=5,rescue=nologreplay "$part" "$at"
-  find "$at" -printf '%A@ %B@ /%P\\0'
+  (cd "$at" && find . -exec stat --printf '%X %W %n\\0' {} +)
   exit
 done
 """
@@ -1158,15 +1159,33 @@ def btrfs_since(raw: Path, begun: int) -> set[str]:
     return stamped_since(done.stdout.decode("utf-8", "surrogateescape"), begun)
 
 
+def seconds(stamp: str) -> int | None:
+    """The whole seconds of a time as ``stat`` or ``find`` prints it, or none
+    when it is not known: empty or ``-``. ``find``'s nanoseconds can have a
+    sign of their own: ``-1.-000000010``, for a time it does not know."""
+    if stamp in ("", "-"):
+        return None
+    found = re.fullmatch(r"(-?[0-9]+)(?:\.-?[0-9]+)?", stamp)
+    if found is None:
+        raise ValueError(f"not a time: {stamp!r}")
+    return int(found.group(1))
+
+
 def stamped_since(listing: str, begun: int) -> set[str]:
     """The paths of a :data:`BTRFS_TIMES` list stamped since ``begun``. A file
-    whose making the file system does not know counts as an old one."""
+    whose making the file system does not know counts as an old one. An entry
+    that does not read fails the cell: left out, it would hide a stamp."""
     found = set()
     for entry in filter(None, listing.split("\0")):
-        atime, made, path = entry.split(" ", 2)
-        old = made in ("", "-") or float(made) < begun
-        if float(atime) >= begun and old:
-            found.add(path.removeprefix("/root") or "/")
+        try:
+            atime, made, path = entry.split(" ", 2)
+            read, born = seconds(atime), seconds(made)
+        except ValueError as error:
+            raise CellFailed(f"cannot read the times of {entry!r}: {error}") from error
+        if read is None:
+            raise CellFailed(f"no access time in {entry!r}")
+        if read >= begun and (born is None or born < begun):
+            found.add(path.removeprefix(".").removeprefix("/root") or "/")
     return found
 
 
