@@ -30,9 +30,11 @@ use std::path::{Component, Path, PathBuf};
 ///    `--allow-decoy-storage`, the decoy's own mounts of that filesystem, at
 ///    `/` and by its fstab, and mounts that show none of the root's folder do
 ///    not count ([`HiddenRoot::mounted_elsewhere_on_a_decoy_filesystem`]).
-///    Nothing is probed before both pass, so `check` writes no probe file
-///    onto the decoy's storage.
-/// 3. **Write Permission**: Path must be writable to store overlay directories
+///    Nothing is probed before both pass.
+/// 3. **Write Permission**: Path must be writable to store overlay directories.
+///    The kernel is asked and nothing is written: a container file on a decoy
+///    filesystem passes the gate with a warning, and a write to it would
+///    change that file on the decoy's disk.
 /// 4. **Neutral naming**: once mounted and writable, the mount path, the
 ///    device-mapper name and the filesystem label are scanned for words that
 ///    betray hidden storage, and a match is reported as a non-blocking warning

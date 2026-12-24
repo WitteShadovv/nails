@@ -277,6 +277,15 @@ fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
     Some(checks::Login { user, kill: logind::kill(busctl)? })
 }
 
+/// Refuse a volume in a file of this system before anything else looks at it
+/// ([`stack::on_a_disk`]). A device-mapper control that does not open is left
+/// to the reading of the stack, which refuses it.
+pub(crate) fn on_a_disk(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
+    let sys = Sysfs { root: PathBuf::from("/sys") };
+    let Ok(ctl) = sys::open_control() else { return Ok(()) };
+    stack::on_a_disk(&sys, |dev| nails_fence::dm::table(&ctl, dev), dev)
+}
+
 /// The kept checks, the kexec facts, where the entry runs, and the checks
 /// of the window before the entry ([`pre_entry`]) for the volume `volume`.
 fn check(volume: &volume::Volume) -> Result<(), Refusal> {
@@ -932,6 +941,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
     let quiet = quiet()?;
     let volume = volume::of_program(origin)?;
+    on_a_disk(volume.dev)?;
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
     check(&volume)?;

@@ -631,7 +631,9 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         report.skipped("every other check", "memory");
         return report;
     }
-    let volume = match volume::of_program(origin) {
+    let volume = volume::of_program(origin)
+        .and_then(|volume| activate::on_a_disk(volume.dev).map(|()| volume));
+    let volume = match volume {
         Ok(volume) => volume,
         Err(refusal) => {
             report.refused(&refusal);

@@ -220,6 +220,27 @@ pub fn refresh(
     Ok(())
 }
 
+/// Refuse crypt layers under `top` that do not end on a disk of this
+/// computer: a container file of the decoy on a loop device, whose blocks
+/// lie on the decoy's disk. It needs no key and asks nothing, so it goes
+/// before every check that reads the volume. Any other storage, and a stack
+/// that does not read, is left to [`read`] and the checks before it, which
+/// say more.
+pub fn on_a_disk(
+    sys: &Sysfs,
+    table: impl Fn(DevNum) -> io::Result<Vec<DmTarget>>,
+    top: DevNum,
+) -> Result<(), Refusal> {
+    match walk(sys, &table, top) {
+        Ok((found, bottom))
+            if !found.is_empty() && matches!(sys.is_hardware(bottom), Ok(false)) =>
+        {
+            Err(no_disk())
+        }
+        Ok(_) | Err(_) => Ok(()),
+    }
+}
+
 /// Read the stack under the device `top`, whose tables `table` reads, in
 /// the block devices `sys` describes.
 pub fn read(
@@ -252,15 +273,16 @@ fn dm_name(sys: &Sysfs, dev: DevNum) -> Result<Option<String>, Refusal> {
     }
 }
 
+fn no_disk() -> Refusal {
+    let text = "the volume does not lie on a partition or a whole disk of a physical disk";
+    Refusal::new("stack-disk", text)
+}
+
 /// Place the bottom layer of `found`, on the device `bottom`, on its whole
 /// disk: the disk, and the hidden range, which must lie inside the
 /// partition (or the partitionless disk), and the partition inside the
 /// disk.
 fn place(sys: &Sysfs, bottom: DevNum, found: &[Read]) -> Result<(DevNum, Disk), Refusal> {
-    let refused = || {
-        let text = "the volume does not lie on a partition or a whole disk of a physical disk";
-        Refusal::new("stack-disk", text)
-    };
     let number = |dev: DevNum, name: &str| sys.number(dev, name).map_err(|e| unreadable(&e));
     // No crypt layer at all: the reason is that, not where it lies.
     let layer = found.first().ok_or_else(|| {
@@ -268,7 +290,7 @@ fn place(sys: &Sysfs, bottom: DevNum, found: &[Read]) -> Result<(DevNum, Disk), 
         Refusal::new("stack-not-crypt", text)
     })?;
     if !sys.is_hardware(bottom).map_err(|e| unreadable(&e))? {
-        return Err(refused());
+        return Err(no_disk());
     }
     let parent = sys.parent(bottom).map_err(|e| unreadable(&e))?;
     let disk = match parent {
@@ -289,9 +311,9 @@ fn place(sys: &Sysfs, bottom: DevNum, found: &[Read]) -> Result<(DevNum, Disk), 
     };
     let offset = split(layer.params.expose())?.offset;
     let span = range::translate(partition, offset, layer.len, capacity, partitioned)
-        .map_err(|_| refused())?
+        .map_err(|_| no_disk())?
         .span();
-    let partition = u32::try_from(index).map_err(|_| refused())?;
+    let partition = u32::try_from(index).map_err(|_| no_disk())?;
     Ok((disk, Disk { capacity, partition, start: span.start, len: span.len }))
 }
 

@@ -410,7 +410,8 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     /// Check if a path is readable.
     fn is_readable(&self, path: &Path) -> Result<bool>;
 
-    /// Check if a path is writable.
+    /// Check if a path is writable, changing nothing there: for a directory,
+    /// whether files can be created in it.
     fn is_writable(&self, path: &Path) -> Result<bool>;
 
     // ------------------------------------------------------------------------

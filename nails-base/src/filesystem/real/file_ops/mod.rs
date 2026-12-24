@@ -313,19 +313,18 @@ pub(super) fn is_readable(path: &Path) -> Result<bool> {
     Ok(super::noatime::open_noatime(path, super::noatime::OpenKind::File).is_ok())
 }
 
+/// Whether this process may write to `path`, as the kernel answers it
+/// (`faccessat2(2)` with the effective user): for a directory, whether it may
+/// create files in it. A filesystem or a mount that is read-only, and an
+/// immutable file, answer no. Nothing is created or opened, so no time and no
+/// block changes: the volume may turn out to lie in a file of the decoy.
 pub(super) fn is_writable(path: &Path) -> Result<bool> {
+    let mut wanted = rustix::fs::Access::WRITE_OK;
     if nomount::is_dir(path) {
-        let test_path = path.join(".nails_write_test");
-        match std::fs::File::create(&test_path) {
-            Ok(_) => {
-                std::fs::remove_file(&test_path).at_path(&test_path)?;
-                Ok(true)
-            }
-            Err(_) => Ok(false),
-        }
-    } else {
-        Ok(std::fs::OpenOptions::new().append(true).open(path).is_ok())
+        wanted |= rustix::fs::Access::EXEC_OK;
     }
+    let effective = rustix::fs::AtFlags::EACCESS;
+    Ok(rustix::fs::accessat(rustix::fs::CWD, path, wanted, effective).is_ok())
 }
 
 /// Read a file as UTF-8 without updating its access time, so NAILS's own reads
