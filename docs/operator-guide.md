@@ -156,7 +156,9 @@ sudo /nails unfence <identity> # opens one
 Only a USB disk or an SD card that showed up after the start can be opened.
 Open only a disk you plugged in yourself during this session, and check its
 name and size in the list first. What you save on it leaves the session with
-it. Unmount it before you unplug it. A changed card has to be opened again.
+it. An encrypted disk can be opened but not unlocked, so
+[encrypt the files](#backups) you save. Unmount the disk before you unplug it.
+A changed card has to be opened again.
 
 ## Ending the session
 
@@ -261,7 +263,8 @@ in a session or on another device, never on the decoy. Download and
 
 Nothing is installed on the decoy, so there is nothing to uninstall there.
 
-1. Copy what you want to keep to other encrypted storage, from a session.
+1. Copy what you want to keep to other storage, as [Backups](#backups) says: a
+   session cannot unlock another encrypted drive.
 2. End the session. From another computer or a live system, overwrite the volume's
    partition or disk with random data. On an SSD old blocks can survive that.
 3. The settings you changed on the decoy (a journal in RAM, no swap, kernel
@@ -311,9 +314,34 @@ someone could work on it.
 
 ### Backups
 
-- From a session, copy files to a second encrypted drive that was prepared
-  elsewhere: plug it in after the start and open it with `unfence`. Unmount it
-  before you unplug it, and keep it away from the computer.
+- **A session cannot unlock an encrypted drive.** The fence denies the device
+  mapper to every program, also after `unfence`, and `cryptsetup` and the
+  desktop need it for a LUKS, BitLocker or VeraCrypt drive. What you copy to an
+  ordinary drive as it is, anyone who finds the drive can read. So encrypt the
+  backup itself, before it reaches the drive.
+- In the session, plug in a USB drive with an ordinary file system that was
+  prepared elsewhere (ext4 or exFAT: FAT32 holds no file above 4 GB). Open it
+  with [`unfence`](#removable-media) and mount it. Then write one encrypted
+  archive of your home, and read it back:
+
+  ```bash
+  sudo mount /dev/<partition> /mnt
+  tar -C "$HOME" -c . | gpg --symmetric --cipher-algo AES256 --no-symkey-cache \
+    | sudo tee /mnt/archive.gpg > /dev/null
+  gpg --decrypt --no-symkey-cache /mnt/archive.gpg | tar -t > /dev/null && echo readable
+  sudo umount /mnt
+  ```
+
+  `gpg` asks for a passphrase: use one of [its own](#passphrase-strength), as
+  strong as the volume's. On NixOS add `gnupg` to the configuration first. To
+  restore in a session, run
+  `gpg --decrypt --no-symkey-cache /mnt/archive.gpg | tar -C "$HOME" -x`.
+- Whoever finds the drive sees that it holds an encrypted file, its name, size
+  and date, and that it was used. Keep it away from the computer, and never plug
+  it into the decoy.
+- To copy to an encrypted drive instead, do it outside a session: on another
+  computer you trust, never the decoy, unlock the volume read-only and the drive,
+  and copy the files.
 - Do not copy hidden files while on the decoy, and do not sync them to a cloud
   service.
 - Do not keep images of the disk that holds the volume. Comparing an old image

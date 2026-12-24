@@ -1056,7 +1056,9 @@ and the session adds one:
 - In the session, the tripwire appends `arrived`, with whether a display and
   a Wi-Fi device have a driver, once a user has logged in: logind holds a
   session of the class `user` or `user-light` for a UID from 1000 to 60513
-  (systemd-homed's users included) or above 65535 (a domain's users). A login
+  (systemd-homed's users included, though not one whose home is a LUKS image:
+  the session has no device mapper to open it) or above 65535 (a domain's
+  users). A login
   screen, a cron job, a service, root, and a domain user with a UID below 1000
   do not count. When none comes within ten minutes, it appends `no-arrival` and
   powers off. A user who waits at the login screen that long is powered off

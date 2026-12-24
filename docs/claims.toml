@@ -1165,6 +1165,14 @@ kind = "rust-test"
 proof = ["nails-kexec/src/readiness_tests.rs::the_trial_load_runs_only_on_a_clean_report"]
 
 [[claim]]
+id = "og-no-encrypted-drive"
+doc = "docs/operator-guide.md"
+anchor = "The fence denies the device mapper to every program, also after `unfence`"
+kind = "rust-test"
+proof = ["nails-fence/src/program_tests.rs::the_hidden_session_denies_the_named_devices_of_a_real_kernel", "nails-kexec/src/media_tests.rs::unfence_opens_the_stick_and_its_partitions_and_warns"]
+note = "No cell tries to unlock an encrypted disk in a session, or mounts one with a file system there."
+
+[[claim]]
 id = "sv-coverage-doctests-privileged"
 doc = "docs/security-validation.md"
 anchor = "the test suite with an enforced line-coverage threshold, the doctests and the root-only tests on real mounts"

@@ -56,9 +56,13 @@ session, and take them out of the new one.
 
 ## Before you start
 
-1. **Back up** the files you need, from inside an old session, to a second
-   encrypted drive that was prepared elsewhere. Do this before you replace the
-   program: only the old one can enter an old session.
+1. **Back up** the files you need, from inside an old session, before you replace
+   the program: only the old one can enter an old session. The new session
+   cannot unlock an encrypted drive (LUKS, BitLocker, VeraCrypt), so a backup on
+   one could not be read there. Write an encrypted archive to an ordinary USB
+   drive instead, with the `tar` and `gpg` commands of
+   [Backups](operator-guide.md#backups). An old session has no `unfence`: mount
+   the drive there as usual.
 2. **Check the volume.** Open it as you do now and look at it:
 
    ```bash
@@ -115,8 +119,8 @@ editor's history there can be recovered.
 6. In the session the volume is `/`. The files your old sessions changed are
    below `/root/upper`, for example `/root/upper/home/<you>`. Copy what you
    need into your new home as root and give it to your new account with
-   `chown`. Or copy it from the backup drive
-   ([Removable media](operator-guide.md#removable-media)).
+   `chown`. Or restore it from the encrypted archive
+   ([Backups](operator-guide.md#backups)).
 7. When everything is there, delete what is left of the old engine: `/old`,
    `/root/upper`, `/root/work`, `/root/mounts`, `/root/cache`, `/config`,
    `/logs`, `/reports`, `/state.json` and the old flake (`/nixos`).
@@ -138,8 +142,8 @@ always take this path. So does a volume whose shape no longer fits.
 4. A clone is a copy of the decoy, not of your old hidden system: packages,
    settings and units you added in old sessions are not in it. That includes
    your [panic key](#panic-keys-and-shortcuts): use the session's own endings.
-5. In the session, copy your files from the backup drive
-   ([Removable media](operator-guide.md#removable-media)).
+5. In the session, restore your files from the encrypted archive
+   ([Backups](operator-guide.md#backups)).
 6. Wipe the old volume, or keep it as a backup. A second encrypted volume on
    the computer is a trace of its own.
 
