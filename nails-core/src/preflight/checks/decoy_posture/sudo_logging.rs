@@ -12,23 +12,37 @@
 //! decoy before any overlay is mounted, and an I/O log can hold the whole
 //! hidden session typed into a `sudo -s` shell.
 //!
+//! A log file holds what the journal holds of a command, its line, and warns.
+//! An I/O log holds every word NAILS prints, so [`sudo_records`] refuses it,
+//! and the entry asks that before it prints anything else.
+//!
 //! The scan reads `/etc/sudoers` and follows `@include`/`@includedir` (and the
-//! legacy `#include`/`#includedir`) the way sudo does. It does not evaluate the
-//! scope of a `Defaults` line (user, host, command or runas lists): a setting
-//! that applies to anyone may apply to the operator.
+//! legacy `#include`/`#includedir`) the way sudo does. A setting that may apply
+//! to the operator counts. One with a scope (`Defaults:user`, `Defaults!cmnd`,
+//! a user specification's tag) is passed over only where its list plainly
+//! names others, and a negation with a scope cancels a setting only where its
+//! list plainly names the user, or the command, that runs now ([`Who`]). A
+//! list with a group, an alias, a wildcard or a negation in it, a host's or a
+//! runas user's, plainly names nobody. A `NOLOG_OUTPUT:` tag cancels nothing.
 
 use crate::Filesystem;
-use crate::filesystem::automount::describe;
+use crate::filesystem::automount::{Guarded, Snapshot, describe};
 use std::path::{Path, PathBuf};
 
 /// The main sudoers file, relative to the inspected root.
 const SUDOERS_REL: &str = "etc/sudoers";
 
+/// sudo's own configuration, which names its plugins.
+const SUDO_CONF_REL: &str = "etc/sudo.conf";
+
 /// The active `sudo` binary, relative to the inspected root.
 const SUDO_BIN_REL: &str = "usr/bin/sudo";
 
-/// Include nesting limit, the same order of magnitude sudo enforces; it only
-/// stops an include cycle from looping.
+/// The host name `%h` stands for in an include, before its first dot.
+const HOSTNAME: &str = "/proc/sys/kernel/hostname";
+
+/// Include nesting limit: it stops an include cycle from looping. sudo goes
+/// deeper, so NAILS cannot tell what a file past it sets.
 const MAX_INCLUDE_DEPTH: usize = 8;
 
 /// The I/O logging flags (sudo 1.8 and 1.9).
@@ -42,37 +56,117 @@ const IO_FLAGS: &[&str] = &[
     "log_ttyout",
 ];
 
+/// Whom sudo runs for now, as sudo's own variables say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Who {
+    /// The user that called sudo (`SUDO_USER`).
+    pub user: Option<String>,
+    /// The program sudo runs (the first word of `SUDO_COMMAND`).
+    pub command: Option<String>,
+}
+
+/// Whom a setting is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Scope {
+    /// Everyone (`Defaults`).
+    All,
+    /// The users of a list (`Defaults:`, a user specification).
+    Users(Vec<String>),
+    /// The commands of a list (`Defaults!`), which sudo applies last.
+    Commands(Vec<String>),
+    /// A host's or a runas user's (`Defaults@`, `Defaults>`).
+    Unjudged,
+}
+
+/// Whether a scope covers the user and the command that run now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Covers {
+    Yes,
+    No,
+    Maybe,
+}
+
+impl Scope {
+    fn covers(&self, who: &Who) -> Covers {
+        let (list, now, plain): (_, _, fn(&str) -> bool) = match self {
+            Scope::All => return Covers::Yes,
+            Scope::Unjudged => return Covers::Maybe,
+            Scope::Users(list) => (list, &who.user, plain_user),
+            Scope::Commands(list) => (list, &who.command, plain_command),
+        };
+        let Some(now) = now else {
+            return Covers::Maybe;
+        };
+        if list.is_empty() || !list.iter().all(|member| plain(member)) {
+            return Covers::Maybe;
+        }
+        if list.contains(now) {
+            return Covers::Yes;
+        }
+        // sudo takes a command by another path to the same file, whose last
+        // part is the same.
+        let last = |path: &str| path.rsplit('/').next().map(str::to_string);
+        let same_file = matches!(self, Scope::Commands(_))
+            && list.iter().any(|member| last(member) == last(now));
+        if same_file { Covers::Maybe } else { Covers::No }
+    }
+}
+
+/// A user's name: no group (`%`), netgroup (`+`), uid (`#`), negation,
+/// quoting or alias (which begins with a capital and has no small letter).
+fn plain_user(member: &str) -> bool {
+    member.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && member
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// A command's full path: no alias, directory, wildcard, negation or quoting.
+fn plain_command(member: &str) -> bool {
+    member.starts_with('/')
+        && !member.ends_with('/')
+        && !member.contains(['*', '?', '[', '\\', '"', '^'])
+}
+
+/// An I/O logging flag or tag as one line sets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Setting {
+    name: String,
+    on: bool,
+    scope: Scope,
+}
+
+/// A place that may set sudo's logging and that NAILS cannot tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untold {
+    /// What it is, in a few words.
+    pub what: String,
+    /// Why NAILS cannot tell.
+    pub why: String,
+}
+
 /// What the sudoers files configure for sudo's own logging.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SudoLogging {
     /// `Defaults logfile=` target, when set.
     pub logfile: Option<String>,
-    /// I/O logging flags left enabled (after later negations are applied), and
-    /// `LOG_INPUT:`/`LOG_OUTPUT:` tags found in user specifications.
+    /// I/O logging flags and `LOG_INPUT:`/`LOG_OUTPUT:` tags that may record
+    /// somebody ([`Self::records`]).
     pub io_logging: Vec<String>,
-    /// `Defaults iolog_dir=` target, when set.
+    /// `Defaults iolog_dir=` target, when set. Alone it records nothing.
     pub iolog_dir: Option<String>,
-    /// Why NAILS cannot tell all the files set: a sudoers file or include
-    /// directory that is there but could not be read, one each.
-    pub unread: Vec<String>,
+    /// What NAILS cannot tell: a sudoers file or include directory that is
+    /// there but could not be read, or lies too deep, one each.
+    pub unread: Vec<Untold>,
+    settings: Vec<Setting>,
 }
 
 impl SudoLogging {
-    /// One warning per finding, empty when sudo keeps no record of its own.
+    /// One warning per finding, empty when sudo keeps no log file and NAILS
+    /// can tell. I/O logging is [`sudo_records`]'s to refuse.
     pub fn findings(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if !self.io_logging.is_empty() {
-            let dir = self
-                .iolog_dir
-                .as_deref()
-                .unwrap_or("/var/log/sudo-io by default");
-            out.push(format!(
-                "sudoers enables sudo I/O logging ({}), which records whole terminal \
-                 sessions, keystrokes and output, to the decoy disk ({dir}); remove it \
-                 before activating",
-                self.io_logging.join(", ")
-            ));
-        } else if let Some(dir) = &self.iolog_dir {
+        if let Some(dir) = &self.iolog_dir {
             out.push(format!(
                 "sudoers sets iolog_dir={dir}; any sudo I/O logging records whole terminal \
                  sessions there on the decoy disk"
@@ -85,14 +179,154 @@ impl SudoLogging {
             ));
         }
         if !self.unread.is_empty() {
+            let why: Vec<&str> = self
+                .unread
+                .iter()
+                .map(|untold| untold.why.as_str())
+                .collect();
             out.push(format!(
                 "NAILS cannot tell whether sudoers sets a log file or I/O logging, which record \
                  sudo's commands or whole terminal sessions on the decoy disk: {}",
-                self.unread.join("; ")
+                why.join("; ")
             ));
         }
         out
     }
+
+    /// The I/O logging flags and tags that may record what `who` runs, in
+    /// sudo's order: the lines in turn, those with a command's scope last.
+    pub fn records(&self, who: &Who) -> Vec<String> {
+        let last = |setting: &&Setting| matches!(setting.scope, Scope::Commands(_));
+        let ordered = self
+            .settings
+            .iter()
+            .filter(|setting| !last(setting))
+            .chain(self.settings.iter().filter(last));
+        let mut on: Vec<String> = Vec::new();
+        for setting in ordered {
+            let covers = setting.scope.covers(who);
+            if setting.on && covers != Covers::No {
+                on.push(setting.name.clone());
+            } else if !setting.on && covers == Covers::Yes {
+                on.retain(|name| *name != setting.name);
+            }
+        }
+        on.sort();
+        on.dedup();
+        on
+    }
+}
+
+/// Whether sudo records the terminal it runs a command on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SudoRecords {
+    /// These flags and tags have it do so.
+    On(Vec<String>),
+    /// NAILS cannot tell, for what these name.
+    Untold(Vec<String>),
+}
+
+/// Whether the decoy's sudo, by its settings, records the input or output of
+/// what it runs for `who`: by a flag or a tag of the sudoers files, or, where
+/// NAILS cannot tell, by a file it cannot read, a plugin in `/etc/sudo.conf`
+/// other than sudo's own, or sudoers kept in a directory service. Read
+/// through the automount guard. `None` where it records nothing, and for
+/// sudo-rs, which has no I/O logging.
+pub fn sudo_records<F: Filesystem>(fs: &F, who: &Who) -> Option<SudoRecords> {
+    let root = Path::new("/");
+    let snapshot = Snapshot::read(fs, root);
+    if snapshot.unreadable().is_some() {
+        return Some(SudoRecords::Untold(vec!["the mount table".to_string()]));
+    }
+    let guarded = Guarded::new(fs.clone(), &snapshot);
+    let found = records_on(&guarded, root, who);
+    if found.is_none() && !guarded.skipped().is_empty() {
+        return Some(SudoRecords::Untold(vec![
+            "a file on an automount point".to_string(),
+        ]));
+    }
+    found
+}
+
+/// [`sudo_records`] of the system under `root`.
+fn records_on<F: Filesystem>(fs: &F, root: &Path, who: &Who) -> Option<SudoRecords> {
+    if active_sudo_is_sudo_rs(fs, root) {
+        return None;
+    }
+    let (files, mut untold) = plugins(fs, root);
+    let mut on = Vec::new();
+    for file in files {
+        let logging = scan_sudoers(fs, &file);
+        on.extend(logging.records(who));
+        untold.extend(logging.unread.into_iter().map(|untold| untold.what));
+    }
+    untold.extend(directory_service(fs, root));
+    if !on.is_empty() {
+        on.sort();
+        on.dedup();
+        return Some(SudoRecords::On(on));
+    }
+    (!untold.is_empty()).then_some(SudoRecords::Untold(untold))
+}
+
+/// The sudoers files sudo's plugins read, by `/etc/sudo.conf`, and what
+/// there NAILS cannot tell: a plugin other than `sudoers.so`, or a plugin
+/// directory of its own.
+fn plugins<F: Filesystem>(fs: &F, root: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    let mut files = vec![root.join(SUDOERS_REL)];
+    let mut untold = Vec::new();
+    let content = match fs.read_file_bytes(&root.join(SUDO_CONF_REL)) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if passed_over(&error) => return (files, untold),
+        Err(_) => return (files, vec!["/etc/sudo.conf".to_string()]),
+    };
+    for line in logical_lines(&content) {
+        let line = line.split('#').next().unwrap_or_default();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["Plugin", _, path, args @ ..] => {
+                if Path::new(path).file_name() != Some("sudoers.so".as_ref()) {
+                    untold.push("a plugin in /etc/sudo.conf".to_string());
+                }
+                let named = args
+                    .iter()
+                    .filter_map(|arg| arg.strip_prefix("sudoers_file="));
+                files.extend(named.map(|file| root.join(file.trim_start_matches('/'))));
+            }
+            ["Path", "plugin_dir", ..] => {
+                untold.push("a plugin directory in /etc/sudo.conf".to_string());
+            }
+            _ => {}
+        }
+    }
+    files.dedup();
+    untold.dedup();
+    (files, untold)
+}
+
+/// The directory service `/etc/nsswitch.conf` has sudo take sudoers from,
+/// whose settings NAILS does not read: LDAP, or sssd where it has a
+/// configuration (Debian and Ubuntu name it with none).
+fn directory_service<F: Filesystem>(fs: &F, root: &Path) -> Option<String> {
+    let content = match fs.read_file_bytes(&root.join("etc/nsswitch.conf")) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if passed_over(&error) => return None,
+        Err(_) => return Some("/etc/nsswitch.conf".to_string()),
+    };
+    let sources = content.lines().find_map(|line| {
+        let line = line.split('#').next().unwrap_or_default();
+        line.trim()
+            .strip_prefix("sudoers")?
+            .trim_start()
+            .strip_prefix(':')
+    })?;
+    let sssd = || {
+        let conf = fs.path_exists(&root.join("etc/sssd/sssd.conf"));
+        conf.unwrap_or(true)
+    };
+    let names = |name: &str| sources.split_whitespace().any(|source| source == name);
+    (names("ldap") || names("sss") && sssd())
+        .then(|| "sudoers from a directory service".to_string())
 }
 
 /// The decoy's sudo-logging findings for the system rooted at `root`, empty
@@ -137,30 +371,21 @@ fn active_sudo_is_sudo_rs<F: Filesystem>(fs: &F, root: &Path) -> bool {
 /// [`SudoLogging::unread`], since it may set either.
 pub fn scan_sudoers<F: Filesystem>(fs: &F, main: &Path) -> SudoLogging {
     let mut logging = SudoLogging::default();
-    let mut flags: Vec<(String, bool)> = Vec::new();
-    scan_file(fs, main, 0, &mut logging, &mut flags);
-    // Apply the flags in order, so a later `!log_output` cancels an earlier one.
-    let mut enabled: Vec<String> = Vec::new();
-    for (flag, on) in flags {
-        enabled.retain(|f| *f != flag);
-        if on {
-            enabled.push(flag);
-        }
-    }
-    logging.io_logging.extend(enabled);
-    logging.io_logging.sort();
-    logging.io_logging.dedup();
+    scan_file(fs, main, 0, &mut logging);
+    logging.io_logging = logging.records(&Who::default());
     logging
 }
 
-fn scan_file<F: Filesystem>(
-    fs: &F,
-    path: &Path,
-    depth: usize,
-    logging: &mut SudoLogging,
-    flags: &mut Vec<(String, bool)>,
-) {
+fn scan_file<F: Filesystem>(fs: &F, path: &Path, depth: usize, logging: &mut SudoLogging) {
     if depth > MAX_INCLUDE_DEPTH {
+        let what = "includes too deep in /etc/sudoers".to_string();
+        if !logging.unread.iter().any(|untold| untold.what == what) {
+            let why = format!(
+                "{} lies more than {MAX_INCLUDE_DEPTH} includes deep",
+                path.display()
+            );
+            logging.unread.push(Untold { what, why });
+        }
         return;
     }
     // sudo reads sudoers as bytes: a comment or a value that is no UTF-8
@@ -176,24 +401,57 @@ fn scan_file<F: Filesystem>(
     let base = path.parent().unwrap_or(Path::new("/"));
     for line in logical_lines(&content) {
         match parse_line(&line) {
-            Line::Include(target) => scan_file(fs, &base.join(target), depth + 1, logging, flags),
-            Line::IncludeDir(dir) => {
-                for file in include_dir_files(fs, &base.join(dir), logging) {
-                    scan_file(fs, &file, depth + 1, logging, flags);
+            Line::Include(target) => match with_host(fs, &target) {
+                Some(target) => scan_file(fs, &base.join(target), depth + 1, logging),
+                None => logging.unread.push(no_host(&target)),
+            },
+            Line::IncludeDir(dir) => match with_host(fs, &dir) {
+                Some(dir) => {
+                    for file in include_dir_files(fs, &base.join(dir), logging) {
+                        scan_file(fs, &file, depth + 1, logging);
+                    }
                 }
-            }
-            Line::Defaults(params) => {
+                None => logging.unread.push(no_host(&dir)),
+            },
+            Line::Defaults(scope, params) => {
                 for param in params {
-                    apply_param(&param, logging, flags);
+                    apply_param(&param, &scope, logging);
                 }
             }
-            Line::UserSpec(tags) => {
+            Line::UserSpec(scope, tags) => {
                 for tag in tags {
-                    logging.io_logging.push(format!("{tag}: tag"));
+                    let (name, scope) = (format!("{tag}: tag"), scope.clone());
+                    logging.settings.push(Setting {
+                        name,
+                        on: true,
+                        scope,
+                    });
                 }
             }
             Line::Other => {}
         }
+    }
+}
+
+/// `target` with sudo's `%h` replaced by the short host name, `None` where
+/// that name does not read.
+fn with_host<F: Filesystem>(fs: &F, target: &str) -> Option<String> {
+    if !target.contains("%h") {
+        return Some(target.to_string());
+    }
+    let name = fs.read_file_content(Path::new(HOSTNAME)).ok()?;
+    let short = name
+        .trim()
+        .split('.')
+        .next()
+        .filter(|name| !name.is_empty())?;
+    Some(target.replace("%h", short))
+}
+
+fn no_host(target: &str) -> Untold {
+    Untold {
+        what: "an include by host name in /etc/sudoers".to_string(),
+        why: format!("the host name that {target} asks for does not read"),
     }
 }
 
@@ -206,8 +464,10 @@ fn passed_over(error: &crate::NailsError) -> bool {
 
 /// Why NAILS cannot tell what the sudoers file or include directory `path`
 /// sets: its read or listing failed with `error`.
-fn unread(path: &Path, error: &crate::NailsError) -> String {
-    describe(&path.display().to_string(), error).sentence
+fn unread(path: &Path, error: &crate::NailsError) -> Untold {
+    let what = path.display().to_string();
+    let why = describe(&what, error).sentence;
+    Untold { what, why }
 }
 
 /// The files sudo reads from an include directory: regular names that neither
@@ -255,9 +515,9 @@ fn logical_lines(content: &str) -> Vec<String> {
 enum Line {
     Include(String),
     IncludeDir(String),
-    Defaults(Vec<String>),
+    Defaults(Scope, Vec<String>),
     /// A user specification carrying `LOG_INPUT:`/`LOG_OUTPUT:` tags.
-    UserSpec(Vec<&'static str>),
+    UserSpec(Scope, Vec<&'static str>),
     Other,
 }
 
@@ -272,7 +532,7 @@ fn parse_line(line: &str) -> Line {
         if let Some(rest) = trimmed.strip_prefix(prefix)
             && rest.starts_with(char::is_whitespace)
         {
-            let target = unquote(rest.trim()).to_string();
+            let target = include_target(rest.trim());
             return if dir {
                 Line::IncludeDir(target)
             } else {
@@ -288,7 +548,18 @@ fn parse_line(line: &str) -> Line {
         .split_once(char::is_whitespace)
         .unwrap_or((content, ""));
     if first == "Defaults" || first.starts_with("Defaults") && is_scoped_defaults(first) {
-        return Line::Defaults(split_params(rest));
+        let after = content.strip_prefix("Defaults").unwrap_or_default();
+        let kind = after.chars().next().filter(|c| !c.is_whitespace());
+        let Some(kind) = kind else {
+            return Line::Defaults(Scope::All, split_params(rest));
+        };
+        let (list, params) = take_list(after.get(1..).unwrap_or_default());
+        let scope = match kind {
+            ':' => Scope::Users(list),
+            '!' => Scope::Commands(list),
+            _ => Scope::Unjudged,
+        };
+        return Line::Defaults(scope, split_params(params));
     }
     // Aliases cannot carry tags; anything else may be a user specification.
     if matches!(
@@ -312,7 +583,41 @@ fn parse_line(line: &str) -> Line {
     if tags.is_empty() {
         Line::Other
     } else {
-        Line::UserSpec(tags)
+        Line::UserSpec(Scope::Users(take_list(content).0), tags)
+    }
+}
+
+/// The path an include names: quoted, or up to the first blank that no
+/// backslash escapes.
+fn include_target(rest: &str) -> String {
+    if rest.starts_with('"') {
+        return unquote(rest).to_string();
+    }
+    let (mut out, mut chars) = (String::new(), rest.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next()),
+            c if c.is_whitespace() => break,
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The comma-separated list `text` begins with, and what follows it: a blank
+/// ends the list unless a comma stands before or after it.
+fn take_list(text: &str) -> (Vec<String>, &str) {
+    let (mut list, mut rest) = (Vec::new(), text.trim_start());
+    loop {
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == ',')
+            .unwrap_or(rest.len());
+        let (member, after) = rest.split_at(end);
+        list.push(member.to_string());
+        match after.trim_start().strip_prefix(',') {
+            Some(more) => rest = more.trim_start(),
+            None => return (list, after.trim_start()),
+        }
     }
 }
 
@@ -385,10 +690,8 @@ fn unquote(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-fn apply_param(param: &str, logging: &mut SudoLogging, flags: &mut Vec<(String, bool)>) {
-    // `name=value`, `name += value`, `name -= value`, `name` or `!name`. The
-    // name is the last word before the operator, so a scope list that the line
-    // split left in front of it (`Defaults:alice, bob log_output`) is skipped.
+fn apply_param(param: &str, scope: &Scope, logging: &mut SudoLogging) {
+    // `name=value`, `name += value`, `name -= value`, `name` or `!name`.
     let (left, value) = match param.split_once('=') {
         Some((left, value)) => (left.trim_end_matches(['+', '-']), Some(value.trim())),
         None => (param, None),
@@ -398,24 +701,21 @@ fn apply_param(param: &str, logging: &mut SudoLogging, flags: &mut Vec<(String, 
         Some(name) => (true, name),
         None => (false, word),
     };
+    // A value's negation cancels it for everyone only without a scope.
+    let for_all = *scope == Scope::All;
+    let set = |now: &mut Option<String>| match (negated, value) {
+        (true, _) if for_all => *now = None,
+        (false, Some(value)) if !value.is_empty() => *now = Some(unquote(value).to_string()),
+        _ => {}
+    };
     match name {
-        "logfile" => {
-            logging.logfile = match (negated, value) {
-                (true, _) => None,
-                (false, Some(value)) if !value.is_empty() => Some(unquote(value).to_string()),
-                _ => logging.logfile.take(),
-            };
-        }
-        "iolog_dir" => {
-            logging.iolog_dir = match (negated, value) {
-                (true, _) => None,
-                (false, Some(value)) if !value.is_empty() => Some(unquote(value).to_string()),
-                _ => logging.iolog_dir.take(),
-            };
-        }
-        flag if IO_FLAGS.contains(&flag) && value.is_none() => {
-            flags.push((flag.to_string(), !negated));
-        }
+        "logfile" => set(&mut logging.logfile),
+        "iolog_dir" => set(&mut logging.iolog_dir),
+        flag if IO_FLAGS.contains(&flag) => logging.settings.push(Setting {
+            name: flag.to_string(),
+            on: !negated,
+            scope: scope.clone(),
+        }),
         _ => {}
     }
 }
@@ -457,14 +757,20 @@ mod tests {
         );
         let findings = logging.findings();
         assert_eq!(findings.len(), 2, "{findings:?}");
-        assert!(findings[0].contains("whole terminal sessions"));
+        assert!(findings[0].contains("iolog_dir=/var/log/sudo-io/%{user}"));
         assert!(findings[1].contains("/var/log/sudo.log"));
     }
 
     #[test]
-    fn a_later_negation_cancels_a_flag() {
-        let logging = scan_text("Defaults log_output\nDefaults:alice !log_output\n");
+    fn a_later_negation_without_a_scope_cancels() {
+        let logging = scan_text("Defaults log_output\nDefaults !log_output\n");
         assert!(logging.io_logging.is_empty(), "{logging:?}");
+        let logging = scan_text("Defaults !log_output\nDefaults log_output\n");
+        assert_eq!(logging.io_logging, vec!["log_output"]);
+        let logging = scan_text("Defaults logfile=/x\nDefaults:alice !logfile\n");
+        assert_eq!(logging.logfile.as_deref(), Some("/x"));
+        let logging = scan_text("Defaults logfile=/x\nDefaults !logfile\n");
+        assert_eq!(logging.logfile, None);
         let logging = scan_text("Defaults !logfile\nDefaults logfile = /x\n");
         assert_eq!(logging.logfile.as_deref(), Some("/x"));
         let logging = scan_text("Defaults:alice, bob !log_input\nDefaults:%wheel, bob log_input\n");
@@ -501,6 +807,155 @@ mod tests {
         let findings = scan_text("Defaults iolog_dir=/srv/io\n").findings();
         assert_eq!(findings.len(), 1);
         assert!(findings[0].contains("iolog_dir=/srv/io"));
+    }
+
+    /// What `main` records of alice running `/mnt/data/tool`.
+    fn records(main: &str) -> Vec<String> {
+        scan_text(main).records(&Who {
+            user: Some("alice".into()),
+            command: Some("/mnt/data/tool".into()),
+        })
+    }
+
+    #[test]
+    fn a_scoped_negation_counts_only_for_the_user_and_command_that_run() {
+        let global = "Defaults log_output\n";
+        for covers in [
+            "Defaults:alice !log_output",
+            "Defaults: bob , alice !log_output",
+            "Defaults!/mnt/data/tool !log_output",
+            "Defaults !log_output",
+        ] {
+            assert!(
+                records(&format!("{global}{covers}\n")).is_empty(),
+                "{covers}"
+            );
+        }
+        for not in [
+            "Defaults:bob !log_output",
+            "Defaults:%wheel !log_output",
+            "Defaults:ADMINS !log_output",
+            "Defaults:ALL, !alice !log_output",
+            "Defaults@host !log_output",
+            "Defaults>root !log_output",
+            "Defaults!/usr/bin/tool !log_output",
+            "Defaults!/mnt/data/* !log_output",
+            "Defaults:alice !log_input",
+            "alice ALL = NOLOG_OUTPUT: ALL",
+        ] {
+            let found = records(&format!("{global}{not}\n"));
+            assert_eq!(found, ["log_output"], "{not}");
+        }
+        // The lines go in turn, and a command's come last.
+        assert!(!records("Defaults:alice !log_output\nDefaults log_output\n").is_empty());
+        assert!(records("Defaults!/mnt/data/tool !log_output\nDefaults log_output\n").is_empty());
+        // Nobody known: no scoped negation counts.
+        let unknown = scan_text(&format!("{global}Defaults:alice !log_output\n"));
+        assert_eq!(unknown.records(&Who::default()), ["log_output"]);
+    }
+
+    #[test]
+    fn a_setting_for_plainly_named_others_is_not_the_operators() {
+        for others in [
+            "Defaults:bob log_output",
+            "Defaults:bob, carol log_input, log_output",
+            "Defaults!/usr/bin/passwd log_output",
+            "bob ALL = (root) LOG_OUTPUT: ALL",
+        ] {
+            assert!(records(&format!("{others}\n")).is_empty(), "{others}");
+        }
+        for maybe in [
+            "Defaults:alice log_output",
+            "Defaults:%wheel log_output",
+            "Defaults:bob, OPS log_output",
+            "Defaults@host log_output",
+            "Defaults!SHELLS log_output",
+            "Defaults!/usr/local/tool log_output",
+            "%sudo ALL = LOG_OUTPUT: ALL",
+            "bob, alice ALL = LOG_OUTPUT: ALL",
+        ] {
+            assert!(!records(&format!("{maybe}\n")).is_empty(), "{maybe}");
+        }
+    }
+
+    /// A system root with these files.
+    fn system(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let at = dir.path().join(path);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        dir
+    }
+
+    fn on_system(files: &[(&str, &str)]) -> Option<SudoRecords> {
+        records_on(&RealFilesystem, system(files).path(), &Who::default())
+    }
+
+    #[test]
+    fn a_stock_system_records_nothing() {
+        let sudoers = (
+            "etc/sudoers",
+            "Defaults env_reset\n%sudo ALL=(ALL:ALL) ALL\n",
+        );
+        assert_eq!(on_system(&[]), None, "no sudo");
+        assert_eq!(on_system(&[sudoers]), None);
+        let fedora = "# Plugin python_io python_plugin.so\nPlugin sudoers_policy sudoers.so\n\
+                      Plugin sudoers_io sudoers.so\nSet disable_coredump false\n";
+        assert_eq!(on_system(&[sudoers, ("etc/sudo.conf", fedora)]), None);
+        // Ubuntu's desktop names sssd with no configuration of it.
+        let nss = (
+            "etc/nsswitch.conf",
+            "passwd: files sss\nsudoers: files sss\n",
+        );
+        assert_eq!(on_system(&[sudoers, nss]), None);
+    }
+
+    #[test]
+    fn what_cannot_be_told_is_no_pass() {
+        let untold = |files: &[(&str, &str)]| match on_system(files) {
+            Some(SudoRecords::Untold(what)) => what.join(", "),
+            other => panic!("{other:?}"),
+        };
+        let conf = |text| [("etc/sudo.conf", text)];
+        assert!(untold(&conf("Plugin python_io python_plugin.so\n")).contains("a plugin in"));
+        assert!(untold(&conf("Path plugin_dir /opt/x\n")).contains("plugin directory"));
+        let nss = |text| ("etc/nsswitch.conf", text);
+        assert!(untold(&[nss("sudoers: files ldap\n")]).contains("directory service"));
+        let sssd = ("etc/sssd/sssd.conf", "[sssd]\n");
+        assert!(untold(&[nss("sudoers : files sss # x\n"), sssd]).contains("directory service"));
+        let cycle = ("etc/sudoers", "@include sudoers\n");
+        assert_eq!(untold(&[cycle]), "includes too deep in /etc/sudoers");
+        // A directory where a file is expected does not read.
+        assert!(untold(&[("etc/sudoers/x", "")]).ends_with("etc/sudoers"));
+        assert!(untold(&[("etc/sudo.conf/x", "")]).contains("/etc/sudo.conf"));
+        assert!(untold(&[("etc/nsswitch.conf/x", "")]).contains("/etc/nsswitch.conf"));
+    }
+
+    #[test]
+    fn a_sudoers_file_the_plugin_line_names_is_read() {
+        let found = on_system(&[
+            (
+                "etc/sudo.conf",
+                "Plugin sudoers_policy sudoers.so sudoers_file=/etc/mine\n",
+            ),
+            ("etc/mine", "Defaults log_ttyout\n"),
+        ]);
+        assert_eq!(found, Some(SudoRecords::On(vec!["log_ttyout".into()])));
+    }
+
+    #[test]
+    fn an_include_by_host_name_is_followed() {
+        let fs = crate::MockFilesystem::new();
+        fs.mock_add_file("/etc/sudoers", "@include /etc/sudoers.%h # mine\n");
+        fs.mock_add_file("/etc/sudoers.box", "Defaults log_input\n");
+        let logging = scan_sudoers(&fs, Path::new("/etc/sudoers"));
+        assert_eq!(logging.unread.len(), 1, "no host name: {logging:?}");
+        fs.mock_add_file(HOSTNAME, "box.example\n");
+        let logging = scan_sudoers(&fs, Path::new("/etc/sudoers"));
+        assert_eq!(logging.io_logging, ["log_input"]);
+        assert!(logging.unread.is_empty(), "{logging:?}");
     }
 
     #[test]

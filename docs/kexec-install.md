@@ -166,6 +166,9 @@ distribution sections below give the commands.
   log file (`decoy-persistence`). The journal, the syslog daemon, the audit
   daemon and the accounting must be set so before you unlock the volume: change them, restart, and
   unlock only after that.
+- **No record of the terminal** (`terminal-recorded`): no sudo I/O logging
+  (`log_input`, `log_output`) and no `script`, tlog or other recorder. NAILS
+  asks this before it prints anything else.
 - **No crash dump on a disk.** kdump off and no crash kernel loaded
   (`decoy-persistence`, `crash-kernel`). No apport running, no kerneloops while
   every user may read the kernel log, and no abrt that does not stop

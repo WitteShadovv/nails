@@ -522,6 +522,7 @@ const REFUSAL_IDS: &[&str] = &[
     "stack-unreadable",
     "storage-attached",
     "storage-unreadable",
+    "terminal-recorded",
     "tools",
     "unit",
     "unreadable",

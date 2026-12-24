@@ -287,7 +287,7 @@ fn a_cell_that_is_not_there_is_not_found() {
 }
 
 /// The names of the entry's kept checks, read from nails-kexec's `KEPT` and
-/// `BEFORE_COPY`: that crate is above this one, so its source is read.
+/// `BEFORE_COPY`, and its question about a recorded terminal: that crate is above this one, so its source is read.
 fn kept_checks() -> BTreeSet<String> {
     let path = repo_root().join("nails-kexec/src/checks.rs");
     let text = std::fs::read_to_string(&path).unwrap();
@@ -302,9 +302,18 @@ fn kept_checks() -> BTreeSet<String> {
         .and_then(|(_, rest)| rest.split_once(';'))
         .expect("nails-kexec's BEFORE_COPY")
         .0;
+    // Asked before either, and before anything is printed.
+    let recorded = repo_root().join("nails-kexec/src/recorded.rs");
+    let recorded = std::fs::read_to_string(&recorded).unwrap();
+    let first = recorded
+        .split_once("Refusal::new(")
+        .and_then(|(_, rest)| rest.split_once(','))
+        .expect("the identifier nails-kexec's recorded refuses with")
+        .0;
     let mut names: BTreeSet<String> = quoted(list).into_iter().map(str::to_string).collect();
     assert!(names.len() > 9, "{names:?}");
     names.extend(quoted(before).into_iter().map(str::to_string));
+    names.extend(quoted(first).into_iter().map(str::to_string));
     names
 }
 
