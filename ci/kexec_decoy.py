@@ -300,12 +300,20 @@ def activate_wrong(output: str, left: tuple[Fault, ...]) -> list[str]:
     return wrong
 
 
-def program(vm: VM, where: str, verb: str) -> str:
+#: The account of the operator, who may run anything through sudo.
+OPERATOR = "op"
+
+
+def program(vm: VM, where: str, verb: str, *, sudo: bool = False) -> str:
     """The output of ``<where>/nails <verb>`` in a scope of its own, as root,
-    answered ``no``, with its status in a last line ``ended=``."""
+    answered ``no``, with its status in a last line ``ended=``. With ``sudo``
+    the operator's account starts it, as a person does: only then does the
+    program know whose shell to look at."""
+    start = f"systemd-run --scope --quiet {where}/nails {verb}"
+    if sudo:
+        start = f"runuser -u {OPERATOR} -- sudo -n {start}"
     done = vm.ssh(
-        f"cd / && echo no | systemd-run --scope --quiet {where}/nails {verb} 2>&1; "
-        "r=$?; echo; echo ended=$r",
+        f"cd / && echo no | {start} 2>&1; r=$?; echo; echo ended=$r",
         timeout=300,
     )
     return done.stdout
@@ -358,6 +366,11 @@ def prepare(vm: VM, programs: dict[str, bytes]) -> None:
     )
     for name, data in programs.items():
         vm.put(data, f"{MNT}/{name}")
+    vm.must(
+        f"set -e; id {OPERATOR} 2> /dev/null || useradd -m -s /bin/bash {OPERATOR}; "
+        f"echo '{OPERATOR} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/{OPERATOR}; "
+        f"chmod 440 /etc/sudoers.d/{OPERATOR}"
+    )
 
 
 def refusals(vm: VM, found: Findings) -> None:
@@ -424,11 +437,11 @@ WARNINGS = (
         row="crash-dumps",
     ),
     Warned(
-        setup="cp -a /root/.bashrc /run/bashrc; "
-        "echo \"PROMPT_COMMAND='history -a'\" >> /root/.bashrc",
+        setup=f"cp -a /home/{OPERATOR}/.bashrc /run/bashrc; "
+        f"echo \"PROMPT_COMMAND='history -a'\" >> /home/{OPERATOR}/.bashrc",
         check="incremental-history-flush",
         says="history -a",
-        undo="cp -a /run/bashrc /root/.bashrc",
+        undo=f"cp -a /run/bashrc /home/{OPERATOR}/.bashrc",
         row="shell-history",
     ),
     Warned(
@@ -458,7 +471,7 @@ def warnings(vm: VM, found: Findings) -> None:
     """Step 2: each warning is there with its setting on and gone with it."""
     for entry in WARNINGS:
         vm.must(entry.setup)
-    checked = report(program(vm, MNT, "check"))
+    checked = report(program(vm, MNT, "check", sudo=True))
     for entry in WARNINGS:
         lines = checked.get(entry.check)
         what = f"{entry.check} does not warn of {entry.says!r}: {lines}"
@@ -470,7 +483,7 @@ def warnings(vm: VM, found: Findings) -> None:
     )
     for entry in WARNINGS:
         vm.must(entry.undo)
-    checked = report(program(vm, MNT, "check"))
+    checked = report(program(vm, MNT, "check", sudo=True))
     for entry in WARNINGS:
         what = f"{entry.check} still warns of {entry.says!r}, undone"
         found.expect(not warned(checked, entry), what, entry.row)
@@ -530,6 +543,13 @@ class Case:
     refusal: str
     says: str
     undo: str
+    #: The file of the decoy that holds the storage: compared byte by byte.
+    image: str = ""
+
+
+#: Keeps the kernel from filling an ext4 file system in after its first mount,
+#: which would change its image behind the comparison.
+EAGER = "-E lazy_itable_init=0,lazy_journal_init=0"
 
 
 def gate_cases() -> tuple[Case, ...]:
@@ -557,17 +577,20 @@ def gate_cases() -> tuple[Case, ...]:
             "mount -o subvol=vol $(findmnt -no SOURCE /pool) /mnt/sub",
             at="/mnt/sub",
             refusal="volume-mount",
-            says="from the volume's own mount",
+            # btrfs gives a file another device number than its mount.
+            says="is not on the mount that holds its path",
             undo="umount /mnt/sub",
         ),
         Case(
             name="an unencrypted image file on a decoy file system",
-            setup="truncate -s 64M /srv/plain.img; mkfs.ext4 -q /srv/plain.img; "
+            setup="truncate -s 64M /srv/plain.img; "
+            f"mkfs.ext4 -q {EAGER} /srv/plain.img; "
             "mkdir -p /mnt/plain; mount -o loop /srv/plain.img /mnt/plain",
             at="/mnt/plain",
             refusal="hidden-volume",
             says="it is an unencrypted image file (/srv/plain.img) on /srv",
             undo="umount /mnt/plain; rm /srv/plain.img",
+            image="/srv/plain.img",
         ),
         Case(
             name="a LUKS container file on a decoy file system",
@@ -575,12 +598,13 @@ def gate_cases() -> tuple[Case, ...]:
             "cryptsetup -q luksFormat --type luks2 --key-file /root/key "
             "/srv/vault.bin; "
             "cryptsetup open --disable-keyring --key-file /root/key "
-            "/srv/vault.bin box; mkfs.ext4 -q /dev/mapper/box; "
+            f"/srv/vault.bin box; mkfs.ext4 -q {EAGER} /dev/mapper/box; "
             "mkdir -p /mnt/box; mount /dev/mapper/box /mnt/box",
             at="/mnt/box",
             refusal="stack-disk",
             says="",
             undo="umount /mnt/box; cryptsetup close box; rm /srv/vault.bin",
+            image="/srv/vault.bin",
         ),
         Case(
             name="the decoy's own root",
@@ -597,14 +621,43 @@ def gate_cases() -> tuple[Case, ...]:
 LISTING = "find {} -xdev -printf '%p %s %T@ %C@\\n' | LC_ALL=C sort"
 
 
+def state(vm: VM, case: Case) -> str:
+    """What a refused run must leave as it was: the listing where the program
+    lies, and the size, times and checksum of the file that holds it."""
+    seen = vm.must(f"sync; {LISTING.format(case.at)}")
+    if case.image:
+        seen += vm.must(
+            f"stat -c '%n %s bytes, written %y, changed %z' {case.image}; "
+            f"sha256sum {case.image}"
+        )
+    return seen
+
+
+def settled(vm: VM, case: Case) -> str:
+    """:func:`state` once it stays the same: the program has been run from
+    there, so the kernel's own mark of that (the file's access time, which it
+    sets when it starts a program) is on the disk, and the journal of the
+    file system is written out."""
+    vm.ssh(f"cd / && {case.at}/nails --version")
+    seen = state(vm, case)
+    for _ in range(10):
+        vm.must("sleep 6")
+        now = state(vm, case)
+        if now == seen:
+            return now
+        seen = now
+    return seen
+
+
 def gate(vm: VM, found: Findings) -> None:
     """Step 4: each case refused by both verbs with nothing written there."""
     for case in gate_cases():
         vm.must(
             f"set -e; {case.setup}; cp {MNT}/nails {MNT}/nails-init {case.at}/; sync"
         )
-        before = vm.must(LISTING.format(case.at))
+        before = settled(vm, case)
         output = program(vm, case.at, "check")
+        checked = state(vm, case)
         lines = [x for x in report(output).get(case.refusal, []) if x.mark == "refused"]
         found.expect(
             status(output) > 0 and any(case.says in x.text for x in lines),
@@ -616,10 +669,15 @@ def gate(vm: VM, found: Findings) -> None:
             status(entered) > 0 and f"({by})" in entered,
             f"activate from {case.name} does not refuse ({by}): {entered}",
         )
-        found.expect(
-            vm.must(LISTING.format(case.at)) == before,
-            f"a refused run changed {case.name}",
-        )
+        after = state(vm, case)
+        for verb, old, new in (
+            ("check", before, checked),
+            ("activate", checked, after),
+        ):
+            found.expect(
+                old == new,
+                f"a refused {verb} changed {case.name}, from\n{old}\nto\n{new}",
+            )
         vm.must(case.undo)
     # A second mount of the volume of its own refuses; alone it passes.
     second = "/media/op/data"
@@ -630,7 +688,10 @@ def gate(vm: VM, found: Findings) -> None:
         f"a second mount of the volume is not refused: {twice}",
     )
     vm.must(f"sudo umount {second}")
+    before = vm.must(LISTING.format(MNT))
     alone = report(program(vm, MNT, "check")).get("hidden-volume", [])
+    after = vm.must(LISTING.format(MNT))
+    found.expect(before == after, f"check wrote to the volume: {before}\nto\n{after}")
     found.expect(
         bool(alone) and all(x.mark == "ready" for x in alone),
         f"the volume of its own does not pass: {alone}",
@@ -697,6 +758,9 @@ def live(vm: VM, found: Findings) -> None:
         "rm -rf /run/nails /run/nails-pivot /var/log/sudo-io /var/log/sudo.log "
         "/var/crash/*"
     )
+    # What the operator removes by hand: the log of the auditd the first step
+    # turned off, and the closed volume's empty mount point.
+    vm.must(f"set -e; rm -r /var/log/audit; rmdir {MNT}")
     code, payload = verify(vm, tool, "")
     text = messages(payload)
     found.expect(code == 0, f"verify on the cleaned decoy ends {code}: {text}")
@@ -725,7 +789,7 @@ SEED = (
     "mkdir -p $R/etc/lvm/archive $R/var/lib/udisks2 $R/usr/bin "
     "$R/var/log/sudo-io/00/00/01 $R/var/crash $R/var/lib/systemd/timesync "
     "$R/var/lib/systemd/timers $H/.local/share $H/.config/VeraCrypt; "
-    "printf 'description = \"vgcreate hvg /dev/mapper/data\"\\n"
+    'printf \'description = "vgcreate hvg /dev/mapper/data"\\n'
     'creation_host = "decoy"\\ncreation_time = 1790000000\\n\\nhvg {\\n}\\n\' '
     "> $R/etc/lvm/archive/hvg_00000-1.vg; "
     "echo '[Drive]' > $R/var/lib/udisks2/drive.conf; "
