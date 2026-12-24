@@ -28,7 +28,12 @@
     };
   };
   swapDevices = [ { device = "/dev/vda4"; } ];
-  networking.hostName = "hidden-init";
+  # A name of its own, which the session must not show; the decoy's network
+  # program (networkd) with none of the decoy's settings for it.
+  networking = {
+    hostName = "hidden-init";
+    useNetworkd = true;
+  };
   # An account beside root; the cell checks both accounts' passwords with
   # pamtester.
   users.users.operator.isNormalUser = true;

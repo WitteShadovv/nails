@@ -96,6 +96,35 @@ class ProbeTest(unittest.TestCase):
             ],
         )
 
+    def test_the_shell_a_cell_runs_parses(self) -> None:
+        for script in (
+            kexec_distro.PROBE,
+            kexec_distro.IDENTITY,
+            kexec_distro.MOVE,
+        ):
+            done = subprocess.run(["sh", "-n"], input=script, text=True)
+            self.assertEqual(done.returncode, 0, script)
+
+    def test_the_clone_must_show_the_decoys_identity(self) -> None:
+        keys = ("hostname", "static", "machine", "mac", "link-local", "client")
+        output = "".join(f"id-{key}=v {key}\n" for key in keys)
+        rows = kexec_distro.decoy_identity(output, False)
+        self.assertEqual(rows["id-link-local"], "v link-local")
+        for key in keys:
+            self.assertIn(f"id-{key}=", kexec_distro.IDENTITY)
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.decoy_identity(output.replace(f"v {key}\n", "\n"), False)
+        # A decoy that kept its old name or address tests nothing.
+        with self.assertRaises(kexec_distro.CellFailed):
+            kexec_distro.decoy_identity(output, True)
+        moved = output.replace("v static", kexec_distro.MOVED_NAME).replace(
+            "v mac", kexec_distro.MOVED_MAC
+        )
+        kexec_distro.decoy_identity(moved, True)
+        decoy = {"hostkey": "h", "release": "r", **rows}
+        want = kexec_distro.wants({}, decoy)
+        self.assertEqual({k: v for k, v in want.items() if k in rows}, rows)
+
     def test_a_cell_adds_its_own_wants(self) -> None:
         extra = {"hostkey": "abc", "lockdown": "integrity"}
         lines = [*GOOD, "PROBE hostkey=abc", "PROBE lockdown=none"]

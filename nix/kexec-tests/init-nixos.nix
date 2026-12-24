@@ -80,6 +80,10 @@ let
         hashedPassword = pkgs.lib.mkForce decoyHash;
         hashedPasswordFile = pkgs.lib.mkForce null;
       };
+      # A link-local address made from the machine-id, so the session's rows
+      # see the decoy's network settings and its machine-id at once.
+      systemd.network.networks."10-wired".networkConfig.IPv6LinkLocalAddressGenerationMode =
+        "stable-privacy";
       environment.systemPackages = [
         pkgs.nix
         pkgs.e2fsprogs

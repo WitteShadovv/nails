@@ -16,7 +16,9 @@ Two boots of the decoy, each under a window over every writable drive:
    decoy's own power-off, not judged.
 2. The session, from the first boot's drives: ``activate`` as the flow cells
    run it, and in the hidden system the rows of the installed system: it is
-   the one ``init`` named. The strict phase (from the decoy's last userspace
+   the one ``init`` named, and the network sees the decoy (host name,
+   machine-id, DHCP client id, link-local address and a MAC address that is
+   not the card's own). The strict phase (from the decoy's last userspace
    instant) is judged by the strict verdict, with the canary scan. The flow
    cells judge ``activate``'s own ``decoy-down`` phase against a control;
    this cell does not repeat that.
@@ -83,6 +85,38 @@ LAYOUT_ROWS = (
 GROUPS = "dumpe2fs /dev/disk/by-label/decoy 2>/dev/null | grep -E '^Group |free inodes'"
 #: A file made just before the setup window, to list what changed after it.
 STAMP = "/root/kexec-init-stamp"
+#: The address the decoy's card has when the entry starts, as a decoy that
+#: randomises it has one: not the card's own.
+DECOY_MAC = "02:5a:17:c4:09:3e"
+#: The wired card's name.
+NIC = "nic=$(basename /sys/bus/pci/drivers/e1000e/*/net/*)"
+#: What the local network sees of the running system, one ``key=value`` line
+#: each. The DHCP client id holds the DUID, and the link-local address is the
+#: stable-privacy one, made from the machine-id.
+IDENTITY = f"""{NIC}
+for _ in $(seq 90); do
+  networkctl status --no-pager "$nic" | grep -q 'DHCPv4 Client ID' &&
+    ip -6 -o addr show dev "$nic" scope link | grep -v tentative | grep -q inet6 &&
+    break
+  sleep 1
+done
+echo "hostname=$(cat /proc/sys/kernel/hostname)"
+echo "static-hostname=$(cat /etc/hostname)"
+echo "machine-id=$(cat /etc/machine-id)"
+echo "mac=$(cat "/sys/class/net/$nic/address")"
+echo "ipv6=$(ip -6 -o addr show dev "$nic" scope link | awk '{{print $4}}')"
+echo "dhcp-client=$(networkctl status --no-pager "$nic" |
+  sed -n 's/.*DHCPv4 Client ID: *//p')"
+"""
+#: The keys of ``IDENTITY``.
+IDENTITY_KEYS = (
+    "hostname",
+    "static-hostname",
+    "machine-id",
+    "mac",
+    "ipv6",
+    "dhcp-client",
+)
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -162,6 +196,28 @@ def beyond_idle(setup: set[str], idle: set[str]) -> list[str]:
     if extra:
         return ["setup: written beyond the idle control: " + "; ".join(extra)]
     return []
+
+
+def identity(output: str) -> dict[str, str]:
+    """The ``key=value`` lines ``IDENTITY`` prints."""
+    return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+
+
+def identity_wrong(decoy: dict[str, str], session: dict[str, str]) -> list[str]:
+    """Where the network sees the session as another machine than the decoy;
+    a value the decoy itself did not give fails too."""
+    wrong = [
+        f"identity: the decoy gave no {key}"
+        for key in IDENTITY_KEYS
+        if not decoy.get(key)
+    ]
+    wrong += [
+        f"identity: {key} is {session.get(key)!r} in the session, "
+        f"{decoy[key]!r} on the decoy"
+        for key in IDENTITY_KEYS
+        if decoy.get(key) and session.get(key) != decoy[key]
+    ]
+    return wrong
 
 
 def strict_only(reads: bitmaps.Reads) -> bitmaps.Reads:
@@ -412,9 +468,15 @@ def session(
         flow._open(machine, layout)
         machine.succeed(
             f"printf {flow._settings(inputs.stack)} > {flow.MNT}/etc/nails/kexec.conf",
+            f"{NIC}; ip link set dev $nic down && "
+            f"ip link set dev $nic address {DECOY_MAC} && ip link set dev $nic up",
             "sync",
         )
         failures += references(machine, init)
+        decoy = identity(machine.succeed(IDENTITY))
+        log(f"{bitmaps.MARK}: init: the decoy on the network: {decoy}")
+        if decoy.get("mac") != DECOY_MAC:
+            failures.append(f"identity: the decoy's card has {decoy.get('mac')}")
         # The readiness report first, as the guide says: it must say ready.
         status, report = machine.execute(f"{flow._scoped(f'{PROGRAM} check')} 2>&1")
         log(f"kexec init: check ended {status}:\n{report}")
@@ -430,6 +492,9 @@ def session(
         machine.connect()
         machine.wait_for_unit("multi-user.target")
         flow.documented_status(machine, log)
+        seen = identity(machine.succeed(IDENTITY))
+        log(f"{bitmaps.MARK}: init: the session on the network: {seen}")
+        failures += identity_wrong(decoy, seen)
         failures += rows(machine, init)
         machine.succeed(
             "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
