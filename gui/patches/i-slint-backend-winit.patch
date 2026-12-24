@@ -17,7 +17,7 @@ index 1d49f6f..bc30efc 100644
      "glutin-winit?/wayland",
      "dep:arboard",
 diff --git a/clipboard.rs b/clipboard.rs
-index 3f4fa27..5e6e5a1 100644
+index 3f4fa27..3109389 100644
 --- a/clipboard.rs
 +++ b/clipboard.rs
 @@ -6,6 +6,8 @@ pub trait ClipboardProvider {
@@ -29,11 +29,53 @@ index 3f4fa27..5e6e5a1 100644
      fn set_contents(
          &mut self,
          contents: String,
+@@ -92,9 +94,31 @@ impl ClipboardProvider for SelectableClipboard {
+     }
+ }
+
++// NAILS: a window that runs beside the decoy's desktop has no clipboard at
++// all. Before the backend starts, the program can ask for none; the backend
++// then makes no clipboard connection of any kind (no Wayland data-control
++// manager bound, no X11 connection for the selections), and every read of
++// the clipboard and of the PRIMARY selection is empty. It cannot be turned
++// back on.
++static WITHOUT_CLIPBOARD: std::sync::atomic::AtomicBool =
++    std::sync::atomic::AtomicBool::new(false);
++
++/// NAILS: make no clipboard for the backend that starts after this call.
++pub fn without_clipboard() {
++    WITHOUT_CLIPBOARD.store(true, std::sync::atomic::Ordering::SeqCst);
++}
++
++/// NAILS: whether a backend that starts now makes a clipboard.
++pub fn makes_clipboard() -> bool {
++    !WITHOUT_CLIPBOARD.load(std::sync::atomic::Ordering::SeqCst)
++}
++
+ pub fn create_clipboard(
+     _display_handle: &winit::raw_window_handle::DisplayHandle<'_>,
+ ) -> ClipboardPair {
++    if !makes_clipboard() {
++        return (Box::new(SilentClipboardContext), Box::new(SilentClipboardContext));
++    }
+     cfg_if::cfg_if! {
+         if #[cfg(all(
+             unix,
 diff --git a/lib.rs b/lib.rs
-index 597a56d..50c8868 100644
+index 597a56d..ab6282c 100644
 --- a/lib.rs
 +++ b/lib.rs
-@@ -1011,13 +1011,12 @@ impl i_slint_core::platform::Platform for Backend {
+@@ -29,6 +29,9 @@ use winit::event_loop::ActiveEventLoop;
+
+ #[cfg(not(target_arch = "wasm32"))]
+ mod clipboard;
++// NAILS: a window can start the backend with no clipboard (clipboard.rs).
++#[cfg(not(target_arch = "wasm32"))]
++pub use clipboard::{makes_clipboard, without_clipboard};
+ mod drag_resize_window;
+ mod winit_compat;
+ mod winitwindowadapter;
+@@ -1011,13 +1014,12 @@ impl i_slint_core::platform::Platform for Backend {
          crate::wasm_input_helper::set_clipboard_text(text.into(), clipboard);
      }
 

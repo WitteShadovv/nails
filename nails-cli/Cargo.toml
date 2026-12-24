@@ -37,7 +37,7 @@ test-hooks = ["nails-core/test-hooks"]
 # interface for one. The release carries the window, so its build enables
 # it (flake.nix); nix/checks.nix asserts that the shipped binary knows both
 # commands and that the launcher's gate refuses an untested decoy desktop.
-gui = []
+gui = ["dep:nails-sys"]
 
 [dependencies]
 # Workspace dependencies
@@ -57,6 +57,8 @@ nails-api = { path = "../nails-api" }
 # Core library
 nails-core = { path = "../nails-core" }
 nails-kexec = { path = "../nails-kexec" }
+# The mount namespace with every mount noatime the window starts in.
+nails-sys = { path = "../nails-sys", optional = true }
 
 [dev-dependencies]
 # Workspace testing dependencies

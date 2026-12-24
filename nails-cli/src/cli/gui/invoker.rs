@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The desktop and session type of the terminal the launcher was typed in,
+//! where the privilege tool did not pass them on.
+//!
+//! sudo keeps `XDG_CURRENT_DESKTOP` where its built-in list or the
+//! distribution's sudoers keeps it (NixOS, Debian), and drops it where the
+//! sudoers' own `env_keep` list leaves it out (Fedora), and Debian's drops
+//! `XDG_SESSION_TYPE`. Where either is missing, the gate reads both from the
+//! process that started the privilege tool: up from the launcher's
+//! parent, past the privilege tool's own processes (whose effective uid is
+//! root), to the first process that runs as the operator alone, real and
+//! effective uid both the operator's, which is the operator's shell. It reads
+//! that process's environment as it was started, once, and keeps it only when
+//! the process's start time, read before its uid, is the same afterwards, so a
+//! process id that ended and was used again in between does not count.
+//!
+//! Every read is of procfs, which keeps nothing on a disk, and none is a bus
+//! call. Anything it cannot read, a process it does not find, a value that is
+//! missing or not UTF-8, reads as not set: the gate's refusal then says so. The value stays the operator's, as the
+//! one in the launcher's own environment is: a value they set only changes
+//! what the gate tells them.
+
+use std::path::Path;
+
+/// How far up the gate looks: the launcher's parent, sudo and its monitor
+/// process (`use_pty`), the operator's shell, with room to spare.
+const MAX_ANCESTORS: usize = 8;
+
+/// What the operator's shell holds of the session.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct SessionVars {
+    /// `XDG_CURRENT_DESKTOP`.
+    pub(super) desktop: Option<String>,
+    /// `XDG_SESSION_TYPE`.
+    pub(super) session_type: Option<String>,
+}
+
+/// The session variables of the first process up from `start` (under the
+/// procfs at `proc`) that runs as `operator_uid` alone, or none.
+pub(super) fn session_vars(proc: &Path, start: u32, operator_uid: u32) -> SessionVars {
+    environ(proc, start, operator_uid)
+        .map(|environ| SessionVars {
+            desktop: value(&environ, b"XDG_CURRENT_DESKTOP"),
+            session_type: value(&environ, b"XDG_SESSION_TYPE"),
+        })
+        .unwrap_or_default()
+}
+
+/// `XDG_CURRENT_DESKTOP` of that process, or `None`.
+#[cfg(test)]
+fn desktop(proc: &Path, start: u32, operator_uid: u32) -> Option<String> {
+    session_vars(proc, start, operator_uid).desktop
+}
+
+/// The environment, as it was started, of the first process up from `start`
+/// that runs as `operator_uid` alone. The process's start time is read
+/// before its `status` and again after its environment: a process id that
+/// ended and was taken again in between reads as none.
+fn environ(proc: &Path, start: u32, operator_uid: u32) -> Option<Vec<u8>> {
+    let mut pid = start;
+    for _ in 0..MAX_ANCESTORS {
+        let dir = proc.join(pid.to_string());
+        let started = start_time(&std::fs::read_to_string(dir.join("stat")).ok()?)?;
+        let status = std::fs::read_to_string(dir.join("status")).ok()?;
+        if uids(&status)? == (operator_uid, operator_uid) {
+            let environ = std::fs::read(dir.join("environ")).ok()?;
+            let again = start_time(&std::fs::read_to_string(dir.join("stat")).ok()?)?;
+            return (again == started).then_some(environ);
+        }
+        let parent = field(&status, "PPid:")?.trim().parse::<u32>().ok()?;
+        if parent == 0 {
+            return None;
+        }
+        pid = parent;
+    }
+    None
+}
+
+/// The value of `key` in a NUL-separated environment, when it is set to
+/// valid, non-empty UTF-8.
+fn value(environ: &[u8], key: &[u8]) -> Option<String> {
+    environ.split(|byte| *byte == 0).find_map(|entry| {
+        let rest = entry.strip_prefix(key)?.strip_prefix(b"=")?;
+        let text = std::str::from_utf8(rest).ok()?;
+        (!text.is_empty()).then(|| text.to_string())
+    })
+}
+
+/// The first field of the `status` line named `name`.
+fn field<'a>(status: &'a str, name: &str) -> Option<&'a str> {
+    status.lines().find_map(|line| line.strip_prefix(name))
+}
+
+/// The real and effective uid of a `status` file.
+fn uids(status: &str) -> Option<(u32, u32)> {
+    let mut ids = field(status, "Uid:")?.split_whitespace();
+    let real = ids.next()?.parse().ok()?;
+    let effective = ids.next()?.parse().ok()?;
+    Some((real, effective))
+}
+
+/// The start time of a `stat` file: its 22nd field, counted after the
+/// command name, which may hold spaces and parentheses itself.
+fn start_time(stat: &str) -> Option<u64> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    // `rest` starts with field 3 (the state).
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::fs;
+
+    /// A fake procfs with one process per `(pid, ppid, real, effective, environ)`.
+    fn proc_tree(processes: &[(u32, u32, u32, u32, &[u8])]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        for &(pid, ppid, real, effective, environ) in processes {
+            let dir = root.path().join(pid.to_string());
+            fs::create_dir(&dir).expect("a process directory");
+            fs::write(
+                dir.join("status"),
+                format!(
+                    "Name:\tx\nPPid:\t{ppid}\nUid:\t{real}\t{effective}\t{effective}\t{effective}\n"
+                ),
+            )
+            .expect("status");
+            fs::write(
+                dir.join("stat"),
+                format!("{pid} (a (b) c) S {ppid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4242 0 0\n"),
+            )
+            .expect("stat");
+            fs::write(dir.join("environ"), environ).expect("environ");
+        }
+        root
+    }
+
+    #[test]
+    fn the_operators_shell_above_sudo_and_its_monitor_names_the_desktop() {
+        let tree = proc_tree(&[
+            // sudo's monitor, sudo (setuid: real uid the operator's), the shell.
+            (30, 20, 0, 0, b"PATH=/bin\0"),
+            (20, 10, 1000, 0, b"XDG_CURRENT_DESKTOP=WRONG\0"),
+            (
+                10,
+                1,
+                1000,
+                1000,
+                b"HOME=/home/a\0XDG_CURRENT_DESKTOP=KDE\0LANG=C\0",
+            ),
+        ]);
+        assert_eq!(desktop(tree.path(), 30, 1000).as_deref(), Some("KDE"));
+    }
+
+    #[test]
+    fn the_session_type_comes_from_the_same_shell() {
+        let tree = proc_tree(&[
+            (20, 10, 1000, 0, b"XDG_SESSION_TYPE=x11\0"),
+            (
+                10,
+                1,
+                1000,
+                1000,
+                b"XDG_CURRENT_DESKTOP=GNOME\0XDG_SESSION_TYPE=wayland\0",
+            ),
+        ]);
+        let vars = session_vars(tree.path(), 20, 1000);
+        assert_eq!(vars.desktop.as_deref(), Some("GNOME"));
+        assert_eq!(vars.session_type.as_deref(), Some("wayland"));
+    }
+
+    #[test]
+    fn another_accounts_process_is_passed_by_and_none_found_is_none() {
+        let tree = proc_tree(&[
+            (30, 20, 0, 0, b""),
+            (20, 1, 1001, 1001, b"XDG_CURRENT_DESKTOP=GNOME\0"),
+        ]);
+        assert_eq!(desktop(tree.path(), 30, 1000), None);
+    }
+
+    #[test]
+    fn a_missing_empty_or_invalid_value_and_an_unreadable_process_are_none() {
+        for environ in [
+            &b"HOME=/x\0"[..],
+            b"XDG_CURRENT_DESKTOP=\0",
+            b"XDG_CURRENT_DESKTOP=\xff\0",
+        ] {
+            let tree = proc_tree(&[(10, 1, 1000, 1000, environ)]);
+            assert_eq!(desktop(tree.path(), 10, 1000), None, "{environ:?}");
+        }
+        let tree = proc_tree(&[(10, 1, 1000, 1000, b"XDG_CURRENT_DESKTOP=KDE\0")]);
+        assert_eq!(desktop(tree.path(), 11, 1000), None);
+        fs::remove_file(tree.path().join("10/environ")).expect("remove");
+        assert_eq!(desktop(tree.path(), 10, 1000), None);
+    }
+
+    #[test]
+    fn a_key_that_only_starts_with_the_name_does_not_count() {
+        let tree = proc_tree(&[(10, 1, 1000, 1000, b"XDG_CURRENT_DESKTOP_X=KDE\0")]);
+        assert_eq!(desktop(tree.path(), 10, 1000), None);
+    }
+
+    #[test]
+    fn the_start_time_is_read_after_the_command_name() {
+        assert_eq!(
+            start_time("7 (a) b) c) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 99 0\n"),
+            Some(99)
+        );
+        assert_eq!(start_time("7 (a) S 1"), None);
+    }
+
+    #[test]
+    fn the_walk_ends_at_the_top_and_after_its_bound() {
+        // A chain longer than the bound, all root.
+        let chain: Vec<(u32, u32, u32, u32, &[u8])> =
+            (2..20).map(|pid| (pid, pid - 1, 0, 0, &b""[..])).collect();
+        let tree = proc_tree(&chain);
+        assert_eq!(desktop(tree.path(), 19, 1000), None);
+        let tree = proc_tree(&[(5, 0, 0, 0, b"")]);
+        assert_eq!(desktop(tree.path(), 5, 1000), None);
+    }
+}

@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::gate::{ADMITTED_DESKTOPS, DecoyFacts, decide_on_decoy};
+use super::gate::{ADMITTED_DESKTOPS, Admitted, DecoyFacts, decide_on_decoy};
 use super::*;
 use crate::cli::{Cli, Commands};
 
@@ -20,10 +20,23 @@ fn decoy(persistence: &[&str], desktop: Option<&str>) -> DecoyFacts {
             })
             .collect(),
         desktop: desktop.map(str::to_string),
+        session_type: Some("wayland".to_string()),
+        distribution: Some("debian".to_string()),
+        release: Some("13".to_string()),
+        disk_swaps: Vec::new(),
+        noatime: true,
     }
 }
 
-fn refusal(facts: &DecoyFacts, admitted: &[&str]) -> Refusal {
+/// GNOME, admitted on Debian 13 alone.
+const GNOME_ON_DEBIAN: &[Admitted] = &[Admitted {
+    desktop: "GNOME",
+    distribution: "debian",
+    release: "13",
+    run: "1",
+}];
+
+fn refusal(facts: &DecoyFacts, admitted: &[Admitted]) -> Refusal {
     decide_on_decoy(facts, admitted, Path::new(ENGINE)).expect_err("refused")
 }
 
@@ -48,25 +61,109 @@ fn no_desktop_is_admitted_on_the_decoy_before_its_trace_test() {
     assert_eq!(refused.body.code, "desktop_untested");
     assert_eq!(
         refused.body.message,
-        "The window has not been tested on this desktop (GNOME) yet, so it does not open \
-         here. On the decoy it opens only on a desktop whose disk, journal and D-Bus trace \
-         test has passed.\nUse: sudo /mnt/nails activate"
+        "The window has not been tested here (GNOME in a wayland session on debian 13), so \
+         it does not open here. On the decoy it opens only where its disk, journal and D-Bus \
+         trace test passed: none yet.\nUse: sudo /mnt/nails activate"
     );
 }
 
 #[test]
+fn every_admitted_desktop_names_the_run_its_trace_test_passed_in() {
+    for admitted in ADMITTED_DESKTOPS {
+        assert!(
+            !admitted.run.is_empty() && admitted.run.bytes().all(|b| b.is_ascii_digit()),
+            "{admitted:?} names no run id"
+        );
+        assert!(
+            !admitted.release.is_empty() && !admitted.desktop.is_empty(),
+            "{admitted:?}"
+        );
+    }
+}
+
+#[test]
 fn an_admitted_desktop_on_an_amnesic_decoy_opens() {
-    assert!(decide_on_decoy(&decoy(&[], Some("GNOME")), &["GNOME"], Path::new(ENGINE)).is_ok());
-    // XDG_CURRENT_DESKTOP is a list; one admitted name is enough, in any case.
+    let engine = Path::new(ENGINE);
+    assert!(decide_on_decoy(&decoy(&[], Some("GNOME")), GNOME_ON_DEBIAN, engine).is_ok());
+    assert!(decide_on_decoy(&decoy(&[], Some("KDE")), GNOME_ON_DEBIAN, engine).is_err());
+}
+
+#[test]
+fn only_exactly_what_was_tested_opens() {
+    let engine = Path::new(ENGINE);
+    let refused = |change: &dyn Fn(&mut DecoyFacts)| {
+        let mut facts = decoy(&[], Some("GNOME"));
+        change(&mut facts);
+        decide_on_decoy(&facts, GNOME_ON_DEBIAN, engine).expect_err("refused")
+    };
+    // Another session that names GNOME too, another case, an X11 session,
+    // another distribution and another release of it are all untested.
+    for desktop in ["GNOME-Classic:GNOME", "ubuntu:GNOME", "gnome"] {
+        let refusal = refused(&|f| f.desktop = Some(desktop.to_string()));
+        assert!(
+            refusal
+                .body
+                .message
+                .contains(&format!("({desktop} in a wayland")),
+            "{desktop}"
+        );
+    }
+    let refusal = refused(&|f| f.session_type = Some("x11".to_string()));
     assert!(
-        decide_on_decoy(
-            &decoy(&[], Some("ubuntu:GNOME")),
-            &["gnome"],
-            Path::new(ENGINE)
-        )
-        .is_ok()
+        refusal
+            .body
+            .message
+            .contains("GNOME in a x11 session on debian 13")
     );
-    assert!(decide_on_decoy(&decoy(&[], Some("KDE")), &["GNOME"], Path::new(ENGINE)).is_err());
+    let refusal = refused(&|f| f.session_type = None);
+    assert!(
+        refusal
+            .body
+            .message
+            .contains("in a XDG_SESSION_TYPE is not set session")
+    );
+    let refusal = refused(&|f| f.distribution = Some("ubuntu".to_string()));
+    assert!(refusal.body.message.contains("on ubuntu 13"));
+    let refusal = refused(&|f| f.release = Some("12".to_string()));
+    assert!(refusal.body.message.contains("on debian 12"));
+    assert!(
+        refusal
+            .body
+            .message
+            .contains("trace test passed: GNOME in a wayland session on debian 13."),
+        "{}",
+        refusal.body.message
+    );
+    let refusal = refused(&|f| f.distribution = None);
+    assert!(
+        refusal
+            .body
+            .message
+            .contains("on os-release names no ID 13")
+    );
+}
+
+#[test]
+fn a_swap_on_a_disk_refuses_even_an_admitted_desktop() {
+    let mut facts = decoy(&[], Some("GNOME"));
+    facts.disk_swaps = vec!["/dev/sda3".to_string()];
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
+    assert_eq!(refused.body.code, "decoy_swap");
+    assert_eq!(refused.status, ExitStatus::PreflightRefused);
+    assert_eq!(
+        refused.body.message,
+        "A swap on a disk is on (/dev/sda3), so the window's memory could be written to this \
+         disk. Turn swap off (sudo swapoff -a) or use zram.\nUse: sudo /mnt/nails activate"
+    );
+}
+
+#[test]
+fn a_launcher_that_cannot_make_the_noatime_namespace_refuses() {
+    let mut facts = decoy(&[], Some("GNOME"));
+    facts.noatime = false;
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
+    assert_eq!(refused.body.code, "no_noatime");
+    assert!(refused.body.message.contains("every mount noatime"));
 }
 
 #[test]
@@ -75,7 +172,7 @@ fn a_persistent_decoy_refuses_even_an_admitted_desktop_and_names_each_record() {
         &["journald keeps a journal", "auditd is active"],
         Some("GNOME"),
     );
-    let refused = refusal(&facts, &["GNOME"]);
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
     assert_eq!(refused.status, ExitStatus::PreflightRefused);
     assert_eq!(refused.body.code, "decoy_persistent");
     assert_eq!(
@@ -99,7 +196,7 @@ fn a_record_nails_cannot_tell_about_refuses_and_says_the_decoy_may_keep_it() {
             sentence: "NAILS cannot tell where systemd-journald keeps the journal".to_string(),
             untold: Some("NAILS cannot read /var/log/journal".to_string()),
         });
-    let refused = refusal(&facts, &["GNOME"]);
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
     assert_eq!(refused.status, ExitStatus::PreflightRefused);
     assert_eq!(refused.body.code, "decoy_persistent");
     assert_eq!(
@@ -115,24 +212,27 @@ fn a_record_nails_cannot_tell_about_refuses_and_says_the_decoy_may_keep_it() {
 
 #[test]
 fn a_refusal_names_every_reason_and_an_unset_desktop() {
-    let refused = refusal(&decoy(&["auditd is active"], None), ADMITTED_DESKTOPS);
+    let mut facts = decoy(&["auditd is active"], None);
+    facts.disk_swaps = vec!["/swapfile".to_string()];
+    let refused = refusal(&facts, ADMITTED_DESKTOPS);
     assert_eq!(refused.body.code, "decoy_persistent");
+    let message = &refused.body.message;
     assert!(
-        refused
-            .body
-            .message
-            .contains("this desktop (XDG_CURRENT_DESKTOP is not set)"),
-        "{}",
-        refused.body.message
+        message.contains("(XDG_CURRENT_DESKTOP is not set in a wayland"),
+        "{message}"
     );
-    assert!(refused.body.message.contains("- auditd is active"));
+    assert!(message.contains("- auditd is active"), "{message}");
+    assert!(
+        message.contains("A swap on a disk is on (/swapfile)"),
+        "{message}"
+    );
 }
 
 #[test]
 fn a_desktop_name_is_printed_without_control_characters() {
     let refused = refusal(&decoy(&[], Some("GNOME\x1b[2J")), ADMITTED_DESKTOPS);
     assert!(
-        refused.body.message.contains("(GNOME?[2J)"),
+        refused.body.message.contains("(GNOME?[2J in a"),
         "{}",
         refused.body.message
     );

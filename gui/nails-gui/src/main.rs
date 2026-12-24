@@ -151,6 +151,12 @@ fn main() -> ExitCode {
         eprintln!("The window could not open: it could not limit itself: {error}");
         return ExitCode::FAILURE;
     }
+    // Before the toolkit's backend starts: beside the decoy's desktop it
+    // makes no clipboard connection at all, so nothing is ever copied,
+    // selected for the PRIMARY selection or pasted.
+    if !launch::keeps_clipboard(kexec_session) {
+        i_slint_backend_winit::without_clipboard();
+    }
     // The window's own reading, which needs no helper: in a hidden session,
     // and where the mount table could not be read, it takes itself for one
     // from the start (its Emergency control, a hidden session's tools).

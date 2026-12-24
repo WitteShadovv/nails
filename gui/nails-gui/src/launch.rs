@@ -229,6 +229,16 @@ pub fn decide(engine: Option<PathBuf>, launcher: Option<UnixStream>, program: &P
     }
 }
 
+/// Whether the window keeps a clipboard: only in a hidden session, by its own
+/// reading at the start (`kexec_session`, as [`in_kexec_session`] reads it).
+/// Beside the decoy's desktop, and wherever it cannot tell, it has none: a
+/// copied or selected value would reach the desktop's clipboard manager,
+/// which may keep it on the decoy's disk.
+#[must_use]
+pub const fn keeps_clipboard(kexec_session: bool) -> bool {
+    kexec_session
+}
+
 /// Whether `/` is the root of a hidden session that `nails` entered,
 /// by the window's own reading of `mountinfo` and of sysfs
 /// ([`nails_api::kexec_session`]). Anything unreadable reads as no.

@@ -64,8 +64,12 @@ const GRAPH: &[(&str, &[&str])] = &[
         ],
     ),
     // The binary: its own commands over nails-core, and the entry's verbs,
-    // which run the kexec entry.
-    ("nails-cli", &["nails-api", "nails-core", "nails-kexec"]),
+    // which run the kexec entry. The window's launcher starts the window in
+    // nails-sys's noatime mount namespace, as the entry starts its programs.
+    (
+        "nails-cli",
+        &["nails-api", "nails-core", "nails-kexec", "nails-sys"],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {
