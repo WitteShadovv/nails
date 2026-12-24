@@ -260,17 +260,20 @@ class Restart:
 
     def refused_late(self) -> None:
         """A program opens a file of the volume while the question stands, so
-        the close fails after the answer: the window stays and says that the
-        volume is still open, and it is."""
+        the entry refuses after the answer: the window stays and says that
+        programs use the volume, and it is still mounted."""
         m = self.machine
         self.click("Enter by Restart")
         self.answer()
+        # The entry runs now, and its own check counts every program that has
+        # a file of the volume open.
+        self.holds_nothing()
         m.succeed(
             f"systemd-run --quiet --unit={HOLDER} "
             f"sh -c 'exec sleep infinity < {ENGINE}'"
         )
         self.click("Shut Down and Enter")
-        self.wait_for("still open at", seconds=180)
+        self.wait_for("Programs named in", seconds=180)
         m.screenshot(f"{self.shot}-late-refusal")
         m.succeed(f"kill -0 {self.window} && kill -0 {self.helper}")
         m.succeed(f"mountpoint -q {MNT} && test -f {ENGINE}")
