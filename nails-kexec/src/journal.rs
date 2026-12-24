@@ -256,7 +256,8 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
 pub fn about_this_start(text: &str) -> String {
     match last(text) {
         Last::Arrived(rest) => format!("This session's start finished ({}).", rest.escape_debug()),
-        Last::None | Last::NoArrival | Last::Update | Last::CutOff | Last::Unknown => {
+        Last::CutOff => "This session's start was for an update or an SELinux relabel. It has run into its limit of two hours.".to_string(),
+        Last::None | Last::NoArrival | Last::Update | Last::Unknown => {
             "This session's start is not recorded as finished yet.".to_string()
         }
     }

@@ -67,6 +67,10 @@ fn a_sessions_status_names_its_own_start_and_no_loaded_kernel() {
     std::fs::write(&path, format!("{text}update\n")).unwrap();
     let lines = session(root.as_fd()).unwrap();
     assert_eq!(lines[0], "This session's start is not recorded as finished yet.");
+    // Once that one runs into its limit, its status says so.
+    std::fs::write(&path, format!("{text}update\nno-arrival\n")).unwrap();
+    let lines = session(root.as_fd()).unwrap();
+    assert!(lines[0].ends_with("It has run into its limit of two hours."), "{lines:?}");
     std::fs::write(&path, format!("{text}arrived display=1 wifi=0\n")).unwrap();
     let lines = session(root.as_fd()).unwrap();
     assert_eq!(lines[0], "This session's start finished (display=1 wifi=0).");
