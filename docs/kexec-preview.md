@@ -560,6 +560,9 @@ What cannot be made equal:
   adapter yourself, and pairings made after a copy, are not handed over;
 - a MAC address you set by hand on a bridge, a bond or a VLAN. It is handed over
   only where a network program's own settings hold it;
+- a MAC address that something else than NetworkManager's settings gave a Wi-Fi
+  card NetworkManager manages, if the card has no connection at that moment.
+  It is not handed over, and `activate` does not say so;
 - how the volume's system names cards and sets their addresses, if its
   `systemd/network/99-default.link` differs from the decoy's: `check` and
   `activate` say so;
