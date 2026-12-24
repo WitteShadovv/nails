@@ -866,7 +866,7 @@ def unnamed(vm: VM, found: Findings) -> None:
         f"set -e; test ! -e {RECENT}; mkdir -p {sbin} $(dirname {RECENT}); "
         f"mv {MNT}/nails {sbin}/nails; ln -s usr/local/sbin/nails {MNT}/nails; "
         f"echo '<bookmark href=\"file://{MNT}/x.odt\"/>' > {RECENT}; "
-        f"cp -L {MNT}/nails /run/nails-elsewhere"
+        f"cp -L {MNT}/nails /root/nails-elsewhere"
     )
     code, payload = verify(vm, f"{MNT}/nails", "--deep", config=False)
     text = messages(payload)
@@ -876,11 +876,11 @@ def unnamed(vm: VM, found: Findings) -> None:
     )
     areas = str(payload.get("areas_not_checked"))
     found.expect(UNKNOWN not in areas, f"verify does not know the volume: {areas}")
-    _, payload = verify(vm, "/run/nails-elsewhere", "--deep", config=False)
+    _, payload = verify(vm, "/root/nails-elsewhere", "--deep", config=False)
     areas = str(payload.get("areas_not_checked"))
     found.expect(UNKNOWN in areas, f"verify hides that it knows no volume: {areas}")
     vm.must(
-        f"set -e; rm {RECENT} {MNT}/nails /run/nails-elsewhere; "
+        f"set -e; rm {RECENT} {MNT}/nails /root/nails-elsewhere; "
         f"mv {sbin}/nails {MNT}/nails; rm -r {MNT}/usr"
     )
 

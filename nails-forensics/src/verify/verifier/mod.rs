@@ -239,17 +239,21 @@ impl<F: Filesystem> Verifier<F> {
 
     /// The path the deep scan looks for in recent-files lists and in the
     /// journal: the hidden volume root the configuration names, or the one
-    /// derived from where the program lies while that is a mount point. A
-    /// program that lies elsewhere (on the decoy, in a live system's
-    /// download folder) says nothing of where the volume is mounted, and its
-    /// own folder's name stands in every log.
+    /// derived from where the program lies while a device-mapper device, as
+    /// an opened volume is one, is mounted there. A program that lies
+    /// elsewhere (on the decoy, at the top of /run or of a USB stick) says
+    /// nothing of where the volume is mounted, and its own folder's name may
+    /// stand in every log.
     fn volume_path(&self) -> Option<&Path> {
         let root = self.hidden_root()?;
         let mounted = || {
             root.parent().is_some()
-                && self
-                    .mount_table()
-                    .is_ok_and(|table| table.iter().any(|mount| mount.mount_point == root))
+                && self.mount_table().is_ok_and(|table| {
+                    nails_sys::mountinfo::top_mount_at(&table, root).is_some_and(|mount| {
+                        let source = mount.source.to_string_lossy();
+                        source.starts_with("/dev/mapper/") || source.starts_with("/dev/dm-")
+                    })
+                })
         };
         (self.root_is_configured() || mounted()).then_some(root)
     }

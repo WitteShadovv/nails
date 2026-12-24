@@ -206,13 +206,18 @@ fn the_volumes_own_path_is_searched_or_listed_as_not_checked() {
         let mut areas = result.areas_not_checked.iter();
         areas.any(|area| area.starts_with("traces that name the volume only by its mount point"))
     };
-    for mounted in [true, false] {
+    // What is mounted there, and whether that can be an opened volume. A
+    // tmpfs (/run) and a USB stick are mount points too.
+    for (on, mounted) in [
+        ("254:3 / ROOT rw - ext4 /dev/mapper/data rw", true),
+        ("254:3 / ROOT rw - ext4 /dev/dm-3 rw", true),
+        ("0:25 / ROOT rw - tmpfs tmpfs rw", false),
+        ("8:17 / ROOT rw - vfat /dev/sdb1 rw", false),
+        ("254:3 / /elsewhere rw - ext4 /dev/mapper/data rw", false),
+    ] {
         let fs = MockFilesystem::new();
-        let line = format!(
-            "40 1 254:3 / {} rw - ext4 /dev/mapper/data rw\n",
-            root.display()
-        );
-        fs.mock_add_file("/proc/self/mountinfo", if mounted { &line } else { "" });
+        let line = format!("40 1 {on}\n").replace("ROOT", &root.display().to_string());
+        fs.mock_add_file("/proc/self/mountinfo", &line);
         let entry = format!("<bookmark href=\"file://{}/x.odt\"/>", root.display());
         fs.mock_add_file("/root/.local/share/recently-used.xbel", &entry);
         let record = format!("gvfsd: opened {}/x.odt", root.display());
