@@ -232,7 +232,8 @@ distribution sections below give the commands.
   `-s -`, or disable it.
 - **No fapolicyd** (`fapolicyd`), off for good before you unlock the volume.
 - **Nothing that watches the volume's files** (`watch-mark`): close file manager
-  windows on the volume and stop indexers that look into it.
+  windows on the volume and stop indexers that look into it, or
+  [open it where the desktop does not see it](kexec-preview.md#each-day-the-line-that-opens-the-volume).
 - **No saved disk passphrase** in a GNOME keyring or KWallet (`secret-store`):
   never let the desktop "remember" the volume's passphrase.
 - **A hardware clock nothing else holds** (`clock`): no `hwclock` running and no

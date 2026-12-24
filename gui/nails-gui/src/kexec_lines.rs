@@ -343,6 +343,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "A module could not be read. See the text.",
     ),
     (
+        "mount-elsewhere",
+        "The desktop mounted the volume a second time. Unmount it there, turn the automount of encrypted and removable disks off, then try again.",
+    ),
+    (
         "network-mode",
         "The volume's system was built without its network setting. Run init again.",
     ),

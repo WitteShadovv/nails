@@ -110,7 +110,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/platform.rs": (1, KERNEL),
     "nails-kexec/src/power.rs": (2, KERNEL),
     "nails-kexec/src/pre_entry.rs": (
-        14,
+        15,
         "/proc, /sys, paths beneath a quietly opened home, the kept copy",
     ),
     "nails-kexec/src/recorded.rs": (5, KERNEL),

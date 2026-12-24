@@ -125,6 +125,39 @@ KDE's Kiosk locks on Plasma, where the desktop's widgets stay locked too), so
 a wallpaper change cannot remove it. If you do not see your colour, you are
 not in the volume's system. Other desktops get no marker yet.
 
+### Each day: the line that opens the volume
+
+You can mount the volume where the desktop does not see it: in a mount
+namespace of its own, below `/run`, with `activate` started in it. It is one
+line, typed with shell history off, on the prepared and restarted decoy:
+
+```bash
+sudo unshare --mount --propagation private sh -c 'mkdir -p /run/data &&
+  cryptsetup open --disable-keyring /dev/sdX2 data &&
+  mount -o noatime /dev/mapper/data /run/data && /run/data/nails activate
+  umount /run/data 2>/dev/null; cryptsetup close data 2>/dev/null'
+```
+
+The mount exists only in that namespace, so a file manager or an indexer of
+the desktop cannot open its files and set a watch on them (`watch-mark`). The
+mapping does not: device-mapper has no namespaces, so `/dev/mapper/data` is
+visible to the whole system, udisks included. The last line closes it again
+after a refusal, and then the whole line can be run again. `/run` is RAM, so
+the mount point leaves nothing on a disk.
+
+Turn the desktop's automount of encrypted and removable disks off long before
+the first unlock. If the desktop mounts the mapping all the same, it does so in
+the system's first mount namespace. `activate` looks there too, and refuses
+(`mount-elsewhere`). To check without entering, put `check` in place of
+`activate`.
+
+For a VeraCrypt volume give `cryptsetup open` its type, its hash and its
+cipher, such as `--type tcrypt --tcrypt-hidden --hash sha512 --cipher aes`:
+without the last two it tries every hash and every cipher on the header, which
+takes long. Use a neutral mapping name and mount point.
+
+No automated test runs this line yet.
+
 ### The program's place on the volume
 
 The program has one name and one place. You copy `nails` and `nails-init` to

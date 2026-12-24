@@ -503,6 +503,7 @@ const REFUSAL_IDS: &[&str] = &[
     "module-missing",
     "module-name",
     "module-unreadable",
+    "mount-elsewhere",
     "network-mode",
     "no-diskseq",
     "not-confirmed",

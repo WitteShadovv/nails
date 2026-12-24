@@ -57,6 +57,11 @@
 //!   `SolidLuks`). A home's keyring is looked into with `O_NOATIME`,
 //!   never across a mount, and a home on an idle automount refuses.
 //!
+//! - `mount-elsewhere`: run in a mount namespace of its own (the daily
+//!   line of docs/kexec-preview.md), the volume is also mounted in the
+//!   system's first namespace, as a desktop's automount does. This
+//!   namespace's own mount table does not show that mount.
+//!
 //! What these checks do not see: a logger in a network namespace of its
 //! own (the sockets are read from this one's), a daemon that closes its
 //! log file between writes and holds none of the inputs above, keyrings
@@ -1048,6 +1053,47 @@ pub fn marks(target: Target) -> Result<Vec<Refusal>, Refusal> {
     marks_at(&Places::real(), target)
 }
 
+/// The mount of the device `dev` in `pid1_mounts` (the first mount
+/// namespace's table), when this program runs in another (`own_ns` and
+/// `pid1_ns`, the links `ns/mnt`): a desktop that automounts mounts the
+/// volume there, out of sight of this namespace's own checks.
+pub fn judge_elsewhere(
+    own_ns: &str,
+    pid1_ns: &str,
+    pid1_mounts: &[MountEntry],
+    dev: DevNum,
+) -> Option<Refusal> {
+    if own_ns == pid1_ns {
+        return None;
+    }
+    let mount = pid1_mounts.iter().find(|m| DevNum::parse(&m.dev).is_ok_and(|d| d == dev))?;
+    let text = format!(
+        "the volume is mounted at {} in the system's first mount namespace too, where the \
+         desktop and its indexers reach its files",
+        mount.mount_point.display().to_string().escape_debug()
+    );
+    let fix = "unmount it there (udisksctl unmount), turn the desktop's automount of \
+               encrypted and removable disks off, then try again";
+    Some(Refusal::new("mount-elsewhere", with_fix(text, fix)))
+}
+
+/// [`judge_elsewhere`] for the volume of `dev`, read under `proc`.
+fn elsewhere(proc: &Path, dev: DevNum) -> Result<Option<Refusal>, Refusal> {
+    let link = |path: PathBuf| {
+        std::fs::read_link(&path)
+            .map(|link| link.to_string_lossy().into_owned())
+            .map_err(unreadable(path.display()))
+    };
+    let own = link(proc.join("self/ns/mnt"))?;
+    let first = link(proc.join("1/ns/mnt"))?;
+    if own == first {
+        return Ok(None);
+    }
+    let at = proc.join("1/mountinfo");
+    let mounts = mountinfo::read_mountinfo_at(&at).map_err(unreadable(at.display()))?;
+    Ok(judge_elsewhere(&own, &first, &mounts, dev))
+}
+
 /// Every refusal of this module for the volume `target`, read under
 /// `places`.
 pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
@@ -1064,6 +1110,7 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
     refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
+    refused.extend(elsewhere(&places.proc, target.dev)?);
     Ok(refused)
 }
 

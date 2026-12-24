@@ -395,6 +395,9 @@ fn record_remedy(id: &str) -> Option<Text> {
         "watch-mark" => {
             Some(terminal!("close the window or end the program that watches the volume's files"))
         }
+        "mount-elsewhere" => Some(terminal!(
+            "unmount the volume where the desktop mounted it, and turn the desktop's automount of encrypted and removable disks off"
+        )),
         _ => None,
     }
 }

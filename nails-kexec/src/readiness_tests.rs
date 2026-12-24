@@ -65,6 +65,7 @@ const CHECKED: &[&str] = &[
     "module-missing",
     "module-name",
     "module-unreadable",
+    "mount-elsewhere",
     "vmd",
     "kexec-load",
     "kexec-unload",
