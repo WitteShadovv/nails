@@ -120,6 +120,7 @@ class StubMachine:
         self.taken = {False: 3, True: 0}
         self.saved = "[0]\nappId=org.kde.konsole\n"
         self.kept = ""
+        self.cores = {"control": "/var/lib/systemd/coredump/core.x\n"}
 
     def _file(self, path: str) -> bytes:
         if path.endswith("-listing.json"):
@@ -161,6 +162,11 @@ class StubMachine:
                 },
             }
             return 8, json.dumps(refused) + "\n"
+        if "/proc/sys/kernel/core_pattern" in command:
+            return 0, "|/lib/systemd/systemd-coredump %P\n"
+        if "/var/lib/systemd/coredump" in command:
+            who = command.split("window-trace-crash-")[1].split()[0]
+            return 0, self.cores.get(who, "")
         if "^(Gid|Groups):" in command:
             return 0, "Gid:\t65534\t65534\t65534\t65534\nGroups:\t \n"
         if "plasmasessionrestorestaterc" in command:
@@ -287,8 +293,21 @@ class TraceTest(unittest.TestCase):
         self.trace.refresh_packages()
         self.trace.run_phases()
         self.trace.analyse()
+        self.assertEqual(self.trace.crash(), [])
         self.assertEqual(self.trace.kept_at_logout(), [])
         self.assertEqual(self.trace.files_holding_the_clip_canary(), [])
+
+    def test_a_crash_reports_what_the_window_or_its_helper_left(self) -> None:
+        self.trace.login()
+        self.trace.gate()
+        self.machine.cores["helper"] = "/var/lib/systemd/coredump/core.y\n"
+        self.assertEqual(
+            self.trace.crash(), ["helper: /var/lib/systemd/coredump/core.y"]
+        )
+        # A control that leaves nothing shows nothing about the window.
+        self.machine.cores = {}
+        with self.assertRaisesRegex(AssertionError, "left nothing"):
+            self.trace.crash()
 
     def test_the_logout_reports_what_the_desktop_kept_of_the_window(self) -> None:
         self.trace.login()
