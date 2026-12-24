@@ -38,7 +38,7 @@ mod invoker;
 mod runtime_dir;
 mod spawn;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use nails_core::RuntimeEnv;
@@ -153,7 +153,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
     let quiet = nails_sys::decoy::quiet()
         .map_err(|error| Refusal::new(ExitStatus::Unsupported, "unreadable", error.to_string()))?;
     let operator = operator(env, &engine)?;
-    let place = gate::admit(
+    let (place, desktop) = gate::admit(
         env,
         &engine,
         operator.uid,
@@ -192,10 +192,17 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
                 WINDOW_GID
             },
         },
+        // The desktop the gate judged comes first: sudo may have dropped it
+        // (Fedora), and the window's app id depends on it.
         vars: nails_api::window_env::vars(
-            env.inherited
+            desktop
                 .iter()
-                .filter(|(name, _)| gate::passes(place, name)),
+                .map(|desktop| (OsStr::new("XDG_CURRENT_DESKTOP"), OsStr::new(desktop)))
+                .chain(
+                    env.inherited
+                        .iter()
+                        .filter(|(name, _)| gate::passes(place, name)),
+                ),
             &runtime,
             &own_dir,
         ),

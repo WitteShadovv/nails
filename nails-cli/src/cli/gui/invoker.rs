@@ -25,20 +25,32 @@
 //!
 //! A shell can be older than the desktop it types on: a tmux server of an
 //! earlier login still hands out that login's values. The session's type is
-//! therefore the one logind knows of the operator's session at the seat,
-//! where it names one ([`live_type`]). logind knows no `XDG_CURRENT_DESKTOP`.
+//! therefore the one logind knows of the operator's session at the seat, and
+//! a desktop whose session name there is another's refuses ([`live`],
+//! [`contradicts`]). logind knows no `XDG_CURRENT_DESKTOP`, and no name at
+//! all of some sessions.
 
 use std::path::Path;
 
 /// Where logind keeps one file per session, in RAM.
 pub(super) const SESSIONS: &str = "/run/systemd/sessions";
 
-/// The type (`wayland`, `x11`) of `uid`'s active session at a seat, from
-/// logind's files in `sessions`; none where they name none, or more than one
-/// type.
-pub(super) fn live_type(sessions: &Path, uid: u32) -> Option<String> {
-    let mut types: Vec<String> = std::fs::read_dir(sessions)
-        .ok()?
+/// What logind knows of the operator's session at the seat.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct Live {
+    /// Its type, `wayland` or `x11`.
+    pub(super) session_type: Option<String>,
+    /// Its `XDG_SESSION_DESKTOP`, where the login manager set one.
+    pub(super) desktop: Option<String>,
+}
+
+/// `uid`'s active session at a seat, from logind's files in `sessions`;
+/// nothing where there is none, or more than one.
+pub(super) fn live(sessions: &Path, uid: u32) -> Live {
+    let Ok(entries) = std::fs::read_dir(sessions) else {
+        return Live::default();
+    };
+    let mut found = entries
         .flatten()
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .filter_map(|session| {
@@ -47,11 +59,27 @@ pub(super) fn live_type(sessions: &Path, uid: u32) -> Option<String> {
                 && is("CLASS=")?.starts_with("user")
                 && is("ACTIVE=")? == "1"
                 && is("SEAT=").is_some();
-            theirs.then(|| is("TYPE=").map(str::to_string)).flatten()
-        })
-        .collect();
-    types.dedup();
-    (types.len() == 1).then(|| types.remove(0))
+            theirs.then(|| Live {
+                session_type: is("TYPE=").map(str::to_string),
+                desktop: is("DESKTOP=").map(str::to_string),
+            })
+        });
+    match (found.next(), found.next()) {
+        (Some(one), None) => one,
+        _ => Live::default(),
+    }
+}
+
+/// Whether the session name `live` (`gnome`, `gnome-wayland`, `KDE`,
+/// `plasma`) is of another desktop than every one `desktop`, an
+/// `XDG_CURRENT_DESKTOP`, names.
+pub(super) fn contradicts(desktop: &str, live: &str) -> bool {
+    let live = live.to_ascii_lowercase();
+    !desktop.split(':').any(|name| {
+        let name = name.to_ascii_lowercase();
+        !name.is_empty()
+            && (live.starts_with(&name) || (name == "kde" && live.starts_with("plasma")))
+    })
 }
 
 /// How far up the gate looks: the launcher's parent, sudo and its monitor
@@ -146,12 +174,12 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn the_live_session_at_the_seat_names_the_type() {
+    fn the_live_session_at_the_seat_names_its_type_and_desktop() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let session = |name: &str, text: &str| {
             fs::write(dir.path().join(name), text).expect("a session file");
         };
-        assert_eq!(live_type(&dir.path().join("none"), 1000), None);
+        assert_eq!(live(&dir.path().join("none"), 1000), Live::default());
         // The user's manager and an ssh login have no seat, a greeter is
         // another account's, and a session behind another is not active.
         session("2", "UID=1000\nACTIVE=1\nTYPE=unspecified\nCLASS=manager\n");
@@ -161,18 +189,41 @@ mod tests {
             "5",
             "UID=1000\nACTIVE=0\nTYPE=x11\nCLASS=user\nSEAT=seat0\n",
         );
-        assert_eq!(live_type(dir.path(), 1000), None);
+        assert_eq!(live(dir.path(), 1000), Live::default());
         session(
             "1",
             "# This is private data.\nUID=1000\nACTIVE=1\nTYPE=wayland\n\
-             ORIGINAL_TYPE=tty\nCLASS=user\nSEAT=seat0\n",
+             ORIGINAL_TYPE=tty\nCLASS=user\nSEAT=seat0\nDESKTOP=gnome\n",
         );
-        assert_eq!(live_type(dir.path(), 1000).as_deref(), Some("wayland"));
+        let one = live(dir.path(), 1000);
+        assert_eq!(one.session_type.as_deref(), Some("wayland"));
+        assert_eq!(one.desktop.as_deref(), Some("gnome"));
         session(
             "6",
             "UID=1000\nACTIVE=1\nTYPE=x11\nCLASS=user\nSEAT=seat1\n",
         );
-        assert_eq!(live_type(dir.path(), 1000), None);
+        assert_eq!(live(dir.path(), 1000), Live::default());
+    }
+
+    #[test]
+    fn a_session_of_another_desktop_contradicts_an_old_shells_name() {
+        for (desktop, live) in [
+            ("GNOME", "gnome"),
+            ("GNOME", "gnome-wayland"),
+            ("ubuntu:GNOME", "ubuntu"),
+            ("KDE", "KDE"),
+            ("KDE", "plasma"),
+        ] {
+            assert!(!contradicts(desktop, live), "{desktop} {live}");
+        }
+        for (desktop, live) in [
+            ("GNOME", "KDE"),
+            ("GNOME", "plasma"),
+            ("KDE", "gnome"),
+            ("", "x"),
+        ] {
+            assert!(contradicts(desktop, live), "{desktop} {live}");
+        }
     }
 
     /// A fake procfs with one process per `(pid, ppid, real, effective, environ)`.
