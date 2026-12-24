@@ -10,14 +10,14 @@ pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, firmware, guard, header, journal, network, offer, platform, pre_entry, report,
-    settings, volume,
+    Cancel, Refusal, firmware, guard, header, iommu, journal, network, offer, platform, pre_entry,
+    report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{
-    attached, clock, close, crashlog, drive, gpu, initrd, iommu, kernel, load, logind, memfd,
-    netdma, stack,
+    attached, clock, close, crashlog, drive, gpu, initrd, kernel, load, logind, memfd, netdma,
+    stack,
 };
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};

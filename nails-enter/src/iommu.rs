@@ -19,7 +19,10 @@
 //! Protection), but a kernel that is off by default then puts every
 //! trusted device in passthrough unless `intel_iommu=on` is on its command
 //! line. On AMD a PASID-capable device (a Radeon iGPU) gets passthrough by
-//! default; `amd_iommu=force_isolation` stops that.
+//! default; `amd_iommu=force_isolation` stops that up to Linux 7.3. From
+//! 7.4 on the kernel keeps AMD graphics in passthrough whatever the word
+//! says: still refused here, and the caller gives that refusal a text of
+//! its own, which names the older kernels.
 
 use crate::Refusal;
 use std::io;
