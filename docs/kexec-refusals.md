@@ -34,6 +34,25 @@ need the change made **before you unlock the volume**: turn the service off,
 restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 `log-audit`, `log-accounting`, `smartd-log`, `fapolicyd`).
 
+Turning a logger off stops new records and leaves the old ones. If you unlocked
+the volume, mounted it or ran `init` while the journal, a syslog daemon or
+auditd wrote to the disk, sudo logged those commands with their dates and the
+volume's path. `check` warns (`old-records`) while such files are there; it does
+not read them. After the restart, and before you unlock the volume, delete them:
+
+```bash
+sudo rm -r /var/log/journal                       # the journal
+sudo rm -r /var/log/audit                         # auditd
+sudo find /var/log -maxdepth 1 -type f \( -name 'auth.log*' -o -name 'syslog*' \
+  -o -name 'secure*' -o -name 'messages*' \) -delete   # a syslog daemon
+```
+
+`journalctl --vacuum-time` is not enough: it leaves the journal file that was in
+use. Deleting does not erase. On an SSD, and on a file system with snapshots or
+copy-on-write, the old data can stay readable, and an examiner can see that a
+system in use has no old logs. The one sure way is never to have had the record:
+set up a decoy's logging before the first unlock.
+
 ## Stock setups, by distribution
 
 ### Everywhere
@@ -71,9 +90,9 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 
 | Found | Identifier | What to do |
 |---|---|---|
-| The journal kept on disk | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart. |
-| A syslog daemon (rsyslog, syslog-ng, a syslogd) | `decoy-persistence`, `log-syslog` | `sudo systemctl mask --now syslog.socket rsyslog.service`, or remove the package; then restart. |
-| auditd | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart. |
+| The journal kept on disk | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart and delete `/var/log/journal`. |
+| A syslog daemon (rsyslog, syslog-ng, a syslogd) | `decoy-persistence`, `log-syslog` | `sudo systemctl mask --now syslog.socket rsyslog.service`, or remove the package; then restart and delete its files in `/var/log`. |
+| auditd | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart and delete `/var/log/audit`. |
 | The `acct` package, whose unit turns process accounting on when it is installed | `log-accounting` | `sudo systemctl mask --now acct.service`, or remove the package; delete the files in `/var/log/account`; then restart. |
 | kdump-tools armed, or a crash kernel loaded | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
 | plocate | `locate-database` | `sudo apt purge plocate`, or mask `plocate-updatedb.timer` and `plocate-updatedb.service` and remove `/etc/cron.daily/plocate`. |
@@ -90,7 +109,7 @@ Everything in the Debian table, and:
 
 | Found | Identifier | What to do |
 |---|---|---|
-| rsyslog, started by `syslog.socket` | `decoy-persistence`, `log-syslog` | Mask both: `sudo systemctl mask --now syslog.socket rsyslog.service`, then restart. |
+| rsyslog, started by `syslog.socket` | `decoy-persistence`, `log-syslog` | Mask both: `sudo systemctl mask --now syslog.socket rsyslog.service`, then restart and delete its files in `/var/log`. |
 | apport | `crash-reporter` | `sudo systemctl disable --now apport.service`. Where systemd-coredump is installed, also mask `apport-coredump-hook@.service`. |
 | kerneloops, where installed, while every user may read the kernel log | `crash-reporter` | Stop and disable it, or set `kernel.dmesg_restrict=1`. |
 | kdump-tools, armed by default from 24.10 where installed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
@@ -102,8 +121,8 @@ Everything in the Debian table, and:
 
 | Found | Identifier | What to do |
 |---|---|---|
-| The journal kept on disk, Fedora's default | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart. |
-| auditd, Fedora's default; its unit refuses a plain `systemctl stop` | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart. |
+| The journal kept on disk, Fedora's default | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart and delete `/var/log/journal`. |
+| auditd, Fedora's default; its unit refuses a plain `systemctl stop` | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart and delete `/var/log/audit`. |
 | psacct, where installed and enabled | `log-accounting` | `sudo systemctl mask --now psacct.service`, delete the files in `/var/account`, then restart. |
 | kdump armed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump`, then restart. |
 | tuned started with its log file (`tuned -l`, as Fedora's unit starts it) | `decoy-persistence` | A drop-in that starts it without `-l`: see [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |
@@ -223,9 +242,9 @@ the advice.
 | `incremental-history-flush` | A warning: the shell writes, or may write, each command as it starts it. | Turn that option off for the shell you type into. |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
 | `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. | Turn it off for good, delete the records it kept (`/var/log/account`, `/var/account`, `/var/log/atop`), since they date the programs that ran, `nails` too, restart, and unlock the volume only after that. |
-| `log-audit` | An audit daemon writes its records to a disk. | Turn it off, restart, and unlock the volume only after that. |
-| `log-journal` | The journal is kept on a disk. | Make it volatile, restart, and unlock the volume only after that. |
-| `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart, and unlock the volume only after that. |
+| `log-audit` | An audit daemon writes its records to a disk. | Turn it off, restart, delete the records it kept, and unlock the volume only after that. |
+| `log-journal` | The journal is kept on a disk. | Make it volatile, restart, delete the old journal, and unlock the volume only after that. |
+| `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart, delete the files it kept, and unlock the volume only after that. |
 | `outer-volume` | A warning: a read-write outer volume of the same device is open. | Close the outer volume. |
 | `residue-catalog` | Warns only: LVM's metadata archive, udisks2's state or another channel of the [residue catalog](residue-catalog.md) is live. | Read what the text says of each; it does not block. |
 | `secret-store` | A keyring holds a saved disk passphrase. | Remove it from the keyring. |

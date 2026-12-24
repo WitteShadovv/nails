@@ -365,15 +365,27 @@ fn logger(process: &Process, inputs: &Inputs) -> Option<(&'static str, String)> 
 
 /// The loggers among `processes` that keep a record on a disk.
 pub fn judge_logs(processes: &[Process], inputs: &Inputs) -> Vec<Refusal> {
-    const JOURNAL_FIX: &str = "set Storage=volatile in journald's settings (journald.conf or a \
-                               drop-in), then restart this computer, and unlock the volume only \
-                               after that";
-    let syslog_fix = format!("stop and disable that program and its socket, {LATER}");
-    let audit_fix = format!("stop and disable the audit daemon, {LATER}");
+    // What each wrote before stays on the disk when it is off.
+    let fix = |off: &str, kept: &str| {
+        format!(
+            "{off}, then restart this computer, delete what it kept so far ({kept}), since that \
+             holds the commands you ran with sudo, the volume's path among them, and unlock the \
+             volume only after that; on an SSD deleted data can stay readable"
+        )
+    };
+    let journal_fix = fix(
+        "set Storage=volatile in journald's settings (journald.conf or a drop-in)",
+        "sudo rm -r /var/log/journal",
+    );
+    let syslog_fix = fix(
+        "stop and disable that program and its socket",
+        "its files in /var/log: auth.log, syslog, secure and messages, the rotated ones too",
+    );
+    let audit_fix = fix("stop and disable the audit daemon", "sudo rm -r /var/log/audit");
     let mut refused = Vec::new();
     for (id, text) in processes.iter().filter_map(|process| logger(process, inputs)) {
         refused.push(match id {
-            "log-journal" => Refusal::new("log-journal", with_fix(text, JOURNAL_FIX)),
+            "log-journal" => Refusal::new("log-journal", with_fix(text, &journal_fix)),
             "log-audit" => Refusal::new("log-audit", with_fix(text, &audit_fix)),
             _ => Refusal::new("log-syslog", with_fix(text, &syslog_fix)),
         });

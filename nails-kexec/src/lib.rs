@@ -114,6 +114,7 @@ pub mod media;
 pub mod network;
 pub mod nix_run;
 pub mod offer;
+pub mod old_records;
 pub mod password;
 pub mod platform;
 pub mod power;

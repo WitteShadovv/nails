@@ -401,6 +401,14 @@ def refusals(vm: VM, found: Findings) -> None:
         for fault in FAULTS:
             wrong = fault_wrong(checked, fault, fault in left)
             found.expect(not wrong, at + "; ".join(wrong), fault.row)
+        # A logger that is off leaves its files: auditd's stay to the end,
+        # and the journal's go with its remedy.
+        old = "".join(x.text for x in checked.get("old-records", []))
+        journal = any(fault.window == "log-journal" for fault in left)
+        found.expect(
+            "/var/log/audit" in old and ("/var/log/journal" in old) == journal,
+            f"{at}check does not name the logs that are left: {old!r}",
+        )
         named = sorted(set(GONE.findall(output)))
         found.expect(not named, f"{at}check names what the program refuses: {named}")
         entered = program(vm, MNT, "activate")

@@ -477,15 +477,15 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "log-audit",
-        "An audit daemon writes its records to a disk. Turn it off, restart, and unlock the volume only after that.",
+        "An audit daemon writes its records to a disk. Turn it off, restart, delete the records it kept in /var/log/audit, and unlock the volume only after that.",
     ),
     (
         "log-journal",
-        "The journal is kept on a disk. Make it volatile, restart, and unlock the volume only after that.",
+        "The journal is kept on a disk. Make it volatile, restart, delete the old journal in /var/log/journal, and unlock the volume only after that.",
     ),
     (
         "log-syslog",
-        "A syslog daemon takes the system's messages. Turn it and its socket off, restart, and unlock the volume only after that.",
+        "A syslog daemon takes the system's messages. Turn it and its socket off, restart, delete the files it kept in /var/log, and unlock the volume only after that.",
     ),
     (
         "secret-store",

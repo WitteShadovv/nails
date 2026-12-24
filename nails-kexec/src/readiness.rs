@@ -385,7 +385,7 @@ fn record_remedy(id: &str) -> Option<Text> {
             "accept the controller's log: add the `accept-controller-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer without one"
         )),
         "log-audit" => Some(terminal!(
-            "turn the audit daemon off, restart, and unlock the volume only after that"
+            "turn the audit daemon off, restart, delete the records it kept in /var/log/audit, and unlock the volume only after that"
         )),
         "core-dump" => Some(terminal!(
             "run it as root on the computer itself, outside a container or sandbox that forbids the setting"
@@ -397,10 +397,10 @@ fn record_remedy(id: &str) -> Option<Text> {
             "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
         )),
         "log-journal" => Some(terminal!(
-            "make the journal volatile, restart, and unlock the volume only after that"
+            "make the journal volatile, restart, delete the old journal in /var/log/journal, and unlock the volume only after that"
         )),
         "log-syslog" => Some(terminal!(
-            "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
+            "turn the syslog daemon and its socket off, restart, delete the files it kept in /var/log, and unlock the volume only after that"
         )),
         "secret-store" => Some(terminal!("remove the saved disk passphrase from the keyring")),
         "smartd-log" => Some(terminal!(
@@ -689,6 +689,10 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         }
         Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
         Err(refusal) => report.refused(&refusal),
+    }
+    match crate::old_records::check() {
+        Some(note) => report.warn("old-records", &note),
+        None => report.ready("old-records", "no log from before is on this system's disk"),
     }
     let read = clock::read(Path::new(clock::RTC)).map_err(|e| activate::clock_unread(&e));
     report.step("clock", "the hardware clock reads", read);

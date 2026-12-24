@@ -13,6 +13,9 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+- The fixes for a journal, a syslog daemon or an audit daemon on the disk now say that the records
+  it already wrote stay there and how to delete them. `check` warns (`old-records`) while the disk
+  holds such logs.
 - `verify` finds the volume's path when it runs from a volume that `init` set up, and says when it
   does not know that path. The setup traces of `--examiner` count in its headline and its exit code
   (10 for warnings).

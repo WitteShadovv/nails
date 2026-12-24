@@ -188,7 +188,8 @@ The journal holds your unlock and mount commands, `activate`, and the decoy's
 shutdown. On a volatile journal all of it is in RAM and is not carried into
 the session. The next power-on starts an empty journal. `init` and
 `init --clone` do **not** check the journal, so make it volatile before you run
-them.
+them. A journal that was on the disk until then stays there and keeps those
+commands: [delete it](kexec-refusals.md).
 
 ### Shell history hardening
 

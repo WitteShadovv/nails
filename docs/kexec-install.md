@@ -621,7 +621,9 @@ the close and enters nothing; each refusal has a `fix:` line under it:
 sudo /mnt/data/nails check
 ```
 
-Fix what it refuses and run it again until it ends with `Ready`. Then:
+Fix what it refuses and run it again until it ends with `Ready`. A log you turn off
+keeps what it wrote before, with the commands that opened the volume: delete it
+too ([how](kexec-refusals.md)). Then:
 
 ```bash
 sudo /mnt/data/nails activate
