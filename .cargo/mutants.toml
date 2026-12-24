@@ -56,7 +56,7 @@ exclude_re = [
     # one distinct bit (RDONLY is none), and no caller of InRoot::at passes
     # the CLOEXEC it adds, so `^` in place of a `|` between them passes the
     # same flags.
-    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|read|create_new)$',
+    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|plain_way|read|create_new)$',
 
     # The clone reads the running system (clone.rs) with flags that are each
     # one distinct bit: look's statx mask (TYPE, MODE), entries' and

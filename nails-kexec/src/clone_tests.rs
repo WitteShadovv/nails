@@ -1151,6 +1151,46 @@ fn a_look_in_the_copy_fails_on_an_error_other_than_a_missing_name() {
     assert_eq!(through_a_file.kind(), std::io::ErrorKind::NotADirectory);
 }
 
+#[test]
+fn a_plain_way_has_no_link_or_nothing_there_yet() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("usr/bin")).expect("mkdir");
+    std::fs::write(dir.path().join("usr/f"), "text").expect("write");
+    std::os::unix::fs::symlink("bin", dir.path().join("usr/sbin")).expect("link");
+    let copy = InRoot::open(dir.path()).expect("open");
+    for rel in ["usr", "usr/bin", "usr/f", "usr/sbin", "usr/missing", "missing", "missing/x"] {
+        copy.plain_way(rel).expect(rel);
+    }
+}
+
+#[test]
+fn a_link_to_anything_but_a_directory_beside_it_is_no_plain_way() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("usr/bin/deep")).expect("mkdir");
+    std::fs::write(dir.path().join("usr/f"), "text").expect("write");
+    let copy = InRoot::open(dir.path()).expect("open");
+    // `../usr/bin` ends beside the link, but leaves its directory on the way.
+    for to in ["/usr/bin", "../usr/bin", "..", "bin/deep", "f", "missing"] {
+        let link = dir.path().join("usr/l");
+        std::os::unix::fs::symlink(to, &link).expect("link");
+        let refused = copy.plain_way("usr/l").expect_err(to).to_string();
+        assert_eq!(refused, "usr/l in the copy is a link that leads out of its directory", "{to}");
+        std::fs::remove_file(&link).expect("unlink");
+    }
+}
+
+/// Only a missing parent is a plain way. A socket in its place fails the
+/// look as no directory (`O_DIRECTORY`); an open for reading would fail
+/// with another error (`ENXIO`), and one of a pipe would wait for a writer.
+#[test]
+fn a_parent_that_is_no_directory_is_no_plain_way() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("s")).expect("a socket");
+    let copy = InRoot::open(dir.path()).expect("open");
+    let refused = copy.plain_way("s/x").expect_err("a socket is on the way");
+    assert_eq!(refused.kind(), std::io::ErrorKind::NotADirectory);
+}
+
 /// The walk to a directory only looks at the directories on its way
 /// (`O_PATH`): one this user may not read is no obstacle. Root reads every
 /// directory, so the test proves nothing there and is skipped.
@@ -1693,4 +1733,31 @@ fn a_signal_stops_the_copy() {
     assert_eq!(refusal.id, "cancelled");
     assert!(refusal.text.contains("make a new file system"), "{}", refusal.text);
     assert_eq!(stopped(&crate::Cancel::default(), PARTIAL), Ok(()));
+}
+
+/// The clone's copy asked on real mounts, in a user and mount namespace.
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_path;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    /// The way up from a mount's root is the directory it is mounted in, so
+    /// only `NO_XDEV` tells a mount beside the link from the copy's own
+    /// directory.
+    #[test]
+    fn a_link_to_a_mount_beside_it_is_no_plain_way() {
+        let test = test_path!(a_link_to_a_mount_beside_it_is_no_plain_way);
+        let _ = Rerun::new(test).in_user_mount_ns().run(|| {
+            let root = ScratchTmpfs::new("");
+            let beside = root.mkdir("usr/bin");
+            std::os::unix::fs::symlink("bin", root.path().join("usr/sbin")).expect("link");
+            let copy = InRoot::open(root.path()).expect("open");
+            copy.plain_way("usr/sbin").expect("a directory of the copy");
+            let flags = nix::mount::MsFlags::empty();
+            nix::mount::mount(Some("tmpfs"), &beside, Some("tmpfs"), flags, None::<&str>)
+                .expect("mount a tmpfs");
+            let refused = copy.plain_way("usr/sbin").expect_err("a mount").to_string();
+            assert!(refused.ends_with("is a link that leads out of its directory"), "{refused}");
+        });
+    }
 }
