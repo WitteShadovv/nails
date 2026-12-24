@@ -1033,8 +1033,7 @@ fn the_registry_names_the_module_link_init_stages() {
     // The staged module source is the link `nails init` creates in the root
     // overlay's upper, so a verify run with the hidden volume mounted finds it.
     let root = std::path::Path::new("/mnt/hidden");
-    let staged =
-        nails_platform::nixos::config::hidden_etc_nixos(root).join("nails/configuration.nix");
+    let staged = root.join("root/upper/etc/nixos/nails/configuration.nix");
     assert_eq!(
         crate::artifacts::artifact("nixos-module-source")
             .unwrap()
