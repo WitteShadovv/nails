@@ -59,6 +59,13 @@ line-count:
 orphan-modules:
     ./scripts/check-orphan-modules.sh
 
+# Type-check every fuzz target: the fuzz crate is a workspace of its own, which
+# no other recipe builds, so a change to an API it uses would break it unseen.
+# It shares the workspace's target directory, and with it the dependencies clippy
+# has checked already (and CI's cache).
+fuzz-check:
+    cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked --target-dir '{{ env("CARGO_TARGET_DIR", "target") }}'
+
 # Fail on a Cargo.lock or fuzz/Cargo.lock that does not match the manifests,
 # before anything is built. No other check builds the fuzz crate, a workspace
 # of its own, so none of them would see its lock go stale; `just fuzz-lock`
@@ -306,7 +313,7 @@ kernel-tests:
 # The pre-push gate: formatting, lints, file sizes, fuzz-target wiring, the
 # offline checks of `quick-lints`, the Python tooling tests, the test suite,
 # the doctests and a three-seed shuffle sweep, which runs the build `test` made.
-check: fmt-check lint line-count fuzz-targets quick-lints tooling-test test doctest (shuffle "3")
+check: fmt-check lint line-count fuzz-targets fuzz-check quick-lints tooling-test test doctest (shuffle "3")
 
 # The cheap offline checks that CI runs and the Rust recipes above do not:
 # the locks match the manifests, no orphan Rust file, ruff over the Python
@@ -334,7 +341,7 @@ tooling-test:
 # set around the commands: CI fails a real-kernel test that would skip, as
 # `just kernel-tests` does, and a test run that leaves a file in TMPDIR. The
 # deps and vet jobs run `just deny`, `just vet` and `just vet gui`.
-ci-rust: lock-check fmt-check lint line-count fuzz-targets orphan-modules coverage doctest side-tests (shuffle "3")
+ci-rust: lock-check fmt-check lint line-count fuzz-targets fuzz-check orphan-modules coverage doctest side-tests (shuffle "3")
 
 # --- Dependency policy ---
 

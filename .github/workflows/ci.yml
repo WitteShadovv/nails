@@ -133,6 +133,10 @@ jobs:
       - name: Check the fuzz targets
         run: just fuzz-targets
 
+      # After clippy, whose checked dependencies it reuses.
+      - name: Type-check the fuzz crate
+        run: just fuzz-check
+
       - name: Check for orphan (undeclared) modules
         run: just orphan-modules
 
