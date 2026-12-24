@@ -67,9 +67,14 @@ line that names the file and the place (exit 3).
 `config set` and `config unset` write only on the volume the running `nails`
 lies on, and refuse a file anywhere else, a link on the way to it, and a change
 that would leave the file invalid. They also refuse where the volume has no such
-file yet, and in a session, where the volume is the running system itself: edit
-`/config/nails.toml` there with an editor. That is the better way, since on the
-decoy the command line would reach the decoy's journal.
+file yet, and in a session, where the volume is the running system itself. Edit
+the file with an editor there. In a session it is `/config/nails.toml`. That is
+the better way, since on the decoy the command line would reach the decoy's
+journal.
+
+In a session, give `verify` and `config` the file with
+`--config /config/nails.toml`. Without it they look for
+`/usr/local/sbin/config/nails.toml`, beside the program.
 
 ### Path rules
 
@@ -106,10 +111,10 @@ with a soft-reboot: `minimum_space_mb`, `rebuild_space_mb`,
 `show_opsec_reminders`, `nixos_flake`, `session_mounts.alert`, and every key of
 the tables `persona`, `backend_watch` and `sleep_policy`.
 
-A file that still has one is valid. The key has no effect, whatever its value,
-and each command that reads the file names it in a warning on stderr;
-`nails config validate --json` lists it under `retired`. `nails config unset
-KEY` takes it out of the file, and the warning prints that line ready to run,
+A file that still has one is valid. The key has no effect, whatever its value.
+`nails verify`, `nails config show` and `nails config validate` name it in a
+warning on stderr. `nails config validate --json` also lists it under `retired`.
+`nails config unset KEY` takes it out of the file, and the warning prints that line ready to run,
 with `--config` when the file is not the one beside `nails`. It also takes a key
 of those tables that no release had, or a whole table (`persona`). `nails config
 set` refuses all of them.
