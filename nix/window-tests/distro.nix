@@ -66,21 +66,31 @@ let
       exec ${test}/bin/test-driver "$@"
     '';
 
+  # `testScript`, once what it imports is there (script_imports.py): nothing
+  # else checks a distribution's script before the runner starts it.
+  checked =
+    name: testScript:
+    let
+      script = pkgs.writeText "window-trace-${name}.py" testScript;
+      imports = pkgs.runCommand "window-trace-${name}-imports" { } ''
+        ${pkgs.python3}/bin/python3 -B ${./script_imports.py} ${script}
+        touch $out
+      '';
+    in
+    "# Imports checked: ${imports}\n" + testScript;
+
   driverFor =
     name: desktop:
     withScreen (desktopVm {
       inherit name;
       inherit (desktop) family;
       inherit (images.${name}) source;
-      testScript = ''
+      testScript = checked name ''
         import sys
         import time
 
         sys.path.insert(0, "${parts.module}")
         import window_trace  # noqa: E402
-
-        sys.path.insert(0, "${../e2e-tests/py}")
-        from nails_e2e import session  # noqa: E402
 
         ENGINE = "/mnt/data/nails"
         USER = "testuser"
@@ -143,7 +153,7 @@ let
             vm.execute("(sleep 1; systemctl reboot) >/dev/null 2>&1 &", check_return=False, check_output=False)
             vm.connected = False
             deadline = time.monotonic() + 600
-            while not session.backdoor_announced(vm.full_console_log[since:]):
+            while not window_trace.backdoor_announced(vm.full_console_log[since:]):
                 assert time.monotonic() < deadline, "no backdoor after the reboot"
                 time.sleep(1)
             vm.connect()

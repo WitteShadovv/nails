@@ -73,12 +73,12 @@ JOURNAL = (
 FATRACE = "0.5 sh(77): CW /var/lib/window-trace-canary/written\n"
 
 
-def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("window_trace", MODULE)
+def load(path: Path = MODULE) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     # A dataclass looks its module up by name.
-    sys.modules["window_trace"] = module
+    sys.modules[path.stem] = module
     spec.loader.exec_module(module)
     return module
 
@@ -480,6 +480,27 @@ class TraceTest(unittest.TestCase):
     def test_the_checker_finds_a_nested_script_that_does_not_parse(self) -> None:
         broken = "su u -c " + shlex.quote("cd; sh -c " + shlex.quote("x &; exit $?"))
         self.assertNotEqual(shell_problems(broken), [])
+
+
+class ScriptTest(unittest.TestCase):
+    """What a distribution's test script needs before the guest boots."""
+
+    def test_a_script_whose_helper_is_gone_is_told_by_its_line(self) -> None:
+        missing = load(MODULE.with_name("script_imports.py")).missing
+        path = f"import sys\nsys.path.insert(0, {str(MODULE.parent)!r})\n"
+        whole = path + "import window_trace\nwindow_trace.Trace\nvm.start()\n"
+        self.assertEqual(missing(whole), [])
+        gone = path + "import window_trace\nfrom json import session\n"
+        self.assertRegex(missing(gone)[0], "line 4: cannot import name 'session'")
+        lost = path + "import window_trace\nwhile window_trace.gone():\n    pass\n"
+        self.assertEqual(missing(lost), ["line 4: no window_trace.gone"])
+
+    def test_the_root_shells_line_counts_also_where_the_kernel_cut_it(self) -> None:
+        announced = load().backdoor_announced
+        self.assertTrue(announced(["x", "backdoor: connecting to host..."]))
+        cut = ["connecting [    2.5] usb 1-1: new", "[    2.6] more", "to host..."]
+        self.assertTrue(announced(cut))
+        self.assertFalse(announced(["connecting", "to host"]))
 
 
 class AdmissionTest(unittest.TestCase):

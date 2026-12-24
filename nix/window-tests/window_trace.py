@@ -265,6 +265,28 @@ def scope_use(journal: Iterable[dict[str, Any]]) -> dict[str, float]:
     return most
 
 
+#: What the test driver's root shell says on the console once it runs.
+BACKDOOR_MARKER = "connecting to host"
+#: The start of a line the kernel writes to the console.
+KERNEL_MESSAGE = re.compile(r"\[ *\d+\.\d+\] ")
+
+
+def backdoor_announced(lines: Iterable[str]) -> bool:
+    """Whether the driver's root shell announced itself in the console's
+    ``lines``. The kernel writes its own lines between the pieces of one that
+    a process sends there, so an announcement cut in two counts as well."""
+    start = ""
+    for line in lines:
+        if start and KERNEL_MESSAGE.match(line):
+            continue
+        line = start + line
+        if BACKDOOR_MARKER in line:
+            return True
+        cut = KERNEL_MESSAGE.search(line, 1)
+        start = line[: cut.start()] if cut else ""
+    return False
+
+
 def scan(image: Path, tokens: Iterable[str]) -> set[str]:
     """The ``tokens`` found anywhere in the raw disk image ``image``."""
     with (
