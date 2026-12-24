@@ -93,6 +93,8 @@ def load(path: Path = MODULE) -> ModuleType:
 
 #: The programs whose ``-c`` takes a script.
 SHELLS = frozenset({"sh", "bash", "dash", "su"})
+#: What a shell runs behind it in a ``&``, up to the ``&`` alone.
+BACKGROUND = re.compile(r"([^;\n(){}]*[^;\n(){}&|>])&(?![&>])")
 
 
 def shell_problems(script: str, depth: int = 0) -> list[str]:
@@ -102,6 +104,13 @@ def shell_problems(script: str, depth: int = 0) -> list[str]:
         ["bash", "-n", "-c", script], capture_output=True, text=True, check=False
     )
     problems = [f"{script!r}: {checked.stderr.strip()}"] if checked.returncode else []
+    # `a && b > /dev/null &` runs in a shell of its own, which keeps the
+    # driver's output open as long as b runs: the driver then waits for it.
+    problems += [
+        f"{script!r}: a shell stays behind {job.strip()!r}"
+        for job in BACKGROUND.findall(re.sub(r"'[^']*'", "''", script))
+        if re.search(r"&&|\|", job) or ">" not in job
+    ]
     if depth > 4:
         return problems
     try:
@@ -132,6 +141,9 @@ class StubMachine:
         self.held_from: int | None = None
         self.looks = 0
         self.cores = {"control": "/var/lib/systemd/coredump/core.x\n"}
+        self.timers = {"system": ["fwupd-refresh.timer"], "session": ["clean.timer"]}
+        #: The access time of what Konsole's name has read once one opened.
+        self.konsole_read = 5
 
     def _file(self, path: str) -> bytes:
         if path.endswith("-listing.json"):
@@ -172,8 +184,8 @@ class StubMachine:
             refused = {
                 "ok": False,
                 "error": {
-                    "code": "desktop_untested",
-                    "message": "tested here (KDE in a wayland session on x 1)",
+                    "code": "desktop_unsupported",
+                    "message": "this desktop yet (KDE in a wayland session on x 1)",
                 },
             }
             return 8, json.dumps(refused) + "\n"
@@ -210,6 +222,15 @@ class StubMachine:
             return 3, ""
         if "-xdev -gid 65534" in command:
             return 0, "/var/lib/window-trace-canary/grouped\n"
+        if "--type=timer" in command or ".timer" in command:
+            timers = self.timers["session" if "--user" in command else "system"]
+            if " stop " in command and "stuck" not in command:
+                timers.remove(command.split()[-1])
+            if "show -P Unit" in command:
+                return 0, command.split()[-1].replace(".timer", ".service") + "\n"
+            return 0, "\n".join(timers)
+        if "stat -c %X" in command:
+            return 0, f"{self.konsole_read}\n" * command.count(".desktop")
         if "ps -eo user" in command:
             return 0, "root systemd\ntestuser plasmashell\n"
         if "pgrep -f" in command and "[g]one" in command:
@@ -307,6 +328,7 @@ class TraceTest(unittest.TestCase):
         self.trace.login()
         self.trace.gate()
         self.trace.refresh_packages()
+        self.trace.run_timers()
         self.trace.run_phases()
         self.trace.analyse()
         self.assertEqual(self.trace.crash(), [])
@@ -325,18 +347,119 @@ class TraceTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "left nothing"):
             self.trace.crash()
 
-    def test_the_window_is_recorded_against_a_konsole_on_plasma_alone(self) -> None:
+    def test_the_window_against_a_konsole_dates_nothing_more(self) -> None:
+        self.trace.focus = "kde"
+        self.trace.login()
+        self.trace.run_phases(("control", "control2"))
+        self.assertEqual(set(self.trace.report["phases"]), {"control", "control2"})
+        for mine, his, why in (
+            (["/x"], ["/x"], None),
+            ([], ["/x"], None),
+            (["/x"], [], "read nothing"),
+            (["/x"], ["/y"], "reads no Konsole has"),
+        ):
+            reads = {"window_without_konsole": mine, "konsole": his}
+            with (
+                self.subTest(why),
+                mock.patch.object(
+                    self.trace,
+                    "phase",
+                    lambda label, _, reads=reads: {
+                        "reads": reads[label],
+                        "changes": [],
+                    },
+                ),
+            ):
+                if why is None:
+                    self.trace.judge(self.trace.against_konsole())
+                    continue
+                with self.assertRaisesRegex(AssertionError, why):
+                    self.trace.judge(self.trace.against_konsole())
+
+    def test_konsoles_name_explains_two_reads_on_plasma_that_a_konsole_has_too(
+        self,
+    ) -> None:
+        names = sorted(self.module.KONSOLE_READS)
+        for focus, extra, read_by_konsole, why in (
+            ("kde", names, 5, None),
+            ("kde", names, -1, "a real Konsole does not make"),
+            ("kde", ["/usr/share/applications/x.desktop"], 5, "x.desktop"),
+            ("", names, 5, "org.kde.konsole"),
+        ):
+            with self.subTest(focus=focus, extra=extra, konsole=read_by_konsole):
+                self.setUp()
+                self.trace.focus = focus
+                self.machine.konsole_read = read_by_konsole
+                self.trace.login()
+                self.trace.gate()
+                self.trace.run_phases()
+                self.trace.phases["window"]["reads"] += extra
+                self.trace.analyse()
+                judged = {
+                    "reads a real Konsole does not make": self.trace.konsole_reads_too()
+                }
+                if why is None:
+                    self.trace.verdict(judged)
+                    continue
+                with self.assertRaisesRegex(AssertionError, why):
+                    self.trace.verdict(judged)
+        # A change of the same files is never explained.
+        self.setUp()
+        self.trace.focus = "kde"
         self.trace.login()
         self.trace.gate()
         self.trace.run_phases()
+        self.trace.phases["window"]["changes"] += names
         self.trace.analyse()
-        self.trace.against_konsole()
-        self.assertNotIn("against_konsole", self.trace.report)
-        self.trace.focus = "kde"
-        self.trace.against_konsole()
-        compared = self.trace.report["against_konsole"]["compared"]
-        self.assertEqual(set(compared), {"reads", "changes"})
-        self.assertEqual(compared["reads"]["window only"], [])
+        with self.assertRaisesRegex(AssertionError, "decoy disk changes"):
+            self.trace.verdict()
+
+    def test_files_without_a_name_compare_without_their_inode(self) -> None:
+        def phase(*numbers: int) -> dict[str, Any]:
+            line = "1.0 kalendarac(7): W /home/u/#{} (deleted)\n"
+            return {"ref": 0, "fatrace": "".join(map(line.format, numbers))}
+
+        events = self.module.fatrace_events
+        self.assertEqual(events(phase(1936, 1938)), events(phase(7, 8)))
+        self.assertEqual(list(events(phase(7))), ["/home/u/#N (deleted)"])
+        self.assertNotEqual(events(phase(7)), events(phase(7, 8)))
+        self.assertEqual(
+            list(events({"ref": 0, "fatrace": "1.0 x(7): W /home/u/#7\n"})),
+            ["/home/u/#7"],
+        )
+
+    def test_every_timer_does_its_work_before_the_phases_and_stops(self) -> None:
+        self.trace.login()
+        self.trace.run_timers()
+        self.assertEqual(
+            self.trace.report["timers"],
+            {"system": ["fwupd-refresh.timer"], "session": ["clean.timer"]},
+        )
+        sent = "\n".join(self.machine.commands)
+        self.assertIn("systemctl start fwupd-refresh.service", sent)
+        self.assertIn("systemctl --user start clean.service", sent)
+        # One that a stop does not end would fall into a phase.
+        self.setUp()
+        self.trace.login()
+        self.machine.timers["system"] = ["stuck.timer"]
+        with self.assertRaisesRegex(AssertionError, "still run"):
+            self.trace.run_timers()
+
+    def test_what_a_crash_left_is_kept_before_the_control_starts(self) -> None:
+        self.trace.login()
+        operator = self.trace.operator
+
+        def hangs(command: str) -> str:
+            assert "ulimit -c" not in command, "the control hangs"
+            return str(operator(command))
+
+        with (
+            mock.patch.object(self.trace, "operator", hangs),
+            self.assertRaisesRegex(AssertionError, "the control hangs"),
+        ):
+            self.trace.crash()
+        kept = json.loads((Path(self.out.name) / "window-trace.json").read_text())
+        self.assertEqual(set(kept["crash"]), {"core_pattern", "window", "helper"})
 
     def test_the_logout_reports_what_the_desktop_kept_of_the_window(self) -> None:
         self.trace.login()
@@ -564,6 +687,19 @@ class TraceTest(unittest.TestCase):
         broken = "su u -c " + shlex.quote("cd; sh -c " + shlex.quote("x &; exit $?"))
         self.assertNotEqual(shell_problems(broken), [])
 
+    def test_the_checker_finds_a_shell_that_keeps_the_drivers_output(self) -> None:
+        quiet = "setsid x < /dev/null > /dev/null 2>&1 &"
+        for script, held in (
+            (quiet, False),
+            (f"cd /x && {{ {quiet} }}", False),
+            (f"rm -f y; {quiet}", False),
+            (f"cd /x && {quiet}", True),
+            ("setsid x &", True),
+        ):
+            with self.subTest(script):
+                nested = self.trace.operator(script)
+                self.assertEqual(shell_problems(nested) != [], held)
+
 
 class ScriptTest(unittest.TestCase):
     """What a distribution's test script needs before the guest boots."""
@@ -623,6 +759,21 @@ class AdmissionTest(unittest.TestCase):
             {c["release"] for c in cells.values() if c.get("distribution") == "nixos"},
             {branch.group(1)},
         )
+
+    def test_every_desktop_has_all_of_its_cells(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        cells = json.loads(
+            (root / "nix/window-tests/cells.json").read_text(encoding="utf-8")
+        )
+        for name, cell in cells.items():
+            if "desktop" not in cell:
+                continue
+            # Plasma shows the window with Konsole's name.
+            wanted = {"attach", "konsole"} if cell["desktop"] == "KDE" else {"attach"}
+            parts = {
+                part: c["part"] for part, c in cells.items() if c.get("of") == name
+            }
+            self.assertEqual(parts, {f"{name}-{part}": part for part in wanted})
 
     def test_a_restart_cell_names_the_cell_whose_desktop_it_has(self) -> None:
         root = Path(__file__).resolve().parents[2]

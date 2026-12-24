@@ -2,7 +2,8 @@
 # `sudo <engine> gui` leaves on a decoy's disk, in its journal and on its
 # buses. The launcher opens the window on a decoy only on a desktop whose cell
 # has passed (ADMITTED_DESKTOPS, nails-cli/src/cli/gui/gate.rs), so each entry
-# there names one of these cells and the run it passed in.
+# there names one of these cells and the run it and the desktop's -attach and
+# -konsole cells passed in.
 #
 # Every cell is a host driver, `bin/test-driver`: the job builds it and runs
 # it outside the build sandbox (kexec.yml, group window), so its report,
@@ -21,6 +22,12 @@
 #                                  (nix/distro-tests/desktop), where every
 #                                  library, font and configuration file a
 #                                  program could read lies on the decoy disk.
+#   <a cell>-attach                the same desktop, and the programs that try
+#                                  to take the window over, then its crashes;
+#   <a cell>-konsole               on Plasma, where the window has Konsole's
+#                                  name, the window against a real Konsole;
+#                                  steps.nix says what each of the three runs,
+#                                  in cells of their own to run side by side;
 #   <a cell>-restart               the same desktop, and Enter by Restart
 #                                  clicked in its window until the hidden system
 #                                  runs (window_restart.py).
@@ -140,11 +147,31 @@ let
       admitted = if cell.admitted then "True" else "False";
     };
   prefixed = lib.mapAttrs' (name: lib.nameValuePair "window-trace-${name}");
+  # The drivers of `desktops`, by name: each one's own cell and the parts that
+  # cells.json gives it, made by `driver` from a desktop's name, the desktop
+  # and the part.
+  dealt =
+    desktops: driver:
+    lib.concatMapAttrs (
+      name: desktop:
+      {
+        ${name} = driver name desktop "trace";
+      }
+      // lib.mapAttrs' (cell: { part, ... }: {
+        name = lib.removePrefix "window-trace-" cell;
+        value = driver name desktop part;
+      }) (lib.filterAttrs (_: cell: cell ? part && cell.of == "window-trace-${name}") cells)
+    ) desktops;
   drivers =
     prefixed (
       import ./nixos.nix {
         pkgs = pkgsStable;
-        inherit parts cellOf volume;
+        inherit
+          parts
+          cellOf
+          dealt
+          volume
+          ;
       }
     )
     // prefixed (
@@ -154,6 +181,7 @@ let
           nix-vm-test
           parts
           cellOf
+          dealt
           ;
       }
     );

@@ -7,8 +7,10 @@
   # The stable release's nixpkgs, not the one the engine is built from.
   pkgs,
   parts,
-  # A cell's desktop and whether the gate admits it (default.nix).
+  # A cell's desktop and whether the gate admits it, and every desktop's
+  # cells by their drivers' names (default.nix).
   cellOf,
+  dealt,
   # The Restart cells' disk with the hidden system (default.nix).
   volume,
 }:
@@ -251,13 +253,16 @@ let
       '';
     };
 
+  steps = import ./steps.nix { inherit parts; };
+
   test =
-    name: desktop:
+    # `part`: a cell of steps.nix.
+    name: desktop: part:
     pkgs.testers.runNixOSTest {
-      name = "window-trace-${name}";
-      # A desktop's start, four phases of two and a half minutes, a shutdown
-      # and the scan of the decoy image.
-      globalTimeout = 3300;
+      name = "window-${part}-${name}";
+      # The longest part takes half of it: a desktop's start, four phases of
+      # three minutes, two logouts, a shutdown and the scan of the decoy image.
+      globalTimeout = 2400;
       enableOCR = true;
 
       nodes.machine = {
@@ -337,30 +342,7 @@ let
             )
             trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
 
-        with subtest("the gate, with no hook, where the desktop is not admitted"):
-            trace.gate()
-
-        with subtest("the phases"):
-            trace.run_phases()
-
-        with subtest("what only the window phase has"):
-            trace.analyse()
-
-        with subtest("on Plasma: the window without a Konsole, against one"):
-            trace.against_konsole()
-
-        with subtest("no program of the operator attaches to the window as it starts"):
-            trace.attach("${parts.attach}/bin/attach")
-
-        with subtest("no program of the operator takes the window's input as it ends"):
-            trace.exit_race("${parts.exitRace}/bin/exit-race")
-
-        with subtest("a crash of the window or its helper"):
-            crashed = trace.crash()
-
-        with subtest("a logout with the window open"):
-            kept = trace.kept_at_logout()
-
+        ${steps.${part}.run}
         with subtest("the decoy disk image holds none of the window's or the launcher's text"):
             machine.succeed(f"echo {CONTROL_TOKEN} > /root/scan-control && sync")
             machine.shutdown()
@@ -379,15 +361,10 @@ let
             hits = window_trace.scan(raw, [*TOKENS, CONTROL_TOKEN])
             raw.unlink()
             assert CONTROL_TOKEN in hits, "the scan did not find the control it was given"
+            problems["decoy image text"] = sorted(hits - {CONTROL_TOKEN})
 
         with subtest("the verdict: no unexplained trace"):
-            trace.verdict(
-                {
-                    "what a crash left": crashed,
-                    "what the logout kept of the window": kept,
-                    "decoy image text": sorted(hits - {CONTROL_TOKEN}),
-                }
-            )
+            ${steps.${part}.judge}(problems)
       '';
     };
 
@@ -398,7 +375,10 @@ let
       exec ${vm.driver}/bin/nixos-test-driver "$@"
     '';
 in
-lib.mapAttrs (name: desktop: hostDriver (test name desktop)) desktops
+dealt desktops (
+  name: desktop: part:
+  hostDriver (test name desktop part)
+)
 // {
   nixos-26-11-gnome-restart = hostDriver (
     restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome null

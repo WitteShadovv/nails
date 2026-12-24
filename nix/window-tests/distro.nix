@@ -10,8 +10,10 @@
   pkgs,
   nix-vm-test,
   parts,
-  # A cell's desktop and whether the gate admits it (default.nix).
+  # A cell's desktop and whether the gate admits it, and every desktop's
+  # cells by their drivers' names (default.nix).
   cellOf,
+  dealt,
 }:
 let
   inherit (pkgs) lib;
@@ -63,7 +65,8 @@ let
     pkgs.writeShellScriptBin "test-driver" ''
       export PATH="${parts.screen}:$PATH"
       export QEMU_OPTS="''${QEMU_OPTS:+$QEMU_OPTS }-vga std"
-      exec ${test}/bin/test-driver "$@"
+      # As long as the NixOS cells get (nixos.nix).
+      exec ${pkgs.coreutils}/bin/timeout 2400 ${test}/bin/test-driver "$@"
     '';
 
   # `testScript`, once what it imports is there (script_imports.py): nothing
@@ -80,12 +83,20 @@ let
     "# Imports checked: ${imports}\n" + testScript;
 
   driverFor =
-    name: desktop:
+    # `part`: a cell of steps.nix.
+    name: desktop: part:
+    let
+      steps = import ./steps.nix {
+        inherit parts;
+        inherit (desktop) openKernel;
+        packages = true;
+      };
+    in
     withScreen (desktopVm {
-      inherit name;
+      name = "${name}-${part}";
       inherit (desktop) family;
       inherit (images.${name}) source;
-      testScript = checked name ''
+      testScript = checked "${name}-${part}" ''
         import sys
         import time
 
@@ -186,42 +197,11 @@ let
             vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
             trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
 
-        with subtest("the gate, with no hook, where the desktop is not admitted"):
-            trace.gate()
-
-        with subtest("the software centre's metadata is fresh"):
-            trace.refresh_packages()
-
-        with subtest("the phases"):
-            trace.run_phases()
-
-        with subtest("what only the window phase has"):
-            trace.analyse()
-
-        with subtest("on Plasma: the window without a Konsole, against one"):
-            trace.against_konsole()
-
-        with subtest("no program of the operator attaches to the window as it starts"):
-            trace.attach("${parts.attach}/bin/attach")
-
-        with subtest("no program of the operator takes the window's input as it ends"):
-            trace.exit_race("${parts.exitRace}/bin/exit-race", open_kernel=${desktop.openKernel})
-
-        with subtest("a crash of the window or its helper"):
-            crashed = trace.crash()
-
-        with subtest("a logout with the window open"):
-            kept = trace.kept_at_logout()
-
+        ${steps.${part}.run}
         with subtest("the verdict: no unexplained trace"):
-            trace.verdict(
-                {
-                    "what a crash left": crashed,
-                    "what the logout kept of the window": kept,
-                    "files that hold the copied value": trace.files_holding_the_clip_canary(),
-                }
-            )
+            problems["files that hold the copied value"] = trace.files_holding_the_clip_canary()
+            ${steps.${part}.judge}(problems)
       '';
     });
 in
-lib.mapAttrs driverFor desktops
+dealt desktops driverFor

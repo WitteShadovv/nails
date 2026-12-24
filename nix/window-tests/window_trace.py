@@ -28,7 +28,12 @@ of the decoy disk read (its access time moved, its change time not) or changed
 session bus and on the system bus, the session bus names acquired, and who
 wrote what (fanotify). What the window phase has and neither control has is
 the window's own trace; :meth:`Trace.verdict` lists it, and each item fails
-the test unless :data:`EXPLAINED_CALLS` explains it.
+the test unless :data:`EXPLAINED_CALLS` or :data:`KONSOLE_READS` explains it.
+
+One desktop's test is dealt over cells that run side by side: the phases with
+the logout, and on Plasma the window against a real Konsole, and the programs
+that attack the window with its crashes. A desktop is admitted by a run in
+which all of its cells passed.
 
 Until ADMITTED_DESKTOPS names the desktop, the gate is asked first, with no
 hook: the decoy's posture must be clean, and the desktop the one thing the
@@ -103,12 +108,23 @@ CRASH_SECONDS = 20
 LOGOUT_MARK = "/run/window-trace-logout"
 #: What the decoy's page says and nothing else on the screen does.
 PAGE_TEXT = re.compile(r"(?i)hidden session")
-#: How long PackageKit's daemon may take to end after a refresh: it ends five
-#: minutes after its last use.
-REFRESH_SECONDS = 1200
-#: How long the login's file workers of KDE may take to end: each ends 180 to
-#: 270 seconds after its last use (kio, scheduler.cpp).
-WORKER_SECONDS = 420
+#: How long the refreshed PackageKit may take to come to rest.
+REFRESH_SECONDS = 600
+#: How long KDE's file workers may take to end once told to.
+WORKER_SECONDS = 60
+#: How long one timer's work may take.
+TIMER_SECONDS = 120
+#: What Plasma reads on the decoy's disk to show a window with Konsole's name,
+#: which ours has there (docs/gui.md): the entries of that name in the lists of
+#: programs and of shortcuts. Explained as a read alone, on Plasma alone, by
+#: these full paths, and only where a real Konsole has both read in the same
+#: guest (:meth:`Trace.konsole_reads_too`).
+KONSOLE_READS = frozenset(
+    {
+        "/usr/share/applications/org.kde.konsole.desktop",
+        "/usr/share/kglobalaccel/org.kde.konsole.desktop",
+    }
+)
 #: How long what the aging woke (indexers, watchers) gets to settle.
 SETTLE_SECONDS = 30
 
@@ -232,17 +248,22 @@ def bus_errors(text: str, names: set[str]) -> list[list[str]]:
 TIME_SLACK = 20.0
 
 FATRACE = re.compile(r"^(\d+(?:\.\d+)?) \S.*?\(\d+\): \S+ +(/.*)$")
+#: A file without a name, as the kernel names it: by its inode, a new number
+#: each time a program makes one.
+NAMELESS = re.compile(r"/#\d+ \(deleted\)$")
 
 
 def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
     """The seconds into the phase at which fanotify saw each path written,
-    created, deleted or moved (``fatrace -t -t``: seconds since the epoch)."""
+    created, deleted or moved (``fatrace -t -t``: seconds since the epoch).
+    The files without a name in one folder count as one path."""
     ref = phase["ref"] / 1e9
     events: dict[str, list[float]] = {}
     for line in phase["fatrace"].splitlines():
         m = FATRACE.match(line)
         if m:
-            events.setdefault(m.group(2), []).append(float(m.group(1)) - ref)
+            path = NAMELESS.sub("/#N (deleted)", m.group(2))
+            events.setdefault(path, []).append(float(m.group(1)) - ref)
     return events
 
 
@@ -505,14 +526,6 @@ class Trace:
         display = self.session_env.get("WAYLAND_DISPLAY")
         assert display, self.session_env
         m.succeed(f"test -S /run/user/{uid}/{display}")
-        # The user manager's daily clean-up of temporary files first runs a few
-        # minutes after the login, which would land in one phase only.
-        m.succeed(
-            self.quiet(
-                f"{self.as_user} systemctl --user stop"
-                " systemd-tmpfiles-clean.timer || true"
-            )
-        )
         # Close an overview the desktop opens at login, so the window shows.
         m.send_key("esc")
         m.succeed(f"mkdir -p {self.work}")
@@ -687,7 +700,7 @@ class Trace:
         answer = json.loads(out.strip().splitlines()[-1])
         self.report["gate"] = answer
         assert rc != 0 and answer["ok"] is False, answer
-        assert answer["error"]["code"] == "desktop_untested", answer
+        assert answer["error"]["code"] == "desktop_unsupported", answer
         # The live session is the shell's own, so logind's name for it must
         # not contradict the desktop.
         self.report["logind"] = m.succeed(
@@ -764,9 +777,10 @@ class Trace:
         )
 
     def _workers_end(self) -> None:
-        """Wait until KDE's file workers that the desktop's start used have
-        ended: each closes the file index's lock then, which dates it, in
-        whichever phase that falls."""
+        """End KDE's file workers. Each closes the file index's lock as it
+        ends, which dates it, and an idle one ends by itself minutes later,
+        in whichever phase that falls."""
+        self.machine.succeed("pkill kioworker; true")
         self.machine.wait_until_fails(
             self.quiet(
                 "for at in $(pgrep kioworker); do "
@@ -802,6 +816,7 @@ class Trace:
         """Age, settle, take the reference, record ``action`` and the time
         after it until the phase ends, and collect what moved."""
         m = self.machine
+        self._workers_end()
         m.succeed(
             self.quiet(f"{self.walk} age {AGE_SECONDS} {self.work}/{label}-aged.json")
         )
@@ -963,7 +978,9 @@ class Trace:
         self._wait_for_page()
         m.screenshot(self.shot)
         m.succeed(f"kill -0 {window_pid} && kill -0 {helper_pid}")
-        groups = m.succeed(f"grep -E '^(Gid|Groups):' /proc/{window_pid}/status")
+        groups = m.succeed(
+            self.quiet(f"grep -E '^(Gid|Groups):' /proc/{window_pid}/status")
+        )
         assert [line.split()[1:] for line in groups.splitlines()] == [
             [str(WINDOW_GID)] * 4,
             [],
@@ -1120,11 +1137,13 @@ class Trace:
             )
 
     def refresh_packages(self) -> None:
-        """Refresh PackageKit's metadata now and wait until its daemon has
-        been gone for a minute. The software centre refreshes once a day on
-        its own, which would land in one phase and not the others."""
+        """Refresh PackageKit's metadata now, end its daemon, which would end
+        by itself minutes later, and wait until nothing has started it for a
+        minute. The software centre refreshes once a day on its own, which
+        would land in one phase and not the others."""
         m = self.machine
         m.succeed("pkcon refresh force --plain --noninteractive", timeout=900)
+        m.succeed("systemctl stop packagekit.service")
         quiet = 0
         deadline = time.monotonic() + REFRESH_SECONDS
         while quiet < 6:
@@ -1132,6 +1151,31 @@ class Trace:
             quiet = 0 if active == 0 else quiet + 1
             assert time.monotonic() < deadline, "PackageKit does not come to rest"
             time.sleep(10)
+
+    def run_timers(self) -> None:
+        """Do now what each timer of the system and of the operator's session
+        starts, then stop the timers: one that falls due would land in one
+        phase and not the others. The distribution cells mask the system's
+        before their last boot, so theirs find the session's alone."""
+        m = self.machine
+        ran = self.report["timers"] = {}
+        for whose, prefix in (
+            ("system", "systemctl"),
+            ("session", f"{self.as_user} systemctl --user"),
+        ):
+            listed = f"{prefix} list-units --type=timer --plain --no-legend"
+            timers = m.succeed(f"{listed} --state=active | cut -d' ' -f1").split()
+            for timer in timers:
+                m.succeed(f"{prefix} stop {shlex.quote(timer)}")
+                unit = m.succeed(f"{prefix} show -P Unit {shlex.quote(timer)}").strip()
+                assert unit, f"{timer} starts nothing"
+                # A service may fail here: no network, no such hardware.
+                m.execute(f"timeout {TIMER_SECONDS} {prefix} start {shlex.quote(unit)}")
+            left = m.succeed(f"{listed} --state=active | cut -d' ' -f1").split()
+            assert not left, f"timers still run: {left}"
+            ran[whose] = timers
+        print(f"FINDING: timers done before the phases: {ran}")
+        self.keep()
 
     def _running(self, label: str) -> None:
         """Record what runs, and which of the background programs do not."""
@@ -1145,7 +1189,10 @@ class Trace:
             if status != 0:
                 absent.append(f"{label}: {pattern}")
 
-    def run_phases(self) -> None:
+    def run_phases(
+        self, labels: Iterable[str] = ("control", "window", "control2", "unfocused")
+    ) -> None:
+        """Run the phases ``labels``, ``control`` first."""
         self.report["phases"] = {}
         # With the volume mounted: what is written on it is not the decoy's.
         self.mount_targets = self.machine.succeed("findmnt -rno TARGET").split()
@@ -1159,13 +1206,14 @@ class Trace:
         if self.focus == "kde":
             self._open_konsole()
             time.sleep(SETTLE_SECONDS)
-        self._workers_end()
-        for label, action in (
-            ("control", self.control_action),
-            ("window", self.window_action),
-            ("control2", self.control_action),
-            ("unfocused", self.unfocused_action),
-        ):
+        actions = {
+            "control": self.control_action,
+            "window": self.window_action,
+            "control2": self.control_action,
+            "unfocused": self.unfocused_action,
+        }
+        for label in labels:
+            action = actions[label]
             self._running(label)
             if label == "control":
                 grouped = self._group_entries()
@@ -1199,14 +1247,40 @@ class Trace:
             f"pgrep -u {self.user} -f '[k]onsole'", timeout=60
         )
 
-    def against_konsole(self) -> None:
+    def konsole_reads_too(self) -> list[str]:
+        """Those of the reads that Konsole's name explains (KONSOLE_READS)
+        that a real Konsole does not have made here: they are the window's
+        own. After :meth:`analyse`."""
+        reads = self.report.get("konsole_reads", [])
+        if not reads:
+            return []
+        m = self.machine
+        names = " ".join(map(shlex.quote, reads))
+        self._close_konsole()
+        # Older than relatime's day, as every phase starts.
+        m.succeed(f"touch -a -d '{AGE_SECONDS} seconds ago' {names}")
+        since = self.now_ns() // 10**9
+        self._open_konsole()
+        dated: list[str] = []
+        for _ in range(OPEN_SECONDS):
+            times = m.succeed(self.quiet(f"stat -c %X {names}")).split()
+            dated = [p for p, at in zip(reads, times, strict=True) if int(at) >= since]
+            if len(dated) == len(reads):
+                break
+            time.sleep(1)
+        self._close_konsole()
+        self.report["konsole_reads_too"] = dated
+        self.keep()
+        print(f"FINDING: read for Konsole's name: {reads}, for a real one: {dated}")
+        return sorted(set(reads) - set(dated))
+
+    def against_konsole(self) -> dict[str, list[Any]]:
         """On Plasma, where the window has Konsole's name: what the window
-        reads and changes with no Konsole open, against a Konsole that opens.
-        Recorded, not judged (docs/gui.md states the difference). Each starts
-        with a new task bar and no icon cache, so that neither finds in memory
-        what an earlier one read. After :meth:`analyse`."""
-        if self.focus != "kde":
-            return
+        reads and changes with no Konsole open, against a Konsole that opens
+        (docs/gui.md states the difference). Returns what the window dates and
+        no Konsole does, which must be nothing. Each starts with a new task
+        bar and no icon cache, so that neither finds in memory what an earlier
+        one read. After :meth:`run_phases` with both controls."""
         found: dict[str, dict[str, Any]] = {}
         self.report["against_konsole"] = found
         background = [self.phases["control"], self.phases["control2"]]
@@ -1223,7 +1297,6 @@ class Trace:
                 )
             )
             time.sleep(SETTLE_SECONDS)
-            self._workers_end()
             phase = self.phase(label, action)
             found[label] = {
                 kind: sorted(
@@ -1243,6 +1316,14 @@ class Trace:
         }
         self.keep()
         print(f"FINDING: against a Konsole: {json.dumps(found['compared'])}")
+        assert theirs["reads"], "the Konsole read nothing, so the comparison is empty"
+        return {
+            "reads no Konsole has": found["compared"]["reads"]["window only"],
+            "changes no Konsole has": found["compared"]["changes"]["window only"],
+            "default background programs that did not run": self.report[
+                "background_absent"
+            ],
+        }
 
     def _group_entries(self) -> set[str]:
         """The entries of the decoy's disks that carry the window's group,
@@ -1265,6 +1346,9 @@ class Trace:
         for kind in ("reads", "changes", "held"):
             background: set[str] = set().union(*(set(c[kind]) for c in controls))
             only = sorted(set(window[kind]) - background)
+            if kind == "reads" and self.focus == "kde":
+                self.report["konsole_reads"] = sorted(KONSOLE_READS.intersection(only))
+                only = sorted(set(only) - KONSOLE_READS)
             self.report[f"window_only_{kind}"] = only
             print(f"FINDING: the window phase's {kind} no control has: {only}")
             # Who wrote each, as fanotify saw it.
@@ -1456,11 +1540,14 @@ class Trace:
             others: list[int] = []
             if who == "control":
                 program = os.path.basename(self.neutral.split()[0])
+                # The braces: `a && b &` runs in a shell of its own that
+                # would keep the driver's output open as long as the window.
                 m.succeed(
                     self.operator(
                         f"cd {CRASH_DIR} && ulimit -c unlimited && "
-                        f"setsid {self.neutral} < /dev/null > /dev/null 2>&1 &"
-                    )
+                        f"{{ setsid {self.neutral} < /dev/null > /dev/null 2>&1 & }}"
+                    ),
+                    timeout=60,
                 )
                 pid = int(
                     m.wait_until_succeeds(
@@ -1485,9 +1572,13 @@ class Trace:
                 m.execute(f"kill {other}")
                 m.wait_until_fails(f"kill -0 {other}", timeout=60)
             self.report["crash"][who] = self._crash_left(since, cursor)
-        self.keep()
+            # Kept at once: what runs next may hang.
+            self.keep()
+            print(
+                f"FINDING: what a crash of the {who} left (core_pattern {pattern}): "
+                f"{json.dumps(self.report['crash'][who])}"
+            )
         crashed = self.report["crash"]
-        print(f"FINDING: what a crash leaves: {json.dumps(crashed)}")
         assert crashed["control"]["files"] or crashed["control"]["journal"], (
             f"the control's crash left nothing, so the test shows nothing: {crashed}"
         )
@@ -1587,7 +1678,7 @@ class Trace:
         return sorted(line for line in out.splitlines() if line.strip())
 
     def verdict(self, extra: dict[str, list[Any]] | None = None) -> None:
-        """Fail on every unexplained item, ``extra`` included."""
+        """Fail on every unexplained item of the phases, ``extra`` included."""
         r = self.report
         problems: dict[str, list[Any]] = {
             "decoy disk reads": r["window_only_reads"],
@@ -1611,7 +1702,11 @@ class Trace:
             ),
             **(extra or {}),
         }
-        r["verdict"] = {k: len(v) for k, v in problems.items()}
+        self.judge(problems)
+
+    def judge(self, problems: dict[str, list[Any]]) -> None:
+        """Fail on every item of ``problems``, by its kind."""
+        self.report["verdict"] = {k: len(v) for k, v in problems.items()}
         self.keep()
         failed = {k: v for k, v in problems.items() if v}
         assert not failed, (
