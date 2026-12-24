@@ -205,6 +205,7 @@ let
             window_restart.Restart(
                 trace,
                 bundle="${parts.bundle}/gui",
+                hold="${parts.hold}/bin/hold",
                 volume="/dev/disk/by-id/virtio-volume",
                 shot="restart-on-${name}",
             ).run()
@@ -312,6 +313,9 @@ let
         with subtest("no program of the operator takes the window's input as it ends"):
             trace.exit_race("${parts.exitRace}/bin/exit-race")
 
+        with subtest("a logout with the window open"):
+            kept = trace.kept_at_logout()
+
         with subtest("the decoy disk image holds none of the window's or the launcher's text"):
             machine.succeed(f"echo {CONTROL_TOKEN} > /root/scan-control && sync")
             machine.shutdown()
@@ -332,7 +336,12 @@ let
             assert CONTROL_TOKEN in hits, "the scan did not find the control it was given"
 
         with subtest("the verdict: no unexplained trace"):
-            trace.verdict({"decoy image text": sorted(hits - {CONTROL_TOKEN})})
+            trace.verdict(
+                {
+                    "what the logout kept of the window": kept,
+                    "decoy image text": sorted(hits - {CONTROL_TOKEN}),
+                }
+            )
       '';
     };
 
