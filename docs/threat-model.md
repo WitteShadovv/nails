@@ -320,6 +320,7 @@ means that a fix is a pull request, not that it is in the code.
 | Severity | Finding | State |
 |---|---|---|
 | High | A NixOS system that `init` built shows the local network its own host name, DHCP identity and IPv6 address, on the same network card as the decoy, so a session looks like a second computer (found by reading the code). A clone shows the decoy's as of the day it was copied, which can be out of date. | in work |
+| Medium | At the restart itself systemd reads the decoy's `kexec.target` and `systemd-kexec.service`, after the time in which NAILS keeps access times from changing. On a root mounted `relatime` a new access time on them could reach the disk and date the entry (found by reading the code, not measured). | in work |
 | Low | On x86 the entry disarms a wake alarm the decoy had set (found by reading the code). | open |
 
 ## What has not been validated
