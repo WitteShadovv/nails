@@ -319,6 +319,21 @@ pub fn exit_on_clap_error(error: clap::Error) -> ! {
     crate::cli::chokepoint::exit_process(ExitStatus::Usage.code())
 }
 
+/// Refuse a line of the soft-reboot engine (`nails_kexec::cli::retired`):
+/// a command it removed, or a verb of the entry with options it no longer
+/// takes. The message goes to stderr, or as the usage envelope under
+/// `--json`; the status is the usage exit, 2.
+pub fn refuse_retired_line(args: &[std::ffi::OsString]) -> Option<ExitStatus> {
+    let message = nails_kexec::cli::retired(args)?;
+    if args.iter().any(|arg| arg == "--json") {
+        let command = command_from_argv(args);
+        error_envelope(command, ErrorBody::new("usage", message)).print();
+    } else {
+        eprintln!("{message}");
+    }
+    Some(ExitStatus::Usage)
+}
+
 /// The usage message for `command` run without the subcommand it needs, naming
 /// the ones it takes: `config needs a subcommand: path, show, validate, set or unset`.
 fn missing_subcommand(command: &str) -> String {

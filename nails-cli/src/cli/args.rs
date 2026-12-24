@@ -148,7 +148,7 @@ pub struct GlobalArgs {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Do not write the log file on the hidden volume (diagnostics still go to stderr)
+    /// Accepted for the window, which passes it; no command writes a log file
     #[arg(long, global = true)]
     pub no_log_file: bool,
 }
@@ -359,7 +359,7 @@ pub enum ConfigCommand {
         #[arg(long)]
         example: bool,
 
-        /// Preview the effect of `activate --nixos-flake FLAKE_REF`
+        /// Show the configuration with nixos_flake set to FLAKE_REF
         #[arg(
             long = "nixos-flake",
             value_name = "FLAKE_REF",
@@ -402,11 +402,10 @@ WHAT IT CHANGES:
   written when it is not valid, when the file lies on another volume, or when
   a link or another filesystem is on the way to it. A nails kept in a folder
   of its volume writes only once the file names that volume's mount point as
-  hidden_volume_root, and no edit moves that key away. Change settings inside a
-  hidden session: the watcher and the sleep guard of a running session keep
-  the settings it started with until the next activation. While a session
-  runs or an activation enters one, the hidden volume root and the state
-  file stay where the session recorded them.
+  hidden_volume_root, and no edit moves that key away. The entry (activate,
+  check, deactivate, emergency, status, init) does not read this file: only
+  `verify` and `config` do, so most keys, those of the soft-reboot engine,
+  change nothing.
 
 EXAMPLES:
   nails config set persona.mode fresh-home

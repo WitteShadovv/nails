@@ -19,6 +19,11 @@ fn main() -> std::process::ExitCode {
     if nails_kexec::entry::is_entry_line(&rest) {
         return nails_kexec::entry::run(&arg0, &rest);
     }
+    // A line of the soft-reboot engine gets one line naming the migration
+    // guide, exit 2, before clap would answer it as an unknown command.
+    if let Some(status) = nails::cli::main_guard::refuse_retired_line(&rest) {
+        return status.to_exit_code();
+    }
 
     // First, before parsing: no crash from here on may dump core onto the decoy.
     let core_dump_error = nails::cli::disable_core_dumps();

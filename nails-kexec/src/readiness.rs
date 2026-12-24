@@ -168,7 +168,7 @@ pub fn remedy(id: &str) -> &'static str {
             "mount the volume read-write and run the program from its own file on it, by its path, with no link on the way"
         }
         "init-missing" | "init-version" => {
-            "put the start program built with this version beside this program on the volume"
+            "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/switch/migration.md says how to set it up"
         }
         "platform"
         | "unreadable"

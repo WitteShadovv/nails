@@ -20,7 +20,7 @@
 <tspan x="16" y="219">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> platform: NixOS 26.11</tspan>
 <tspan x="16" y="237">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> systemd-version: systemd 261 supports soft-reboot</tspan>
 <tspan x="16" y="255">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> soft-reboot-units: soft-reboot.target and systemd-soft-reboot.service are installed</tspan>
-<tspan x="16" y="273">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> decoy-root: the decoy root (ext4 on /dev/vda) can be mounted again for the way back</tspan>
+<tspan x="16" y="273">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> decoy-root: the decoy root (ext4 on /dev/vda) is on a block device</tspan>
 <tspan x="16" y="291">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> fstab-policy: decoy filesystems in the hidden root: /nix/.ro-store: overlaid; /nix/store:</tspan>
 <tspan x="16" y="309">      overlaid; /tmp/shared: overlaid; /tmp/xchg: overlaid</tspan>
 <tspan x="16" y="327">  <tspan fill="#7ec699" font-weight="bold">[PASS]</tspan> mount-namespace: Running in PID 1's mount namespace with shared root propagation</tspan>

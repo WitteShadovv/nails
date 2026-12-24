@@ -354,6 +354,13 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn a_warning_exits_10_and_a_critical_finding_11() {
+        assert_eq!(verify_exit_status(VerifyStatus::Secure).code(), 0);
+        assert_eq!(verify_exit_status(VerifyStatus::Warning).code(), 10);
+        assert_eq!(verify_exit_status(VerifyStatus::Critical).code(), 11);
+    }
+
+    #[test]
     fn the_headline_puts_a_single_finding_in_the_singular() {
         let plain = Style::default();
         let one = |status, severity| {

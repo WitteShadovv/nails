@@ -637,8 +637,7 @@ NAILS can read of its stack): the decoy side closes with it what an
 interrupted entry left open.
 Closing the mapping does not clear the key from RAM: dm-crypt wipes the master
 key when a mapping is removed, but other copies (page cache, freed pages,
-process memory) stay in RAM for a while after the power-off and survive a warm
-reboot (`nails emergency --reboot`), unless the firmware honours the TCG
+process memory) stay in RAM for a while after the power-off and survive a warm reboot, unless the firmware honours the TCG
 memory-overwrite request, and setting that request writes EFI NVRAM. Leave the
 machine off for a few minutes before you hand it over.
 
