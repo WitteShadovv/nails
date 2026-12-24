@@ -81,6 +81,7 @@ import re
 import shlex
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -1759,6 +1760,97 @@ CANARY = (
     "canary address: canary@oracle.example\\n' > $f; sync"
 )
 
+#: The login logs, on btrfs, stored uncompressed from here on and written
+#: again in place. bulk_extractor reads the bytes on the disk, and compressed
+#: it saw only the blocks btrfs happened to store plain: a record the live log
+#: still held was then missing from the last image alone. The database of last
+#: logins (lastlog2) holds no records of this kind.
+PLAIN_LOGINS = (
+    "set -e; for f in /var/log/wtmp /var/log/btmp; do [ -f $f ] || continue; "
+    '[ "$(findmnt -n -o FSTYPE -T $f)" = btrfs ] || continue; '
+    "chattr +m $f; old=$(mktemp -p /run); cat $f > $old; cat $old > $f; "
+    "cmp $old $f; rm $old; done; sync"
+)
+
+#: Print how the login logs of the disk image ``$1`` are stored (``plain`` or
+#: ``compressed``) and then the bytes of its wtmp, read-only and with no log
+#: replayed. Nothing when it has no wtmp.
+IMAGE_LOGINS = """set -eu
+loop=$(losetup --read-only --partscan --find --show "$1"); at=$(mktemp -d)
+trap 'umount "$at" 2>/dev/null || :; rmdir "$at"; losetup -d "$loop"' EXIT
+udevadm settle
+for part in "$loop" "$loop"p*; do
+  case "$(blkid -o value -s TYPE "$part" || :)" in
+    btrfs) options=subvolid=5,rescue=nologreplay ;;
+    ext4) options=noload ;;
+    *) continue ;;
+  esac
+  mount -o "ro,noatime,$options" "$part" "$at"
+  for logs in "$at/var/log" "$at/root/var/log"; do
+    [ -f "$logs/wtmp" ] || continue
+    stored=plain
+    for file in "$logs/wtmp" "$logs/btmp"; do
+      [ -f "$file" ] || continue
+      extents=$(filefrag -v "$file")
+      case "$extents" in *encoded*) stored=compressed ;; esac
+    done
+    echo "$stored"
+    cat "$logs/wtmp"
+    exit
+  done
+  umount "$at"
+done
+"""
+
+#: glibc's names of a login record's types.
+LOGIN_TYPES = (
+    "EMPTY RUN_LVL BOOT_TIME NEW_TIME OLD_TIME INIT_PROCESS LOGIN_PROCESS "
+    "USER_PROCESS DEAD_PROCESS ACCOUNTING"
+).split()
+
+
+def login_records(data: bytes) -> list[str]:
+    """The records of a wtmp, in their order: type, terminal, user, process
+    and exit status."""
+    size = 384
+    out = []
+    for at in range(0, len(data) - len(data) % size, size):
+        kind, pid = struct.unpack_from("<hxxi", data, at)
+        name = LOGIN_TYPES[kind] if 0 <= kind < len(LOGIN_TYPES) else str(kind)
+        line, user = (
+            data[at + start : at + start + 32].split(b"\0")[0].decode(errors="replace")
+            for start in (8, 44)
+        )
+        ended, status = struct.unpack_from("<hh", data, at + 332)
+        out.append(f"{name} {line} {user or '-'} pid={pid} exit={ended}/{status}")
+    if len(data) % size:
+        out.append(f"{len(data) % size} bytes that are no whole record")
+    return out
+
+
+def show_logins(raw: Path) -> None:
+    """Print the live login records of the image ``raw``, so that a finding
+    about them can be judged from the log, and fail the cell when its login
+    logs are stored compressed: bulk_extractor would not see them."""
+    done = subprocess.run(
+        ["sudo", "sh", "-c", IMAGE_LOGINS, "sh", str(raw)], capture_output=True
+    )
+    if done.returncode != 0:
+        why = done.stderr.decode(errors="replace").strip()
+        raise CellFailed(f"cannot read the login logs of {raw.name}: {why}")
+    stored, _, data = done.stdout.partition(b"\n")
+    if not stored:
+        log(f"logins: {raw.name} has no wtmp")
+        return
+    log(f"logins: {raw.name}, stored {stored.decode()}, {len(data)} bytes")
+    for number, record in enumerate(login_records(data)):
+        print(f"  {number:3} {record}", flush=True)
+    if stored != b"plain":
+        raise CellFailed(
+            f"the login logs of {raw.name} are stored {stored.decode()}, so the "
+            "oracle would not see their records"
+        )
+
 
 def settled(vm: VM) -> None:
     """Wait until the decoy's boot is over, whatever failed in it."""
@@ -1822,6 +1914,7 @@ def keep_image(vm: VM, images: Path, label: str, whole: bool) -> None:
         os.truncate(raw, size)
         disk.unlink()
     log("image kept", raw.name, f"{raw.stat().st_blocks * 512} bytes of data")
+    show_logins(raw)
 
 
 def take_images(vm: VM, qmp: Qmp, images: Path, whole: bool) -> Qmp:
@@ -1835,6 +1928,7 @@ def take_images(vm: VM, qmp: Qmp, images: Path, whole: bool) -> Qmp:
     units = " ".join(f"{job}.timer {job}.service" for job in PERIODIC)
     vm.must(f"touch {MNT}/etc/cell-images; {CLOSE}")
     vm.must(CANARY)
+    vm.must(PLAIN_LOGINS)
     vm.must(f"systemctl mask --quiet {units}")
     vm.must("touch /etc/cloud/cloud-init.disabled; sync")
     settled(vm)

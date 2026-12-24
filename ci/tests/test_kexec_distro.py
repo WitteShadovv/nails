@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import socket
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -639,6 +640,92 @@ class AccessTimesTest(unittest.TestCase):
         source = Path(kexec_distro.__file__).read_text()
         self.assertEqual(source.count("aged = "), 1)
         self.assertIn("aged = access_times(vm, spec, images)\n", source)
+
+
+class LoginLogsTest(unittest.TestCase):
+    def rewrite(self, kind: str, names: tuple[str, ...]) -> tuple[str, bool]:
+        """Run the cell's own line on login logs of a file system ``kind``:
+        what ``chattr`` was asked, and whether every log kept its bytes and
+        its inode."""
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            for name in ("bin", "log", "run"):
+                (top / name).mkdir()
+            for name, body in (
+                ("findmnt", f"echo {kind}"),
+                ("chattr", f'echo "$@" >> {top}/asked'),
+                ("sync", ":"),
+            ):
+                shim = top / "bin" / name
+                shim.write_text(f"#!/bin/sh\n{body}\n")
+                shim.chmod(0o755)
+            logs = {top / "log" / name: os.urandom(9216) for name in names}
+            for file, data in logs.items():
+                file.write_bytes(data)
+            inodes = [file.stat().st_ino for file in logs]
+            line = kexec_distro.PLAIN_LOGINS
+            line = line.replace("/var/log/", f"{top}/log/")
+            line = line.replace("-p /run", f"-p {top}/run")
+            env = {**os.environ, "PATH": f"{top}/bin:{os.environ['PATH']}"}
+            subprocess.run(["sh", "-c", line], check=True, env=env)
+            self.assertEqual(list((top / "run").iterdir()), [], "nothing left over")
+            kept = all(file.read_bytes() == data for file, data in logs.items())
+            same = inodes == [file.stat().st_ino for file in logs]
+            asked = top / "asked"
+            told = asked.read_text() if asked.exists() else ""
+            return told.replace(f"{top}/log/", ""), kept and same
+
+    def test_btrfs_logs_are_written_again_uncompressed(self) -> None:
+        self.assertEqual(
+            self.rewrite("btrfs", ("wtmp", "btmp")), ("+m wtmp\n+m btmp\n", True)
+        )
+        self.assertEqual(self.rewrite("btrfs", ("wtmp",)), ("+m wtmp\n", True))
+
+    def test_other_file_systems_are_left_alone(self) -> None:
+        self.assertEqual(self.rewrite("ext4", ("wtmp", "btmp")), ("", True))
+
+    def test_they_are_rewritten_before_the_first_image(self) -> None:
+        source = Path(kexec_distro.__file__).read_text()
+        body = source.split("\ndef take_images(", 1)[1]
+        self.assertLess(body.index("PLAIN_LOGINS"), body.index("keep_image("))
+
+    RECORDS = b"".join(
+        struct.pack("<h2xi32s4s32s256shh48x", *fields)
+        for fields in (
+            (8, 1111, b"tty1", b"tty1", b"", b"", 2, 15),
+            (6, 9, b"ttyS0", b"tyS0", b"LOGIN", b"", 0, 0),
+        )
+    )
+
+    def test_the_records_read_in_their_order(self) -> None:
+        self.assertEqual(
+            kexec_distro.login_records(self.RECORDS + b"torn"),
+            [
+                "DEAD_PROCESS tty1 - pid=1111 exit=2/15",
+                "LOGIN_PROCESS ttyS0 LOGIN pid=9 exit=0/0",
+                "4 bytes that are no whole record",
+            ],
+        )
+
+    def show(self, out: bytes, code: int = 0) -> str:
+        said = io.StringIO()
+        done = subprocess.CompletedProcess([], code, out, b"no such loop")
+        with (
+            mock.patch.object(subprocess, "run", return_value=done),
+            contextlib.redirect_stdout(said),
+        ):
+            kexec_distro.show_logins(Path("after.raw"))
+        return said.getvalue()
+
+    def test_a_plain_log_is_printed_and_any_other_fails(self) -> None:
+        said = self.show(b"plain\n" + self.RECORDS)
+        self.assertIn("after.raw, stored plain, 768 bytes", said)
+        self.assertIn("DEAD_PROCESS tty1", said)
+        self.assertIn("no wtmp", self.show(b""))
+        with self.assertRaisesRegex(kexec_distro.CellFailed, "stored compressed"):
+            self.show(b"compressed\n" + self.RECORDS)
+        with self.assertRaisesRegex(kexec_distro.CellFailed, "no such loop"):
+            self.show(b"", 1)
 
 
 class Mirror(kexec_distro.VM):
