@@ -350,8 +350,7 @@ exclude_re = [
     # The flags of these calls share no bit, and O_RDONLY is 0, so `^` in
     # place of any `|` between them gives the same flags: read_first's
     # (RDONLY, DIRECT, CLOEXEC, NOCTTY), open_in's resolve flags (IN_ROOT,
-    # NO_MAGICLINKS; column 41, while `^` in the other `|` of open_in clears
-    # a CLOEXEC the caller passed, which a test catches), names_in's
+    # NO_MAGICLINKS; column 41), names_in's
     # (RDONLY, DIRECTORY), open_root's (PATH, DIRECTORY, CLOEXEC), the
     # memory file's (CLOEXEC, ALLOW_SEALING), its seals (SEAL, SHRINK, GROW,
     # WRITE) and mlockall's (CURRENT, FUTURE).

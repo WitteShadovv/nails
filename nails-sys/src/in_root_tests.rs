@@ -69,6 +69,70 @@ fn lookups_through_a_parent_link_survive_concurrent_renames() {
 }
 
 #[test]
+fn a_raced_lookup_is_tried_again_until_it_answers() {
+    for raced in [2, AT_ONCE + 3] {
+        let mut calls = 0;
+        let late = retry_lookup(|| {
+            calls += 1;
+            if calls <= raced {
+                Err(rustix::io::Errno::AGAIN)
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(late, Ok(raced + 1));
+    }
+}
+
+#[test]
+fn a_lookup_that_stays_raced_is_given_up_after_a_while() {
+    let started = Instant::now();
+    let mut calls = 0;
+    let always = retry_lookup(|| {
+        calls += 1;
+        Err::<(), _>(rustix::io::Errno::AGAIN)
+    });
+    assert_eq!(always, Err(rustix::io::Errno::AGAIN));
+    assert!(started.elapsed() >= WAIT, "{:?}", started.elapsed());
+    assert!(calls > AT_ONCE + 1, "{calls} tries");
+
+    // Without the wait, only the tries at once.
+    let mut calls = 0;
+    let at_once = retry_raced(3, Duration::ZERO, || {
+        calls += 1;
+        Err::<(), _>(rustix::io::Errno::AGAIN)
+    });
+    assert_eq!((at_once, calls), (Err(rustix::io::Errno::AGAIN), 4));
+}
+
+#[test]
+fn another_error_is_the_answer_at_once() {
+    let mut calls = 0;
+    let refused = retry_lookup(|| {
+        calls += 1;
+        Err::<(), _>(rustix::io::Errno::XDEV)
+    });
+    assert_eq!((refused, calls), (Err(rustix::io::Errno::XDEV), 1));
+}
+
+#[test]
+fn a_scoped_open_closes_on_exec_and_creates_for_the_owner_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = open_root(root.path()).unwrap();
+    for given in [OFlags::empty(), OFlags::CLOEXEC] {
+        let flags = given | OFlags::WRONLY | OFlags::CREATE;
+        let fd = open_scoped(&dir, "new", flags, ResolveFlags::IN_ROOT).unwrap();
+        assert!(
+            rustix::io::fcntl_getfd(&fd)
+                .unwrap()
+                .contains(rustix::io::FdFlags::CLOEXEC)
+        );
+        let mode = rustix::fs::fstat(&fd).unwrap().st_mode;
+        assert_eq!(mode & 0o7777, 0o600);
+    }
+}
+
+#[test]
 fn resolving_follows_symlinked_mount_points() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("var/home/alice")).unwrap();

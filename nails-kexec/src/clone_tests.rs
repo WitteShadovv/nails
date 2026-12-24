@@ -1711,24 +1711,8 @@ fn a_rename_racing_the_lookup_behind_rpms_link_is_no_refusal() {
     });
 }
 
-#[test]
-fn a_lookup_that_stays_raced_gives_its_last_eagain_after_the_cap() {
-    let mut calls = 0;
-    let always = asked_again(3, || {
-        calls += 1;
-        Err::<(), _>(rustix::io::Errno::AGAIN)
-    });
-    assert_eq!((always, calls), (Err(rustix::io::Errno::AGAIN), 4));
-    let mut calls = 0;
-    let late = asked_again(3, || {
-        calls += 1;
-        if calls < 3 { Err(rustix::io::Errno::AGAIN) } else { Ok(calls) }
-    });
-    assert_eq!(late, Ok(3));
-}
-
-/// A raced lookup asked again too often refuses (clone-busy) and says to
-/// try again, never reads as "no lock held": with no second ask, a rename
+/// A lookup that stays raced refuses (clone-busy) and says to try again,
+/// never reads as "no lock held": with no second ask, a rename
 /// racing the lookup behind rpm's `..` link soon gives that refusal.
 #[test]
 fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
@@ -1756,7 +1740,7 @@ fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let mut refusal = None;
         while refusal.is_none() && std::time::Instant::now() < until {
-            refusal = check_idle_asking(root.path(), &paths, view, 0).err();
+            refusal = check_idle_asking(root.path(), &paths, view, false).err();
         }
         stop.store(true, Ordering::Relaxed);
         refusal

@@ -1,5 +1,6 @@
 //! Writes into the clone's copy, each path resolved inside it.
 
+use nails_sys::in_root::open_scoped;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -35,10 +36,8 @@ impl InRoot {
     }
 
     fn at(&self, rel: &str, flags: rustix::fs::OFlags) -> io::Result<rustix::fd::OwnedFd> {
-        use rustix::fs::{Mode, OFlags};
         let rel = if rel.is_empty() { "." } else { rel };
-        let flags = flags | OFlags::CLOEXEC;
-        Ok(rustix::fs::openat2(&self.root, rel, flags, Mode::empty(), Self::resolve())?)
+        Ok(open_scoped(&self.root, rel, flags, Self::resolve())?)
     }
 
     /// The directory `rel`, made with mode 0755 (and its parents) where
@@ -97,8 +96,7 @@ impl InRoot {
         };
         let how = ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
         let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let target =
-            rustix::fs::openat2(&dir, name, flags, Mode::empty(), how).map_err(|_| away())?;
+        let target = open_scoped(&dir, name, flags, how).map_err(|_| away())?;
         let up = rustix::fs::openat(&target, "..", flags, Mode::empty())?;
         let (up, dir) = (rustix::fs::fstat(&up)?, rustix::fs::fstat(&dir)?);
         if (up.st_dev, up.st_ino) != (dir.st_dev, dir.st_ino) {

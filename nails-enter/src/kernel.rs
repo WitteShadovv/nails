@@ -52,7 +52,7 @@ pub struct Kernel {
 /// crossing into another mount (a decoy `/boot` mounted below the volume).
 pub fn open_in(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
     let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
-    Ok(rustix::fs::openat2(root, path, flags | OFlags::CLOEXEC, Mode::empty(), resolve)?)
+    Ok(nails_sys::in_root::open_scoped(root, path, flags, resolve)?)
 }
 
 /// The names in the directory `path` below `root`, but `.` and `..`.
@@ -154,7 +154,7 @@ pub fn open_boot(view: BorrowedFd<'_>, name: &str, flags: OFlags) -> io::Result<
         return Err(io::Error::other("/boot is an automount point, which this does not mount"));
     }
     let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
-    Ok(rustix::fs::openat2(&boot, name, flags | OFlags::CLOEXEC, Mode::empty(), resolve)?)
+    Ok(nails_sys::in_root::open_scoped(&boot, name, flags, resolve)?)
 }
 
 /// The decoy's running kernel of release `release` and version `version`

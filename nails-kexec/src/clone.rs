@@ -1117,9 +1117,9 @@ fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
 
 #[path = "clone_busy.rs"]
 mod busy;
-#[cfg(test)]
-use busy::{asked_again, check_idle_asking, check_idle_by, check_idle_in, way_in_by};
 pub use busy::{check_idle, lock_held, way_in};
+#[cfg(test)]
+use busy::{check_idle_asking, check_idle_by, check_idle_in, way_in_by};
 
 #[path = "clone_ahead.rs"]
 mod ahead;

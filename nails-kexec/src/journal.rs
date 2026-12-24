@@ -29,6 +29,7 @@
 //! A volume mounted read-only or full cannot take the attempt: [`room`] says
 //! so before the question, and [`write_attempt`] when it changed since.
 
+use nails_sys::in_root::open_scoped;
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{Mode, OFlags, ResolveFlags, StatVfs, StatVfsMountFlags};
 use std::fs::File;
@@ -244,10 +245,8 @@ fn open(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> 
     // then refused as no regular file, instead of waiting for a writer.
     // openat2 takes no other flag beside O_PATH.
     let wait = if flags.contains(OFlags::PATH) { OFlags::empty() } else { OFlags::NONBLOCK };
-    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC | wait;
-    // A mode goes with O_CREAT only; openat2 refuses one otherwise.
-    let mode = if flags.contains(OFlags::CREATE) { 0o600 } else { 0 };
-    Ok(rustix::fs::openat2(root, path, flags, Mode::from_raw_mode(mode), resolve)?)
+    let flags = flags | OFlags::NOFOLLOW | wait;
+    Ok(open_scoped(root, path, flags, resolve)?)
 }
 
 /// `file`, when it is a regular file.

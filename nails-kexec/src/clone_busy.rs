@@ -7,6 +7,7 @@
 
 use super::{LOCKS, MARKERS, automount, look, refused};
 use crate::Refusal;
+use nails_sys::in_root::retry_lookup;
 use std::io;
 use std::path::Path;
 
@@ -88,18 +89,16 @@ pub(super) fn check_idle_in(
     paths: &[(&str, &str)],
     quiet: impl Fn() -> Option<rustix::fd::OwnedFd>,
 ) -> Result<(), Refusal> {
-    check_idle_asking(root, paths, quiet, ASK_AGAIN)
+    check_idle_asking(root, paths, quiet, true)
 }
 
-/// How often a lookup that a rename or mount raced (EAGAIN) is asked again.
-const ASK_AGAIN: u32 = 64;
-
-/// [`check_idle_in`], asking a raced lookup again up to `again` times.
+/// [`check_idle_in`], asking a raced lookup again ([`retry_lookup`]) only
+/// where `again` says so, which only a test does not.
 pub(super) fn check_idle_asking(
     root: &Path,
     paths: &[(&str, &str)],
     quiet: impl Fn() -> Option<rustix::fd::OwnedFd>,
-    again: u32,
+    again: bool,
 ) -> Result<(), Refusal> {
     for (rel, busy) in paths {
         let fd = match open_lock(root, rel, &quiet, again) {
@@ -126,19 +125,20 @@ fn open_lock(
     root: &Path,
     rel: &str,
     quiet: &impl Fn() -> Option<rustix::fd::OwnedFd>,
-    again: u32,
+    again: bool,
 ) -> io::Result<Option<rustix::fd::OwnedFd>> {
     use rustix::fs::{Mode, OFlags, ResolveFlags};
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     // A scoped lookup through `..` (rpm's link is `../../usr/lib/sysimage/rpm`)
     // fails with EAGAIN when any rename or mount on the system races it:
-    // asked again, as openat2(2) says, `again` times; then it refuses.
+    // asked again, as openat2(2) says, for a while; then it refuses.
     let at = |dir: &rustix::fd::OwnedFd, how: ResolveFlags| {
-        asked_again(again, || {
+        let open = || {
             nails_sys::noatime::with_noatime(|extra| {
                 rustix::fs::openat2(dir, rel, flags | extra, Mode::empty(), how)
             })
-        })
+        };
+        if again { retry_lookup(open) } else { open() }
     };
     let top = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let dir = rustix::fs::open(root, top, Mode::empty())?;
@@ -161,21 +161,6 @@ fn open_lock(
              mounted: try again in a moment"
         ))),
         Err(e) => Err(e.into()),
-    }
-}
-
-/// `open`'s answer, asked again while it is EAGAIN, at most `again` more
-/// times: the last EAGAIN is the answer then.
-pub(super) fn asked_again<T>(
-    again: u32,
-    mut open: impl FnMut() -> rustix::io::Result<T>,
-) -> rustix::io::Result<T> {
-    let mut tries = 0;
-    loop {
-        match open() {
-            Err(rustix::io::Errno::AGAIN) if tries < again => tries += 1,
-            other => break other,
-        }
     }
 }
 
