@@ -47,6 +47,11 @@ it needs; the identifier is what it prints when one is missing.
   (AMD) to the decoy's kernel command line. Do not use `iommu=pt` or
   `iommu.passthrough=1`. Each distribution's section shows where the word
   goes.
+- **ACPI ERST off** (`crash-collector`), on firmware that has the table
+  (`ls /sys/firmware/acpi/tables/ERST` finds it; servers and some desktops).
+  The kernel writes the record of a fatal machine check into it, so add
+  `erst_disable` to the decoy's kernel command line. Each distribution's
+  section shows how.
 - **A display that can start again warm.** When only the NVIDIA GPU drives the
   displays (`display-nvidia-only`), set the firmware to hybrid or integrated
   graphics, or connect the display to other graphics. An AMD Raven, Raven2,
@@ -196,7 +201,8 @@ Add this to the decoy's configuration, rebuild and restart (use
 ```nix
 { lib, ... }:
 {
-  boot.kernelParams = [ "intel_iommu=on" ];
+  # erst_disable: only needed with an ERST table, harmless without one
+  boot.kernelParams = [ "intel_iommu=on" "erst_disable" ];
   services.journald.settings.Journal.Storage = "volatile";
   systemd.coredump.settings.Coredump = { Storage = "none"; ProcessSizeMax = 0; };
   swapDevices = lib.mkForce [ ];
@@ -264,6 +270,9 @@ sudo apt install cryptsetup python3-gi
 sudo mkdir -p /etc/default/grub.d
 echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX intel_iommu=on"' |
   sudo tee /etc/default/grub.d/50-iommu.cfg
+# ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
+echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX erst_disable"' |
+  sudo tee /etc/default/grub.d/50-erst.cfg
 sudo update-grub
 # journal in RAM
 sudo mkdir -p /etc/systemd/journald.conf.d
@@ -328,6 +337,8 @@ sudo /mnt/data/nails-kexec init --clone
 ```bash
 sudo dnf install cryptsetup tar policycoreutils
 sudo grubby --update-kernel=ALL --args=intel_iommu=on   # AMD: amd_iommu=force_isolation
+# ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
+sudo grubby --update-kernel=ALL --args=erst_disable
 # journal in RAM (Fedora keeps it on disk by default)
 sudo mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nStorage=volatile\n' |
@@ -363,8 +374,11 @@ SELinux configuration it cannot read for certain is refused (`selinux`).
 ```bash
 sudo pacman -S --needed cryptsetup
 # IOMMU with GRUB (AMD: amd_iommu=force_isolation). With another boot loader,
-# add the word to its kernel options.
+# add the word to its kernel options (systemd-boot: the options line of the
+# entry in loader/entries).
 sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on /' /etc/default/grub
+# ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
+sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&erst_disable /' /etc/default/grub
 sudo grub-mkconfig -o /boot/grub/grub.cfg
 # journal in RAM, core dumps off
 sudo mkdir -p /etc/systemd/journald.conf.d /etc/systemd/coredump.conf.d

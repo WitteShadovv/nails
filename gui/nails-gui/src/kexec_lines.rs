@@ -115,7 +115,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "crash-collector",
-        "A crash collector would keep a report on this system's disk. Turn it off and try again.",
+        "A crash collector would keep a report on this system's disk. Turn it off and try again. For ACPI ERST, add erst_disable to the kernel command line and restart (see the install guide).",
     ),
     (
         "crash-kernel",

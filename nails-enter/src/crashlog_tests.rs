@@ -51,7 +51,10 @@ fn anything_that_could_keep_a_crash_report_refuses() {
 fn a_backend_refusal_names_its_remedy() {
     let text = |backend: &str| judge(&muted(backend)).expect_err(backend).text;
     assert!(text("pstore_blk").contains("pstore.backend=none"));
-    assert!(text("erst").contains("erst_disable"));
+    let erst = text("erst");
+    for way in ["boot.kernelParams", "update-grub", "grubby", "grub-mkconfig", "options line"] {
+        assert!(erst.contains(way), "{way}: {erst}");
+    }
 }
 
 #[test]

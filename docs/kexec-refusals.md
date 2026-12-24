@@ -38,6 +38,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | Found | Identifier | What to do |
 |---|---|---|
 | The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. |
+| The firmware has an ACPI ERST table and the kernel was not started with `erst_disable` | `crash-collector` | Add `erst_disable` to the kernel command line and restart ([how, by distribution](kexec-install.md)). |
 | The volume was opened with its key in the kernel keyring, the default of `cryptsetup open` and of desktop disk tools | `crypt-keyring` | Open it with `cryptsetup open --disable-keyring`. On a terminal `activate` runs `cryptsetup refresh --disable-keyring` itself and asks for the passphrase; from a pipe it cannot, and refuses. |
 | A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
 | The volume's NVMe drive keeps a persistent event log | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints to the settings file, or use another disk. |
@@ -196,7 +197,7 @@ same.
 | Identifier | When | What to do |
 |---|---|---|
 | `backend-detect` | Discards are allowed on the volume, or a trim could reach it. | Open the volume without `--allow-discards` and with no stored `allow-discards` flag. |
-| `crash-collector` | A crash store would keep a record on this system. | Restart to clear the kernel's crash state, and turn off the store the text names. |
+| `crash-collector` | A crash store would keep a record on this system. | Restart to clear the kernel's crash state, and turn off the store the text names. For ERST, add `erst_disable` to the kernel command line ([how, by distribution](kexec-install.md)). |
 | `crash-kernel` | A crash kernel is loaded. | Turn kdump off (unload its kernel, disable its service), then restart. |
 | `crash-reporter` | apport runs; kerneloops runs while every user may read the kernel log; abrt did not stop. | Stop and disable the reporter the text names. |
 | `decoy-persistence` | A journal, syslog or audit log on the disk, a tuned log file, an armed kdump, or unattended-upgrades set to install at shutdown. Its warnings (core dumps, sssd, firewalld, ABRT, sudo logs, atime) do not block. | Make the decoy amnesic as the text says; no override. |
