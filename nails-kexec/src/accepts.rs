@@ -81,9 +81,10 @@ impl Accepts {
         ))
     }
 
-    /// Give `say` every refusal and the block, then refuse with the first.
+    /// Give `say` every refusal but the first, then the block, and refuse
+    /// with the first, which the caller prints: each is said once.
     pub fn refuse(self, root: &Path, say: impl Fn(&str)) -> Result<(), Refusal> {
-        self.refused.iter().for_each(|refusal| say(&refusal.to_string()));
+        self.refused.iter().skip(1).for_each(|refusal| say(&refusal.to_string()));
         if let Some(block) = self.block(root) {
             say(&block);
         }

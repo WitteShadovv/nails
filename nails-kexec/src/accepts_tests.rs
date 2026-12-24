@@ -64,14 +64,18 @@ fn the_refusals_and_one_block_are_said_before_the_first_refuses() {
     let first = judge().refuse(Path::new("/mnt/x"), say).expect_err("refused");
     assert_eq!(first.id, "drive-log");
     let lines = said.take();
-    assert_eq!(lines.len(), 4, "{lines:?}");
-    assert!(lines[3].contains(" /mnt/x/etc/nails/kexec.conf "), "{}", lines[3]);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    // The caller prints the first, so it is not said here too.
+    assert!(!lines.iter().any(|line| line.contains("(drive-log)")), "{lines:?}");
+    assert!(lines[0].ends_with("(management-log)"), "{lines:?}");
+    assert!(lines[1].ends_with("(visible-header)"), "{lines:?}");
+    assert!(lines[2].contains(" /mnt/x/etc/nails/kexec.conf "), "{}", lines[2]);
     assert!(
-        lines[3].ends_with(
+        lines[2].ends_with(
             ":\n  accept-drive-log S1\n  accept-controller-log abcd-1\n  accept-visible-header"
         ),
         "{}",
-        lines[3]
+        lines[2]
     );
     judge().warn(Path::new("/mnt/x"), |line| said.borrow_mut().push(line.to_string()));
     let warned = said.take();
