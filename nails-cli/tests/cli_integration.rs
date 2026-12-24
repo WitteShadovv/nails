@@ -838,17 +838,22 @@ fn test_colour_flag_and_environment_precedence() {
     assert!(!has_ansi(&["verify", "--json", "--color", "always"], &[]));
 }
 
-/// Every line whose verb is `emergency` goes to the entry, which powers off,
-/// before clap could refuse an option of it: the global options in both
-/// forms on either side, and the soft-reboot engine's own options
-/// (`/mnt/data/nails emergency --poweroff` was its operator guide's line).
-/// Only the help is clap's. The lines are judged, never run.
+/// Every line whose verb is `emergency` powers off before clap could refuse
+/// it: clap's own definition reads the verb, so flag clusters, `=` and glued
+/// values and repeated flags are read as clap reads them, and a line clap
+/// refuses (the soft-reboot engine's `--poweroff`, `--reboot`,
+/// `--countdown`) is an emergency where clap, reading it again with its
+/// errors ignored, finds `emergency` its subcommand. The help, the version
+/// and a line whose verb is another are none. The lines are judged, never run.
 #[test]
 fn test_emergency_accepts_global_quiet_in_both_forms() {
-    let entry = |words: &[&str]| {
+    let emergency = |words: &[&str]| {
         let words: Vec<std::ffi::OsString> = words.iter().map(Into::into).collect();
-        nails_kexec::entry::is_entry_line(&words) && nails_kexec::cli::is_emergency(&words)
+        nails::cli::main_guard::is_emergency_line(&words)
     };
+    let config = "/mnt/data/nails.toml";
+    let glued = format!("-c{config}");
+    let equals = format!("--config={config}");
     for words in [
         &["emergency"][..],
         &["-q", "emergency"],
@@ -858,14 +863,49 @@ fn test_emergency_accepts_global_quiet_in_both_forms() {
         &["--no-log-file", "emergency"],
         &["--json", "emergency"],
         &["emergency", "--json"],
-        &["-c", "/mnt/data/nails.toml", "emergency"],
+        &["-c", config, "emergency"],
+        &["emergency", "-c", config],
+        &["-qc", config, "emergency"],
+        &["emergency", "-qc", config],
+        &["-vc", config, "emergency"],
+        &["-vvc", config, "emergency"],
+        &["emergency", "-vvc", config],
+        &["-qvc", config, "emergency"],
+        &[equals.as_str(), "emergency"],
+        &["emergency", equals.as_str()],
+        &[glued.as_str(), "emergency"],
+        &["emergency", glued.as_str()],
+        &["-q", "-q", "emergency"],
+        &["-v", "emergency", "-v", "-v"],
+        &["--json", "emergency", "--json"],
+        &["-c", "/a", "-c", "/b", "emergency"],
+        &["--color", "never", "emergency"],
         &["emergency", "--poweroff"],
         &["emergency", "--reboot"],
         &["emergency", "--countdown", "5"],
+        &["emergency", "--poweroff", "--json", "--color", "never"],
+        &["-q", "emergency", "-v"],
+        &["emergency", "now"],
     ] {
-        assert!(entry(words), "{words:?}");
+        assert!(emergency(words), "{words:?}");
     }
-    for help in [&["emergency", "--help"][..], &["emergency", "-h"]] {
-        assert!(!entry(help), "{help:?}");
+    for other in [
+        &["emergency", "--help"][..],
+        &["emergency", "-h"],
+        &["--help", "emergency"],
+        &["help", "emergency"],
+        &["--version", "emergency"],
+        &["status", "emergency"],
+        &["-c", "emergency"],
+        &["-c", "emergency", "status", "--details"],
+        &["verify", "--root", "emergency"],
+        &["completions", "emergency"],
+        &["-qc", "emergency", "status"],
+        &["--config", "emergency", "status"],
+        &["status"],
+        &["config", "set", "window.emergency", "poweroff"],
+        &[],
+    ] {
+        assert!(!emergency(other), "{other:?}");
     }
 }

@@ -16,6 +16,11 @@ fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os();
     let arg0 = args.next().unwrap_or_default();
     let rest: Vec<OsString> = args.collect();
+    // An emergency first, whatever else its line holds: clap's definition
+    // reads the verb, and the entry powers off.
+    if nails::cli::main_guard::is_emergency_line(&rest) {
+        return nails_kexec::entry::run(&arg0, &[OsString::from("emergency")]);
+    }
     if nails_kexec::entry::is_entry_line(&rest) {
         return nails_kexec::entry::run(&arg0, &rest);
     }
