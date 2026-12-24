@@ -14,7 +14,7 @@
 //! its own, and from writing saved backlight and radio states back into
 //! the firmware, lets no pstore backend register, keeps the IPMI driver from
 //! writing a panic event into a BMC's event log (`panic_op`, see
-//! nails-teardown's `crash_store`; a built-in driver reads the word at boot,
+//! nails-sys's `crash_store`; a built-in driver reads the word at boot,
 //! a module modprobe loads from `/proc/cmdline`), halts on a panic instead
 //! of rebooting into the decoy, and on an oops instead of running on
 //! damaged. It turns DMA translation on where the machine has an IOMMU
