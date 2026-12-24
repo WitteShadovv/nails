@@ -72,9 +72,30 @@ pub fn comm(pid: u32) -> Option<String> {
         .map(|c| c.trim().to_string())
 }
 
-/// The argv of `pid`.
+/// The most bytes read of a process's command line. `execve` takes far less
+/// for one argument, but a process can stretch its own over any memory it
+/// maps (`PR_SET_MM_MAP`), and a reader here is root with its memory locked.
+/// What a caller looks for stands at the start.
+pub const CMDLINE_MAX: u64 = 1 << 20;
+
+/// The start of the file `path`, a `/proc/<pid>/cmdline`: at most
+/// [`CMDLINE_MAX`] bytes of it.
+///
+/// # Errors
+///
+/// The error of the open or of a read.
+pub fn read_cmdline(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut raw = Vec::new();
+    std::fs::File::open(path)?
+        .take(CMDLINE_MAX)
+        .read_to_end(&mut raw)?;
+    Ok(raw)
+}
+
+/// The argv of `pid`, as far as [`read_cmdline`] reads it.
 pub fn cmdline(pid: u32) -> Vec<String> {
-    std::fs::read(format!("/proc/{pid}/cmdline"))
+    read_cmdline(Path::new(&format!("/proc/{pid}/cmdline")))
         .map(|raw| {
             raw.split(|b| *b == 0)
                 .filter(|part| !part.is_empty())
@@ -420,6 +441,22 @@ pub fn await_exit(handles: &[ProcessHandle], deadline: std::time::Instant) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A process can make its command line as long as it likes. Only its
+    /// start is read, so it cannot fill the memory of the root that reads it.
+    #[test]
+    fn a_command_line_is_read_to_its_limit_and_no_further() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cmdline");
+        std::fs::write(&path, b"sh\0-c\0true\0").unwrap();
+        assert_eq!(read_cmdline(&path).unwrap(), b"sh\0-c\0true\0");
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(CMDLINE_MAX + 4096).unwrap();
+        let read = read_cmdline(&path).unwrap();
+        assert_eq!(u64::try_from(read.len()).unwrap(), CMDLINE_MAX);
+        assert!(read.starts_with(b"sh\0-c\0true\0"));
+        assert!(read_cmdline(&dir.path().join("gone")).is_err());
+    }
 
     #[test]
     fn stat_fields_are_read_past_a_comm_with_spaces_and_parens() {

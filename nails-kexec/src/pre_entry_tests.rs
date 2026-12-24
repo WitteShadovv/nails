@@ -645,6 +645,21 @@ fn a_process_that_ended_while_read_is_left_out_and_an_unreadable_one_refuses() {
     assert_eq!(processes(proc.path(), &Inputs::default()).unwrap_err().id, "unreadable");
 }
 
+/// Any account's process can stretch its command line over as much memory
+/// as it maps. Only the start is read and kept.
+#[test]
+fn a_process_with_an_endless_command_line_is_read_to_the_limit() {
+    let proc = tempfile::tempdir().unwrap();
+    fake_process(proc.path(), 40, "smartd", &[], "");
+    let cmdline = proc.path().join("40/cmdline");
+    let file = std::fs::OpenOptions::new().append(true).open(&cmdline).unwrap();
+    let longer = 4 * nails_sys::proc::CMDLINE_MAX;
+    file.set_len(longer).unwrap();
+    std::io::Write::write_all(&mut &file, b"x").unwrap();
+    let found = processes(proc.path(), &Inputs::default()).unwrap();
+    assert_eq!(found[0].cmdline, ["smartd", "-A", "-"], "the zeros and what follows are left");
+}
+
 /// Red team 12-23: fd tables are per task. A leader that ended lists no fd
 /// while a thread of it still holds a watch inside the volume.
 #[test]
