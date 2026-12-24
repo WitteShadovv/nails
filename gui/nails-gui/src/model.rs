@@ -197,7 +197,6 @@ enum Asking {
     /// The entry's own question, whose yes applies its plan.
     Plan,
     KexecCancel,
-    KexecInit(nails_api::protocol::KexecInitArgs),
     KexecClone(nails_api::protocol::KexecCloneArgs),
     SessionEnd,
     Unfence(String),
@@ -302,7 +301,6 @@ impl Model {
                     Kind::Plan
                         | Kind::Apply
                         | Kind::KexecCancel
-                        | Kind::KexecInit
                         | Kind::KexecClone
                         | Kind::SessionStatus
                         | Kind::SessionEnd
@@ -360,11 +358,7 @@ impl Model {
         if let Some(ask) = &ask
             && (matches!(
                 ask,
-                Ask::Plan(_)
-                    | Ask::KexecCancel
-                    | Ask::KexecInit(_)
-                    | Ask::KexecClone(_)
-                    | Ask::Session(_)
+                Ask::Plan(_) | Ask::KexecCancel | Ask::KexecClone(_) | Ask::Session(_)
             ) || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
         {
             self.kexec_in_flight = true;
@@ -384,12 +378,6 @@ impl Model {
             }
             Some(Asking::SessionEnd) => self.session_end(confirmed),
             Some(Asking::Unfence(identity)) => self.session_unfence(confirmed, identity),
-            Some(Asking::KexecInit(args)) => {
-                if !confirmed {
-                    return None;
-                }
-                self.kexec_init_start(args)
-            }
             Some(Asking::Plan) => self.answer_plan(confirmed),
             None => None,
         }
@@ -468,7 +456,6 @@ impl Model {
             }
             Kind::Verify
             | Kind::KexecCancel
-            | Kind::KexecInit
             | Kind::KexecStatus
             | Kind::KexecClone
             | Kind::KexecSwapCheck

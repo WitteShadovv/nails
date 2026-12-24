@@ -251,9 +251,6 @@ fn a_helper_pkexec_started_refuses_every_kexec_operation() {
     for op in [
         Op::KexecPlan(nails_api::protocol::KexecArgs::default()),
         Op::KexecCancel,
-        Op::KexecInit(nails_api::protocol::KexecInitArgs {
-            source: "/etc/nixos#hidden".to_string(),
-        }),
         Op::KexecStatus,
         Op::KexecClone(nails_api::protocol::KexecCloneArgs {
             with: Vec::new(),
@@ -354,7 +351,7 @@ fn a_verb_that_asks_all_the_same_reads_no_answer_and_ends() {
         let shell = crate::cli::trust::Trusted::unjudged(Path::new("/bin/sh"));
         let script = "printf 'Go on? [Y/n] '; read a || { echo 'no answer (asked)'; exit 1; }";
         let args = ["-c".to_string(), script.to_string()];
-        kexec_run(KEXEC_STATUS, shell, &args, events(), None)
+        kexec_run(KEXEC_STATUS, shell, &args, events())
     });
     let (exit, envelope) = result(answer);
     assert_eq!(exit, ExitStatus::Failed);

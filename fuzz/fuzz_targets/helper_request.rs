@@ -109,23 +109,6 @@ fn shaped(op: &Op) -> bool {
                 && !release.contains('/')
                 && release.chars().all(|c| c.is_ascii_graphic())
         }),
-        Op::KexecInit(args) => args.source.split_once('#').is_some_and(|(dir, name)| {
-            let dir = dir
-                .strip_suffix('/')
-                .filter(|d| !d.is_empty())
-                .unwrap_or(dir);
-            args.source.len() <= 1024
-                && dir.strip_prefix('/').is_some_and(|rest| {
-                    dir.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
-                        && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
-                })
-                && !name.is_empty()
-                && !name.starts_with('-')
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        }),
         Op::KexecClone(args) => {
             const WITH: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
             let p = args.password.as_bytes();

@@ -334,13 +334,10 @@ Whoever can write the flake directory decides what runs as root in the
 volume's system. They can also have `init` read any file root can read into the
 volume's store (a `path:` input). Keep the flake where only root writes.
 
-The window's page "Install the Volume's System" runs the same `init` through
-its helper, for a source of the shape `init` takes. Like `init` itself
-(`init-link-taken`), it refuses when `<volume>/nails` is anything but the link
-`init` makes or the window's own engine, and it does so before the build starts.
-Closing the window stops the install and every build it started. A stopped
-install leaves a partly filled store and maybe a new profile generation. Run it
-again to repair that, as every step of `init` can run again.
+`init` runs in a terminal only, since it asks for the accounts' passwords. The window's
+page "Install the Volume's System" names the command. A stopped `init` leaves a partly
+filled store and maybe a new profile generation. Run it again to repair that, as every
+step of `init` can run again.
 
 Before `init` writes anything and before `init --clone` copies, both warn of
 what `activate` will refuse until the volume's settings file

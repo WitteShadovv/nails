@@ -230,7 +230,7 @@ as "not such a session".
 
 The session's pages show only where both the window and the helper say yes. Where they
 disagree, nothing runs. In a session the helper refuses the decoy's operations, which are
-Enter by Restart with its Unload, Install and Copy.
+Enter by Restart with its Unload, and Copy.
 
 ## The pages on the decoy
 
@@ -254,17 +254,15 @@ none of the traces it knows was found.
 
 ### Install the Volume's System
 
-This page runs `nails init <flake folder>#<configuration>`, which builds a NixOS
-configuration's system into the volume's own Nix store. Do this once before the first Enter by
-Restart. The [install guide](kexec-install.md#nixos) has the steps.
+This step runs in a terminal, and the page names the command:
 
-- **NixOS configuration** is the flake's absolute folder, `#` and the configuration's name,
-  for example `/mnt/data/nixos#laptop`. Keep the configuration on the volume. The folder may
-  hold letters, digits and `/ . _ + -`. The name may hold letters, digits and `. _ -`.
-- **Install…** asks first. Each run adds a generation and can take a long while. The program's
-  lines show as they come.
-- Exit code 0 shows **The system is installed**. Anything else shows **Not installed** with the
-  refusals.
+```bash
+sudo /mnt/data/nails init <flake folder>#<configuration>
+```
+
+It builds a NixOS configuration's system into the volume's own Nix store. Do this once before
+the first Enter by Restart. The window does not run it because `init` asks for a password for
+each account of the new system. The [install guide](kexec-install.md#nixos) has the steps.
 
 ### Copy This System onto the Volume
 

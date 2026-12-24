@@ -340,14 +340,6 @@ fn init_is_refused_where_it_would_meet_anything_but_the_engine_or_a_link() {
     );
 }
 
-#[test]
-fn init_takes_the_source_as_its_one_argument() {
-    assert_eq!(
-        init_args("/etc/nixos#hidden"),
-        ["init", "/etc/nixos#hidden"]
-    );
-}
-
 /// A hang-up stops the program and every child it started: a child that
 /// ignores SIGINT and SIGTERM and holds the output is ended by SIGKILL to
 /// the group, and never gets to its later write.

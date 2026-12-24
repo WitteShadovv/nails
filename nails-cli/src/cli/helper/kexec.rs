@@ -29,9 +29,10 @@
 //! It stops at its next step, or at the read it waits on, with the volume
 //! open.
 //!
-//! The same runner serves `activate --cancel` and `init <source>`, whose
-//! source the window names: the helper takes only the shape `init` itself
-//! takes (`nails_api::protocol::validate`).
+//! The same runner serves the verbs that ask nothing (`activate --cancel`,
+//! `status`, a hidden session's), with their input closed from the start, and
+//! `init --clone`, with the password on its input. `init <source>` asks for
+//! passwords the window cannot give, so the helper does not run it.
 //! The apply gives no such stop: from the final load on, a cancel is a
 //! power-off.
 
@@ -254,14 +255,8 @@ pub(crate) fn run_with_input(
 pub(crate) fn run_unasked(
     launch: impl Into<Launch>,
     events: &mut impl EventSink,
-    cancel: Option<&CancelToken>,
 ) -> Result<Planned, String> {
-    run_with_input(launch, Wiped(Vec::new()), events, cancel)
-}
-
-/// The arguments of `init` for `source`.
-pub(crate) fn init_args(source: &str) -> Vec<String> {
-    vec!["init".to_string(), source.to_string()]
+    run_with_input(launch, Wiped(Vec::new()), events, None)
 }
 
 /// The command that runs `program` with `args`, from `/`; it holds the

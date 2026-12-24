@@ -1005,14 +1005,6 @@ kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
 
 [[claim]]
-id = "kx-window-install-link-taken"
-doc = "docs/kexec-preview.md"
-anchor = "it refuses when `<volume>/nails` is anything but the link `init` makes or the window's own engine, and it does so before the build starts"
-kind = "rust-test"
-proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link"]
-note = "The window's page runs the same nails-kexec init, so init's refusal is the proof; no GUI test feeds it init-link-taken."
-
-[[claim]]
 id = "kx-installed-program-same-build"
 doc = "docs/kexec-preview.md"
 anchor = "It also refuses a volume whose `/usr/local/sbin/nails` is another build than the program you run."

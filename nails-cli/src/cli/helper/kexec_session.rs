@@ -94,8 +94,8 @@ impl Seam for Real {
         let program = kexec::own_program()?;
         let launch = kexec::command(program, args);
         let planned = match events {
-            Some(events) => kexec::run_unasked(launch, events, None),
-            None => kexec::run_unasked(launch, &mut Quiet, None),
+            Some(events) => kexec::run_unasked(launch, events),
+            None => kexec::run_unasked(launch, &mut Quiet),
         };
         match planned? {
             kexec::Planned::Ended(data) => Ok(data),
