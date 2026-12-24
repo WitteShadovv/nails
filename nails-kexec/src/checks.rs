@@ -16,10 +16,17 @@
 //! - `hidden-volume`: a second mount of the volume stays reachable to the
 //!   decoy's desktop and indexers until the close, and its names reach the
 //!   journal lines of the unmount and of the crypt layers' removal.
+//! - `backend-entries`: a line of the decoy's fstab or crypttab that opens or
+//!   mounts the volume names it on the decoy's disk, `noauto` or not, and the
+//!   decoy's next boot may open it. The attach gate of `hidden-volume` lets
+//!   such a line be, since it makes no write to the volume land elsewhere.
 //! - `backend-detect`: the unmount can flush pending discards, and a trim
 //!   timer can fire while the volume is open.
 //! - `outer-volume`: the decoy's orderly shutdown flushes a read-write outer
 //!   volume of the same device, which can write over the volume.
+//! - `backend-partition-type`: the decoy's next boot mounts, swaps on or asks
+//!   the passphrase of a volume whose partition, on a disk it boots from, has
+//!   one of the types systemd acts on, and the partition table shows the type.
 //! - `decoy-persistence` (with no override): a persistent journal, syslog
 //!   or audit log records `activate` and the shutdown, an upgrade set to
 //!   install at shutdown runs then, and a crash while the volume is open
@@ -92,9 +99,10 @@
 
 use crate::Refusal;
 use nails_core::preflight::{
-    BackendDetectCheck, BinaryLocationCheck, CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck,
-    IncrementalHistoryFlushCheck, InspectedShell, LocateDatabaseCheck, OuterVolumeCheck,
-    PreFlightCheck, PreFlightRegistry, SwapCheck, UpgradeRunCheck,
+    BackendDetectCheck, BackendEntriesCheck, BackendPartitionTypeCheck, BinaryLocationCheck,
+    CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck, IncrementalHistoryFlushCheck,
+    InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
+    SwapCheck, UpgradeRunCheck,
 };
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
@@ -104,10 +112,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The kept checks run after the copy in RAM starts, in order.
-pub const KEPT: [&str; 10] = [
+pub const KEPT: [&str; 12] = [
     "hidden-volume",
+    "backend-entries",
     "backend-detect",
     "outer-volume",
+    "backend-partition-type",
     "decoy-persistence",
     "incremental-history-flush",
     "locate-database",
@@ -134,8 +144,10 @@ pub fn registry(
     let root = root.to_path_buf();
     let mut registry = PreFlightRegistry::new();
     registry.add_check(Box::new(HiddenVolumeCheck::new(root.clone())));
+    registry.add_check(Box::new(BackendEntriesCheck::new(root.clone())));
     registry.add_check(Box::new(BackendDetectCheck::new(root.clone())));
     registry.add_check(Box::new(OuterVolumeCheck::new(root.clone())));
+    registry.add_check(Box::new(BackendPartitionTypeCheck::new(root.clone())));
     registry.add_check(Box::new(
         DecoyPersistenceCheck::new(false, layered).with_hidden_root(root.clone()),
     ));
