@@ -406,6 +406,10 @@ fn check_at_refuses_a_saved_state_alone() {
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    for pid in ["self", "1"] {
+        std::fs::create_dir_all(proc.join(pid).join("ns")).unwrap();
+        std::os::unix::fs::symlink("mnt:[4026531841]", proc.join(pid).join("ns/mnt")).unwrap();
+    }
     let passwd = dir.path().join("passwd");
     std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
     let smartd = dir.path().join("smartmontools");
