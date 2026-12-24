@@ -131,10 +131,7 @@ pub use host_family::Family;
 pub use runtime_env::RuntimeEnv;
 pub use target_user::TargetUser;
 
-pub use state::{
-    EMERGENCY_LOCK_TIMEOUT, LastActivation, LoadOutcome, LoadResult, PlatformState, StateFile,
-    StateLock, SystemState,
-};
+pub use state::{LastActivation, LoadOutcome, LoadResult, PlatformState, StateFile, SystemState};
 
 pub use preflight::{CheckResult, PreFlightCheck, PreFlightRegistry, SwapCheck};
 pub use reporter::{Diagnostic, remediation_steps};
@@ -142,8 +139,6 @@ pub use reporter::{Diagnostic, remediation_steps};
 pub use timing::Stopwatch;
 
 pub use verbosity::Verbosity;
-
-pub use logging::{LoggingConfig, LoggingManager};
 
 pub use output::{
     Mark, Stream, Style, Tone, error, format_error, format_info, format_warn, info, warn,

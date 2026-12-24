@@ -27,22 +27,16 @@
 //! zone file's leap seconds and footer rule here (see [`tzif`]).
 
 mod civil;
-mod posix;
 mod rfc3339;
-mod tzif;
-mod zone;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod zone_tests;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use civil::{Civil, write_fraction};
 pub use jiff::SignedDuration;
 pub use rfc3339::ParseError;
-pub use zone::Zone;
 
 /// An instant in UTC, to the nanosecond, in the years -262143 to 262142.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

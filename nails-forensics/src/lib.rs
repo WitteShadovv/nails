@@ -25,14 +25,10 @@ nails_base::unit_test_mode!();
 
 // The foundation and platform modules the code below reaches
 // through `crate::` paths.
-use nails_base::{
-    Filesystem, HiddenRoot, NailsError, RealFilesystem, Result, RuntimeEnv, SystemState, TargetUser,
-};
+use nails_base::{Filesystem, NailsError, RealFilesystem, Result, RuntimeEnv, SystemState};
 #[cfg(test)]
-use nails_base::{MockFilesystem, kernel_fixtures, test_path, test_support};
-use nails_base::{
-    artifacts, config, filesystem, hidden_root, notification, process, session_units, state,
-};
+use nails_base::{MockFilesystem, kernel_fixtures};
+use nails_base::{artifacts, config, filesystem, hidden_root, process, session_units, state};
 use nails_platform::platform;
 
 // Read-only raw-device, layout and tree readers for the forensic self-checks
@@ -42,18 +38,13 @@ pub mod forensic;
 pub mod residue_catalog;
 
 // The pre-flight check over the residue catalog's probes.
-pub mod preflight;
-
-// `nails rehearse`: the canary self-test.
-pub mod rehearse;
 
 // Forensic validation system
 pub mod verify;
 
 pub use verify::{
-    ExaminerFinding, ExaminerGroup, ExaminerOptions, ExaminerReport, Finding, RESIDUE_REPORT_DIR,
-    RESIDUE_REPORT_SCHEMA_VERSION, ResidueReport, ResidueReportSummary, ScanDepth, Severity,
-    StateFileStatus, Verifier, VerifyResult, VerifyStatus, write_activation_residue_report,
+    ExaminerFinding, ExaminerGroup, ExaminerOptions, ExaminerReport, Finding, ScanDepth, Severity,
+    StateFileStatus, Verifier, VerifyResult, VerifyStatus,
 };
 
 #[cfg(test)]

@@ -3,23 +3,15 @@
 
 //! # NAILS Core Library
 //!
-//! Core library for the nails overlay environment manager: a hidden session
-//! on a decoy system, entered and left with `systemctl soft-reboot` into a
-//! whole-root overlay.
-//!
-//! This crate holds the orchestration that needs every area at once: the
-//! manager (enter, leave, recover, discard), the pre-flight registry and
-//! the checks that read several areas, and `status`. It re-exports every
-//! module of the library crates below it under its own name, so a front end
-//! talks to one library:
+//! The pre-flight checks the kexec entry keeps (`nails_kexec::checks`), the
+//! engine facade the CLI's own commands use (the configuration and
+//! `verify`), and the re-exports of the library crates below it, so a front
+//! end talks to one library:
 //!
 //! - `nails-base`: errors, the filesystem and process seams, configuration,
-//!   state, the artifact registry, logging, output, the pre-flight framework;
-//! - `nails-platform`: host detection, the platform backends, the NixOS
-//!   configuration layer;
-//! - `nails-session`: the whole-root session's entry, fstab policy, way back,
-//!   probes, persona and runtime units;
-//! - `nails-forensics`: verification, the residue catalog, rehearse.
+//!   state, the artifact registry, output, the pre-flight framework;
+//! - `nails-platform`: host detection, the platform backends;
+//! - `nails-forensics`: verification and the residue catalog.
 //!
 //! The dependency direction is pinned by `tests/crate_graph.rs`.
 //!
@@ -51,46 +43,27 @@ nails_base::unit_test_mode!();
 pub(crate) use nails_base::runtime_safety;
 pub use nails_base::{
     artifacts, blockdev, cancel, catalog, constants, crypttab, error, filesystem, fstab,
-    hidden_root, logging, naming, next_step, notification, output, packages, process, reporter,
-    runtime_env, state, target_user, time, timing, verbosity,
+    hidden_root, naming, next_step, notification, output, packages, process, reporter, runtime_env,
+    state, target_user, time, timing, verbosity,
 };
 
 // Configuration module: the base crate's, plus the manager-building test
 // fixture that needs the whole stack.
-pub mod config {
-    pub use nails_base::config::*;
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub use crate::test_world::TestWorld;
-}
-
-#[cfg(any(test, feature = "test-support"))]
-mod test_world;
+pub use nails_base::config;
 
 pub use nails_teardown::nomount;
 
-// Verification, the forensic readers, the residue catalog and rehearse.
-pub use nails_forensics::{forensic, rehearse, residue_catalog, verify};
+// Verification, the forensic readers and the residue catalog.
+pub use nails_forensics::{forensic, residue_catalog, verify};
 
-// The engine facade: one function per operation, shared by every front end.
+// The engine facade the CLI's own commands use.
 pub mod app;
-
-// Manager module (core orchestrator)
-pub mod manager;
 
 // Pre-flight validation system: the framework from nails-base and the checks.
 pub mod preflight;
 
-// Status command module (live session view)
-pub mod status;
-
-// The whole-root session: entry, way back, fstab policy, probes, the persona
-// and the session's runtime units.
-pub use nails_session::{persona, runtime_copy, session, sleep_guard, watcher};
-
-// Host detection, the platform backends, the NixOS configuration layer and
-// the backend chain resolution.
-pub use nails_platform::{backend_lock, nixos, platform};
+// Host detection and the platform backends.
+pub use nails_platform::{nixos, platform};
 
 // Real-kernel test support and the captured kernel fixtures. Test-only.
 #[cfg(any(test, feature = "test-support"))]
@@ -100,83 +73,23 @@ pub use nails_base::{kernel_fixtures, test_path, test_support};
 #[cfg(test)]
 mod fuzz;
 
-// The residue catalog's pre-flight probes against the registry.
-#[cfg(test)]
-mod residue_catalog_tests;
-
-// Re-export for convenience
-pub use artifacts::{
-    ARTIFACTS, Artifact, ArtifactKind, ArtifactScope, ArtifactSeverity, indicators_json,
-};
-#[cfg(any(test, feature = "test-support"))]
-pub use config::TestWorld;
 pub use config::{CliOverrides, Config, ConfigBuilder, LoadedConfig, ValueSource};
 pub use error::{IoResultExt, NailsError, Result};
 pub use filesystem::{Filesystem, RealFilesystem};
 #[cfg(any(test, feature = "test-support"))]
 pub use filesystem::{MockFilesystem, PathKind};
 pub use hidden_root::{AttachState, HiddenRoot, ensure_state_dir_attached};
-pub use manager::{
-    EnterOptions, EnterOutcome, NailsManager, PreflightOptions, RegistryInputs, ResetUpperPlan,
-    SessionRecovery, build_registry,
-};
-// Platform seam exports
-pub use platform::{
-    ConfigLayer, HostProfile, HostTarget, NixOsConfigLayer, Platform, PlatformKind, detect,
-    detect_platform, discover_host_target, discover_with_platform, platform_for,
-};
-pub use runtime_env::RuntimeEnv;
-pub use target_user::TargetUser;
-
-// Persona inventory exports
-pub use persona::{
-    EntryStatus, InheritedSource, NotRead, PersonaEntry, PersonaInventory,
-    collect_inherited_persona,
-};
-
-// State management exports
-pub use state::{
-    EMERGENCY_LOCK_TIMEOUT, LastActivation, LoadOutcome, LoadResult, PlatformState, StateFile,
-    StateLock, SystemState,
-};
-
-// Pre-flight validation exports
-pub use preflight::{
-    CheckResult, HiddenVolumeCheck, NixOSConfigCheck, PreFlightCheck, PreFlightRegistry,
-    SpaceCheck, StateCheck, StorageReadinessCheck, SuspiciousNailsReferenceCheck, SwapCheck,
-};
-pub use reporter::{Diagnostic, remediation_steps};
-
-// Forensic validation exports
-pub use verify::{
-    ExaminerFinding, ExaminerGroup, ExaminerOptions, ExaminerReport, Finding, RESIDUE_REPORT_DIR,
-    RESIDUE_REPORT_SCHEMA_VERSION, ResidueReport, ResidueReportSummary, ScanDepth, Severity,
-    StateFileStatus, Verifier, VerifyResult, VerifyStatus, write_activation_residue_report,
-};
-
-// NixOS profile builder exports
-pub use nixos::{
-    NixOSBuilder, NixOSConfigInfo, NixParser, RealNixParser, ensure_hidden_configuration_module,
-    ensure_hidden_hardware_configuration, inject_import_block, parse_check_composed_config,
-    prepare_nixos_config_overlay, stage_hidden_config_symlink, stage_hidden_nixos_config,
-    verify_base_config_clean,
-};
-
-// Timing utilities exports
-pub use timing::Stopwatch;
-
-// Verbosity configuration exports
-pub use verbosity::Verbosity;
-
-// Status command exports
-pub use status::{OpSecReminder, Posture, ReminderSeverity, StatusCommand, StatusReport};
-
-// Logging infrastructure exports (Logging with Hidden Volume Validation)
-pub use logging::{LoggingConfig, LoggingManager};
-
-// Shared marks and per-stream styles for CLI output. `nails_base::error`
-// above brings both the `error` module and the `output::error` function.
 pub use output::{Mark, Stream, Style, Tone, format_error, format_info, format_warn, info, warn};
+pub use platform::{HostProfile, Platform, PlatformKind, detect, detect_platform};
+pub use preflight::{CheckResult, HiddenVolumeCheck, PreFlightCheck, PreFlightRegistry, SwapCheck};
+pub use runtime_env::RuntimeEnv;
+pub use state::{StateFile, SystemState};
+pub use target_user::TargetUser;
+pub use verbosity::Verbosity;
+pub use verify::{
+    ExaminerFinding, ExaminerGroup, ExaminerOptions, ExaminerReport, Finding, ScanDepth, Severity,
+    StateFileStatus, Verifier, VerifyResult, VerifyStatus,
+};
 
 #[cfg(test)]
 mod tests {

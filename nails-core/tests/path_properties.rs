@@ -17,10 +17,10 @@
 //!
 //! Case counts are bounded so the suites run in the normal `cargo test` gate.
 
+use nails_core::NailsError;
 use nails_core::config::ConfigBuilder;
 use nails_core::filesystem::mountinfo::root_is_hidden_overlay;
 use nails_core::filesystem::{escape_overlay_path, parse_mountinfo, parse_overlay_opts};
-use nails_core::{NailsError, StateLock};
 use proptest::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -79,12 +79,7 @@ proptest! {
         prop_assert!(root.is_absolute());
         prop_assert_eq!(&real_root, root, "the accepted root must not involve a symlink");
 
-        let state_dir = config.state_file_path.parent().unwrap();
-        let derived = [
-            config.state_file_path.clone(),
-            StateLock::lock_path(state_dir),
-            config.log_path.clone(),
-        ];
+        let derived = [config.state_file_path.clone(), config.log_path.clone()];
         for path in &derived {
             prop_assert!(
                 path.starts_with(root) && path != root,

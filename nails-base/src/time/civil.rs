@@ -75,15 +75,6 @@ pub(super) fn write_fraction(out: &mut String, nanos: u32) {
     };
 }
 
-/// An offset from UTC in seconds as `+HH:MM`, rounded to the nearest minute
-/// (half a minute up). A negative offset keeps its sign when it rounds to
-/// zero minutes.
-pub(super) fn write_offset(out: &mut String, offset: i32) {
-    let sign = if offset < 0 { '-' } else { '+' };
-    let minutes = (offset.unsigned_abs() + 30) / 60;
-    let _ = write!(out, "{sign}{:02}:{:02}", minutes / 60, minutes % 60);
-}
-
 /// The days since 1970-01-01 of a proleptic Gregorian date, or `None` when the
 /// date does not exist.
 pub(super) fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {

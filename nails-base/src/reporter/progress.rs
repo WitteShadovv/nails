@@ -932,5 +932,3 @@ mod tests;
 
 // Kani's proofs of the numbering and the run order; only `cargo kani` (`just
 // kani`) compiles them.
-#[cfg(kani)]
-mod proofs;
