@@ -429,13 +429,13 @@ pub(crate) fn reporters(
 /// What the readiness report says of a running abrt, which `activate` stops.
 pub const ABRT_NOTE: &str = "abrt runs; the entry stops it, and refuses if it does not stop";
 
-/// `cryptsetup refresh --disable-keyring -- <name>` by `cryptsetup`, and
-/// whether it may ask for a passphrase. It reads one from `input` (this
-/// process's standard input) only when that is a terminal. A pipe (the
-/// window's helper, or `printf yes |`) holds the answer to the question, not
-/// a passphrase, so there it reads `/dev/null`: a layer opened by a token
-/// still refreshes, and one that needs a passphrase fails and the entry
-/// refuses (`crypt-keyring`).
+/// `cryptsetup refresh --disable-keyring -- <name>` by `cryptsetup`, with a
+/// clean environment, and whether it may ask for a passphrase. It reads one
+/// from `input` (this process's standard input) only when that is a terminal.
+/// A pipe (the window's helper, or `printf yes |`) holds the answer to the
+/// question, not a passphrase, so there it reads `/dev/null`: a layer opened
+/// by a token still refreshes, and one that needs a passphrase fails and the
+/// entry refuses (`crypt-keyring`).
 pub fn refresh_command(
     cryptsetup: &Path,
     name: &str,
@@ -443,7 +443,7 @@ pub fn refresh_command(
 ) -> (std::process::Command, bool) {
     use std::io::IsTerminal;
     let terminal = input.is_terminal();
-    let mut command = std::process::Command::new(cryptsetup);
+    let mut command = crate::clone::clean(cryptsetup);
     command.args(["refresh", "--disable-keyring", "--", name]);
     if terminal {
         command.stdin(input);
