@@ -76,7 +76,7 @@ the journal volatile first.
    sudo /mnt/data/nails check
    ```
 
-   Fix the first refusal it lists, using its `fix:` line, and run it again
+   Follow each `fix:` line it prints, and run it again
    until it reports ready. A pass is no promise: `activate` checks again.
 2. Save your work on the decoy and close programs that might not shut down
    cleanly. Then:

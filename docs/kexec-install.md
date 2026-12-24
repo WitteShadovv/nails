@@ -476,7 +476,7 @@ the close and enters nothing; each refusal has a `fix:` line under it:
 sudo /mnt/data/nails check
 ```
 
-Fix the first refusal and run it again until it ends with `Ready`. Then:
+Fix what it refuses and run it again until it ends with `Ready`. Then:
 
 ```bash
 sudo /mnt/data/nails activate
