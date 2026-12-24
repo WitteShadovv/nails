@@ -1584,12 +1584,14 @@ fn a_process_of_this_program_is_found_but_no_ancestor() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let said = std::io::BufReader::new(child.stdout.take().unwrap())
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap())
         .lines()
-        .map_while(Result::ok)
-        .find(|line| line.starts_with("ancestors left out"));
+        .map_while(Result::ok);
+    let said = lines.find(|line| line.starts_with("ancestors left out"));
     let found = pids();
     drop(child.stdin.take());
+    // The child still prints its result: a closed pipe would fail it.
+    lines.for_each(drop);
     child.wait().unwrap();
     assert_eq!(said.as_deref(), Some("ancestors left out: true"));
     assert!(found.contains(&(child.id(), true)), "{found:?}");
