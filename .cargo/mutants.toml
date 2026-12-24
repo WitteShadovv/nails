@@ -273,6 +273,10 @@ exclude_re = [
     # place of `a - b'0'` adds 96 * 64, a multiple of 256, so nothing.
     'nails-base/src/fstab\.rs:\d+:31: replace - with \+ in unmangle$',
 
+    # saved_in opens a home with PATH and NOFOLLOW, two distinct bits, and a
+    # keyring with RDONLY, which is none, and NONBLOCK.
+    'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in saved_in$',
+
     # defaults_of opens smartd's program with RDONLY, which is no bit,
     # CLOEXEC and O_NOATIME, two distinct ones.
     'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in defaults_of$',

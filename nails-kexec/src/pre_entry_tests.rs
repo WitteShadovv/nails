@@ -416,6 +416,44 @@ fn the_smartd_files_are_listed_and_a_missing_directory_has_none() {
     assert_eq!(saved, ["smartd.A.ata.state", "smartd.A.ata.state~"]);
 }
 
+/// Only a place that is not there holds nothing. One that cannot be looked
+/// into refuses, whoever asks: a file on the way, and links in a loop.
+#[test]
+fn a_place_that_cannot_be_looked_into_is_not_taken_for_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    assert!(attrlogs(&file.join("smartmontools")).is_err());
+    assert!(states(&file.join("smartmontools")).is_err());
+    let round = dir.path().join("round");
+    symlink("round", &round).unwrap();
+    let refused = saved_in(&round.join("op"), &[]).unwrap_err();
+    assert_eq!(refused.id, "secret-store");
+    assert!(saved_in(&file.join("op"), &[]).unwrap().is_empty(), "no home");
+    // No systemctl to ask is no answer, not one that says no such unit.
+    assert_eq!(fapolicyd_state(None), None);
+}
+
+/// Each kind of process that is judged by its files gets its mount table on
+/// its own: without one, a log in memory would count as one on a disk.
+#[test]
+fn every_kind_of_logger_is_read_with_its_mounts() {
+    let info = "pos:\t0\nflags:\t02\nmnt_id:\t21\n";
+    let mountinfo = "21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
+    let known = inputs(UNIX, NETLINK);
+    for (name, target) in [
+        ("rsyslogd", "socket:[102]"),
+        ("auditd", "socket:[202]"),
+        ("journalctl", "/run/log/journal/a/system.journal"),
+        ("atop", "/run/atop.log"),
+    ] {
+        let proc = tempfile::tempdir().unwrap();
+        fake_process(proc.path(), 40, name, &[(3, target, info)], mountinfo);
+        let found = processes(proc.path(), &known).unwrap();
+        assert!(found[0].mounts.contains_key(&21), "{name}");
+    }
+}
+
 #[test]
 fn check_at_refuses_a_saved_state_alone() {
     let dir = tempfile::tempdir().unwrap();
