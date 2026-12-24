@@ -74,6 +74,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib
+import itertools
 import json
 import mmap
 import os
@@ -1419,12 +1420,29 @@ SHOW_DENIALS = (
 READ_LOG = "cat /run/activate.log"
 #: What the decoy logged last, for an entry that ended with the decoy up.
 LOGGED = "journalctl -b -n 80 -o short-monotonic --no-pager"
-#: Closes the volume as the entry and a power-off with an open volume do:
-#: without the cookie by which cryptsetup has a rule of the decoy run dmsetup
-#: once it is gone. An owner who closes it with cryptsetup dates dmsetup and
-#: its libraries again if the volume was open for more than a day; that they
-#: keep the date of the opening says no more than that it was not closed so.
-CLOSE_AS_ENTRY = "DM_DISABLE_UDEV=1 cryptsetup close data"
+#: The kernel's last line of the decoy.
+KEXEC = "kexec_core: Starting new kernel"
+#: Removes the mapping ``data`` with the bare ioctl, as the entry does.
+#: cryptsetup's library marks every removal it asks for, with
+#: ``DM_DISABLE_UDEV`` set too, and the kernel hands the mark on as DM_COOKIE,
+#: for which a rule of the decoy runs dmsetup. An owner who closes the volume
+#: with cryptsetup dates dmsetup and its libraries again if it was open for
+#: more than a day. The entry does not, and neither does a power-off with the
+#: volume still open. Something can still hold the mapping for a moment.
+REMOVE = """import fcntl, struct, time
+DM_DEV_REMOVE = 0xC138FD04
+ask = struct.pack("=10IQ128s136x", 4, 0, 0, 312, 312, 0, 0, 0, 0, 0, 0, b"data")
+with open("/dev/mapper/control", "rb") as control:
+    for again in range(10):
+        try:
+            fcntl.ioctl(control, DM_DEV_REMOVE, ask)
+            break
+        except OSError:
+            if again == 9:
+                raise
+            time.sleep(0.5)
+"""
+CLOSE_AS_ENTRY = f"python3 -I -S -c {shlex.quote(REMOVE)}"
 
 
 class Times:
@@ -1494,18 +1512,20 @@ class Times:
             self.vm.must(self.running)
         self.vm.must(
             "systemd-run --quiet --unit=cell-shown "
-            "/bin/sh -c 'exec udevadm monitor --kernel > /dev/ttyS0'"
+            "/bin/sh -c 'exec udevadm monitor --kernel --property > /dev/ttyS0'"
         )
         self.vm.must(self.at.quiet(DEVICE_EVENT))
         if self.selinux:
             self.vm.must(SHOW_DENIALS)
 
     def denials(self, name: str, start: int) -> set[tuple[str, ...]]:
-        """SELinux's denials the console showed since its line ``start``. The
-        cell's own is one of them, or the list is blind."""
+        """SELinux's denials the console showed since its line ``start``, up to
+        the kexec: the hidden system's own come after it and are judged with its
+        probe. The cell's own is one of them, or the list is blind."""
         if not self.selinux:
             return set()
-        lines = [line for line in self.vm.lines[start:] if AVC in line]
+        shown = itertools.takewhile(lambda x: KEXEC not in x, self.vm.lines[start:])
+        lines = [line for line in shown if AVC in line]
         found: set[tuple[str, ...]] = set()
         for line in lines:
             found.add(denial(line) or (line.strip(),))
@@ -1519,7 +1539,7 @@ class Times:
     def log_shown(self, name: str, start: int) -> None:
         """Log the events the console showed since its line ``start``, and the
         kernel's lines of the steps they fall between."""
-        steps = ("KERNEL[", "unmounting filesystem", "Starting new kernel")
+        steps = ("KERNEL[", "DM_COOKIE=", "unmounting filesystem", KEXEC)
         lines = [line.strip() for line in self.vm.lines[start:]]
         told = [line for line in lines if any(step in line for step in steps)]
         if not any(MARKER in line for line in told):
@@ -2558,9 +2578,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     opened: list[str] = []
 
     def at_kexec(line: str) -> None:
-        if not opened and (
-            "kexec_core: Starting new kernel" in line or "Linux version" in line
-        ):
+        if not opened and (KEXEC in line or "Linux version" in line):
             clear(qmp)
             opened.append(f"{time.time():.3f} {line.strip()}")
 

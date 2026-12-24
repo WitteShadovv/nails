@@ -741,8 +741,10 @@ class CloneControlTest(unittest.TestCase):
         marker = f"KERNEL[9.1] change {kexec_distro.MARKER} (mem)"
         step = "[   12.1] EXT4-fs (dm-0): unmounting filesystem x."
         event = "KERNEL[12.2] remove /devices/virtual/block/dm-0 (block)"
+        cookie = "DM_COOKIE=4194304"
+        shown = [step, event, cookie]
         for lines, told, blind in (
-            (["KERNEL[1.0] old", marker, step, "other", event], [step, event], False),
+            (["KERNEL[1.0] old", marker, step, "other", event, cookie], shown, False),
             (["KERNEL[1.0] old", step], [step], True),
         ):
             vm.lines = lines
@@ -790,6 +792,35 @@ class CloneControlTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(times.denials("the entry", start), found)
             self.assertEqual(len(times.wrong), blind)
+        # What the hidden system shows after the kexec is not the entry's.
+        vm.lines = [own, f"[   36.4] {kexec_distro.KEXEC}", f"PROBE avc-line={entry}"]
+        times = kexec_distro.Times(vm, True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(times.denials("the entry", 0), set())
+        self.assertEqual(times.wrong, [])
+
+    def test_the_control_removes_the_mapping_without_a_cookie(self) -> None:
+        asked: list[tuple[int, bytes]] = []
+
+        def ioctl(_: object, number: int, request: bytes) -> None:
+            asked.append((number, request))
+            if len(asked) == 1:
+                raise OSError("busy")
+
+        with (
+            mock.patch("fcntl.ioctl", ioctl),
+            mock.patch("time.sleep"),
+            mock.patch("builtins.open", mock.mock_open()),
+        ):
+            exec(kexec_distro.REMOVE, {})  # noqa: S102 - the cell's own program
+        self.assertEqual(len(asked), 2)
+        number, request = asked[-1]
+        # _IOWR(0xfd, 4, struct dm_ioctl)
+        self.assertEqual(number, 3 << 30 | 312 << 16 | 0xFD << 8 | 4)
+        self.assertEqual(len(request), 312)
+        self.assertEqual(struct.unpack_from("=3I2I", request), (4, 0, 0, 312, 312))
+        self.assertEqual(request[32:36], bytes(4), "event_nr, the cookie")
+        self.assertEqual(request[48:176].rstrip(b"\0"), b"data")
 
     def test_the_clones_device_events_are_told(self) -> None:
         banner = "monitor will print\n\n"
