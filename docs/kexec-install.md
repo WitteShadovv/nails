@@ -679,7 +679,10 @@ is loaded.
   - For a clone no command does it yet: `init --clone` takes only an empty
     volume. Save the new files on the volume in a session, for example in
     `/new`. Then, on the decoy with the volume mounted, put them in place
-    yourself:
+    yourself. Do this only for a copy you have entered before. After an
+    `init --clone` that was stopped (a power loss, say) these lines would make
+    an unfinished copy look finished, perhaps with this system's own password
+    hashes in it: make a new file system and run `init --clone` again.
 
     ```bash
     cd /mnt/data
