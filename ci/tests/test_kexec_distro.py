@@ -187,8 +187,8 @@ class ProbeTest(unittest.TestCase):
         lid_spec = kexec_distro.DISTROS["kexec-clone-f44-plasma-lid"]
         self.assertEqual(lid_spec["desktop"], "fedora-44-kde")
         lid = kexec_distro.wants(lid_spec, decoy)
-        self.assertEqual(lid["lid-lock"], "yes")
-        self.assertNotIn("lid-lock", chord)
+        self.assertEqual(lid["powerdevil-lock"], "yes")
+        self.assertNotIn("powerdevil-lock", chord)
         self.assertNotIn(
             "ending-alarm",
             kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy),

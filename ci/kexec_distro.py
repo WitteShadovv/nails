@@ -36,8 +36,7 @@ The two ending cells judge the session's quick endings on a clone: in
 ``kexec-clone-d13-chord`` the host presses Ctrl+Alt+Backspace twice on the
 guest's PS/2 keyboard over QMP, in ``kexec-clone-f44-plasma-lid`` (the
 project's Fedora 44 KDE Plasma test image, its desktop logged in) a uinput
-lid switch closes while logind's lid lock is held: PowerDevil's, or where it
-holds none, the same lock taken as root. Each must
+lid switch closes while PowerDevil holds logind's lid lock. Each must
 power off within seconds through ``nails listen`` (no
 systemd-shutdown), clearing the wake alarm the probe set. Every cell asks
 that the listener runs.
@@ -548,27 +547,19 @@ if [ -e /etc/cell-ending ]; then
   if [ "$(cat /etc/cell-ending)" = lid ]; then
     # The switch is there, open, before the desktop's lock is looked for.
     setsid /usr/local/sbin/cell-lid < /dev/null > /dev/null 2>&1 &
-    # PowerDevil takes logind's lid lock at its start; where it holds none
-    # within 2 minutes, the probe takes the same lock as root, as the NixOS
-    # lid cell does (GNOME's gsd-power with an external monitor holds it too).
-    # The lid closes only once the lock is held.
-    held() { systemd-inhibit --list --no-legend | grep -q 'handle-lid-switch.*block'; }
-    pdlock=no
-    for i in $(seq 120); do
-      if held; then pdlock=yes; break; fi
-      sleep 1
-    done
-    out powerdevil-lock=$pdlock
-    if [ $pdlock = no ]; then
-      setsid systemd-inhibit --what=handle-lid-switch --who=desktop --why=lid \
-        --mode=block sleep infinity < /dev/null > /dev/null 2>&1 &
-    fi
+    # PowerDevil takes logind's lid lock at its start, and the lid closes only
+    # once it holds it: a desktop whose PowerDevil does not start (a home the
+    # clone gave to root once stopped it) fails the cell.
+    held() {
+      systemd-inhibit --list --no-legend | grep -i powerdevil |
+        grep -q 'handle-lid-switch.*block'
+    }
     lock=no
-    for i in $(seq 30); do
+    for i in $(seq 120); do
       if held; then lock=yes; break; fi
       sleep 1
     done
-    out lid-lock=$lock
+    out powerdevil-lock=$lock
     go=$lock
     systemd-inhibit --list --no-legend | grep handle-lid-switch |
       while read -r line; do out lid-lock-holder="$line"; done
@@ -1251,7 +1242,7 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     if spec.get("ending") == "chord":
         out |= {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""}
     if spec.get("ending") == "lid":
-        out |= {"ending-alarm": "yes", "lid-lock": "yes", "ready-ending": ""}
+        out |= {"ending-alarm": "yes", "powerdevil-lock": "yes", "ready-ending": ""}
     if spec.get("pvpanic"):
         out |= {"pvpanic": "unbound,unbound,"}
     return out
