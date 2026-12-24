@@ -182,7 +182,9 @@ pub(super) fn config_entries(root: &Path, not_checked: &mut Vec<String>) -> Vec<
             let source = fields.first().copied().unwrap_or("");
             let target = fields.get(1).copied().unwrap_or("");
             let options = fields.get(3).copied().unwrap_or("");
-            let loop_mount = options.split(',').any(|opt| opt == "loop");
+            let loop_mount = options
+                .split(',')
+                .any(|opt| opt == "loop" || opt.starts_with("loop="));
             if source.starts_with("/dev/mapper/") || loop_mount {
                 let severity = if loop_mount {
                     Severity::Warn
