@@ -85,9 +85,11 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # The flake and what it evaluates besides the Rust sources.
     "nix": re.compile(r"^(flake\.(nix|lock)$|nix/|\.github/actions/setup-nix/)|\.nix$"),
     # The CI tooling: workflows, composite actions, the ci package, scripts,
-    # and the justfile, whose fuzz-target stub scripts/tests checks.
+    # the justfile, whose fuzz-target stub scripts/tests checks, and the hook
+    # and license settings, which the hooks and lint-misc jobs read.
     "workflows": re.compile(
-        r"^(\.github/|ci/|scripts/|pyproject\.toml$|justfile$)|\.sh$"
+        r"^(\.github/|ci/|scripts/|LICENSES/|pyproject\.toml$|justfile$"
+        r"|\.pre-commit-config\.yaml$|REUSE\.toml$)|\.sh$"
     ),
     # The Markdown docs, the checker that lints them and the register of the
     # docs' security claims that the docs-check job holds them to.
