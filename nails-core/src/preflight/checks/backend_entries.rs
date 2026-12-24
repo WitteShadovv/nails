@@ -129,7 +129,8 @@
 //! a quote or a backslash in one of its four fields, a source that is neither
 //! an absolute path nor such a tag, a source, key file or header that leads
 //! into `/dev` so, a key file or header on a device the boot mounts whose path
-//! holds a `..`, which can lead out of that mount, a `keyscript=`, a program
+//! holds a `..`, which can lead out of that mount, a `keyscript=` (but
+//! see [`UNPLAIN_CRYPTTAB`]), a program
 //! Debian's initramfs hands the key field to, or an option no list holds or in
 //! a form NAILS does not read, such as a `tpm2-device=` in a `driver:param`
 //! form, fails with or without the flag. Of a plain crypttab line it reads the
@@ -158,6 +159,14 @@ use std::path::{Path, PathBuf};
 pub const REMEDIATION: &str = "Remove the line long before the next use; open the volume by hand \
      each time. Earlier copies of the file can remain on the disk (freed blocks, snapshots, \
      backups, a configuration's history), where an examination may still find the line.";
+
+/// What an installer's leftover line is, added to the fix where one names the
+/// volume's device: Debian's installer writes it for the USB stick it ran from
+/// (`/dev/sdb1 /media/usb0 auto rw,user,noauto 0 0`), and a kernel name such
+/// as `/dev/sdb1` is that of whatever drive is attached there next.
+pub const INSTALLER_LINE: &str = "A line for /media/usb0 with a device such as /dev/sdb1 is what \
+     Debian's installer leaves for the USB stick it ran from. That name now belongs to the drive \
+     of the volume. No program needs the line, so it can go.";
 
 /// What the operator does when the decoy's own boot needs a blocking entry:
 /// removing it would break the decoy, so the hidden root has to move.
@@ -203,7 +212,9 @@ pub const UNPLAIN_CRYPTTAB: &str = "Write such a crypttab line plainly long befo
      as its source a UUID=, LABEL=, PARTUUID= or PARTLABEL= tag, a device by its path that starts \
      with /dev/ and holds no .., or another absolute path, such as a container file's. Its key \
      file and its header= name a device or a file in the same way, the path of a file on a device \
-     (path:device) holds no .., and the line gives no keyscript=. Its options are ones NAILS \
+     (path:device) holds no .., and the line gives no keyscript=, but \
+     one of the cryptsetup package's own on a line for another drive that is attached, with none \
+     or one word as its key field. Its options are ones NAILS \
      reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
      an absolute path. Then run the command again.";
 
@@ -377,6 +388,15 @@ fn entries_failure(
         } else {
             REMOVE_AND_MOVE
         });
+        // The device, the mount point and the type, as the finding shows them.
+        let installers = |f: &&EntryFinding| {
+            f.file == separation::FSTAB
+                && f.line.starts_with("/dev/sd")
+                && f.line.contains(" /media/usb")
+        };
+        if blocking.iter().any(installers) {
+            fix.push(INSTALLER_LINE);
+        }
     }
     if !untold.is_empty() {
         let may = if blocking.is_empty() {

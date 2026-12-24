@@ -1301,6 +1301,69 @@ fn a_crypttab_key_file_whose_place_cannot_be_told_or_that_is_not_plain_fails() {
     }
 }
 
+/// A `keyscript=` line for another drive is no finding where it can hand its
+/// program no name of the hidden drive, and one in every other case.
+#[test]
+fn a_keyscript_line_for_another_drive_passes_only_where_it_names_nothing() {
+    let run = |line: &str| {
+        let decoy = decoy()
+            .encrypted()
+            .file("/etc/crypttab", &format!("{line}\n"));
+        decoy.run()
+    };
+    for line in [
+        "vault /dev/sdc none luks,keyscript=decrypt_keyctl,nofail",
+        "vault /dev/sdc shared luks,keyscript=/lib/cryptsetup/scripts/decrypt_keyctl",
+        "vault /dev/sdc cryptroot luks,keyscript=/usr/lib/cryptsetup/scripts/decrypt_derived",
+    ] {
+        let result = run(line);
+        assert!(result.is_pass(), "{line}: {result:?}");
+    }
+    for line in [
+        // The volume's own mapping, a path, a device.
+        "vault /dev/sdc data luks,keyscript=decrypt_derived",
+        "vault /dev/sdc /dev/disk/by-label/x:/key luks,keyscript=passdev",
+        "vault /dev/sdc LABEL=x luks,keyscript=passdev",
+        // A program of the operator's own, one that leads elsewhere, two.
+        "vault /dev/sdc none luks,keyscript=/mnt/open.sh",
+        "vault /dev/sdc none luks,keyscript=/lib/cryptsetup/scripts/../../../mnt/x",
+        "vault /dev/sdc none luks,keyscript=..",
+        "vault /dev/sdc none luks,keyscript=",
+        "vault /dev/sdc none luks,keyscript=a,keyscript=b",
+        // Another option that is not read, a device that is not there.
+        "vault /dev/sdc none luks,keyscript=decrypt_keyctl,some-new-option",
+        "vault /dev/sdz none luks,keyscript=decrypt_keyctl",
+        // The volume's own device.
+        "vault /dev/sdb none luks,keyscript=decrypt_keyctl",
+    ] {
+        let result = run(line);
+        assert!(result.is_fail(), "{line}: {result:?}");
+        let fix = result.remediation().unwrap();
+        assert!(fix.contains("keyscript="), "{line}: {fix}");
+    }
+}
+
+/// The line Debian's installer leaves for its USB stick names the volume's
+/// drive once that drive has the stick's kernel name: the fix says what the
+/// line is. Any other line's fix does not.
+#[test]
+fn the_installers_usb_line_is_explained() {
+    const OWN: &str = "/dev/nvme0n1p3 / ext4 defaults 0 1\n";
+    let fix = |line: &str| {
+        let result = decoy().file("/etc/fstab", &format!("{OWN}{line}\n")).run();
+        assert!(result.is_fail(), "{line}: {result:?}");
+        result.remediation().unwrap().to_string()
+    };
+    assert_eq!(
+        fix("/dev/sdb /media/usb0 auto rw,user,noauto 0 0"),
+        format!("{REMEDIATION}\n{INSTALLER_LINE}")
+    );
+    assert_eq!(
+        fix("/dev/sdb /media/x auto rw,user,noauto 0 0"),
+        REMEDIATION
+    );
+}
+
 #[test]
 fn with_the_flag_a_key_file_or_header_in_the_roots_folder_or_on_its_device_fails() {
     // A folder of / bound at the root, and a key file in the key field: in
