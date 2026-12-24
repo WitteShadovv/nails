@@ -28,7 +28,6 @@ test-support = ["nails-base/test-support"]
 
 [dependencies]
 nails-base = { path = "../nails-base" }
-nix = { workspace = true, features = ["feature"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
