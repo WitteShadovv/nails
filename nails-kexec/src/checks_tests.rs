@@ -408,6 +408,70 @@ fn a_disk_swap_refuses_and_none_or_zram_passes() {
     assert!(swap_on(&fs).is_ok(), "zram without a disk");
 }
 
+/// A system on `nvme0n1p3` whose dm-crypt mapping `data`, on the partition
+/// `sdb1` of the type `kind`, is mounted at `/mnt/data`, with this fstab.
+fn system_with_a_crypt_mount(fstab: &str, kind: &str) -> nails_core::MockFilesystem {
+    let fs = nails_core::MockFilesystem::new();
+    fs.mock_set_mount_table(
+        "20 1 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n\
+         30 20 253:0 / /mnt/data rw - ext4 /dev/mapper/data rw\n",
+    );
+    fs.mock_set_path_exists("/mnt/data", true);
+    fs.mock_set_path_exists("/sys/class/block", true);
+    let devices = [
+        ("nvme0n1", "/sys/devices/nvme/nvme0n1", "259:0", None),
+        ("nvme0n1p3", "/sys/devices/nvme/nvme0n1/nvme0n1p3", "259:3", None),
+        ("sdb", "/sys/devices/usb/sdb", "8:16", None),
+        ("sdb1", "/sys/devices/usb/sdb/sdb1", "8:17", None),
+        ("dm-0", "/sys/devices/virtual/block/dm-0", "253:0", Some("sdb1")),
+    ];
+    let mut class = Vec::new();
+    for (name, dir, dev, below) in devices {
+        let write = |file: &str, text: &str| {
+            fs.mock_set_file_content(&format!("{dir}/{file}"), &format!("{text}\n"));
+        };
+        write("dev", dev);
+        let partition = name == "sdb1" || name == "nvme0n1p3";
+        let more =
+            if partition { format!("\nPARTN=1\nID_PART_ENTRY_TYPE={kind}") } else { String::new() };
+        write("uevent", &format!("DEVNAME={name}{more}"));
+        if partition {
+            write("partition", "1");
+        }
+        let slaves = Path::new(dir).join("slaves");
+        let mut held = Vec::new();
+        if let Some(below) = below {
+            write("dm/name", "data");
+            write("dm/uuid", "CRYPT-LUKS2-00-data");
+            let link = slaves.join(below);
+            fs.create_symlink(Path::new("/sys/devices/usb/sdb/sdb1"), &link).expect("a link");
+            held.push(link);
+            fs.create_symlink(Path::new("/dev/dm-0"), Path::new("/dev/mapper/data"))
+                .expect("a link");
+        }
+        fs.mock_set_directory_contents(&slaves, held);
+        let entry = PathBuf::from(format!("/sys/class/block/{name}"));
+        fs.create_symlink(Path::new(dir), &entry).expect("a link");
+        class.push(entry);
+    }
+    fs.mock_set_directory_contents(Path::new("/sys/class/block"), class);
+    fs.mock_set_file_content("/etc/fstab", fstab);
+    fs
+}
+
+#[test]
+fn a_file_system_this_system_mounts_by_its_fstab_is_not_set_up_as_a_volume() {
+    let root = "/dev/nvme0n1p3 / ext4 defaults 0 1\n";
+    let linux = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+    let free = system_with_a_crypt_mount(root, linux);
+    assert!(not_this_systems(&free, Path::new("/mnt/data")).is_ok(), "a volume of its own");
+    let line = format!("{root}/dev/mapper/data /home ext4 defaults 0 2\n");
+    let own = system_with_a_crypt_mount(&line, linux);
+    let refusal = not_this_systems(&own, Path::new("/mnt/data")).expect_err("its own");
+    assert_eq!(refusal.id, "kept-check");
+    assert!(refusal.text.contains("backend-entries"), "{}", refusal.text);
+}
+
 #[test]
 fn the_report_says_the_kept_checks_texts_in_plain_words() {
     assert_eq!(

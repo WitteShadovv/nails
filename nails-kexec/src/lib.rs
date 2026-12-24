@@ -92,6 +92,7 @@
 )]
 
 pub mod activate;
+pub mod battery;
 pub mod checks;
 pub mod cli;
 pub mod clone;

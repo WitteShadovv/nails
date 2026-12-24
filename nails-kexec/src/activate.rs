@@ -10,8 +10,8 @@ pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, drives, firmware, guard, header, iommu, journal, network, offer, platform,
-    pre_entry, report, settings, volume,
+    Cancel, Refusal, battery, drives, firmware, guard, header, iommu, journal, network, offer,
+    platform, pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -1028,6 +1028,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let update = update_waiting(root.as_fd())?;
+    if let Some(note) = battery::note(&sys.root) {
+        say(note);
+    }
     confirm(&decoy, &listed, &MODPROBE_DIRS, update)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while

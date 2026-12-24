@@ -62,6 +62,53 @@ pub fn of_program(origin: &Path) -> Result<Volume, Refusal> {
     find(&entries, origin, DevNum::from_raw(stat.st_dev))
 }
 
+/// Where a system keeps its own file systems, by the hierarchy every
+/// distribution follows. A volume mounted there is one of them.
+const SYSTEM_PLACES: [&str; 17] = [
+    "/bin",
+    "/boot",
+    "/boot/efi",
+    "/efi",
+    "/etc",
+    "/home",
+    "/nix",
+    "/nix/store",
+    "/opt",
+    "/root",
+    "/srv",
+    "/usr",
+    "/usr/local",
+    "/var",
+    "/var/home",
+    "/var/lib",
+    "/var/log",
+];
+
+/// Refuse to set up a volume mounted at `root` where the system keeps a
+/// file system of its own: at one of [`SYSTEM_PLACES`], or at a user's home
+/// (`/home/<name>`, where systemd-homed mounts one). `init` writes a whole
+/// system onto the volume, and a program unpacked on an encrypted `/home`
+/// would take that for it.
+pub fn own_place(root: &Path) -> Result<(), Refusal> {
+    let home = root.parent() == Some(Path::new("/home"));
+    if home || SYSTEM_PLACES.iter().any(|place| root == Path::new(place)) {
+        return Err(refused(&format!(
+            "{} is one of this system's own places: put this program on the volume, mount the \
+             volume at a place of its own such as /mnt/data, and run it from there",
+            root.display()
+        )));
+    }
+    Ok(())
+}
+
+/// [`of_program`] for `init`, which writes a system there: [`own_place`]
+/// too.
+pub fn to_set_up(origin: &Path) -> Result<Volume, Refusal> {
+    let volume = of_program(origin)?;
+    own_place(&volume.root)?;
+    Ok(volume)
+}
+
 /// The `nails-init` beside the program at `origin`, read whole. It must be
 /// a regular file: looked at through O_PATH|O_NOFOLLOW first, so neither a
 /// link (which could lead to the decoy's files) nor a FIFO (which would

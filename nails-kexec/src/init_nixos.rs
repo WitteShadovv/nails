@@ -712,7 +712,7 @@ impl System {
         Self {
             harden: Box::new(harden),
             may_isolate: Box::new(nails_sys::noatime::may_spawn_without_access_times),
-            volume: Box::new(crate::volume::of_program),
+            volume: Box::new(crate::volume::to_set_up),
             crypt_only: Box::new(crypt_only),
             drive: Box::new(drive),
             isolate: nails_sys::noatime::spawn_without_access_times,
@@ -781,6 +781,8 @@ pub(crate) fn crypt_only(dev: DevNum) -> Result<DevNum, Refusal> {
 /// accept it. Asked with Identify alone, as `activate` asks; the other NVMe
 /// drives' `nobind` lines are `activate`'s to write.
 fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
+    // An encrypted file system of this system's own is no volume.
+    crate::checks::not_this_systems(&nails_core::RealFilesystem, root)?;
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let root = nails_enter::kernel::open_root(root)
         .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;

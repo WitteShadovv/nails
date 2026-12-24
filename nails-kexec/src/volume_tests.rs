@@ -94,3 +94,16 @@ fn settings_that_do_not_open_refuse() {
     let refused = settings(rustix::fd::AsFd::as_fd(&root)).expect_err("refused");
     assert_eq!(refused.id, "settings-unreadable");
 }
+
+#[test]
+fn a_volume_at_a_place_of_the_systems_own_is_not_set_up() {
+    for place in ["/home", "/home/alice", "/opt", "/usr/local", "/srv", "/var/lib", "/boot/efi"] {
+        let refusal = own_place(Path::new(place)).expect_err(place);
+        assert_eq!(refusal.id, "volume-mount");
+        assert!(refusal.text.contains("/mnt/data"), "{}", refusal.text);
+    }
+    for place in ["/mnt/data", "/mnt", "/media/alice/data", "/run/media/alice/data", "/data"] {
+        assert!(own_place(Path::new(place)).is_ok(), "{place}");
+    }
+    assert!(own_place(Path::new("/home/alice/data")).is_ok(), "a folder made for it");
+}
