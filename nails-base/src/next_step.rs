@@ -79,7 +79,7 @@ impl NextStep {
 /// executable is the hidden-volume binary when NAILS runs as documented; when it
 /// cannot be resolved the hint falls back to the plain name.
 fn running_binary() -> std::path::PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("nails"))
+    crate::own_program::path().unwrap_or_else(|_| std::path::PathBuf::from("nails"))
 }
 
 /// Render `step` as `sudo <real path> <command>`, naming the running binary.

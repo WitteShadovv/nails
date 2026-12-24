@@ -73,7 +73,7 @@ fn own_file() -> Result<PathBuf, String> {
     let first = match FIRST_PATH.get() {
         Some(first) => first,
         None => {
-            let now = std::fs::canonicalize("/proc/self/exe").map_err(unread)?;
+            let now = std::fs::canonicalize(nails_core::own_program::link()).map_err(unread)?;
             FIRST_PATH.get_or_init(|| now)
         }
     };

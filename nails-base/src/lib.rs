@@ -83,6 +83,9 @@ pub mod host_family;
 // The next command the operator should run, rendered with the real binary path.
 pub mod next_step;
 
+/// Where this program's own file lies.
+pub mod own_program;
+
 // The message catalogue: every user-facing string with its ID, translator note
 // and named placeholders, checked by the copy lint.
 pub mod catalog;

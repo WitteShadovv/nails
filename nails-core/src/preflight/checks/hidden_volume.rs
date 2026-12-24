@@ -119,7 +119,7 @@ impl Default for HiddenVolumeCheck {
 /// remediation. A refusal `--allow-decoy-storage` would turn into a warning
 /// names that override; no other does.
 fn gate_failure(refusal: &Refusal) -> CheckResult {
-    let exe = std::env::current_exe().ok();
+    let exe = crate::own_program::path().ok();
     let failure = CheckResult::fail_with(
         refusal.reason.clone(),
         refusal.hint(exe.as_deref()).join("\n"),

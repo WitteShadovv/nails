@@ -94,6 +94,16 @@ impl Trusted {
         ))
     }
 
+    /// The open file.
+    pub(crate) fn file(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.fd)
+    }
+
+    /// Its permission bits.
+    pub(crate) fn permissions(&self) -> u32 {
+        self.mode & 0o777
+    }
+
     /// `path` opened as [`Trusted::open`] opens it, unjudged: a test's own.
     #[cfg(test)]
     pub(crate) fn unjudged(path: &Path) -> Self {
@@ -118,6 +128,51 @@ impl Trusted {
             _fd: self.fd,
         }
     }
+
+    /// [`Trusted::into_command`] from a sealed copy of the file in RAM
+    /// ([`nails_kexec::memfd`]), so that the program keeps nothing of the
+    /// volume the file lies on. The copy is compared with the judged file
+    /// before anything can run it, and nothing can change it afterwards.
+    pub(crate) fn into_ram_command(self) -> Result<Launch, String> {
+        let shown = self.path.display();
+        let failed = |e: std::io::Error| format!("{shown} cannot be copied to memory: {e}");
+        let read = || nails_sys::ram_tree::reading(&self.fd).map_err(failed);
+        let mut copy = nails_kexec::memfd::copy(&mut read()?).map_err(failed)?;
+        if !nails_kexec::memfd::same_bytes(&mut copy, &mut read()?).map_err(failed)? {
+            return Err(format!("{shown} changed while it was copied to memory"));
+        }
+        let mut command = Command::new(format!("/proc/self/fd/{}", copy.as_raw_fd()));
+        command.arg0(&self.path);
+        Ok(Launch {
+            command,
+            _fd: copy.into(),
+        })
+    }
+}
+
+/// Where this process runs from a copy in RAM, find the file it is a copy
+/// of, for everything that starts from the program's own place
+/// ([`nails_core::own_program`]). Only the window's launcher starts one
+/// ([`Trusted::into_ram_command`]), and names the file as the program's name
+/// (`arg0`). The name is believed only when the file holds this program's own
+/// bytes and, for root, when it is judged as any program root runs is. A
+/// process that is no copy keeps the file it runs from, whatever its name.
+///
+/// # Errors
+///
+/// Why the name is not believed. Nothing may run then.
+pub fn find_own_file(arg0: &std::ffi::OsStr) -> Result<(), String> {
+    use nails_kexec::memfd;
+    let unread = |e: std::io::Error| format!("this program's own file cannot be read: {e}");
+    if !memfd::running_from_memfd().map_err(unread)? {
+        return Ok(());
+    }
+    let own = memfd::origin(Path::new(arg0), Path::new(memfd::SELF_EXE)).map_err(unread)?;
+    if nix::unistd::geteuid().is_root() {
+        Trusted::open(&own, 0)?;
+    }
+    nails_core::own_program::set(own);
+    Ok(())
 }
 
 /// A command that runs a judged file, with the descriptor it runs from.

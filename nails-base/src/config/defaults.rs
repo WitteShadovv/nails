@@ -53,7 +53,7 @@ use super::types::{Config, DEFAULT_HIDDEN_VOLUME_ROOT, get_default_hidden_volume
 /// 2. **Binary-derived default (smart inference - this function)**
 /// 3. `DEFAULT_HIDDEN_VOLUME_ROOT` constant (hardcoded fallback - lowest priority)
 pub fn derive_hidden_volume_root() -> PathBuf {
-    match std::env::current_exe() {
+    match crate::own_program::path() {
         Ok(exe_path) => {
             tracing::debug!("Binary path detected: {}", exe_path.display());
 

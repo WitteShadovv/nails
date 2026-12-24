@@ -596,7 +596,7 @@ fn an_engine_or_window_root_does_not_own_refuses() {
     assert_eq!(refusal.status, ExitStatus::Failed);
     let missing = dir.path().join("absent");
     assert!(trusted_files(&missing, &program, false).is_err());
-    let Ok(Helper::Path(waived)) = trusted_files(&engine, &program, true) else {
+    let Ok(Files::Waived(waived)) = trusted_files(&engine, &program, true) else {
         panic!("a waived judgement starts the engine by its path");
     };
     assert_eq!(waived.get_program(), engine.as_os_str());

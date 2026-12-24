@@ -81,7 +81,7 @@ impl BinaryLocationCheck {
         if crate::runtime_safety::should_skip_host_interaction() {
             return None;
         }
-        std::env::current_exe().ok()
+        crate::own_program::path().ok()
     }
 
     /// The directories on `PATH` to probe for decoy symlinks.
