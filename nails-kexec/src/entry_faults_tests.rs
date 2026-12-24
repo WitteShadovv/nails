@@ -340,14 +340,14 @@ const FAULTS: &[Row] = &[
         None,
     ),
     (
-        "write_attempt(root.as_fd(), &key)?",
+        "crate::journal::write_attempt(root.as_fd(), &key)?",
         "the entry journal's write",
         "ENOTDIR, EISDIR",
         "journal-write",
         Some("an_entry_journal_that_does_not_read_or_write_refuses"),
     ),
     (
-        "write_attempt(root.as_fd(), &key)?",
+        "crate::journal::write_attempt(root.as_fd(), &key)?",
         "the entry journal's write",
         "ENOSPC",
         "volume-full",

@@ -496,6 +496,7 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
         busctl,
         systemctl: None,
         guard: None,
+        units: None,
     };
     // The keys stay in this process's locked memory until the load, which
     // takes them: a load of no kernel fails after it.
@@ -530,6 +531,7 @@ fn the_real_machine_looks_at_the_guard_it_started() {
         busctl,
         systemctl: None,
         guard: None,
+        units: None,
     };
     assert!(!machine.guard_alive(), "no guard started");
     let started = std::process::Command::new("/bin/sh")
