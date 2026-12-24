@@ -174,6 +174,44 @@ class SessionEndTest(unittest.TestCase):
         self.assertIn(f"mv {entry} {kept} && mv /gui/hold {entry}", said)
         self.assertEqual(said[-1], f"mv {kept} {entry}")
 
+    def test_a_long_page_is_read_to_its_end_and_back(self) -> None:
+        restart = self.restart({"#root": 0, "#volume": 0})
+        pressed: list[str] = []
+        moved: list[tuple[int, int]] = []
+        with (
+            mock.patch.object(restart, "size", return_value=(1280, 800)),
+            mock.patch.object(
+                restart, "move", side_effect=lambda *at: moved.append(at)
+            ),
+            mock.patch.object(restart, "button", side_effect=pressed.append),
+            mock.patch.object(window_restart.time, "sleep"),
+        ):
+            for _ in range(2 * window_restart.SCROLLS + 1):
+                restart.scroll()
+        half = 3 * window_restart.SCROLLS
+        self.assertEqual(
+            pressed, ["wheel-down"] * half + ["wheel-up"] * half + ["wheel-down"] * 3
+        )
+        self.assertEqual(set(moved), {(640, 400)})
+
+    def test_the_check_asks_as_the_operator_and_fails_at_a_refusal(self) -> None:
+        asked: list[str] = []
+        said = "ready    unit: a scope\n"
+
+        def execute(command: str, timeout: int) -> tuple[int, str]:
+            asked.append(command)
+            return 0, said
+
+        machine = mock.Mock(execute=execute)
+        trace = mock.Mock(machine=machine)
+        trace.operator = lambda command: f"operator: {command}"
+        restart = window_restart.Restart(trace, "gui", "hold", "/dev/volume", "shot")
+        restart.check("with the window open")
+        self.assertRegex(asked[0], r"^operator: systemd-run --user --scope .* sudo ")
+        said += "refused  volume-busy: a program uses it\n"
+        with self.assertRaisesRegex(AssertionError, "with the window open"):
+            restart.check("with the window open")
+
     def test_the_reason_of_the_power_off_is_qemus(self) -> None:
         restart = self.restart({"#root": 0, "#volume": 0})
         self.assertEqual(restart._wait_for_power_off(1), "guest-shutdown")

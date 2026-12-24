@@ -39,6 +39,8 @@ HIDDEN_HOST = "hidden"
 #: The root-owned program that keeps the volume busy for the late refusal.
 HOLDER = "window-restart-holder"
 
+#: How many steps scroll through the longest page.
+SCROLLS = 6
 #: What a page says when something failed.
 ERRORS = r"(?i)could not|\berror\b|\bfailed\b|\brefused\b"
 #: Where the window's entry waits while hold.c stands in for it.
@@ -82,6 +84,7 @@ class Restart:
         self.report: dict[str, Any] = {}
         self.window = 0
         self.helper = 0
+        self.scrolled = 0
         self.device = ""
 
     # The screen and the pointer
@@ -118,6 +121,18 @@ class Restart:
             self._input([{"type": "btn", "data": {"button": name, "down": down}}])
             time.sleep(0.1)
 
+    def scroll(self) -> None:
+        """Show another part of a page longer than the window: down to its end,
+        then back up to its start, and again. The pointer goes over the page
+        first, since the buttons at its foot do not scroll."""
+        width, height = self.size()
+        self.move(width // 2, height // 2)
+        down = self.scrolled % (2 * SCROLLS) < SCROLLS
+        self.scrolled += 1
+        for _ in range(3):
+            self.button("wheel-down" if down else "wheel-up")
+        time.sleep(1)
+
     def wait_for(
         self, label: str, beside: str = "", seconds: int = 120, fail: str = ""
     ) -> tuple[int, int]:
@@ -137,9 +152,7 @@ class Restart:
                 raise AssertionError(
                     f"the screen never read {label!r}; it reads:\n{text}"
                 )
-            # A page longer than the window: the pointer is over it.
-            self.button("wheel-down")
-            time.sleep(1)
+            self.scroll()
 
     def click(self, label: str, beside: str = "", **wait: Any) -> None:
         x, y = self.wait_for(label, beside, **wait)
@@ -166,22 +179,34 @@ class Restart:
         )
         self.device = m.succeed(f"findmnt -no MAJ:MIN {MNT}").strip()
 
-    def check(self) -> None:
-        """The readiness report, which refuses nothing. In a scope, as a
-        terminal's is: `unit` refuses this shell's service."""
+    def in_a_terminal(self, command: str) -> str:
+        """``command`` of the engine as the operator runs it under sudo in a
+        terminal of the desktop, which has a scope of its own."""
+        line = f"systemd-run --user --scope --quiet --collect {command}"
+        return str(self.trace.operator(line))
+
+    def check(self, when: str) -> None:
+        """The readiness report, which refuses nothing. It is asked where the
+        window's entry runs: in the operator's scope, under sudo."""
         _, said = self.machine.execute(
-            f"systemd-run --scope --quiet {ENGINE} check 2>&1", timeout=300
+            self.in_a_terminal(f"sudo {ENGINE} check 2>&1"), timeout=300
         )
-        print(f"nails check:\n{said}")
-        self.report["check"] = said.splitlines()
+        print(f"nails check, {when}:\n{said}")
+        self.report[f"check, {when}"] = said.splitlines()
         assert "ready " in said, "the readiness report says nothing"
-        assert not re.search(r"(?m)^refused\b", said), "the decoy is refused"
+        assert not re.search(r"(?m)^refused\b", said), f"the decoy is refused, {when}"
 
     def state(self) -> None:
-        """What a failure needs to be explained."""
+        """What a failure needs to be explained: the whole page, and what
+        ``activate`` says to a terminal that gives no answer."""
+        for _ in range(SCROLLS):
+            self.scroll()
+            print(f"further on the page:\n{self.text()}")
+        entry = self.in_a_terminal(f"sudo {ENGINE} activate < /dev/null 2>&1")
         _, said = self.machine.execute(
-            f"findmnt {MNT}; dmsetup ls; ps -eo pid,user,comm,cgroup | grep -iE "
-            "'session|copy|nails' ; journalctl -b --no-pager -n 40"
+            f"{entry}; findmnt {MNT}; dmsetup ls; ps -eo pid,ppid,user,comm,cgroup; "
+            "journalctl -b --no-pager -n 40",
+            timeout=300,
         )
         print(said)
 
@@ -206,11 +231,7 @@ class Restart:
         m = self.machine
         before = self.mounts()
         hook = "" if self.trace.admitted else "NAILS_TEST_ADMIT_WINDOW=1 "
-        line = (
-            "systemd-run --user --scope --quiet --collect "
-            f"sudo {hook}{ENGINE} --json gui"
-        )
-        out = m.succeed(self.trace.operator(line))
+        out = m.succeed(self.in_a_terminal(f"sudo {hook}{ENGINE} --json gui"))
         opened = json.loads(out.strip().splitlines()[-1])
         assert opened["ok"] is True, opened
         self.window = opened["data"]["window_pid"]
@@ -434,8 +455,9 @@ class Restart:
 
     def run(self, hidden: Any, end: str | None) -> None:
         self.open_volume()
-        self.check()
+        self.check("before the window")
         self.open_window()
+        self.check("with the window open")
         self.refused_late()
         self.arrive()
         if end is not None:
