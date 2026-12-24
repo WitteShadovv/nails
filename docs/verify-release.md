@@ -66,6 +66,9 @@ a download by that name would write through it into the volume's system.
 `nails` and `nails-init` are on the release page as files of their own too. They are the same two
 programs as in the archive, and you need neither.
 
+When every check is done, leave the volume with `cd /`: while a terminal stands in one of its
+folders, `activate` cannot close it and refuses.
+
 ## 2. Check the checksum
 
 ```bash
