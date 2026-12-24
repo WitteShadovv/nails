@@ -184,8 +184,13 @@ let
         documentation.enable = false;
         nix.enable = false;
         nails.network = network;
-        # The network cells' probe sends ICMP echoes as every user.
-        boot.kernel.sysctl."net.ipv4.ping_group_range" = "0 2147483647";
+        boot.kernel.sysctl = {
+          # The network cells' probe sends ICMP echoes as every user.
+          "net.ipv4.ping_group_range" = "0 2147483647";
+          # A restart after a panic, as a cloned server may ask for. The
+          # posture takes it back (the attack panic-halts).
+          "kernel.panic" = 10;
+        };
         environment.systemPackages = [
           probe
           lidSwitch

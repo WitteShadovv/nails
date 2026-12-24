@@ -543,6 +543,14 @@ ATTACKS: tuple[Attack, ...] = (
         "a unit that will not stop is killed after 10 s",
     ),
     _fact(
+        "panic-halts",
+        "cat /proc/sys/kernel/panic",
+        "0",
+        (2,),
+        "a kernel panic in the session halts, though the hidden system's own "
+        "sysctl file asks for a restart after one",
+    ),
+    _fact(
         "ctrl-alt-del-burst",
         "systemctl show -p CtrlAltDelBurstAction --value",
         "poweroff-immediate",
