@@ -4,7 +4,7 @@
 //! The refusal backend.
 //!
 //! Chosen for ostree / image-based hosts and for hosts whose PID 1 is not
-//! systemd. It offers no host tools, no config layer and no build target; the
+//! systemd. It offers no host tools and no declarative configuration; the
 //! detector's reason reaches the operator through
 //! [`HostProfile::require_supported`](super::HostProfile::require_supported).
 

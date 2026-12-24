@@ -4,10 +4,8 @@
 //! # NAILS platform library
 //!
 //! Everything host-specific: detection of the running distribution, the
-//! `Platform` backends (NixOS, FHS, refused hosts), build-target discovery,
-//! the NixOS configuration layer with its pre-flight checks and the hidden
-//! NixOS configuration staging, and the resolution of the hidden volume's
-//! device-mapper chain.
+//! `Platform` backends (NixOS, FHS, refused hosts) and the check that a
+//! NixOS decoy's own configuration names nothing hidden.
 //!
 //! It builds on `nails-base` only, so the session, the verification and the
 //! orchestration in `nails-core` all consult one platform seam. The
@@ -24,31 +22,23 @@ nails_base::unit_test_mode!();
 use nails_base::{Filesystem, NailsError, Result};
 #[cfg(test)]
 use nails_base::{RealFilesystem, kernel_fixtures};
-use nails_base::{artifacts, constants, error, filesystem, hidden_root, process, runtime_safety};
+use nails_base::{artifacts, constants, error, filesystem, hidden_root, process};
 
 // Platform seam: host detection and per-platform behaviour (NixOS / FHS / refused).
 pub mod platform;
 
-// NixOS profile builder and the hidden NixOS configuration staging.
+// The scan of a NixOS decoy's own configuration.
 pub mod nixos;
 
-// Backend chain resolution (the hidden volume's device-mapper stack).
-
-// The NixOS configuration layer's pre-flight checks.
+// The pre-flight check over that scan.
 pub mod preflight;
 
-pub use nixos::{
-    NixOSBuilder, NixOSConfigInfo, NixParser, RealNixParser, ensure_hidden_configuration_module,
-    ensure_hidden_hardware_configuration, inject_import_block, parse_check_composed_config,
-    prepare_nixos_config_overlay, stage_hidden_config_symlink, stage_hidden_nixos_config,
-    verify_base_config_clean, verify_base_config_clean_placed,
-};
+pub use nixos::{verify_base_config_clean, verify_base_config_clean_placed};
 pub use platform::{
-    ConfigLayer, HostProfile, HostTarget, NixOsConfigLayer, Platform, PlatformKind, SelinuxMode,
-    SelinuxStatus, Selinuxfs, detect, detect_platform, discover_host_target,
-    discover_with_platform, platform_for,
+    HostProfile, Platform, PlatformKind, SelinuxMode, SelinuxStatus, Selinuxfs, detect,
+    detect_platform, platform_for,
 };
-pub use preflight::{NixOSConfigCheck, SuspiciousNailsReferenceCheck};
+pub use preflight::SuspiciousNailsReferenceCheck;
 
 #[cfg(test)]
 mod tests {

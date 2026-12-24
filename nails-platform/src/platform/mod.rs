@@ -13,10 +13,8 @@
 //! manager and the pre-flight checks need:
 //!
 //! - [`Platform::host_command_dirs`] — where host tools are found.
-//! - [`Platform::config_layer`] — the host's declarative configuration layer
-//!   (the hidden NixOS configuration), if it has one.
-//! - [`Platform::discover_build_target`] — which declarative build target
-//!   activation, `check`/`--dry-run` and the build-target pre-flight check use.
+//! - [`Platform::has_config_layer`] — whether the host's system comes from a
+//!   declarative configuration.
 //!
 //! ## Backends
 //!
@@ -27,21 +25,13 @@
 //! - [`UnsupportedPlatform`] refuses ostree / image-based hosts and non-systemd
 //!   PID 1 with a typed [`NailsError::UnsupportedPlatform`]. That refusal is the
 //!   deliverable for those hosts.
-//!
-//! Build-target discovery is a backend question: [`discover_host_target`] picks
-//! the backend from the detected [`HostProfile`] and asks it, so activation,
-//! `--dry-run`/`check` and the `nixos-build-target` pre-flight check share one
-//! result, and core tests pin it with [`FakePlatform`] instead of staging
-//! `/etc/nixos` fixtures.
 
 use crate::Result;
 use crate::filesystem::Filesystem;
 use nails_base::Family;
 
 mod composefs;
-mod config_layer;
 mod detect;
-mod discover;
 mod family;
 mod fhs;
 pub mod host_facts;
@@ -55,13 +45,10 @@ mod fake;
 mod contract;
 
 pub use crate::process::host_commands::{self, HostCommands};
-pub use config_layer::{ConfigLayer, NixOsConfigLayer};
 pub use detect::detect;
-pub use discover::{HostTarget, discover_host_target, discover_with_platform};
-pub use family::{Package, install_hint, upgrade_hint};
 pub use fhs::FhsPlatform;
 pub use host_facts::{SelinuxMode, SelinuxStatus, Selinuxfs};
-pub use nixos::{HiddenFlake, NixOsPlatform, hidden_flake};
+pub use nixos::NixOsPlatform;
 pub use unsupported::UnsupportedPlatform;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -201,25 +188,13 @@ impl HostProfile {
         let id_is_debian = matches!(self.id.as_deref(), Some("debian") | Some("ubuntu"));
         id_is_debian || self.id_like.iter().any(|token| token == "debian")
     }
-
-    /// Whether this host carries a declarative [`ConfigLayer`].
-    ///
-    /// Only NixOS does; FHS / `DebianFamily` and refused hosts have no
-    /// `nixos-rebuild`, `switch-to-configuration` or `/run/current-system` to
-    /// drive one. This is the fact [`Platform::config_layer`] turns into a backend
-    /// object, exposed on the profile so the manager can take the same decision
-    /// without constructing a backend.
-    pub fn has_config_layer(&self) -> bool {
-        self.kind == PlatformKind::NixOs
-    }
 }
 
 /// Host-specific decisions, chosen once per run.
 ///
 /// Generic over the [`Filesystem`] in use so the fs-touching hooks stay
 /// object-safe (the [`Filesystem`] trait requires `Clone`, so it cannot be used
-/// as `&dyn Filesystem`). The [`ProcessRunner`] is passed as `&dyn` so a backend
-/// consumes the single process runner rather than creating its own.
+/// as `&dyn Filesystem`).
 pub trait Platform<F: Filesystem>: std::fmt::Debug + Send + Sync {
     /// Which family this backend serves.
     fn kind(&self) -> PlatformKind;
@@ -227,47 +202,10 @@ pub trait Platform<F: Filesystem>: std::fmt::Debug + Send + Sync {
     /// Directories searched, in order, for host tools on this platform.
     fn host_command_dirs(&self) -> &'static [&'static str];
 
-    /// The declarative hidden-config layer for this host, if it has one.
-    ///
-    /// Returns `Some` only on NixOS; FHS / `DebianFamily` and refused hosts have
-    /// no `nixos-rebuild`, `switch-to-configuration` or `/run/current-system`, so
-    /// they return `None` and the manager skips hidden-config staging,
-    /// fingerprinting, the `/etc` import, the build and the switch entirely.
-    /// "Overlay-only" is therefore "no layer", not a parallel code path.
-    fn config_layer(&self) -> Option<Box<dyn ConfigLayer<F>>>
-    where
-        F: 'static,
-    {
-        None
-    }
-
-    /// Whether this host has a declarative config layer, without building one.
-    ///
-    /// The same fact as [`config_layer`](Self::config_layer)`().is_some()` for
-    /// every real backend: only NixOS has one. A caller that needs only the
-    /// yes or no asks this, so it does not depend on the layer's code.
+    /// Whether the host's system comes from a declarative configuration. Only
+    /// NixOS has one, and only there the decoy's configuration is checked.
     fn has_config_layer(&self) -> bool {
         self.kind() == PlatformKind::NixOs
-    }
-
-    /// The build target this host auto-discovers when no explicit flake is
-    /// configured.
-    ///
-    /// Only a backend with a [`config_layer`](Self::config_layer) probes for
-    /// one: the NixOS backend runs the single discovery cascade (hidden flake,
-    /// `/etc/nixos` flake, legacy configuration or system profile). The default
-    /// — FHS and refused hosts — is [`HostTarget::None`] without probing
-    /// anything, so NixOS files present on such a host (Nix installed on Debian,
-    /// a stray `/etc/nixos`) never select a build target. `--overlay-only` and an
-    /// explicit flake reference are resolved by [`discover_with_platform`] before
-    /// the backend is asked.
-    fn discover_build_target(
-        &self,
-        fs: &F,
-        hidden_volume_root: &std::path::Path,
-    ) -> Result<HostTarget> {
-        let _ = (fs, hidden_volume_root);
-        Ok(HostTarget::None)
     }
 }
 

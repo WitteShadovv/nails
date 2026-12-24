@@ -14,8 +14,7 @@
 //! host and turns the result into a [`PlatformKind`].
 //!
 //! Each row carries its family, its version gate, whether it is a base
-//! distribution or a derivative, whether NAILS admits it, and how its hosts
-//! upgrade to a newer systemd. Arch is in the table but not admitted, so it is
+//! distribution or a derivative, and whether NAILS admits it. Arch is in the table but not admitted, so it is
 //! refused as product data until its support has been verified, not hidden
 //! behind a test flag.
 //!
@@ -28,10 +27,8 @@
 use nails_base::Family;
 
 mod gate;
-mod hints;
 
 use gate::admitted_verdict;
-pub use hints::{Package, install_hint, upgrade_hint};
 
 /// A distribution version reduced to `(major, minor)`.
 ///
@@ -105,25 +102,6 @@ pub(crate) enum Kind {
     Derivative,
 }
 
-/// How a distribution's hosts reach a release whose systemd supports
-/// soft-reboot, as the distribution's own documentation describes it.
-/// [`upgrade_hint`] turns it into the sentence `systemd-version` prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Upgrade {
-    /// An upgrade to a newer release, done the way the text says (for Ubuntu,
-    /// "with `do-release-upgrade`, then reboot"). The hint names the row's
-    /// tested releases or, for a derivative, a release built on those of its
-    /// base family.
-    Release(&'static str),
-    /// An update of the whole rolling system, done the way the text says.
-    Rolling(&'static str),
-}
-
-/// How Arch and the Arch derivatives in the table bring a host up to date: a
-/// full upgrade, as each of them documents. A partial upgrade is unsupported
-/// there, so the hint never names `pacman -S systemd` alone.
-const PACMAN_FULL_UPGRADE: Upgrade = Upgrade::Rolling("with `pacman -Syu`, then reboot");
-
 /// An edition of a distribution, as os-release `VARIANT_ID` names it.
 pub(crate) struct Edition {
     /// The `VARIANT_ID`, lowercased.
@@ -162,8 +140,6 @@ pub(crate) struct FamilyRow {
     /// Whether NAILS admits this family. A base row that is not admitted is
     /// refused; a derivative is refused until its base family is admitted.
     admitted: bool,
-    /// How the row's hosts upgrade to a systemd new enough for the session.
-    upgrade: Upgrade,
     /// The distribution's editions, for a base row that gates on them; empty
     /// for one that does not. A host of a row that lists editions runs clean
     /// only on a validated one: any other edition, listed or not, and a host
@@ -202,7 +178,6 @@ const TABLE: &[FamilyRow] = &[
         },
         kind: Kind::Base,
         admitted: true,
-        upgrade: Upgrade::Release("as its release notes describe, then reboot"),
         editions: &[],
     },
     FamilyRow {
@@ -219,7 +194,6 @@ const TABLE: &[FamilyRow] = &[
         },
         kind: Kind::Base,
         admitted: true,
-        upgrade: Upgrade::Release("with `do-release-upgrade`, then reboot"),
         editions: &[],
     },
     FamilyRow {
@@ -235,9 +209,6 @@ const TABLE: &[FamilyRow] = &[
         },
         kind: Kind::Base,
         admitted: true,
-        // The upgrade reboots by itself; Fedora supports it across at most two
-        // releases.
-        upgrade: Upgrade::Release("with `dnf system-upgrade`, at most two releases at a time"),
         // Cloud is the edition of the Fedora distro-test images
         // (Fedora-Cloud-Base-Generic, in nix/distro-tests), so it is the one
         // the admission validates. Workstation and KDE Plasma Desktop warn
@@ -267,7 +238,6 @@ const TABLE: &[FamilyRow] = &[
         gate: Gate::Rolling,
         kind: Kind::Base,
         admitted: false,
-        upgrade: PACMAN_FULL_UPGRADE,
         editions: &[],
     },
     // Arch derivatives: refused while Arch is, named so the refusal is precise
@@ -279,7 +249,6 @@ const TABLE: &[FamilyRow] = &[
         gate: Gate::Rolling,
         kind: Kind::Derivative,
         admitted: false,
-        upgrade: PACMAN_FULL_UPGRADE,
         editions: &[],
     },
     FamilyRow {
@@ -289,7 +258,6 @@ const TABLE: &[FamilyRow] = &[
         gate: Gate::Rolling,
         kind: Kind::Derivative,
         admitted: false,
-        upgrade: PACMAN_FULL_UPGRADE,
         editions: &[],
     },
     FamilyRow {
@@ -299,7 +267,6 @@ const TABLE: &[FamilyRow] = &[
         gate: Gate::Rolling,
         kind: Kind::Derivative,
         admitted: false,
-        upgrade: PACMAN_FULL_UPGRADE,
         editions: &[],
     },
     // Fedora derivatives, gated on the Fedora release each is built on: they
@@ -311,9 +278,6 @@ const TABLE: &[FamilyRow] = &[
         gate: FEDORA_DERIVATIVE,
         kind: Kind::Derivative,
         admitted: false,
-        // Nobara upgrades through its own updater and warns against
-        // `dnf system-upgrade`.
-        upgrade: Upgrade::Release("as Nobara's upgrade guide describes, then reboot"),
         editions: &[],
     },
     FamilyRow {
@@ -323,7 +287,6 @@ const TABLE: &[FamilyRow] = &[
         gate: FEDORA_DERIVATIVE,
         kind: Kind::Derivative,
         admitted: false,
-        upgrade: Upgrade::Release("with `dnf system-upgrade`"),
         editions: &[],
     },
 ];
@@ -653,12 +616,6 @@ fn supported_platforms() -> String {
 /// `22.04, 24.04 and 26.04`.
 fn releases(versions: &[DistroVersion]) -> String {
     joined(versions, "and")
-}
-
-/// `versions` as alternatives for a sentence: `13`, `24.04 or 26.04`, or
-/// `22.04, 24.04 or 26.04`.
-fn either(versions: &[DistroVersion]) -> String {
-    joined(versions, "or")
 }
 
 /// `items` in a sentence, the last two joined by `conjunction`: `a`,
