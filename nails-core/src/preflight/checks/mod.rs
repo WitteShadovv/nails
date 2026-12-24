@@ -42,5 +42,7 @@ pub use locate_database::LocateDatabaseCheck;
 pub use upgrade_run::UpgradeRunCheck;
 
 // The NixOS configuration layer's checks live with the layer.
+pub use nails_platform::preflight::SuspiciousNailsReferenceCheck;
 
 // The residue catalog's check lives with the catalog.
+pub use nails_forensics::preflight::ResidueCatalogCheck;

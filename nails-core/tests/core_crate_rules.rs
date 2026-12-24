@@ -564,6 +564,7 @@ const NOT_PRINTED: &[&str] = &[
     // nails-kexec holds to these words.
     "hidden-volume",
     "decoy-persistence",
+    "suspicious-nails-reference",
     // `init`'s files in the volume, written and never named: the shared
     // module's source file, the wrapper flake's and Nix's directories, the
     // program's own file name and its link.

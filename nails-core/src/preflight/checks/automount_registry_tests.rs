@@ -21,7 +21,7 @@ use crate::preflight::{
     BackendDetectCheck, BackendEntriesCheck, BackendPartitionTypeCheck, BinaryLocationCheck,
     CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck, IncrementalHistoryFlushCheck,
     InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
-    SwapCheck, UpgradeRunCheck,
+    ResidueCatalogCheck, SuspiciousNailsReferenceCheck, SwapCheck, UpgradeRunCheck,
 };
 use std::path::PathBuf;
 
@@ -120,6 +120,7 @@ fn checks(fs: &MockFilesystem) -> Vec<(String, CheckResult)> {
         InspectedShell::login(&bob()),
     )));
     registry.add_check(Box::new(UpgradeRunCheck::new()));
+    registry.add_check(Box::new(ResidueCatalogCheck::new()));
     registry.add_check(Box::new(SwapCheck::new()));
     let (mut results, _) = registry.run_all_detailed(fs);
     results.push((
@@ -220,6 +221,7 @@ fn no_check_looks_up_a_path_behind_an_automount_point() {
     for (name, points) in [
         ("binary-location (test inputs)", &["/usr/local"][..]),
         ("incremental-history-flush", &["/home/bob"][..]),
+        ("residue-catalog", &["/.snapshots"][..]),
     ] {
         let result = names(&results, name, points);
         assert!(result.is_warn(), "{name}: {result:?}");
@@ -232,6 +234,29 @@ fn no_check_looks_up_a_path_behind_an_automount_point() {
     none_reached(&fs, &POINTS[1..]);
     let persistence = names(&results, "decoy-persistence", &["/var/log/journal"]);
     assert!(persistence.is_fail(), "{persistence:?}");
+}
+
+/// On a NixOS decoy whose /etc/nixos links into bob's home, a name of the
+/// indirect map, suspicious-nails-reference looks up nothing behind the point
+/// and refuses, naming it.
+#[test]
+fn the_nixos_check_looks_up_nothing_behind_an_automount_point() {
+    use crate::Filesystem;
+    let fs = decoy();
+    fs.create_symlink(
+        std::path::Path::new("/home/bob/nixos"),
+        std::path::Path::new("/etc/nixos"),
+    )
+    .unwrap();
+    fs.mock_clear_lookups();
+    let check = SuspiciousNailsReferenceCheck::new(PathBuf::from(HIDDEN));
+    let results = vec![(
+        "suspicious-nails-reference".to_string(),
+        PreFlightCheck::run(&check, &fs).unwrap(),
+    )];
+    none_reached(&fs, POINTS);
+    let result = names(&results, "suspicious-nails-reference", &["/home/bob"]);
+    assert!(result.is_fail(), "{result:?}");
 }
 
 /// The checks that read the decoy through the automount guard, each built
@@ -263,6 +288,11 @@ fn guarded() -> Vec<(&'static str, Box<dyn PreFlightCheck<MockFilesystem>>)> {
             Box::new(IncrementalHistoryFlushCheck::new(InspectedShell::login(
                 &bob(),
             ))),
+        ),
+        ("residue-catalog", Box::new(ResidueCatalogCheck::new())),
+        (
+            "suspicious-nails-reference",
+            Box::new(SuspiciousNailsReferenceCheck::new(hidden.clone())),
         ),
         ("hidden-volume", Box::new(HiddenVolumeCheck::new(hidden))),
         ("unattended-upgrade-run", Box::new(UpgradeRunCheck::new())),

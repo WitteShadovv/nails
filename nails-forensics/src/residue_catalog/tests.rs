@@ -161,6 +161,57 @@ fn every_row_says_why_no_vm_test_asserts_it() {
     }
 }
 
+/// The names of the entry's kept checks, read from nails-kexec's `KEPT` and
+/// `BEFORE_COPY`: that crate is above this one, so its source is read.
+fn kept_checks() -> BTreeSet<String> {
+    let path = repo_root().join("nails-kexec/src/checks.rs");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let list = text
+        .split_once("pub const KEPT: ")
+        .and_then(|(_, rest)| rest.split_once("= ["))
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .expect("nails-kexec's KEPT")
+        .0;
+    let before = text
+        .split_once("pub const BEFORE_COPY: &str = ")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .expect("nails-kexec's BEFORE_COPY")
+        .0;
+    let quoted = |text: &str| -> Vec<String> {
+        text.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    };
+    let mut names: BTreeSet<String> = quoted(list).into_iter().collect();
+    assert!(names.len() > 9, "{names:?}");
+    names.extend(quoted(before));
+    names
+}
+
+/// A row may name a pre-flight check, and say it refuses, only while the entry
+/// runs that check; a path probe needs the check that runs them all.
+#[test]
+fn preflight_probes_name_checks_the_entry_runs() {
+    let kept = kept_checks();
+    for row in catalog() {
+        match row.preflight {
+            Probe::Check(name) => assert!(
+                kept.contains(name),
+                "{} names pre-flight check {name}, which the entry does not run",
+                row.id
+            ),
+            Probe::Paths { .. } => assert!(
+                kept.contains("residue-catalog"),
+                "{} has a pre-flight path probe, which the entry does not run",
+                row.id
+            ),
+            Probe::None(_) => assert!(!row.preflight_blocks, "{}", row.id),
+        }
+    }
+}
+
 #[test]
 fn verify_probes_name_verify_checks() {
     let ids: BTreeSet<&str> = crate::verify::VERIFY_CHECK_IDS.iter().copied().collect();
@@ -243,12 +294,12 @@ fn the_new_research_classes_are_catalogued() {
 
 #[test]
 fn the_offline_update_and_domain_rows_say_how_they_are_caught() {
-    // A staged offline update refuses activation through its own check; what
-    // the update would write lands in the upper, so it is no residual channel.
+    // A staged offline update acts only at the decoy's next boot, so the
+    // entry runs no check for it (nails-kexec's checks), and the row says so.
     let update = class("pending-offline-update").expect("the offline-update row");
-    assert_eq!(update.preflight, Probe::Check("pending-offline-update"));
-    assert!(update.preflight_blocks);
-    assert!(!update.residual);
+    assert!(!update.preflight.detects());
+    assert!(!update.preflight_blocks);
+    assert!(update.residual);
     // sssd in use on the decoy only warns, through the decoy-posture check;
     // the domain controller's records are out of reach, a residual channel.
     let sssd = class("sssd-domain-records").expect("the sssd row");

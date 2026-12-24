@@ -20,6 +20,9 @@
 //!   mounts the volume names it on the decoy's disk, `noauto` or not, and the
 //!   decoy's next boot may open it. The attach gate of `hidden-volume` lets
 //!   such a line be, since it makes no write to the volume land elsewhere.
+//! - `suspicious-nails-reference` (on NixOS): a `.nix` file of the decoy's
+//!   `/etc/nixos` that names the volume, its device or this program is read by
+//!   an examination, as the lines of `backend-entries` are.
 //! - `backend-detect`: the unmount can flush pending discards, and a trim
 //!   timer can fire while the volume is open.
 //! - `outer-volume`: the decoy's orderly shutdown flushes a read-write outer
@@ -37,6 +40,9 @@
 //!   while the volume is mounted, writes the volume's names to the decoy.
 //! - `unattended-upgrade-run`: the shutdown's notice makes the upgrade's
 //!   shutdown helper stop the run and log that on the decoy's disk.
+//! - `residue-catalog` (warns only): a channel the residue catalog probes by
+//!   path is live, such as LVM's metadata archive or udisks2's state, which
+//!   names the volume's storage, or the time stamps of timers and the clock.
 //! - `swap`: swap on the decoy's disks can take the pages of this process,
 //!   which holds the keys, or of the mounted volume's cache.
 //! - `shutdown-blockers`: a program that blocks a shutdown stops logind's
@@ -102,7 +108,7 @@ use nails_core::preflight::{
     BackendDetectCheck, BackendEntriesCheck, BackendPartitionTypeCheck, BinaryLocationCheck,
     CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck, IncrementalHistoryFlushCheck,
     InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
-    SwapCheck, UpgradeRunCheck,
+    ResidueCatalogCheck, SuspiciousNailsReferenceCheck, SwapCheck, UpgradeRunCheck,
 };
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
@@ -111,10 +117,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The kept checks run after the copy in RAM starts, in order.
-pub const KEPT: [&str; 12] = [
+/// The kept checks run after the copy in RAM starts, in order; [`ON_A_LAYER`]
+/// only on a decoy with a declarative configuration layer.
+pub const KEPT: [&str; 14] = [
     "hidden-volume",
     "backend-entries",
+    "suspicious-nails-reference",
     "backend-detect",
     "outer-volume",
     "backend-partition-type",
@@ -122,10 +130,15 @@ pub const KEPT: [&str; 12] = [
     "incremental-history-flush",
     "locate-database",
     "unattended-upgrade-run",
+    "residue-catalog",
     "swap",
     "shutdown-blockers",
     "tools",
 ];
+
+/// The kept check of the decoy's own configuration, which only a decoy with a
+/// declarative configuration layer (NixOS) has.
+pub const ON_A_LAYER: &str = "suspicious-nails-reference";
 
 /// The kept check run before the copy in RAM starts.
 pub const BEFORE_COPY: &str = "binary-location";
@@ -145,6 +158,9 @@ pub fn registry(
     let mut registry = PreFlightRegistry::new();
     registry.add_check(Box::new(HiddenVolumeCheck::new(root.clone())));
     registry.add_check(Box::new(BackendEntriesCheck::new(root.clone())));
+    if layered {
+        registry.add_check(Box::new(SuspiciousNailsReferenceCheck::new(root.clone())));
+    }
     registry.add_check(Box::new(BackendDetectCheck::new(root.clone())));
     registry.add_check(Box::new(OuterVolumeCheck::new(root.clone())));
     registry.add_check(Box::new(BackendPartitionTypeCheck::new(root.clone())));
@@ -157,6 +173,7 @@ pub fn registry(
     }));
     registry.add_check(Box::new(LocateDatabaseCheck::new(root, layered)));
     registry.add_check(Box::new(UpgradeRunCheck::new()));
+    registry.add_check(Box::new(ResidueCatalogCheck::new()));
     registry.add_check(Box::new(SwapCheck));
     registry.add_check(Box::new(Blockers(tools::find(None, "busctl"))));
     registry.add_check(Box::new(Tools));
@@ -224,8 +241,9 @@ pub fn report(results: &[(String, CheckResult)]) -> Result<(), Refusal> {
 /// The words of the kept checks' texts, which are the soft-reboot entry's,
 /// that would name on the decoy's terminal what the entry is for, longest
 /// first, each with the plain word said instead.
-pub const PLAIN: [(&str, &str); 15] = [
+pub const PLAIN: [(&str, &str); 16] = [
     ("both the outer and the hidden VeraCrypt volume", "both VeraCrypt volumes"),
+    ("the hidden environment", "the volume"),
     ("a hidden environment", "a system"),
     ("A database written while", "A database made while"),
     (", or pass --allow-persistent-decoy to allow the risk for this run", ""),

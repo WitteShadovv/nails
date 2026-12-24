@@ -211,10 +211,12 @@ same.
 | `log-journal` | The journal is kept on a disk. | Make it volatile, restart, and unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart, and unlock the volume only after that. |
 | `outer-volume` | A read-write outer volume of the same device is open. | Close the outer volume. |
+| `residue-catalog` | Warns only: LVM's metadata archive, udisks2's state or another channel of the [residue catalog](decoy-requirements.md#residue-catalog) is live. | Read what the text says of each; it does not block. |
 | `secret-store` | A keyring holds a saved disk passphrase. | Remove it from the keyring. |
 | `shutdown-blockers` | A program blocks the shutdown. | Close it (`systemd-inhibit --list` names it). |
 | `shutdown-under-way` | A shutdown or sleep is under way. | Wait for it, then try again. |
 | `smartd-log` | smartd keeps a log of the drive's counters. | Turn that log off, remove its files and restart. |
+| `suspicious-nails-reference` | On NixOS: a `.nix` file in the decoy's `/etc/nixos` names the volume, its device or mount point, or NAILS. | Take the line out, and keep a configuration of the volume's own on the volume (`<volume>/nixos#<name>`). |
 | `swap` | A swap on a disk. | Turn it off and remove it from `/etc/fstab`; zram without a backing disk is fine. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
 | `watch-mark` | A program watches the volume's files. | Close the window or end the program. |
