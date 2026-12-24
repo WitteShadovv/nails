@@ -409,12 +409,33 @@ pub(super) struct Containers {
     pub not_checked: Vec<String>,
 }
 
+/// The most places one line of the areas not checked names; the rest are
+/// counted.
+const NAMED_PLACES: usize = 8;
+
+/// `paths`, places under `root` the container walk left out for `why`, as one
+/// line of the areas not checked, by their decoy paths. `None` for none.
+fn left_out(root: &Path, mut paths: Vec<PathBuf>, why: &str) -> Option<String> {
+    paths.sort();
+    let mut names: Vec<String> = paths
+        .iter()
+        .take(NAMED_PLACES)
+        .map(|path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display()))
+        .collect();
+    if paths.len() > NAMED_PLACES {
+        names.push(format!("{} more", paths.len() - NAMED_PLACES));
+    }
+    (!names.is_empty()).then(|| format!("container files in {} ({why})", names.join(", ")))
+}
+
 /// The TCHunt heuristic: a file at least `container_min_size` long whose size
 /// is a multiple of 512, that starts with no known format and whose samples
 /// all read as random. A file that starts with a LUKS header is a LUKS
-/// container and is reported as such.
+/// container and is reported as such. What the walk leaves out, a filesystem
+/// mounted below the root among it, goes to `not_checked`.
 pub(super) fn containers(root: &Path, options: &ExaminerOptions) -> Containers {
     let mut findings = Vec::new();
+    let mut unopened = Vec::new();
     let mut candidates = Vec::new();
     let limits = WalkLimits {
         max_entries: options.max_walk_entries,
@@ -426,11 +447,13 @@ pub(super) fn containers(root: &Path, options: &ExaminerOptions) -> Containers {
             return;
         }
         let Ok(fd) = open_noatime(path, OpenKind::FileNoFollow) else {
+            unopened.push(path.to_path_buf());
             return;
         };
         let file = File::from(fd);
         let mut head = vec![0u8; SAMPLE];
         let Ok(read) = file.read_at(&mut head, 0) else {
+            unopened.push(path.to_path_buf());
             return;
         };
         head.truncate(read);
@@ -485,6 +508,20 @@ pub(super) fn containers(root: &Path, options: &ExaminerOptions) -> Containers {
             options.max_walk_entries
         ));
     }
+    unopened.extend(summary.unreadable);
+    not_checked.extend(
+        [
+            left_out(
+                root,
+                summary.other_filesystems,
+                "on another filesystem, which the container walk does not enter",
+            ),
+            left_out(root, summary.too_deep, "too deep for the container walk"),
+            left_out(root, unopened, "could not be read"),
+        ]
+        .into_iter()
+        .flatten(),
+    );
     Containers {
         findings,
         candidates,

@@ -38,8 +38,13 @@ pub struct WalkSummary {
     pub entries: usize,
     /// Whether the entry budget stopped the walk early.
     pub truncated: bool,
-    /// Directories that could not be listed.
+    /// Directories that could not be listed, and entries that could not be
+    /// looked at.
     pub unreadable: Vec<PathBuf>,
+    /// Directories on another filesystem than the start, not entered.
+    pub other_filesystems: Vec<PathBuf>,
+    /// Directories below the depth limit, not entered.
+    pub too_deep: Vec<PathBuf>,
 }
 
 /// Walk `root`, calling `visit` for every regular file with its `statx`
@@ -76,22 +81,25 @@ pub fn walk_files(
             summary.entries += 1;
             let path = dir.join(&entry.name);
             let Ok(kind) = entry.resolved_type(&dir) else {
+                summary.unreadable.push(path);
                 continue;
             };
             match kind {
                 EntryType::Directory => {
-                    if depth < limits.max_depth
-                        && !skipped.contains(&path)
-                        && nomount::look(&path, false).is_ok_and(|m| dev(&m) == device)
-                    {
-                        stack.push((path, depth + 1));
+                    if skipped.contains(&path) {
+                        continue;
+                    }
+                    match nomount::look(&path, false) {
+                        Err(_) => summary.unreadable.push(path),
+                        Ok(meta) if dev(&meta) != device => summary.other_filesystems.push(path),
+                        Ok(_) if depth >= limits.max_depth => summary.too_deep.push(path),
+                        Ok(_) => stack.push((path, depth + 1)),
                     }
                 }
-                EntryType::File => {
-                    if let Ok(meta) = nomount::look(&path, false) {
-                        visit(&path, &meta);
-                    }
-                }
+                EntryType::File => match nomount::look(&path, false) {
+                    Ok(meta) => visit(&path, &meta),
+                    Err(_) => summary.unreadable.push(path),
+                },
                 EntryType::Symlink | EntryType::Other => {}
             }
         }
@@ -119,6 +127,37 @@ mod tests {
 
         assert_eq!(seen, vec![PathBuf::from("a/b/file")]);
         assert!(!summary.truncated);
+    }
+
+    /// What the walk leaves out is in the summary: a directory below the depth
+    /// limit and one on another filesystem, here what is mounted below `/dev`.
+    #[test]
+    fn the_summary_names_the_directories_the_walk_did_not_enter() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("a/b/c")).unwrap();
+        let limits = WalkLimits {
+            max_depth: 1,
+            ..WalkLimits::default()
+        };
+        let summary = walk_files(root.path(), &[], limits, |_, _| {});
+        assert_eq!(summary.too_deep, vec![root.path().join("a/b")]);
+        assert!(summary.unreadable.is_empty(), "{summary:?}");
+
+        let dev = |path: &str| {
+            let meta = nomount::look(Path::new(path), false).unwrap();
+            (meta.stx_dev_major, meta.stx_dev_minor)
+        };
+        if dev("/dev") == dev("/dev/pts") {
+            eprintln!("skipping: /dev/pts is no filesystem of its own here");
+            return;
+        }
+        let summary = walk_files(Path::new("/dev"), &[], limits, |_, _| {});
+        assert!(
+            summary
+                .other_filesystems
+                .contains(&PathBuf::from("/dev/pts")),
+            "{summary:?}"
+        );
     }
 
     #[test]

@@ -236,6 +236,41 @@ fn vendor_firmware_blobs_are_no_candidates_and_the_report_says_so() {
     );
 }
 
+/// A folder the container walk cannot list may hold a container, and so may
+/// one deeper than it goes. The report says that it saw neither.
+#[test]
+fn what_the_container_walk_cannot_enter_is_not_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = clean_root();
+    let deep = "/d".repeat(40);
+    write(root.path(), &format!("{deep}/file"), b"x");
+    let locked = root.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let listable = std::fs::read_dir(&locked).is_ok();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let deepest = format!(
+        "container files in {} (too deep for the container walk)",
+        "/d".repeat(33)
+    );
+    assert!(
+        report.not_checked.contains(&deepest),
+        "{:#?}",
+        report.not_checked
+    );
+    // Root lists every folder.
+    if !listable {
+        let unread = "container files in /locked (could not be read)".to_string();
+        assert!(
+            report.not_checked.contains(&unread),
+            "{:#?}",
+            report.not_checked
+        );
+    }
+}
+
 #[test]
 fn a_file_whose_size_is_not_a_multiple_of_512_is_no_candidate() {
     let root = clean_root();
