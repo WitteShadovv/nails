@@ -1451,3 +1451,58 @@ fn a_rename_racing_the_lookup_behind_rpms_link_is_no_refusal() {
         assert!(results.iter().all(Result::is_ok), "{:?}", results.iter().find(|r| r.is_err()));
     });
 }
+
+#[test]
+fn a_lookup_that_stays_raced_gives_its_last_eagain_after_the_cap() {
+    let mut calls = 0;
+    let always = asked_again(3, || {
+        calls += 1;
+        Err::<(), _>(rustix::io::Errno::AGAIN)
+    });
+    assert_eq!((always, calls), (Err(rustix::io::Errno::AGAIN), 4));
+    let mut calls = 0;
+    let late = asked_again(3, || {
+        calls += 1;
+        if calls < 3 { Err(rustix::io::Errno::AGAIN) } else { Ok(calls) }
+    });
+    assert_eq!(late, Ok(3));
+}
+
+/// A raced lookup asked again too often refuses (clone-busy) and says to
+/// try again, never reads as "no lock held": with no second ask, a rename
+/// racing the lookup behind rpm's `..` link soon gives that refusal.
+#[test]
+fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
+    use std::os::unix::fs::symlink;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = tempfile::tempdir().expect("a directory");
+    let lock = root.path().join("usr/lib/sysimage/rpm/.rpm.lock");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&lock, "").expect("write");
+    std::fs::create_dir_all(root.path().join("var/lib")).expect("mkdir");
+    symlink("../../usr/lib/sysimage/rpm", root.path().join("var/lib/rpm")).expect("rpm's link");
+    let other = tempfile::tempdir().expect("a directory renames happen in");
+    let stop = AtomicBool::new(false);
+    let refusal = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (a, b) = (other.path().join("a"), other.path().join("b"));
+            std::fs::write(&a, "").expect("write");
+            while !stop.load(Ordering::Relaxed) {
+                std::fs::rename(&a, &b).expect("rename");
+                std::fs::rename(&b, &a).expect("rename");
+            }
+        });
+        let view = || plain_view(root.path());
+        let paths = [("var/lib/rpm/.rpm.lock", BUSY)];
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut refusal = None;
+        while refusal.is_none() && std::time::Instant::now() < until {
+            refusal = check_idle_asking(root.path(), &paths, view, 0).err();
+        }
+        stop.store(true, Ordering::Relaxed);
+        refusal
+    });
+    let refusal = refusal.expect("a raced lookup within 20 s");
+    assert_eq!(refusal.id, "clone-busy");
+    assert!(refusal.text.contains("try again in a moment"), "{refusal}");
+}

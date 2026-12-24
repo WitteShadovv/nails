@@ -84,7 +84,7 @@ exclude_re = [
     # walk before it has opened that same path with `PATH | DIRECTORY`
     # already, so a non-directory there was refused before this open (and
     # the empty path is the copy's root, a directory).
-    'nails-kexec/src/clone_inroot\.rs:62:\d+: replace \| with & in InRoot::dir$',
+    'nails-kexec/src/clone_inroot\.rs:71:\d+: replace \| with & in InRoot::dir$',
 
     # root_set_in opens the configuration with `NOFOLLOW | NONBLOCK`, two
     # distinct bits, so `^` in place of the `|` passes the same flags.
