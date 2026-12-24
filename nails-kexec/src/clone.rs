@@ -31,7 +31,8 @@
 //!    ([`spawn_without_access_times`]), with RD31's flags (`--xattrs
 //!    --xattrs-include='*' --acls --sparse --one-file-system
 //!    --numeric-owner`, no `--selinux`). Copied: `/usr` (without
-//!    `/usr/local`), `/etc` (without `fstab` and `crypttab`), `/boot`
+//!    `/usr/local`), `/etc` (without `fstab` and the tables of device
+//!    mappings: `crypttab`, `clonetab`, `veritytab` and `integritytab`), `/boot`
 //!    (without `grub`, Fedora's `grub2` and `loader` entries, and `efi`, which
 //!    disarms every boot loader script),
 //!    the merged-usr links, and from `/var/lib` a closed list of state
@@ -59,8 +60,10 @@
 //!
 //! The clock and the time zone are the decoy's, copied with `/etc`
 //! (`adjtime`, `localtime`), and carried again at every entry
-//! (`nails-init`'s clock step). No `fstab` or `crypttab` is written: the
-//! hidden command line holds `fstab=no luks=no`. Nor is an initrd made:
+//! (`nails-init`'s clock step). No `fstab` and no table of device
+//! mappings is written, or the session could set up the decoy's devices: a
+//! `clonetab` line would copy over one of its drives. The hidden command line
+//! holds `fstab=no luks=no` as well. Nor is an initrd made:
 //! `nails-init` is the RAM disk, so no mkinitcpio or dracut is needed. The
 //! clone boots with `lockdown=integrity` ([`nails_fence::cmdline::LOCKDOWN`]),
 //! so only modules signed with the kernel's build key load in it.
@@ -108,9 +111,12 @@ pub const VAR_LIB: [&str; 19] = [
 pub const OPTIONAL: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
 
 /// What the copy leaves out, as tar matches it from `/`.
-pub const EXCLUDED: [&str; 9] = [
+pub const EXCLUDED: [&str; 12] = [
     "etc/fstab",
     "etc/crypttab",
+    "etc/clonetab",
+    "etc/veritytab",
+    "etc/integritytab",
     "boot/grub",
     "boot/grub2",
     "boot/loader",

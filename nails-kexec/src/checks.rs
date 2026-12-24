@@ -425,7 +425,10 @@ pub const MIN_SYSTEMD: u32 = 254;
 /// Older ones hold such a setting as none, which lets root be, and answer an
 /// empty list for the default. Releases 259.11, 260.7, 261.5 and 262.2 tell the
 /// two apart and answer `root` for the default, so an empty list then lets
-/// nobody be. The major version alone does not tell 259.10 from 259.11.
+/// nobody be. The major version alone does not tell 259.10 from 259.11. The
+/// version is PID 1's: a logind restarted into a newer systemd while PID 1
+/// still runs an older one, before the reboot an upgrade asks for, is read by
+/// the older rule.
 const EMPTY_SPARES_NOBODY: u32 = 259;
 
 /// The arguments of `busctl` for the version of the running systemd. It is a
