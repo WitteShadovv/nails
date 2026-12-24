@@ -126,6 +126,9 @@ fn a_line_is_read_to_its_end_and_refused_past_the_limit() {
     assert_eq!(read_line(feed(long)).err().unwrap().kind(), io::ErrorKind::InvalidInput);
     let max: &'static [u8] = Box::leak(vec![b'a'; MAX].into_boxed_slice());
     assert_eq!(read_line(feed(max)).unwrap().bytes().len(), MAX);
+    // No login could take this one.
+    let nul = read_line(feed(b"a\0b\n")).err().unwrap();
+    assert_eq!((nul.kind(), nul.to_string()), (io::ErrorKind::InvalidInput, NUL_BYTE.into()));
 }
 
 #[test]

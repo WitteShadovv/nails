@@ -711,6 +711,9 @@ fn the_password_is_read_a_byte_at_a_time_into_one_buffer() {
     for cancel in [&b"ab\x03cd\n"[..], b"ab\x1ccd\n", b"ab\x1acd\n"] {
         assert!(read(cancel).is_err(), "Ctrl+C, Ctrl+\\ and Ctrl+Z cancel: {cancel:?}");
     }
+    // chpasswd would stumble over it, after the whole copy.
+    let nul = read(b"a\0b\n").err().expect("refused");
+    assert_eq!(nul.to_string(), password::NUL_BYTE);
     assert!(read(b"no newline").is_err(), "the end refuses");
     let long = vec![b'x'; PASSWORD_MAX + 1];
     assert!(read(&[long.as_slice(), b"\n"].concat()).is_err());
