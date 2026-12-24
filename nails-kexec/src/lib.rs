@@ -127,6 +127,7 @@ pub mod stub;
 pub mod terminal;
 pub mod volume;
 pub mod volume_files;
+mod wiped;
 pub mod words;
 
 #[cfg(test)]
