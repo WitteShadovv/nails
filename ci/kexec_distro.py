@@ -76,8 +76,8 @@ import re
 import shutil
 import socket
 import subprocess
-import tarfile
 import sys
+import tarfile
 import threading
 import time
 from collections.abc import Mapping
