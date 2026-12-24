@@ -357,7 +357,7 @@ proof = ["nails-kexec/src/activate_tests.rs::what_logind_would_refuse_the_reboot
 [[claim]]
 id = "kx-before-question-checks"
 doc = "docs/kexec-preview.md"
-anchor = "Before its question it refuses a program that blocks a shutdown, a masked or missing `poweroff.target` or `systemd-poweroff.service`"
+anchor = "Before its question it refuses a program that blocks a shutdown, a masked or missing `poweroff.target`"
 kind = "rust-test"
 proof = ["nails-kexec/src/checks_tests.rs::each_kexec_fact_refuses_with_its_own_id", "nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell", "nails-kexec/src/activate_tests.rs::a_clock_that_does_not_read_refuses_and_names_a_program_that_holds_it"]
 
