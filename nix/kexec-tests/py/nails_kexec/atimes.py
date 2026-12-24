@@ -487,8 +487,12 @@ SINCE = f"date +%s && {AGE} && sync"
 
 def since(succeed: Callable[[str], str]) -> int:
     """Age every access time and read the probe, which :func:`offline` must
-    show; the decoy's clock just before."""
+    show; the decoy's clock just before. systemd-udevd looks at its rules'
+    directories at a device event, and not within three seconds of its last
+    look. After the wait a look from before the ageing holds none back, so the
+    volume's closing dates them in every run, or an event before it has."""
     begun = int(succeed(quiet(SINCE)).split()[0])
+    succeed(quiet("sleep 4"))
     succeed(f"read -r _ < {PROBE}")
     return begun
 

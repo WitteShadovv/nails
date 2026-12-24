@@ -6,9 +6,12 @@
 //!
 //! The first unit runs this program's copy in RAM ([`run`], the verb
 //! `let-go`). It waits for the SIGTERM of its stop. The shutdown stops it
-//! after every service, login prompt and session ([`before`]), so no program
-//! of the decoy's sees the network functions go: it lets them go, and ends
-//! well. Its good end is what has systemd queue the second unit
+//! after every service with systemd's default dependencies, login prompt and
+//! session ([`before`]), so none of these sees the network functions go: it
+//! lets them go, and ends well. systemd-udevd does see it, since no power-off
+//! stops it before systemd's own end: it looks at its rules' directories, as
+//! it did when the volume closed, and runs the decoy's rules for a card that
+//! goes. Its good end is what has systemd queue the second unit
 //! (`OnSuccess=`), which has no command. That one waits for
 //! `systemd-poweroff.service`, whose last step sets systemd's end to a
 //! power-off, and right after it sets it to a kexec
@@ -55,8 +58,7 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// The services that start before `sysinit.target`, and so stop after it, and
 /// see a network function go.
-const EARLY: [&str; 3] =
-    ["systemd-networkd.service", "systemd-resolved.service", "systemd-udevd.service"];
+const EARLY: [&str; 2] = ["systemd-networkd.service", "systemd-resolved.service"];
 
 /// The two units, by name.
 #[derive(Debug, Clone, PartialEq, Eq)]

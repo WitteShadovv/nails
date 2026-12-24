@@ -720,8 +720,10 @@ computer then turns off
 - **The restart into the loaded kernel.** `activate` asks logind for an ordinary
   power-off. Two systemd units that `activate` started before the load, held in
   memory only, turn its last step into the restart. The first one lets the
-  network cards go once every service, login prompt and session has ended, so no
-  program of the running system reads a file because a card went away. If one
+  network cards go once the services, login prompts and sessions have ended, so
+  none of these reads a file because a card went away. systemd-udevd still runs
+  then, as in every power-off, and follows the running system's rules for a card
+  that goes. If one
   of the two units fails, for one because a card does not let go within ten
   seconds, the power-off stays an ordinary one. The units have names like
   `run-1a2b3c4d.service`, which the running system's journal, in RAM only,
