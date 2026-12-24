@@ -163,6 +163,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
     drop(quiet);
     let program = window_program(&engine)?;
     let files = trusted_files(&engine, &program, trust_waived(env))?;
+    let program = files.window_program(program);
     let (helper, home) = match (place, files) {
         // The entry closes the volume while both still run, so neither may
         // hold any of it.
@@ -403,6 +404,20 @@ enum Files {
         window: Vec<crate::cli::trust::Trusted>,
     },
     Waived(std::process::Command),
+}
+
+impl Files {
+    /// The path the window starts by: the judged entry's own, with every link
+    /// resolved. A link in `named`, the path the entry was found at, could be
+    /// turned to another program after the judgement.
+    fn window_program(&self, named: PathBuf) -> PathBuf {
+        match self {
+            Files::Judged { window, .. } => {
+                window.first().map_or(named, |entry| entry.path.clone())
+            }
+            Files::Waived(_) => named,
+        }
+    }
 }
 
 /// What a process whose program its account cannot read gets as its dumpable

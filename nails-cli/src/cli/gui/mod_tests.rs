@@ -395,6 +395,28 @@ fn the_window_program_lies_beside_the_engine() {
     );
 }
 
+/// A link on the way to the window's program is judged where it leads, so the
+/// window has to start there too: the link can be turned in between.
+#[test]
+fn the_window_starts_by_the_judged_path_and_not_by_a_link_to_it() {
+    use crate::cli::trust::Trusted;
+    let root = tempfile::tempdir().unwrap();
+    let engine = root.path().join("nails");
+    std::fs::write(&engine, "").unwrap();
+    let judged = root.path().join("session");
+    std::fs::write(&judged, "").unwrap();
+    std::fs::create_dir_all(root.path().join("gui/bin")).unwrap();
+    std::os::unix::fs::symlink(&judged, root.path().join(WINDOW_PROGRAM)).unwrap();
+    let named = window_program(&engine).unwrap();
+    assert_ne!(named, judged, "the program is found at its link");
+
+    let files = Files::Judged {
+        engine: Trusted::unjudged(&engine),
+        window: vec![Trusted::unjudged(&judged)],
+    };
+    assert_eq!(files.window_program(named), judged);
+}
+
 #[test]
 fn a_kernel_that_leaves_unreadable_programs_dumpable_is_refused() {
     for closed in ["0\n", "2\n"] {
