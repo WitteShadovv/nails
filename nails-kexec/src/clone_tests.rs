@@ -1542,3 +1542,15 @@ fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
     assert_eq!(refusal.id, "clone-busy");
     assert!(refusal.text.contains("try again in a moment"), "{refusal}");
 }
+
+#[test]
+fn a_file_system_of_the_systems_own_is_refused_before_anything_is_written() {
+    for (source, first) in [
+        (include_str!("clone.rs"), "check_empty(&root)?"),
+        (include_str!("init_nixos.rs"), "crate::activate::check_drive(&sys, disk"),
+    ] {
+        let at = |call: &str| source.find(call).unwrap_or_else(|| panic!("{call}"));
+        assert!(at("crate::volume::to_set_up") > 0);
+        assert!(at("checks::not_this_systems(") < at(first));
+    }
+}

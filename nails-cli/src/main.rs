@@ -5,7 +5,7 @@
 //!
 //! The entry's verbs (`activate`, `check`, `deactivate`, `emergency`,
 //! `status`, `init` and the session's own) go to the entry before anything
-//! else runs: no clap, no configuration, no log, no environment snapshot, so
+//! else runs but the core-dump guard: no clap, no configuration, no log, no environment snapshot, so
 //! the program the entry runs is the one the kexec matrix tests. Every other
 //! line is the CLI's (lib.rs).
 
@@ -13,6 +13,10 @@ use nails::cli::{Cli, execute_command};
 use std::ffi::OsString;
 
 fn main() -> std::process::ExitCode {
+    // First, for every line, the entry's too: no crash from here on may dump
+    // core onto the decoy.
+    let core_dump_error = nails::cli::disable_core_dumps();
+
     let mut args = std::env::args_os();
     let arg0 = args.next().unwrap_or_default();
     let rest: Vec<OsString> = args.collect();
@@ -29,9 +33,6 @@ fn main() -> std::process::ExitCode {
     if let Some(status) = nails::cli::main_guard::refuse_retired_line(&rest) {
         return status.to_exit_code();
     }
-
-    // First, before parsing: no crash from here on may dump core onto the decoy.
-    let core_dump_error = nails::cli::disable_core_dumps();
 
     // A panic exits 1, a code of the exit table, with the one error envelope
     // under --json, instead of the runtime's 101 with nothing on stdout.

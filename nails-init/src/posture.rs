@@ -109,11 +109,19 @@ JobTimeoutAction=poweroff-force
 /// unplug, and `ExecStopPost` runs the `refence` the stop skipped. A
 /// `refence` that fails powers off itself, and one that fails at the stop
 /// fails the unit, which powers off.
+///
+/// The second rule is for a disk on USB (usb-storage, its `ums-*` sub-drivers
+/// or uas), which takes no stop at the power-off unless sd manages its
+/// shutdown, and then counts an unsafe one: with this it gets SYNCHRONIZE
+/// CACHE, then START STOP UNIT. The match is sd disks alone. The fence keeps
+/// every other disk read-only, and a stop writes no block. Older kernels have
+/// no such attribute, and udev goes on without it.
 pub const REFENCE_RULE: (&str, &str) = (
     "udev/rules.d/90-nails-refence.rules",
     "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk|partition\", \
      KERNEL!=\"loop*|ram*|zram*|dm-*|md*|sr*|nbd*|zd*\", TAG+=\"systemd\", \
-     ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n",
+     ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n\
+     ACTION==\"add\", SUBSYSTEM==\"scsi_disk\", SUBSYSTEMS==\"usb\", ATTR{manage_shutdown}=\"1\"\n",
 );
 
 /// The instance unit the rule starts.

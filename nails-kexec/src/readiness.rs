@@ -514,6 +514,10 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         Ok(None) => report.ready("firmware-log", "the firmware keeps no event log"),
         Err(refusal) => report.refused(&refusal),
     }
+    match crate::battery::note(Path::new("/sys")) {
+        Some(note) => report.warn("battery", note),
+        None => report.ready("battery", "the computer does not run on its battery"),
+    }
     crashes(&mut report);
     let Some(init) = init else {
         report.skipped("stack, disk and kernel", "init-missing");

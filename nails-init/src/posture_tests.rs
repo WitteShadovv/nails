@@ -127,7 +127,8 @@ fn golden() -> BTreeMap<String, String> {
         "udev/rules.d/90-nails-refence.rules".to_string(),
         "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk|partition\", \
          KERNEL!=\"loop*|ram*|zram*|dm-*|md*|sr*|nbd*|zd*\", TAG+=\"systemd\", \
-         ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n"
+         ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n\
+         ACTION==\"add\", SUBSYSTEM==\"scsi_disk\", SUBSYSTEMS==\"usb\", ATTR{manage_shutdown}=\"1\"\n"
             .to_string(),
     );
     files.insert(

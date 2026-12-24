@@ -49,13 +49,12 @@ nixos-init are off, the file systems are the volume's root alone, there is no
 swap and no specialisation, the boot loader program is NixOS's default, and the
 power-off hook and the user timers' mask are in place.
 
-The module also does two things for a volume on a USB disk. A udev rule sets
-`manage_shutdown` on every USB disk (usb-storage, its `ums-*` drivers and
-uas), so at the power-off the kernel sends the disk a stop and it does not
-count an unsafe shutdown. The attribute exists from Linux 6.6 (and in late 6.1
+Two more things serve a volume on a USB disk. In every session, a clone's too,
+a udev rule that nails-init writes sets `manage_shutdown` on every USB disk
+(usb-storage, its `ums-*` drivers and uas), so at the power-off the kernel sends
+the disk a stop and it does not count an unsafe shutdown. The attribute exists from Linux 6.6 (and in late 6.1
 stable kernels); an older hidden kernel sends no stop. The stop waits for the
-disk, which can add seconds to every power-off, the emergency ones too. An
-operator's `lib.mkForce` on `services.udev.extraRules` drops the rule.
+disk, which can add seconds to every power-off, the emergency ones too.
 
 A USBGuard the configuration enables blocks, at its start, every device its
 rules do not allow, and with no rules (as upstream ships it) that includes the

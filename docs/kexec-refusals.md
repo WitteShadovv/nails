@@ -197,7 +197,7 @@ same.
 | `tools` | `busctl` or `systemctl` is missing from the system's directories. | Install systemd's `busctl` and `systemctl`. |
 | `unit` | It runs inside a service, or in a login whose programs logind ends with it. | Run it from a local login, a text console or ssh, or with `systemd-run --scope`. |
 | `unreadable` | Something a check needs could not be read, or the volume is mounted read-only. | Make it readable as root; mount the volume read-write. |
-| `volume-mount` | The program does not run from the mounted volume. | Mount the volume and start the program from it. |
+| `volume-mount` | The program does not run from the mounted volume; or, at `init`, the volume is mounted at a place of this system's own, such as `/home` or `/opt`. | Mount the volume at a place of its own, such as `/mnt/data`, and start the program from it. |
 
 ### The decoy's own records
 

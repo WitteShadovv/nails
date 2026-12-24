@@ -10,7 +10,8 @@
 //! this program and `nails-init` on it, run from there as root. In this
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
-//!    dm-crypt or not empty, a swap on a disk (the `swap` check `activate`
+//!    dm-crypt, not empty or a file system of the decoy's own (mounted at a
+//!    system place, or by a line of its fstab), a swap on a disk (the `swap` check `activate`
 //!    makes: the password must not be paged out), an automount point
 //!    anywhere the copy would read;
 //! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
@@ -770,9 +771,11 @@ fn init_by(
             "run this as root in the system's own user namespace",
         ));
     }
-    let volume = crate::volume::of_program(origin)?;
+    let volume = crate::volume::to_set_up(origin)?;
     crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
+    // An encrypted file system of this system's own is no volume.
+    crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
     check_empty(&root)?;
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).
