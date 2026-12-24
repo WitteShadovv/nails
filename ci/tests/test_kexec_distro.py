@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from ci import kexec_distro
 
@@ -158,6 +162,47 @@ class ProbeTest(unittest.TestCase):
         for name, spec in kexec_distro.DISTROS.items():
             self.assertEqual(name in kexec.cells(), not spec.get("pending"), name)
             self.assertTrue(name.startswith("kexec-clone-"), name)
+
+
+def with_systemctl(command: str, state: str) -> subprocess.CompletedProcess[str]:
+    """Run ``command`` with a ``systemctl`` whose ``show`` runs ``state``."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = Path(tmp) / "systemctl"
+        fake.write_text(f"#!/bin/sh\n{state}\n")
+        fake.chmod(0o755)
+        env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+        return subprocess.run(
+            ["sh", "-c", command], env=env, text=True, capture_output=True
+        )
+
+
+class QuietTest(unittest.TestCase):
+    def test_the_masks_are_runtime_ones_the_clone_does_not_copy(self) -> None:
+        command = kexec_distro.quiet_command()
+        self.assertIn("mask --runtime", command)
+        for job in kexec_distro.PERIODIC:
+            self.assertIn(f"{job}.timer {job}.service", command)
+        # The posture cell judges what the session masks: none of those.
+        for unit in kexec_distro.POSTURE_MASKED.split():
+            self.assertNotIn(f" {unit}", command)
+
+    def test_a_unit_not_quiet_is_named(self) -> None:
+        command = kexec_distro.still_active_command()
+        quiet = 'case "$3" in LoadState) echo masked ;; *) echo inactive ;; esac'
+        self.assertEqual(with_systemctl(command, quiet).returncode, 0)
+        for load, active in [("loaded", "inactive"), ("masked", "active")]:
+            state = (
+                f'case "$4:$3" in man-db.timer:LoadState) echo {load} ;; '
+                f"man-db.timer:ActiveState) echo {active} ;; "
+                "*:LoadState) echo masked ;; *) echo inactive ;; esac"
+            )
+            done = with_systemctl(command, state)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual(
+                done.stdout,
+                "periodic unit not quiet: man-db.timer "
+                f"load={load} active={active}\n",
+            )
 
 
 class WindowTest(unittest.TestCase):
