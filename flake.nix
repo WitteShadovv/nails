@@ -205,7 +205,7 @@
       # The kexec preview's PID 1, the static build of nails-init, made as the
       # release binary is. It builds from the release's source plus the two
       # crates it links, so a change to their sources rebuilds this binary
-      # and never the release's. No release holds it.
+      # and never `nails` itself. The release archive holds both.
       nails-init = nails.overrideAttrs (old: {
         pname = "nails-init";
         src = lib.fileset.toSource {
@@ -375,7 +375,7 @@
             allowSubstitutes = false;
             preferLocalBuild = true;
             meta = {
-              description = "Release archive and checksums for the static nails binary and its window";
+              description = "Release archive and checksums for the static nails and nails-init binaries and the window";
               inherit (nails.meta) homepage license platforms;
             };
           }
@@ -391,6 +391,9 @@
             mkdir -p "$stage_dir" "$out"
 
             install -m 0755 ${nails}/bin/nails "$stage_dir/nails"
+            # The PID 1 of the volume's system: init, check and activate read
+            # it beside nails, and refuse one of another build (init-version).
+            install -m 0755 ${nails-init}/bin/nails-init "$stage_dir/nails-init"
             install -m 0644 ${./LICENSE} "$stage_dir/LICENSE"
             install -m 0644 ${./README.md} "$stage_dir/README.md"
             # Operator-facing documentation and the generated man page travel with
@@ -402,6 +405,11 @@
             install -Dm 0644 ${./docs/operator-guide.md} "$stage_dir/docs/operator-guide.md"
             install -Dm 0644 ${./docs/threat-model.md} "$stage_dir/docs/threat-model.md"
             install -Dm 0644 ${./docs/gui.md} "$stage_dir/docs/gui.md"
+            # The setup guide and the refusals it can end in, read offline.
+            install -Dm 0644 ${./docs/kexec-install.md} "$stage_dir/docs/kexec-install.md"
+            install -Dm 0644 ${./docs/kexec-refusals.md} "$stage_dir/docs/kexec-refusals.md"
+            install -Dm 0644 ${./docs/switch/operator-guide.md} "$stage_dir/docs/switch/operator-guide.md"
+            install -Dm 0644 ${./docs/switch/migration.md} "$stage_dir/docs/switch/migration.md"
             # The window's bundle beside the engine, where `nails gui` looks
             # for it (<root>/gui/bin/session): programs and libraries 0755,
             # its manifest and licence texts 0644.
@@ -423,12 +431,15 @@
               "$package_dir" | gzip -n > "$out/${releaseArchiveName}"
 
             install -m 0755 ${nails}/bin/nails "$out/nails"
+            install -m 0755 ${nails-init}/bin/nails-init "$out/nails-init"
 
             archive_sha256=$(sha256sum "$out/${releaseArchiveName}" | cut -d' ' -f1)
             binary_sha256=$(sha256sum "$out/nails" | cut -d' ' -f1)
+            init_sha256=$(sha256sum "$out/nails-init" | cut -d' ' -f1)
 
             printf '%s  %s\n' "$archive_sha256" "${releaseArchiveName}" > "$out/checksums.txt"
             printf '%s  %s\n' "$binary_sha256" "nails" >> "$out/checksums.txt"
+            printf '%s  %s\n' "$init_sha256" "nails-init" >> "$out/checksums.txt"
           '';
 
       # The distribution image table (nix/distro-tests/images.nix), plain data
@@ -444,6 +455,11 @@
         inherit pkgs nixpkgs;
         init = nails-init;
         kexec = nails;
+        # The init cell sets its volume up from the release archive.
+        release = {
+          name = releaseName;
+          archive = "${nails-release}/${releaseArchiveName}";
+        };
       };
     in
     {
@@ -476,6 +492,7 @@
         inherit
           pkgs
           nails
+          nails-init
           nails-release
           nails-gui-bundle
           distroImages

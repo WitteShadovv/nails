@@ -70,10 +70,10 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    when `actions/attest` would refuse the SBOM; the whole run takes about as long as the E2E
    suite. A failed run opens or comments on the `CI red: Release` issue.
 8. **Review the draft** on the Releases page: the notes, and the eight assets (the archive,
-   `nails`, `checksums.txt`, `sbom.cdx.json`, `musl.openvex.json` and the Sigstore bundles
+   `nails`, `nails-init`, `checksums.txt`, `sbom.cdx.json`, `musl.openvex.json` and the Sigstore bundles
    `provenance.sigstore.json`, `sbom.sigstore.json`, `vex.sigstore.json`). Drafts are visible to
    maintainers only, and the download URLs work only once a release is published, so download
-   `nails`, `checksums.txt` and `provenance.sigstore.json` from the draft and follow
+   `nails`, `nails-init`, `checksums.txt` and `provenance.sigstore.json` from the draft and follow
    [docs/verify-release.md](docs/verify-release.md) from step 2.
 9. **Publish** the draft. Once published, a release, its assets and its tag never change. For a
    candidate, keep "Set as a pre-release"; the workflow ticks it for `-rc.N` versions.

@@ -291,6 +291,35 @@ class FedoraTest(unittest.TestCase):
         )
         self.assertIsNone(kexec_distro.newest("nothing", pattern))
 
+    def test_the_archive_unpacks_its_two_programs_onto_the_volume(self) -> None:
+        name = "nails-0.4.0-x86_64-unknown-linux-musl"
+        command = kexec_distro.unpack_command(f"{name}.tar.gz")
+        self.assertIn(f" {name}/nails {name}/nails-init;", command)
+        self.assertIn(" -C /mnt/data ", command)
+        for other in ("nails.tar.gz", f"{name}.zip", "nails-1;reboot.tar.gz"):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.unpack_command(other)
+
+
+class ReleaseGateTest(unittest.TestCase):
+    """release.yml attests nothing before every cell group passed."""
+
+    def test_the_tag_is_gated_on_the_flow_fence_and_clone_cells(self) -> None:
+        text = (
+            Path(__file__).resolve().parents[2] / ".github/workflows/release.yml"
+        ).read_text(encoding="utf-8")
+        attest = text.split("\n  attest:\n", 1)[1].split("runs-on:", 1)[0]
+        for job in ("e2e", "fence", "clone", "rebuild", "sbom"):
+            self.assertRegex(attest, rf"needs: \[.*\b{job}\b.*\]")
+        for group in ("fence", "clone"):
+            job = text.split(f"\n  {group}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("uses: ./.github/workflows/kexec.yml", job)
+            self.assertIn(f"group: {group}\n", job)
+            self.assertIn("cells: all\n", job)
+            self.assertIn("cache: false", job)
+        clone = text.split("\n  clone:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("release-artifact: release-bundle", clone)
+
 
 if __name__ == "__main__":
     unittest.main()

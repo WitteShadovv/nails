@@ -48,8 +48,8 @@ is a setup trace ([residue catalog](residue-catalog.md#setup-traces)).
 3. **The volume.** An empty ext4 file system on dm-crypt over a partition or
    a whole disk. Open it with `cryptsetup open --disable-keyring` and mount
    it. Give it a neutral mapping name and no file system label.
-4. **The programs.** Copy `nails` and `nails-init`, from one build, onto
-   the volume with `sudo install -m0755`. They must be root's, and no
+4. **The programs.** Unpack `nails` and `nails-init` from one release archive
+   onto the volume ([the command](../kexec-install.md#the-programs)). They must be root's, and no
    directory above them may be writable by anyone else. `init` puts them in
    place in the volume's system and leaves `<mount>/nails` as a link, so the
    path stays the same.

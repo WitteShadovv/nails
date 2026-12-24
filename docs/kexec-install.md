@@ -104,21 +104,21 @@ layer (`crypt-cipher`, `crypt-feature`, `crypt-iv`). Other volume types are in
 
 ### The programs
 
-Build both programs on another machine or in a hidden session, not on the
-decoy:
+The release archive holds both programs, `nails` and `nails-init`. Download and
+verify it as [verify-release.md](verify-release.md) says, not on the decoy, then
+unpack the two straight onto the mounted volume:
 
 ```bash
-nix build .#nails -o nails
-nix build .#nails-init -o init
+release=nails-<version>-x86_64-unknown-linux-musl
+sudo tar -xzf /path/to/verified/$release.tar.gz -C /mnt/data \
+  --strip-components=1 $release/nails $release/nails-init
 ```
 
-Copy them onto the volume. They must come from one build (`init-version`), and
+Built from source on another machine or in a hidden session,
+`nix build .#nails-release` makes the same archive. They must come from one build (`init-version`), and
 `nails-init` must be beside `nails` (`init-missing`). Root must own
 them, and nobody else may be able to write them or a directory above them:
-
-```bash
-sudo install -m0755 nails/bin/nails init/bin/nails-init /mnt/data/
-```
+`tar`, run as root, gives them that owner and mode.
 
 To check, install and enter from the window instead of a terminal, the
 window's folder `gui/` goes on the volume's top too:
