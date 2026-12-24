@@ -262,6 +262,7 @@ same.
 
 | Identifier | When | What to do |
 |---|---|---|
+| `identity` | The volume's system was built with a host name or machine-id of its own, or this computer's name, machine-id or card address could not be read or put on the volume. | Run `init` again, or accept a second computer on the network with `identity own` in the volume's settings. |
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
 | `kernel-hook` | The volume's copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS), so the volume holds copies of this start program. |
 | `kernel-init` | The volume's system has no init to start. | Set the volume up again. |

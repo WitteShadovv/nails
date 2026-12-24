@@ -61,6 +61,12 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
+- A session of a NixOS system that `nails-kexec init` built showed the network another computer than
+  the decoy: its own host name, machine-id, DHCP client id, IPv6 address and, where the decoy's MAC
+  address is random, the card's own. Every `activate` now hands over the decoy's, to a copied system
+  too, whose copy went stale when the decoy changed them. `identity own` in the volume's settings
+  keeps a separate identity. Run `init` again on a volume set up before: `activate` stops on it
+  (`identity`).
 - The advice for the `drive` refusal, in the window and in the CLI report, and for `vmd` in the window,
   now says what they refuse.
 - Activation still refuses when the system manager does not answer in time about the units of the

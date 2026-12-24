@@ -422,6 +422,43 @@ entry journal on the volume and does not write the attempt's line: a volume
 mounted read-only is refused instead. A pass is no promise: `activate` checks again, and what changes in
 between (a stick plugged in, a shutdown blocker) still refuses there.
 
+## The network identity
+
+The local network recognises a computer by its host name, its MAC address, its
+DHCP client id and DUID, and its IPv6 addresses. So that a router's log shows
+one computer, every `activate` puts these on the volume as the decoy has them
+at that moment:
+
+- the host name and the machine-id, from which systemd-networkd and
+  NetworkManager make the DUID and the stable IPv6 addresses;
+- the state and profiles of NetworkManager (its `secret_key` and the profiles'
+  own settings among them), dhcpcd, dhclient and iwd, and the settings of
+  systemd-networkd and systemd-resolved; a copied system also gets those of
+  NetworkManager, wpa_supplicant, Avahi, netplan and ifupdown;
+- NetworkManager's defaults for MAC addresses. A card it gives a random address
+  gets a new random one in the session, as at the decoy's next start;
+- a MAC address that something else set, exactly as it is now.
+
+A profile the decoy no longer has goes from the volume too; one you made in a
+session stays, but a file of the same name takes the decoy's version. The
+decoy's Wi-Fi passwords are therefore on the volume. Nothing is written to the
+decoy.
+
+What cannot be made equal:
+
+- the network programs of a NixOS system come from its configuration. If the
+  decoy uses NetworkManager and the volume dhcpcd, the DHCP requests differ;
+  `activate` names such a difference before its question. Use the decoy's
+  programs in the configuration;
+- another version of the same program, or another kernel, can show too: dhcpcd
+  sends its version and the kernel's in its vendor class;
+- a NixOS system has SSH host keys of its own, if it runs an SSH server;
+- time servers, update servers and connectivity checks are the distribution's;
+- the network still sees that the computer restarted, when, and what it does.
+
+To show a second computer on purpose, see `identity own` in the
+[volume's settings](configuration.md).
+
 ## The Tor mode
 
 The Tor mode is part of this unreleased preview and makes no safety claim. It is
