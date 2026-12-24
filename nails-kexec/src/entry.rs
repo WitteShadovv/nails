@@ -172,7 +172,18 @@ fn status(
     on_decoy: impl FnOnce() -> Result<Vec<String>, Refusal>,
 ) -> Result<Vec<String>, Refusal> {
     let Some(top) = session else { return on_decoy() };
-    crate::report::session(rustix::fd::AsFd::as_fd(&open_volume(top)?))
+    let root = mount_alone(top)
+        .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
+    crate::report::session(rustix::fd::AsFd::as_fd(&root))
+}
+
+/// A detached copy of the mount at `top` without the mounts on it. In a
+/// running session there are some: NixOS mounts /nix/store on itself, and no
+/// lookup below the volume's root crosses into another mount.
+fn mount_alone(top: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+    use rustix::mount::{OpenTreeFlags, open_tree};
+    let flags = OpenTreeFlags::OPEN_TREE_CLONE | OpenTreeFlags::OPEN_TREE_CLOEXEC;
+    Ok(open_tree(rustix::fs::CWD, top, flags)?)
 }
 
 /// What `status` says on the decoy, of the volume that holds this program.

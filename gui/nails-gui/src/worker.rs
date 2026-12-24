@@ -57,7 +57,8 @@ pub enum Ask {
     /// `nails init`: install a NixOS configuration's system onto the
     /// volume.
     KexecInit(KexecInitArgs),
-    /// `nails status`: the last entry and whether a kernel is loaded.
+    /// `nails status` on the decoy: the last entry and whether a kernel is
+    /// loaded.
     KexecStatus,
     /// `nails init --clone`: copy the running system onto the volume.
     KexecClone(KexecCloneArgs),
@@ -71,7 +72,7 @@ pub enum Ask {
 /// its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionAsk {
-    /// `nails status`.
+    /// `nails status`: the network mode and how this session's start went.
     Status,
     /// `nails deactivate`: the power-off that ends the session.
     End,
