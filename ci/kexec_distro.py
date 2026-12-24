@@ -1424,7 +1424,7 @@ LOGGED = "journalctl -b -n 80 -o short-monotonic --no-pager"
 #: once it is gone. An owner who closes it with cryptsetup dates dmsetup and
 #: its libraries again if the volume was open for more than a day; that they
 #: keep the date of the opening says no more than that it was not closed so.
-CLOSE = "DM_DISABLE_UDEV=1 cryptsetup close data"
+CLOSE_AS_ENTRY = "DM_DISABLE_UDEV=1 cryptsetup close data"
 
 
 class Times:
@@ -1635,7 +1635,7 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     times.hold()
     times.show_devices()
     begun = times.age()
-    vm.must(times.at.close(MNT, CLOSE, nixos=False))
+    vm.must(times.at.close(MNT, CLOSE_AS_ENTRY, nixos=False))
     down = times.at.quiet("sleep 1; systemctl poweroff")
     vm.ssh(f"{down} > /dev/null 2>&1 < /dev/null &", timeout=60)
     wait_shutdown(qmp, 300)
