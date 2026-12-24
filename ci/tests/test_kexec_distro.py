@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -106,7 +108,7 @@ class ProbeTest(unittest.TestCase):
         del plain["pvpanic"]
         del plain["local-owner"]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
-        self.assertEqual(arch, {"hostkey": "k", "lockdown": "integrity"})
+        self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
         self.assertEqual(
             ubuntu,
@@ -154,10 +156,12 @@ class ProbeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             memory = Path(tmp, "memory")
             memory.write_bytes(b"\0" * 99 + cleared + shown)
-            self.assertEqual(kexec_distro.alarm_wrong(memory), [])
+            self.assertEqual(
+                kexec_distro.alarm_wrong(kexec_distro.screen_words(memory)), []
+            )
             # The program's own text is no proof that it wrote it.
             memory.write_bytes(b"\0" * 99 + cleared)
-            self.assertTrue(kexec_distro.alarm_wrong(memory))
+            self.assertTrue(kexec_distro.alarm_wrong(kexec_distro.screen_words(memory)))
 
     def test_every_clone_wants_the_listener_running(self) -> None:
         decoy = {"hostkey": "k", "release": "6.12.0"}
@@ -191,47 +195,38 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("touch /run/cell-lid-close", kexec_distro.PROBE)
 
     def test_an_ending_must_be_the_listeners_power_off(self) -> None:
-        cleared = kexec_distro.KEXEC_ALARM_CLEARED
-        good = [
-            "PROBE end",
-            "PROBE ready-ending",
-            f"[ 9.1] {cleared}",
-            "[ 9.2] reboot: Power down",
-        ]
-        self.assertEqual(kexec_distro.ending_wrong(good, 100.0, 104.0), [])
-        self.assertTrue(kexec_distro.ending_wrong(good, None, None))
-        self.assertTrue(kexec_distro.ending_wrong(["PROBE end"], 100.0, 104.0))
-        late = kexec_distro.ending_wrong(
-            good, 100.0, 100.0 + kexec_distro.ENDING_WITHIN + 1
-        )
+        lines = ["PROBE end", "PROBE ready-ending"]
+        cleared = {kexec_distro.KEXEC_ALARM_CLEARED}
+        wrong = kexec_distro.ending_wrong
+        self.assertEqual(wrong(lines, cleared, 100.0, 104.0), [])
+        self.assertTrue(wrong(lines, cleared, None, None))
+        self.assertTrue(wrong(["PROBE end"], cleared, 100.0, 104.0))
+        late = wrong(lines, cleared, 100.0, 101.0 + kexec_distro.ENDING_WITHIN)
         self.assertTrue(any("after the ending was ready" in w for w in late), late)
-        self.assertTrue(kexec_distro.ending_wrong(good, 100.0, None))
-        missed = [*good[:2], "PROBE ending-missed", *good[2:]]
-        self.assertTrue(
-            any(
-                "fallback" in w for w in kexec_distro.ending_wrong(missed, 100.0, 104.0)
-            )
-        )
-        orderly = [
-            *good[:2],
-            "[ 9.0] systemd-shutdown[1]: Syncing filesystems",
-            *good[2:],
-        ]
-        self.assertTrue(
-            any(
-                "orderly" in w for w in kexec_distro.ending_wrong(orderly, 100.0, 104.0)
-            )
-        )
-        uncleared = [good[0], good[1], good[3]]
-        self.assertTrue(
-            any(
-                "wake alarm" in w
-                for w in kexec_distro.ending_wrong(uncleared, 100.0, 104.0)
-            )
-        )
+        self.assertTrue(wrong(lines, cleared, 100.0, None))
+        missed = wrong([*lines, "PROBE ending-missed"], cleared, 100.0, 104.0)
+        self.assertTrue(any("fallback" in w for w in missed), missed)
+        orderly = wrong(lines, cleared | {kexec_distro.ORDERLY}, 100.0, 104.0)
+        self.assertTrue(any("orderly" in w for w in orderly), orderly)
         # The hook's own line is no proof of the listener's clear.
-        hook = [good[0], good[1], kexec_distro.ALARM_CLEARED, good[3]]
-        self.assertTrue(kexec_distro.ending_wrong(hook, 100.0, 104.0))
+        for screen in (set(), {kexec_distro.ALARM_CLEARED}):
+            uncleared = wrong(lines, screen, 100.0, 104.0)
+            self.assertTrue(any("wake alarm" in w for w in uncleared), uncleared)
+
+    def test_the_power_off_time_is_qemus_event(self) -> None:
+        ours, theirs = socket.socketpair()
+        with ours, theirs:
+            theirs.sendall(
+                b'{"timestamp": {"seconds": 7, "microseconds": 500000}, '
+                b'"event": "SHUTDOWN", "data": {"guest": true}}\n'
+                b'{"return": {"status": "shutdown"}}\n'
+            )
+            qmp = kexec_distro.Qmp.__new__(kexec_distro.Qmp)
+            qmp.off, qmp.lock = None, threading.Lock()
+            qmp.file = ours.makefile("rw", encoding="utf-8")
+            self.assertEqual(qmp.call("query-status"), {"status": "shutdown"})
+            self.assertEqual(qmp.off, 7.5)
+            qmp.file.close()
 
     def test_a_desktop_image_comes_in_its_parts_or_whole(self) -> None:
         parts = {
@@ -328,7 +323,6 @@ class QuietTest(unittest.TestCase):
                 "periodic unit not quiet: man-db.timer "
                 f"load={load} active={active}\n",
             )
-
 
     def test_the_copy_of_an_accounts_local_directory_must_be_roots(self) -> None:
         spec = kexec_distro.DISTROS["kexec-clone-d13-posture"]
