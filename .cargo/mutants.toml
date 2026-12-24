@@ -451,4 +451,19 @@ exclude_re = [
 
     # `RDONLY | NONBLOCK`: RDONLY is 0, so `^` sets the same bits.
     'nails-kexec/src/kconfig\.rs:\d+:\d+: replace \| with \^ in (before_copy|read_config)$',
+
+    # read_until reads a pipe without blocking: such a read is never
+    # interrupted, and has no error but WouldBlock to give. Were there one,
+    # the mutants end in an error too, as every answer that is not whole.
+    'nails-sys/src/tools\.rs:\d+:27: replace match guard e\.kind\(\) == ErrorKind::WouldBlock with true in read_until$',
+    'nails-sys/src/tools\.rs:\d+:27: replace match guard e\.kind\(\) == ErrorKind::Interrupted with (true|false) in read_until$',
+    'nails-sys/src/tools\.rs:220:36: replace == with != in read_until$',
+
+    # Only whether read_until pauses 5 ms before the next read.
+    'nails-sys/src/tools\.rs:\d+:18: replace match guard more with (true|false) in read_until$',
+
+    # kill_group's wait: one look more at the very end, and one without an
+    # end for a program stuck in the kernel, which no test can make.
+    'nails-sys/src/tools\.rs:\d+:66: replace < with <= in kill_group$',
+    'nails-sys/src/tools\.rs:\d+:48: replace && with \|\| in kill_group$',
 ]

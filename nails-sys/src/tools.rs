@@ -378,6 +378,25 @@ mod tests {
         assert_eq!(answer, Err(NoOutput::Failed));
     }
 
+    /// What ends shortly after the exit is still waited for. A busy computer
+    /// may miss the time, so one of a few tries is enough.
+    #[test]
+    fn an_output_that_ends_right_after_the_exit_is_whole() {
+        let late = || timed("(sleep 0.05; echo late) & exit 0", TOOL_BUDGET).0;
+        assert!((0..20).any(|_| late() == Ok("late\n".to_string())));
+    }
+
+    /// The killed program's end is collected: no dead process stays behind.
+    #[test]
+    fn a_tool_that_overruns_leaves_no_dead_process() {
+        let collected = || {
+            let (answer, pid) = timed("echo $$ > \"$0\"; exec sleep 6", SHORT);
+            assert_eq!(answer, Err(NoOutput::Overran));
+            pid.is_some_and(|pid| !Path::new("/proc").join(pid.trim()).exists())
+        };
+        assert!((0..10).any(|_| collected()));
+    }
+
     #[test]
     fn a_large_output_is_whole_and_one_that_is_no_text_is_no_answer() {
         let line = "0123456789".repeat(10);
