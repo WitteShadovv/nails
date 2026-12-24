@@ -16,7 +16,9 @@ name: Release
 #   e2e            the whole E2E suite (e2e.yml) on the tagged commit, once
 #                  the SBOM passed; without the project cache, so every test
 #                  boots instead of reusing a pass from an earlier run
-#   attest         build provenance for the archive and the binary, and the
+#   fence, clone   every fence and clone cell of the kexec harness
+#                  (kexec.yml), the clone cells from this run's archive
+#   attest         build provenance for the archive and the two programs, and the
 #                  SBOM as an attestation of its own
 #   verify-attestations
 #                  the Sigstore bundle of each attestation, checked with cosign
@@ -165,6 +167,7 @@ jobs:
           test -f "$smoke/$name/LICENSE"
           test -f "$smoke/$name/README.md"
           cmp result/nails "$smoke/$name/nails"
+          cmp result/nails-init "$smoke/$name/nails-init"
           test "$(result/nails --version)" = "nails $VERSION"
           env -i "$smoke/$name/gui/bin/session" --version | grep -qF "for NAILS $VERSION "
           (cd result && sha256sum --check --strict checksums.txt)
@@ -222,11 +225,40 @@ jobs:
       cells: all
       cache: false
 
+  # The fence cells: the write fence of the volume's system, its stops and its
+  # ends, the network cells among them. No other job of a release runs them.
+  fence:
+    name: Fence cells
+    needs: [version, sbom]
+    permissions:
+      contents: read
+      issues: write # declared by kexec.yml's report-status job, unused here
+    uses: ./.github/workflows/kexec.yml
+    with:
+      group: fence
+      cells: all
+      cache: false
+
+  # The clone cells: first-time setup, check and activate on every other
+  # distribution, from this run's own release archive.
+  clone:
+    name: Clone cells
+    needs: [version, build, sbom]
+    permissions:
+      contents: read
+      issues: write # declared by kexec.yml's report-status job, unused here
+    uses: ./.github/workflows/kexec.yml
+    with:
+      group: clone
+      cells: all
+      cache: false
+      release-artifact: release-bundle
+
   # Only a bundle that passed every gate is attested: an attestation is a
   # public statement, and it outlives a deleted draft.
   attest:
     name: Attest
-    needs: [version, build, rebuild, e2e, sbom]
+    needs: [version, build, rebuild, e2e, fence, clone, sbom]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -465,7 +497,7 @@ jobs:
   # 'CI red: Release' issue, and the next successful release closes it.
   report-status:
     name: Report status
-    needs: [version, build, rebuild, e2e, sbom, attest, verify-attestations, draft-release]
+    needs: [version, build, rebuild, e2e, fence, clone, sbom, attest, verify-attestations, draft-release]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

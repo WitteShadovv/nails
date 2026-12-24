@@ -111,8 +111,8 @@ class Init:
 
     operator: str
     cache: str
-    kexec: str
-    nails_init: str
+    archive: str
+    archive_dir: str
     expected: str
     decoy_password: str
     decoy_hash: str
@@ -123,12 +123,21 @@ class Init:
         return cls(
             str(raw["operator"]),
             str(raw["cache"]),
-            str(raw["kexec"]),
-            str(raw["nails_init"]),
+            str(raw["archive"]),
+            str(raw["archive_dir"]),
             str(raw["expected"]),
             str(raw["decoy_password"]),
             str(raw["decoy_hash"]),
         )
+
+
+def unpack(archive: str, directory: str, mnt: str) -> str:
+    """The command that puts the release archive's two programs on the
+    volume mounted at ``mnt`` (docs/kexec-install.md, The programs)."""
+    return (
+        f"tar -xzf {archive} -C {mnt} --strip-components=1 "
+        f"{directory}/nails {directory}/nails-init"
+    )
 
 
 def said_done(output: str) -> bool:
@@ -181,8 +190,8 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # The copy below gives it a store, and such a volume is not held to
         # the floor.
         f"mkdir -p {mnt}/{CONF}",
-        f"install -m 0755 {init.kexec} {mnt}/nails",
-        f"install -m 0755 {init.nails_init} {mnt}/nails-init",
+        # From the release archive, as docs/kexec-install.md says.
+        unpack(init.archive, init.archive_dir, mnt),
         # init writes the volume's Nix settings itself, over any that are
         # there, so no substituter can be named to it. The host's expected
         # system is put into the volume's store instead: init has nothing to
@@ -393,9 +402,14 @@ def session(
             "sync",
         )
         failures += references(machine, init)
+        # The readiness report first, as the guide says: it must say ready.
+        status, report = machine.execute(f"{flow._scoped(f'{PROGRAM} check')} 2>&1")
+        log(f"kexec init: check ended {status}:\n{report}")
+        if status != 0:
+            failures.append(f"check ended {status} on a decoy activate enters from")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         machine.execute(
-            f"(printf 'yes\\n' | {flow._scoped(flow.ACTIVATE)}) "
+            f"(printf 'yes\\n' | {flow._scoped(f'{PROGRAM} activate')}) "
             "</dev/null >/dev/ttyS0 2>&1 &"
         )
         flow._at_hold(boot, verdict.STRICT_PHASE)

@@ -107,6 +107,12 @@ on:
       cache:
         type: boolean
         default: true
+      release-artifact:
+        description: >-
+          Artifact of the calling run that holds the result directory of
+          .#nails-release, for the clone cells; empty builds it here
+        type: string
+        default: ''
     secrets:
       CACHIX_AUTH_TOKEN:
         required: false
@@ -243,14 +249,49 @@ jobs:
             jq -r '.include[] | "- \(.shard): `\(.cells | split(" ") | join("`, `"))`"' <<< "$matrix"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The clone cells set their volume up from the release archive, as a user
+  # does: built once here for all of them, unless the caller built it.
+  archive:
+    name: Build the release archive
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' && !inputs.release-artifact && contains(needs.plan.outputs.matrix, 'kexec-clone-') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          cache: ${{ inputs.cache == false && 'false' || 'true' }}
+          cachix-auth-token: ${{ inputs.cache != false && secrets.CACHIX_AUTH_TOKEN || '' }} # zizmor: ignore[secrets-outside-env]
+
+      - name: Build the release archive
+        run: |
+          nix build -L .#nails-release -o result --option accept-flake-config false
+          mkdir dist && cp result/* dist/
+
+      - name: Upload the release archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kexec-release-${{ inputs.group || 'all' }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
   # The cells run in jobs of at most six (ci/kexec.py), two at a time, so the
   # cells of a job share its setup, evaluation and substitution. Each cell
   # keeps its own verdict in the job summary and annotations, its own retry
   # and its own logs.
   cell:
     name: ${{ matrix.shard }} ${{ matrix.cells }}
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    needs: [plan, archive]
+    # Without a clone cell, or with the caller's archive, that job is skipped.
+    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && (needs.archive.result == 'success' || needs.archive.result == 'skipped') }}
     runs-on: ubuntu-26.04
     # A cell takes a few minutes once its disks are built; building the
     # hidden systems' images and volumes in a build VM takes longer.
@@ -279,7 +320,14 @@ jobs:
       # --job-timeout is this job's timeout-minutes: the run ends five
       # minutes before it, so a cell that hangs fails by name with its log.
       # A distribution cell boots a family's cloud image as the decoy on
-      # the runner (ci/kexec_distro.py), with the two programs built here.
+      # the runner (ci/kexec_distro.py), with the programs of the archive.
+      - name: Download the release archive
+        if: ${{ startsWith(matrix.cells, 'kexec-clone-') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.release-artifact || format('kexec-release-{0}', inputs.group || 'all') }}
+          path: ${{ runner.temp }}/release
+
       - name: Run the distribution cell
         if: ${{ startsWith(matrix.cells, 'kexec-clone-') }}
         env:
@@ -296,14 +344,13 @@ jobs:
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
           fi
           df -h / "$RUNNER_TEMP" || true
-          mkdir -p "$RUNNER_TEMP/bin"
-          for program in nails nails-init; do
-            cp "$(nix build --no-link --print-out-paths ".#$program")/bin/$program" "$RUNNER_TEMP/bin/"
-          done
+          (cd "$RUNNER_TEMP/release" && sha256sum --check --strict checksums.txt)
+          archive=("$RUNNER_TEMP"/release/nails-*.tar.gz)
+          [ "${#archive[@]}" = 1 ] || { echo "::error::Not one release archive: ${archive[*]}"; exit 1; }
           # A distribution cell's job holds that cell alone (ci/kexec.py).
           read -ra cells <<< "$CELLS"
           for cell in "${cells[@]}"; do
-            python3 -m ci.kexec_distro run "$cell" --bin "$RUNNER_TEMP/bin" \
+            python3 -m ci.kexec_distro run "$cell" --archive "${archive[0]}" \
               --work "$RUNNER_TEMP/kexec-logs/$cell"
           done
 
@@ -338,7 +385,7 @@ jobs:
 
   kexec-result:
     name: kexec-result
-    needs: [plan, cell]
+    needs: [plan, archive, cell]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -348,6 +395,7 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           RUN: ${{ needs.plan.outputs.run }}
+          ARCHIVE_RESULT: ${{ needs.archive.result }}
           CELL_RESULT: ${{ needs.cell.result }}
         run: |
           echo "plan: $PLAN_RESULT, run: ${RUN:-unknown}, cells: $CELL_RESULT"
@@ -358,6 +406,10 @@ jobs:
           if [ "$RUN" != true ]; then
             echo "No cell had to run: the change touches no kexec path."
             exit 0
+          fi
+          if [ "$ARCHIVE_RESULT" != success ] && [ "$ARCHIVE_RESULT" != skipped ]; then
+            echo "::error::The release archive of the clone cells was not built."
+            exit 1
           fi
           if [ "$CELL_RESULT" != success ]; then
             echo "::error::One or more kexec cells failed or did not finish."
@@ -371,7 +423,7 @@ jobs:
   # here.
   report-status:
     name: Report status
-    needs: [plan, cell, kexec-result]
+    needs: [plan, archive, cell, kexec-result]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.cells == 'secure-boot' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
