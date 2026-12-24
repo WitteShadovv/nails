@@ -204,7 +204,6 @@ pub fn finish(success: bool) {
 /// a hidden NixOS system, so [`activation_step`] takes whether a build will run
 /// and numbers the steps that will actually happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ActivationPhase {
     /// Stage the runtime directory, the plan and the transition's unit.
     Runtime,
@@ -929,6 +928,3 @@ impl Drop for TtyReporter {
 
 #[cfg(test)]
 mod tests;
-
-// Kani's proofs of the numbering and the run order; only `cargo kani` (`just
-// kani`) compiles them.

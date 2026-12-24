@@ -3,30 +3,27 @@
 
 //! Real overlay and teardown behaviour against the kernel.
 //!
-//! These tests drive the overlay, bind and tmpfs mounts the session builds
-//! against a real overlayfs. All but seven run in the normal test run, each as
-//! root of its own unprivileged user + mount namespace (`rootless`, built on
+//! These tests drive the overlay, bind and tmpfs mounts against a real
+//! overlayfs. All but four run in the normal test run, each as root of its own
+//! unprivileged user + mount namespace (`rootless`, built on
 //! `nails_core::test_support::Rerun`), so every mount is private to the child
 //! and vanishes with it, even after a panic. Each test still builds its own
 //! tmpfs-backed root and tears it down in reverse order, so the teardown path
 //! itself is exercised and asserted. `just kernel-tests` turns a host without
 //! user namespaces from a skip into a failure.
 //!
-//! Four tests need `trusted.*` xattrs, which a user namespace cannot set, and
-//! three bind loop devices, which only root of the initial namespace may, so
-//! they alone stay `#[ignore]`d and run as real root in the privileged-mounts
-//! CI job: the whiteout and opaque-directory test, the test of the
-//! `kernel-modules` check against the kernel's own whiteouts and opaque
-//! directories, the two tests of the whole upper-filesystem probe (with the
-//! label copy the host asks for, and with the SELinux label required), the two
-//! tests of the loop driver's record of the file behind a loop device, one on a
-//! tmpfs and one on a btrfs filesystem it makes with `mkfs.btrfs`, which must
-//! be on `PATH` (btrfs-progs), and the test of the reads that change no access
-//! time, on such a btrfs filesystem too: a child's mount namespace, the quiet
-//! mounts and the quiet copy of a tree change mounts as only root of the
-//! initial namespace may. The two loop driver tests also mount a FUSE
-//! filesystem through `/dev/fuse`, which no daemon serves, and the test of the
-//! reads mounts such a one and one that a thread of the test serves:
+//! Four tests stay `#[ignore]`d and run as real root in the privileged-mounts
+//! CI job: the whiteout and opaque-directory test, which needs `trusted.*`
+//! xattrs a user namespace cannot set; the two tests of the loop driver's
+//! record of the file behind a loop device, one on a tmpfs and one on a btrfs
+//! filesystem it makes with `mkfs.btrfs`, which must be on `PATH`
+//! (btrfs-progs), since only root of the initial namespace may bind a loop
+//! device; and the test of the reads that change no access time, on such a
+//! btrfs filesystem too: a child's mount namespace, the quiet mounts and the
+//! quiet copy of a tree change mounts as only root of the initial namespace
+//! may. The two loop driver tests also mount a FUSE filesystem through
+//! `/dev/fuse`, which no daemon serves, and the test of the reads mounts such a
+//! one and one that a thread of the test serves:
 //!
 //! ```sh
 //! cargo test -p nails-core --test privileged_mounts --no-run

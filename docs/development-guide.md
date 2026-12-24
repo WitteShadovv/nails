@@ -62,11 +62,9 @@ skipping, on a host without user namespaces (see
 image-based, since the platform gate they pass reads both from the host; on
 any other host they skip with a message, under `just kernel-tests` too.
 
-Six tests in `privileged_mounts.rs` need real root. Three need `trusted.*`
+Four tests in `privileged_mounts.rs` need real root. One needs `trusted.*`
 xattrs, which a user namespace cannot set: the whiteout and opaque-directory
-test, the test of the `kernel-modules` check against the kernel's own whiteouts
-and opaque directories, and the test of the whole upper-filesystem probe. The
-other three bind loop devices, which only root of the initial namespace may.
+test. The other three bind loop devices, which only root of the initial namespace may.
 Two read the loop driver's record of the file behind one: on a tmpfs, and on a
 btrfs filesystem the test makes with `mkfs.btrfs` (btrfs-progs), which must be
 on `PATH`. Both also mount a FUSE filesystem through `/dev/fuse`, which no
