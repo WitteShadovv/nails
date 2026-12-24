@@ -290,11 +290,12 @@ A password that opens any account of the decoy's `/etc/shadow` is refused, and
 so is every password while the decoy has a hash this program cannot compare
 with (it checks yescrypt and SHA-512 or SHA-256 crypt).
 
-Only the yescrypt hash is written, to `/etc/nails/passwords/<account>` on the
-volume, readable by root alone. The configuration's own password settings
-(`hashedPassword`, `password`, `initialPassword`, `initialHashedPassword`,
-`hashedPasswordFile`) are replaced for these accounts, so a decoy password written
-into the configuration does not carry over.
+Only the yescrypt hash is written, once the system is built, to
+`/etc/nails/passwords/<account>` on the volume, readable by root alone. The
+configuration's own password settings (`hashedPassword`, `password`,
+`initialPassword`, `initialHashedPassword`, `hashedPasswordFile`) are replaced for
+these accounts, so a decoy password written into the configuration does not carry
+over.
 
 The clear text stays in this program's locked memory and is wiped once hashed.
 It is never written or logged by `init`. Type the passwords at the prompts. If you pipe
