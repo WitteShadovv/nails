@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -370,6 +371,40 @@ class ProbeTest(unittest.TestCase):
             reader.join(10)
         ours.close()
         self.assertEqual(typed, b"secret\r")
+
+    def test_the_daily_line_is_the_pages_own(self) -> None:
+        page = kexec_distro.DAILY_PAGE.read_text(encoding="utf-8")
+        entry = kexec_distro.daily_line(page, "/dev/vdb", "activate")
+        self.assertIn(entry.replace("/dev/vdb", "/dev/sdX2"), page)
+        self.assertIn("unshare --mount", entry)
+        check = kexec_distro.daily_line(page, "/dev/vdb", "check")
+        self.assertEqual(check.replace("nails check", "nails activate"), entry)
+        for broken in (
+            page.replace(kexec_distro.DAILY_HEADING, "### Other"),
+            page.replace("/dev/sdX2", "/dev/sdY"),
+        ):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.daily_line(broken, "/dev/vdb", "check")
+
+    def test_the_daily_check_must_be_ready_and_leave_nothing_open(self) -> None:
+        ready = "ready    clock: reads\nReady: every check passed; it may\n"
+        self.assertEqual(kexec_distro.daily_wrong(ready, ""), [])
+        self.assertTrue(kexec_distro.daily_wrong(ready, "/dev/mapper/data\n"))
+        self.assertTrue(kexec_distro.daily_wrong("Not ready: 1 refused\n", ""))
+        self.assertTrue(kexec_distro.daily_wrong("Operation not permitted\n", ""))
+
+    def test_a_held_volume_must_be_loud_and_name_the_commands(self) -> None:
+        page = kexec_distro.DAILY_PAGE.read_text(encoding="utf-8")
+        line = kexec_distro.daily_line(page, "/dev/vdb", "check")
+        said = "\n".join(re.findall(r'echo "(.*?)"', line))
+        held = f"{kexec_distro.DESKTOP} /dev/mapper/data ext4 rw\n{said}\n"
+        self.assertEqual(
+            kexec_distro.daily_closing(held),
+            ["sudo umount -A /dev/mapper/data", "sudo cryptsetup close data"],
+        )
+        for silent in (said, held.replace("STILL OPEN", ""), held.split("End")[0]):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.daily_closing(silent)
 
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec

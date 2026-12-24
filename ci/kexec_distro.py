@@ -300,10 +300,13 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
     },
+    # It enters by the daily line of docs/kexec-preview.md, whose `unshare`
+    # Ubuntu's AppArmor profile unshare-userns-restrict confines.
     "kexec-clone-u2604": {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
+        "daily": True,
     },
     "kexec-clone-u2604-sb": {
         "image": RESOLUTE,
@@ -371,6 +374,8 @@ SPEC_KEYS = {
     "atimes",
     # The decoy is installed encrypted, as Calamares does it on Debian.
     "calamares",
+    # `check`, then the entry, by the page's daily line (:func:`daily_line`).
+    "daily",
 }
 
 #: Where the project's desktop test images are published
@@ -2291,6 +2296,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     (work / "check.log").write_text(ready.stdout)
     if ready.returncode != 0:
         raise CellFailed(f"check ended {ready.returncode}: {ready.stdout.strip()}")
+    if spec.get("daily"):
+        daily(vm, work)
     # The session window: cleared from the serial reader the moment the
     # kexec shows, read once the hidden system has powered off (QEMU stays
     # with -no-shutdown), so it cannot be missed.
@@ -2315,6 +2322,9 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     if aged:
         enter = aged.at.quiet(enter)
+    if spec.get("daily"):
+        entry = f"{daily_command('activate', 'yes' + chr(10))}; echo activate-ended=$?"
+        enter = f"nohup sh -c {shlex.quote(entry)}"
     vm.on_line.append(at_kexec)
     # The ending: the host's time of the probe's ready line, and for the
     # chord the keys, twice 0.5 s apart.
@@ -2454,6 +2464,118 @@ def install_encrypted(vm: VM, qmp: Qmp, data: str) -> Qmp:
     fresh = start_again(vm)
     vm.must(kexec_calamares.INSTALLED)
     return fresh
+
+
+#: The page and the heading above the line that opens the volume each day.
+DAILY_PAGE = Path(__file__).resolve().parents[1] / "docs" / "kexec-preview.md"
+DAILY_HEADING = "### Each day: the line that opens the volume"
+#: The passphrase typed at it, and the script that holds it on the decoy.
+DAILY_PASSPHRASE = "daily-volume-pw-3"
+DAILY = "/run/cell-daily"
+#: Where the stand-in for the desktop mounts the volume.
+DESKTOP = "/run/cell-desktop"
+
+
+def daily_line(page: str, partition: str, verb: str) -> str:
+    """The first command block under :data:`DAILY_HEADING` of ``page``, as it
+    stands there but for the partition and, for ``check``, the verb."""
+    under = page.split(f"\n{DAILY_HEADING}\n")
+    if len(under) != 2:
+        raise CellFailed(f"the page has {len(under) - 1} headings {DAILY_HEADING!r}")
+    block = re.search(r"^```bash\n(.*?)^```$", under[1].split("\n### ")[0], re.M | re.S)
+    line = block[1] if block else ""
+    if "/dev/sdX2" not in line or line.count("nails activate") != 1:
+        raise CellFailed(f"the page's daily line is not one the cell knows: {line!r}")
+    line = line.replace("/dev/sdX2", partition)
+    return line.replace("nails activate", f"nails {verb}")
+
+
+def daily_command(verb: str, answer: str = "") -> str:
+    """The daily line for ``verb`` from the login shell of the decoy's
+    ordinary account, with the passphrase and ``answer`` on its input."""
+    typed = shlex.quote(f"{DAILY_PASSPHRASE}\n{answer}")
+    script = f"{DAILY}-{verb}"
+    return f'printf %s {typed} | runuser -l op -c "$(cat {script})"'
+
+
+def daily_wrong(output: str, left: str) -> list[str]:
+    """What the daily line with ``check`` gets wrong: its report must be ready
+    and nothing of the volume may be ``left`` open or mounted."""
+    wrong = []
+    if not re.search(r"^Ready: ", output, re.M):
+        wrong.append(f"the daily line's check is not ready: {output.strip()}")
+    if left.strip():
+        wrong.append(f"the daily line left the volume open: {left.strip()}")
+    return wrong
+
+
+def daily_closing(output: str) -> list[str]:
+    """The commands that the daily line prints when it cannot close the
+    volume, which must be loud and name where the volume is mounted."""
+    commands = re.findall(r"^.*: +(sudo .+)$", output, re.M)
+    if "STILL OPEN" not in output or DESKTOP not in output or len(commands) != 2:
+        raise CellFailed(
+            f"the daily line does not say how to close a held volume: {output.strip()}"
+        )
+    return commands
+
+
+def daily_left(vm: VM) -> str:
+    """What of the volume is open or mounted, in any mount namespace."""
+    return vm.ssh(
+        "ls /dev/mapper/data 2>/dev/null; "
+        "grep -l '/dev/mapper/data' /proc/[0-9]*/mountinfo 2>/dev/null"
+    ).stdout
+
+
+def daily_held(vm: VM, work: Path) -> None:
+    """The daily line with ``check`` while the desktop mounts the volume as
+    soon as it is open: the line cannot close it, and the commands it prints
+    then do."""
+    vm.must(
+        f"mkdir -p {DESKTOP}; nohup sh -c 'for i in $(seq 1200); do "
+        f"[ -e /dev/mapper/data ] && mount /dev/mapper/data {DESKTOP} && exit; "
+        "sleep 0.1; done' > /dev/null 2>&1 &"
+    )
+    done = vm.ssh(f"{daily_command('check')} 2>&1", timeout=600)
+    (work / "daily-held.log").write_text(done.stdout)
+    log("the daily line with a held volume", done.stdout.strip())
+    for command in daily_closing(done.stdout):
+        vm.must(f"runuser -l op -c {shlex.quote(command)}")
+    if left := daily_left(vm).strip():
+        raise CellFailed(f"the printed commands left the volume open: {left}")
+
+
+def daily(vm: VM, work: Path) -> None:
+    """Close the volume, then run the page's daily line with ``check``, once
+    alone and once with the volume held. The script for the entry stays for
+    the caller."""
+    disk = vm.must("lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'").strip()
+    vm.must(
+        f"set -e; cryptsetup luksAddKey --key-file /root/key {disk} /dev/stdin; "
+        "echo 'op ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/cell-op; "
+        "chmod 440 /etc/sudoers.d/cell-op; "
+        f"umount {MNT}; cryptsetup close data",
+        stdin=DAILY_PASSPHRASE,
+    )
+    page = DAILY_PAGE.read_text(encoding="utf-8")
+    for verb in ("check", "activate"):
+        vm.must(f"cat > {DAILY}-{verb}", stdin=daily_line(page, disk, verb))
+    vm.must(f"cat {DAILY}-check; sudo --version | head -n 1")
+    confined = vm.ssh(
+        "grep -w unshare /sys/kernel/security/apparmor/profiles; "
+        "sysctl kernel.apparmor_restrict_unprivileged_userns"
+    )
+    log("AppArmor", confined.stdout.strip())
+    done = vm.ssh(f"{daily_command('check')} 2>&1", timeout=600)
+    (work / "daily-check.log").write_text(done.stdout)
+    log("the daily line with check", str(done.returncode), done.stdout.strip())
+    if wrong := daily_wrong(done.stdout, daily_left(vm)):
+        denied = vm.ssh("dmesg | grep -i 'apparmor=.DENIED' | tail -n 20").stdout
+        raise CellFailed(
+            "; ".join([*wrong, f"AppArmor: {denied.strip() or 'nothing'}"])
+        )
+    daily_held(vm, work)
 
 
 def restart(vm: VM, before: str) -> None:
