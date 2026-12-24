@@ -345,7 +345,9 @@ pub fn remedy(id: &str) -> Text {
             terminal!("this display hardware cannot start again warm: use another computer")
         }
         "kernel-amd-graphics" => {
-            terminal!("install a kernel older than Linux 7.4 in the volume's system")
+            terminal!(
+                "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install a kernel older than Linux 7.4 in the volume's system"
+            )
         }
         "display-nvidia-only" => {
             terminal!(
@@ -364,7 +366,9 @@ pub fn remedy(id: &str) -> Text {
             )
         }
         "kernel-lockdown-lsm" => {
-            terminal!("install a kernel in the volume's system that starts the lockdown module")
+            terminal!(
+                "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that starts the lockdown module"
+            )
         }
         "signals" => terminal!("run the check from a terminal where it may handle its signals"),
         "cancelled" => terminal!("the check was stopped by a signal: run it again"),
@@ -449,7 +453,13 @@ fn system_remedy(id: &str) -> Option<Text> {
              linux-modules-extra-<kernel version>), then check again"
         )),
         "vmd" => Some(terminal!("turn Intel VMD off in the firmware")),
-        "kernel-storage" | "disk-driver" | "module-name" => {
+        "kernel-storage" => Some(terminal!(
+            "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install your distribution's generic kernel there, which has the drivers the text names as modules"
+        )),
+        "kernel-pci-stub" => Some(terminal!(
+            "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that builds pci-stub in"
+        )),
+        "disk-driver" | "module-name" => {
             Some(terminal!("build the volume's kernel with the drivers the text names as modules"))
         }
         _ => None,
@@ -530,6 +540,7 @@ fn volume_checks(
     root_dir: &Path,
     dev: nails_fence::sysfs::DevNum,
     init: &[u8],
+    wanted: Option<&str>,
     cancel: &Cancel,
 ) -> Result<(), Refusal> {
     let sys = Sysfs { root: PathBuf::from("/sys") };
@@ -544,7 +555,7 @@ fn volume_checks(
     computer_checks(report, &sys, (stack.disk, stack.range.partition), &root, root_dir);
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
-    let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
+    let (k, start, view) = activate::pick(&root, locked, wanted, activate::running_kernel)?;
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     iommu::check_volume(&sys.root, &k.release)?;
@@ -642,8 +653,9 @@ fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(),
     Ok(())
 }
 
-/// The report for the program whose file is `origin`, started as `arg0`.
-pub fn run(origin: &Path, arg0: &OsStr) -> Report {
+/// The report for the program whose file is `origin`, started as `arg0`, with
+/// the kernel release `wanted` where `--kernel` names one.
+pub fn run(origin: &Path, arg0: &OsStr, wanted: Option<&str>) -> Report {
     let mut report = Report::default();
     // SIGINT and SIGTERM become a flag read between the steps, as in
     // `activate`, so the trial load and its unload always come as a pair.
@@ -717,7 +729,8 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         report.skipped("stack, disk and kernel", "init-missing");
         return report;
     };
-    if let Err(refusal) = volume_checks(&mut report, &volume.root, volume.dev, &init, &cancel) {
+    let checked = volume_checks(&mut report, &volume.root, volume.dev, &init, wanted, &cancel);
+    if let Err(refusal) = checked {
         report.refused(&refusal);
         report.skipped("the checks after it", refusal.id);
         return report;

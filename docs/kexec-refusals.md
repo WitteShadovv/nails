@@ -307,17 +307,17 @@ the advice.
 
 | Identifier | When | What to do |
 |---|---|---|
-| `kernel-amd-graphics` | The volume's kernel is Linux 7.4 or newer, or its release names no version, on a computer with an AMD IOMMU and AMD graphics. | Install a kernel older than 7.4 in the volume's system; a volume that starts the decoy's running kernel needs the decoy on such a kernel. |
+| `kernel-amd-graphics` | The volume's kernel is Linux 7.4 or newer, or its release names no version, on a computer with an AMD IOMMU and AMD graphics. | If the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`. Otherwise install a kernel older than 7.4 there; a volume that starts the decoy's running kernel needs the decoy on such a kernel. |
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
 | `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
 | `kernel-init` | The volume's system has no init to start. | If the volume holds no system yet, run `init`. Emptying a volume erases its files. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
-| `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module; in a finished copy, install one in the volume's system. |
+| `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module. In a finished copy: if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`. Otherwise install one there. |
 | `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system, or, under lockdown, start the decoy on a kernel the copy has. |
 | `kernel-none` | No kernel with an image and a module index is on the volume. | If the volume holds no system yet, run `init`; otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
-| `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | Use a kernel that builds `pci-stub` in. |
+| `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | If the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`. Otherwise install one that builds `pci-stub` in. |
 | `kernel-release` | The release `--kernel` names is not there, or cannot boot in lockdown. | Name one that is there; in lockdown, only the running release. |
-| `kernel-storage` | The kernel builds the NVMe or VMD driver in. | Use the distribution's generic kernel, which has them as modules. |
+| `kernel-storage` | The kernel builds the NVMe or VMD driver in. | If the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`. Otherwise install the distribution's generic kernel, which has them as modules. |
 | `kernel-unreadable` | The kernel could not be read. | Read the text. |
 | `module-missing` | A module the entry needs is missing. | Install the distribution's extra kernel modules for that kernel (on Ubuntu `linux-modules-extra-<kernel version>`). |
 | `module-name` | A module name could not be read. | Read the text. |

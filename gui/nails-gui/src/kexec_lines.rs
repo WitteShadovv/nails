@@ -267,7 +267,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-amd-graphics",
-        "The volume's kernel would leave this computer's AMD graphics out of the IOMMU. Install a kernel older than Linux 7.4 in the volume's system. See the text.",
+        "The volume's kernel would leave this computer's AMD graphics out of the IOMMU. If the volume's system holds another kernel, name its release above. Otherwise install a kernel older than Linux 7.4 there. See the text.",
     ),
     (
         "kernel-header",
@@ -287,7 +287,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-lockdown-lsm",
-        "The copy's kernel would not start the lockdown module. See the text.",
+        "The copy's kernel would not start the lockdown module. If the volume's system holds another kernel, name its release above. See the text.",
     ),
     (
         "kernel-modules",
@@ -307,7 +307,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-storage",
-        "The volume's kernel cannot drive the volume's disk. See the text.",
+        "The volume's kernel cannot drive the volume's disk. If the volume's system holds another kernel, name its release above. See the text.",
     ),
     (
         "kernel-unreadable",

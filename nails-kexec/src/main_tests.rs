@@ -39,7 +39,7 @@ fn activate_and_check_fail_without_root() {
     let refused = before_copy(&arg0, &[]);
     assert!(matches!(&refused, Ended::Refused(r) if r.id == "root"), "not refused for root");
     assert_eq!(code(activate(&arg0, &[], None)), code(ExitCode::FAILURE));
-    assert_eq!(code(check(&arg0)), code(ExitCode::FAILURE));
+    assert_eq!(code(check(&arg0, None)), code(ExitCode::FAILURE));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
     let refusal = |verb: Verb| dump_refusal(&verb, &error).map(|refusal| refusal.id);
     for verb in [
         Verb::Activate { kernel: None },
-        Verb::Check,
+        Verb::Check { kernel: None },
         Verb::Status,
         Verb::Media,
         Verb::Unfence { identity: "8:0:1".into() },
@@ -69,7 +69,10 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
         assert_eq!(refusal(verb), Some("core-dump"));
     }
     // Said to an operator who may not be root: no word the decoy may not hold.
-    let text = dump_refusal(&Verb::Check, &error).expect("refused").text.to_ascii_lowercase();
+    let text = dump_refusal(&Verb::Check { kernel: None }, &error)
+        .expect("refused")
+        .text
+        .to_ascii_lowercase();
     assert_eq!(crate::checks::WITHHELD.iter().find(|word| text.contains(**word)), None);
     for verb in
         [Verb::Cancel, Verb::Deactivate, Verb::Emergency, Verb::Listen, Verb::Guard, Verb::Refence]
@@ -84,7 +87,7 @@ fn a_recorded_terminal_is_refused_before_the_core_dumps() {
     let recorded = || Err(Refusal::new("terminal-recorded", "by script"));
     for verb in [
         Verb::Activate { kernel: None },
-        Verb::Check,
+        Verb::Check { kernel: None },
         Verb::Init { source: "/x#y".into() },
         Verb::Clone { with: Vec::new() },
     ] {

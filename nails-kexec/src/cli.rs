@@ -6,7 +6,7 @@
 //! ```text
 //! activate [--kernel <release>]
 //! activate --cancel
-//! check
+//! check [--kernel <release>]
 //! deactivate
 //! emergency
 //! status
@@ -29,8 +29,9 @@ pub enum Verb {
     Activate { kernel: Option<String> },
     /// Unload a kernel left loaded, and power off: it may hold the keys.
     Cancel,
-    /// The readiness report: `activate`'s checks, without entering.
-    Check,
+    /// The readiness report: `activate`'s checks, without entering, for the
+    /// kernel release `--kernel` names.
+    Check { kernel: Option<String> },
     /// Power off through systemd.
     Deactivate,
     /// Power off at once.
@@ -57,7 +58,7 @@ pub enum Verb {
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check [--kernel <release>] | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
 
 /// The options of `nails` that take the next argument as their value.
 const VALUE_OPTIONS: [&str; 3] = ["-c", "--config", "--color"];
@@ -167,7 +168,10 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
             Some(Verb::Activate { kernel: Some((*release).to_string()) })
         }
         ["activate", "--cancel"] => Some(Verb::Cancel),
-        ["check"] => Some(Verb::Check),
+        ["check"] => Some(Verb::Check { kernel: None }),
+        ["check", "--kernel", release] if !release.is_empty() && !release.starts_with('-') => {
+            Some(Verb::Check { kernel: Some((*release).to_string()) })
+        }
         ["deactivate"] => Some(Verb::Deactivate),
         ["emergency"] => Some(Verb::Emergency),
         ["listen"] => Some(Verb::Listen),

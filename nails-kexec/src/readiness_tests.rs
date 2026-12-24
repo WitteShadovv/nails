@@ -350,3 +350,13 @@ fn the_settings_line_is_ready_only_with_nothing_left_to_accept() {
 fn a_fix_does_not_show_its_words_when_debugged() {
     assert_eq!(format!("{:?}", Fix::Own(remedy("clock"))), "Fix");
 }
+
+#[test]
+fn what_another_kernel_settles_names_the_option_of_both_commands() {
+    for id in ["kernel-storage", "kernel-amd-graphics", "kernel-lockdown-lsm", "kernel-pci-stub"] {
+        let fix = remedy(id).shown();
+        for command in ["`check --kernel <release>`", "`activate --kernel <release>`"] {
+            assert!(fix.contains(command), "{id}: {fix}");
+        }
+    }
+}

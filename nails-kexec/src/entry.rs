@@ -50,7 +50,7 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             say("No kernel was loaded: nothing changed, and this computer stays on.");
             Ok(())
         }),
-        Verb::Check => return check(arg0),
+        Verb::Check { kernel } => return check(arg0, kernel.as_deref()),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Listen => root().and_then(|()| {
@@ -137,7 +137,7 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
         | Verb::Guard
         | Verb::Refence => None,
         Verb::Activate { .. }
-        | Verb::Check
+        | Verb::Check { .. }
         | Verb::Status
         | Verb::Media
         | Verb::Unfence { .. }
@@ -159,7 +159,7 @@ fn first_refusal(
 ) -> Refusal {
     let asks = matches!(
         verb,
-        Verb::Activate { .. } | Verb::Check | Verb::Init { .. } | Verb::Clone { .. }
+        Verb::Activate { .. } | Verb::Check { .. } | Verb::Init { .. } | Verb::Clone { .. }
     );
     if asks { recorded().err().unwrap_or(dumps) } else { dumps }
 }
@@ -238,15 +238,15 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
 }
 
 /// `check`: the readiness report on standard output, and success only when
-/// `activate` would go on.
-fn check(arg0: &OsString) -> ExitCode {
+/// `activate` would go on, with the kernel release `kernel` where one is named.
+fn check(arg0: &OsString, kernel: Option<&str>) -> ExitCode {
     let origin = unrecorded_root().and_then(|quiet| {
         std::fs::canonicalize(memfd::SELF_EXE)
             .map(|origin| (origin, quiet))
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
     });
     let report = match origin {
-        Ok((origin, _quiet)) => crate::readiness::run(&origin, arg0),
+        Ok((origin, _quiet)) => crate::readiness::run(&origin, arg0, kernel),
         Err(refusal) => {
             let mut report = crate::readiness::Report::default();
             report.refused(&refusal);

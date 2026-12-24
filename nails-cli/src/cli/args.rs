@@ -163,8 +163,9 @@ pub enum Commands {
     /// The readiness report: activate's checks, entering nothing
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo /mnt/data/nails check          Each check, its result and its fix")]
-    Check,
+  sudo /mnt/data/nails check                   Each check, its result and its fix
+  sudo /mnt/data/nails check --kernel 6.18.2   The same for this kernel release")]
+    Check(CheckArgs),
     /// End the hidden session and power off
     #[command(after_long_help = "\
 EXAMPLES:
@@ -242,6 +243,14 @@ EXAMPLES:
   sudo /mnt/data/nails activate              Enter the hidden system
   sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
   sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, power off at once";
+
+/// `nails check` arguments (read by the entry, listed here for the help)
+#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckArgs {
+    /// Check for this kernel release of the volume's system
+    #[arg(long, value_name = "RELEASE")]
+    pub kernel: Option<String>,
+}
 
 /// `nails activate` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]

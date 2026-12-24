@@ -133,10 +133,15 @@ EXAMPLES:
 
 The readiness report: activate's checks, entering nothing
 
-**Usage:** `nails check`
+**Usage:** `nails check [OPTIONS]`
 
 EXAMPLES:
-  sudo /mnt/data/nails check          Each check, its result and its fix
+  sudo /mnt/data/nails check                   Each check, its result and its fix
+  sudo /mnt/data/nails check --kernel 6.18.2   The same for this kernel release
+
+###### **Options:**
+
+* `--kernel <RELEASE>` — Check for this kernel release of the volume's system
 
 
 

@@ -13,7 +13,16 @@ fn each_verb_parses_and_nothing_else_does() {
     let kernel = Some("6.12.112".to_string());
     assert_eq!(line(&["activate", "--kernel", "6.12.112"]), Some(Verb::Activate { kernel }));
     assert_eq!(line(&["activate", "--cancel"]), Some(Verb::Cancel));
-    assert_eq!(line(&["check"]), Some(Verb::Check));
+    assert_eq!(line(&["check"]), Some(Verb::Check { kernel: None }));
+    assert_eq!(
+        line(&["check", "--kernel", "6.18.2"]),
+        Some(Verb::Check { kernel: Some("6.18.2".into()) })
+    );
+    for wrong in
+        [&["check", "--kernel"][..], &["check", "--kernel", ""], &["check", "--kernel", "-x"]]
+    {
+        assert_eq!(line(wrong), None, "{wrong:?}");
+    }
     assert_eq!(line(&["deactivate"]), Some(Verb::Deactivate));
     assert_eq!(line(&["emergency"]), Some(Verb::Emergency));
     assert_eq!(line(&["listen"]), Some(Verb::Listen));
