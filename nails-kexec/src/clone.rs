@@ -66,6 +66,7 @@
 //! so only modules signed with the kernel's build key load in it.
 
 use crate::Refusal;
+use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::password::{self, Decoy};
 use nails_enter::kernel;
@@ -810,7 +811,7 @@ fn init_by(
         ));
     }
     let volume = crate::volume::to_set_up(origin)?;
-    crate::init_nixos::crypt_only(volume.dev)?;
+    let disk = crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
     // An encrypted file system of this system's own is no volume.
     crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
@@ -834,6 +835,11 @@ fn init_by(
     ahead::lockdown()?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
+    // A warning only: a drive that does not answer now stops `activate`, not
+    // the copy. The header has a question of its own below.
+    if let Err(refusal) = crate::init_nixos::warn_to_accept(disk, &root, Accepts::without_header) {
+        say(&format!("warning: `activate` would refuse now: {refusal}"));
+    }
     say("looking at what to copy");
     let found = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     // After the walk, which refuses an automount point the copy would read;

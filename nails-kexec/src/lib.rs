@@ -91,6 +91,7 @@
     )
 )]
 
+pub mod accepts;
 pub mod activate;
 pub mod battery;
 pub mod checks;

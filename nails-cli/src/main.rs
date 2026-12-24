@@ -23,10 +23,10 @@ fn main() -> std::process::ExitCode {
     // An emergency first, whatever else its line holds: clap's definition
     // reads the verb, and the entry powers off.
     if nails::cli::main_guard::is_emergency_line(&rest) {
-        return nails_kexec::entry::run(&arg0, &[OsString::from("emergency")]);
+        return nails_kexec::entry::run(&arg0, &[OsString::from("emergency")], core_dump_error);
     }
     if nails_kexec::entry::is_entry_line(&rest) {
-        return nails_kexec::entry::run(&arg0, &rest);
+        return nails_kexec::entry::run(&arg0, &rest, core_dump_error);
     }
     // A line of the soft-reboot engine gets one line naming the migration
     // guide, exit 2, before clap would answer it as an unknown command.

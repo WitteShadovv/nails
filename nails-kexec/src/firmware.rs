@@ -148,21 +148,27 @@ fn acpi_ipmi(devices: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+fn unreadable(e: io::Error) -> Refusal {
+    Refusal::new("unreadable", format!("cannot tell whether a controller logs its power: {e}"))
+}
+
+/// The computer's system UUID as `accept-controller-log` names it.
+pub fn uuid(sys: &Path) -> Result<String, Refusal> {
+    let uuid = text(&sys.join("class/dmi/id/product_uuid")).map_err(unreadable)?;
+    Ok(if uuid.is_empty() { "unknown".to_string() } else { uuid.to_ascii_lowercase() })
+}
+
 /// Refuse a computer with a management controller, below the sysfs root
 /// `sys`, unless `accepted` names the computer's system UUID (`unknown` for
 /// one that shows none). A read that fails refuses.
 pub fn management(sys: &Path, accepted: &[String]) -> Result<(), Refusal> {
-    let unreadable = |e: io::Error| {
-        Refusal::new("unreadable", format!("cannot tell whether a controller logs its power: {e}"))
-    };
     let table = std::fs::read(sys.join("firmware/dmi/tables/DMI")).map_err(unreadable)?;
     let listed = ipmi(&table)
         .ok_or_else(|| unreadable(io::Error::other("the SMBIOS table does not parse")))?;
     if !listed && !acpi_ipmi(&sys.join("bus/acpi/devices")).map_err(unreadable)? {
         return Ok(());
     }
-    let uuid = text(&sys.join("class/dmi/id/product_uuid")).map_err(unreadable)?;
-    let uuid = if uuid.is_empty() { "unknown".to_string() } else { uuid.to_ascii_lowercase() };
+    let uuid = uuid(sys)?;
     if accepted.contains(&uuid) {
         return Ok(());
     }

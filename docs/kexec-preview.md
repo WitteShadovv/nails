@@ -212,11 +212,11 @@ window stops the install and every build it started. A stopped install
 leaves a partly filled store and maybe a new profile generation; running it
 again repairs it, as every step of `init` can run again.
 
-`init` makes the drive check `activate` makes, before it writes anything: every
-NVMe drive of the computer that keeps the persistent event log needs its
-`accept-drive-log` line in the volume's settings file (`etc/nails/kexec.conf`)
-already at setup, and so does a management controller its
-`accept-controller-log` line.
+Before `init` writes anything, and before `init --clone` copies, both warn of
+what `activate` will refuse until the volume's settings file
+(`etc/nails/kexec.conf`) accepts it: every NVMe drive that keeps the persistent
+event log, a management controller and a visible header, with the lines to add.
+A drive that cannot be asked stops `init`; the clone only says so.
 
 `init` turns off every job of the configuration's options that would run on
 its own in the session, and names each with its reason: every timer of

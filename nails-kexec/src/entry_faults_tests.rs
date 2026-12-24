@@ -113,7 +113,13 @@ const FAULTS: &[Row] = &[
     ),
     ("stack::read(&sys, table, volume.dev)?", "the device-mapper tables", "order only", "-", None),
     ("unreadable(\"the volume\"))?", "the volume's root", "order only", "unreadable", None),
-    ("check_drive(&sys, stack.disk, &root)?", "the NVMe drive", "order only", "drive", None),
+    (
+        "to_accept(&sys, (stack.disk, stack.range.partition), &root)?",
+        "the NVMe drives, the SMBIOS table and the volume's first bytes on the disk",
+        "order only: reads the real disk",
+        "drive",
+        None,
+    ),
     ("settings::read(&text)?", "the settings' lines", "order only", "settings-line", None),
     (
         "network::fits(",
@@ -128,13 +134,6 @@ const FAULTS: &[Row] = &[
         "EISDIR",
         "settings-unreadable",
         Some("volume_settings_that_do_not_read_refuse"),
-    ),
-    (
-        "header::check(",
-        "the volume's first bytes on the disk",
-        "order only: reads the real disk",
-        "-",
-        None,
     ),
     (
         "attached::check(&sys, stack.disk)?",

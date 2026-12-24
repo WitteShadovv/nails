@@ -112,7 +112,7 @@ pub fn accept_header(root: &Path) -> io::Result<()> {
 /// The kind of header the volume of device `dev` starts with.
 pub fn header_of(dev: nails_fence::sysfs::DevNum) -> Result<Option<&'static str>, Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: "/sys".into() };
-    let (disk, partition) = crate::init_nixos::crypt_place(dev)?;
+    let (disk, partition) = crate::init_nixos::crypt_only(dev)?;
     header::found(&sys, disk, partition, nails_enter::close::read_first)
 }
 

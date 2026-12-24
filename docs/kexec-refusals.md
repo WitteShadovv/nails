@@ -46,14 +46,14 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
 | An NVMe drive of the computer keeps a persistent event log, the volume's or another | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints for each drive to the settings file, or use a computer whose drives keep none. |
 | A server's management controller (IPMI), which logs every start and power-off | `management-log` | Add the `accept-controller-log <uuid>` line the refusal prints to the settings file, or use a computer without one. |
-| atop's daemon, installed and running, keeps lists of the running programs | `log-accounting` | `sudo systemctl mask --now atop.service atopacct.service`, then restart. On NixOS `programs.atop.enable = false`. |
+| atop's daemon, installed and running, keeps lists of the running programs | `log-accounting` | `sudo systemctl mask --now atop.service atopacct.service`, delete the files in `/var/log/atop`, then restart. On NixOS `programs.atop.enable = false`. |
 | A USB stick, memory card, disc or virtual CD is attached | `storage-attached` | Unplug it, or eject the disc. |
 | The volume's disk is behind Thunderbolt or USB4 | `disk-tunnel` | Plug it into a USB port on another controller. |
 | Only the NVIDIA GPU drives a connected display | `display-nvidia-only` | Set the firmware to hybrid or integrated graphics, or connect the display to the other graphics. |
 | An AMD Raven, Raven2, Dali or Picasso APU (Ryzen 2000 and 3000) | `display-no-reset` | None: this graphics cannot start again warm. Use another computer. |
 | A hardware watchdog runs (the chipset's `iTCO_wdt`, systemd's `RuntimeWatchdogSec=`) | `hardware-watchdog` | `RuntimeWatchdogSec=off`, or stop the program that holds `/dev/watchdog`, or disable it in the firmware. |
 | A watchdog kept armed across the restart (`systemd.watchdog_sec=`, `KExecWatchdogSec=`) | `watchdog` | Remove the setting the text names and restart. |
-| smartd's attribute log, saved state or JSON state: files in `/var/lib/smartmontools`, a smartd started with `-A`, `-s` or `-j`, or one built with a default place for them (Debian, Ubuntu) | `smartd-log` | Start smartd with `-A -` and `-s -` (Debian, Ubuntu: `smartd_opts="-A - -s -"` in `/etc/default/smartmontools`; Fedora: `smartd_opts` in `/etc/sysconfig/smartmontools`; NixOS: `services.smartd.extraOptions`) or disable it, remove those files and restart. |
+| smartd's attribute log or saved state: files in `/var/lib/smartmontools`, a smartd started with `-A` or `-s`, or one built with a default place for them (Debian, Ubuntu) | `smartd-log` | Start smartd with `-A -` and `-s -` (Debian, Ubuntu: `smartd_opts="-A - -s -"` in `/etc/default/smartmontools`; Fedora: `smartd_opts` in `/etc/sysconfig/smartmontools`; NixOS: `services.smartd.extraOptions`) or disable it, remove those files and restart. |
 | The desktop saved the volume's passphrase in a GNOME keyring or KWallet | `secret-store` | Remove the saved passphrase from the keyring. |
 | A file manager window, an indexer or another program watches the volume's files | `watch-mark` | Close the window or end the program. |
 | The hardware clock is held open, or set back; or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
@@ -71,7 +71,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | The journal kept on disk | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart. |
 | A syslog daemon (rsyslog, syslog-ng, a syslogd) | `decoy-persistence`, `log-syslog` | `sudo systemctl mask --now syslog.socket rsyslog.service`, or remove the package; then restart. |
 | auditd | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart. |
-| The `acct` package, whose unit turns process accounting on when it is installed | `log-accounting` | `sudo systemctl mask --now acct.service`, or remove the package; then restart. |
+| The `acct` package, whose unit turns process accounting on when it is installed | `log-accounting` | `sudo systemctl mask --now acct.service`, or remove the package; delete the files in `/var/log/account`; then restart. |
 | kdump-tools armed, or a crash kernel loaded | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
 | plocate | `locate-database` | `sudo apt purge plocate`, or mask `plocate-updatedb.timer` and `plocate-updatedb.service` and remove `/etc/cron.daily/plocate`. |
 | unattended-upgrades with `Unattended-Upgrade::InstallOnShutdown` on | `decoy-persistence` | Set it to `false`, or leave it unset. |
@@ -101,7 +101,7 @@ Everything in the Debian table, and:
 |---|---|---|
 | The journal kept on disk, Fedora's default | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart. |
 | auditd, Fedora's default; its unit refuses a plain `systemctl stop` | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart. |
-| psacct, where installed and enabled | `log-accounting` | `sudo systemctl mask --now psacct.service`, then restart. |
+| psacct, where installed and enabled | `log-accounting` | `sudo systemctl mask --now psacct.service`, delete the files in `/var/account`, then restart. |
 | kdump armed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump`, then restart. |
 | tuned started with its log file (`tuned -l`, as Fedora's unit starts it) | `decoy-persistence` | A drop-in that starts it without `-l`: see [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |
 | abrt runs | `crash-reporter` | `activate` stops it, and refuses only when it does not stop; `sudo systemctl disable --now abrtd.service` keeps it off. |
@@ -185,6 +185,7 @@ same.
 | `binary-location` | The program does not run from its own file on the volume. | Run it from the mounted volume by its path, with no link on the way. |
 | `cancelled` | A signal stopped the run. | Start again when ready. |
 | `copy` | The program could not run from its copy in RAM. | Start it from the volume itself, not through a link. |
+| `core-dump` | The program could not turn its core dumps off, so a crash could write its memory to a disk. | Run it as root on the computer itself, not in a container or sandbox. `emergency` and the other verbs that end a session go on. |
 | `kept-check` | One or more kept checks refused. | Fix each one listed above it. |
 | `memory` | The program could not lock its memory. | Run it as root, with no memory lock limit below its size. |
 | `not-confirmed` | A question was not answered `yes`. | Nothing was started: `activate` leaves the volume open, `init --clone` copied nothing, and after `activate --cancel` the kernel is still loaded. The question is on standard error, so do not redirect it. |
@@ -214,7 +215,7 @@ same.
 | `hidden-volume` | The volume is mounted a second time. | Unmount the other mount. |
 | `incremental-history-flush` | A warning: the shell writes, or may write, each command as it starts it. | Turn that option off for the shell you type into. |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
-| `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. | Turn it off for good, restart, and unlock the volume only after that. |
+| `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. | Turn it off for good, delete the records it kept (`/var/log/account`, `/var/account`, `/var/log/atop`), since they date the programs that ran, `nails` too, restart, and unlock the volume only after that. |
 | `log-audit` | An audit daemon writes its records to a disk. | Turn it off, restart, and unlock the volume only after that. |
 | `log-journal` | The journal is kept on a disk. | Make it volatile, restart, and unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart, and unlock the volume only after that. |

@@ -44,7 +44,7 @@
 //!   in [`SMARTD_DIR`], or a running smartd that names a prefix with `-s`):
 //!   each holds the drive's counters, power-on hours among them, as of a
 //!   time its write dates, so the drive's hours since then measure what no
-//!   decoy record explains. So does its JSON state (`-j`, files `*.json`).
+//!   decoy record explains.
 //!   A running smartd that names no place still writes where its build has a
 //!   default one (Debian's and Ubuntu's do, for `-A` and `-s`; Fedora's,
 //!   Arch's and NixOS's have none), at the latest when it stops: its
@@ -454,13 +454,8 @@ pub fn saved_state(cmdline: &[String]) -> Option<&str> {
     smartd_option(cmdline, "-s", "--savestates")
 }
 
-/// The JSON state prefix of a smartd command line, `-j` or `--jsonstate`.
-pub fn json_state(cmdline: &[String]) -> Option<&str> {
-    smartd_option(cmdline, "-j", "--jsonstate")
-}
-
 /// smartd's kinds of record, by the ending of their files.
-const SMARTD_KINDS: [&str; 3] = ["csv", "state", "json"];
+const SMARTD_KINDS: [&str; 2] = ["csv", "state"];
 
 /// The kinds of record a smartd whose program holds `program` writes with no
 /// option: its help text ends the line of each default place with
@@ -485,13 +480,12 @@ fn defaults_of(exe: &Path) -> Vec<&'static str> {
 
 /// smartd's record of the drive's counters: a running smartd that names a
 /// place for one or writes one by its build's default, or the files
-/// `attrlogs`, `states` and `json` in [`SMARTD_DIR`] unless every running
+/// `attrlogs` and `states` in [`SMARTD_DIR`] unless every running
 /// smartd turns that kind off with `-`.
 pub fn judge_smartd(
     processes: &[Process],
     attrlogs: &[String],
     states: &[String],
-    json: &[String],
 ) -> Option<Refusal> {
     let smartd: Vec<&Process> = processes.iter().filter(|p| p.name == "smartd").collect();
     let found = |option: fn(&[String]) -> Option<&str>, kind: &str, files: &[String]| {
@@ -508,15 +502,10 @@ pub fn judge_smartd(
     };
     let (verb, place) = found(attribute_log, "csv", attrlogs)
         .map(|place| ("keeps a log of", place))
-        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))
-        .or_else(|| found(json_state, "json", json).map(|place| ("saves", place)))?;
-    // An older smartd knows no `-j` and would not start with it.
-    let jsonless = json.is_empty()
-        && smartd.iter().all(|p| json_state(&p.cmdline).is_none() && !p.defaults.contains(&"json"));
-    let options = if jsonless { "-A - and -s -" } else { "-A -, -s - and -j -" };
+        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))?;
     let fix = format!(
-        "turn smartd's attribute log and saved state off (its options {options}) and remove \
-         the attrlog, state and json files in {SMARTD_DIR}, {LATER}"
+        "turn smartd's attribute log and saved state off (its options -A - and -s -) and remove \
+         the attrlog and state files in {SMARTD_DIR}, {LATER}"
     );
     let text = format!("smartd {verb} the drive's counters ({place})");
     Some(Refusal::new("smartd-log", with_fix(text, &fix)))
@@ -548,7 +537,9 @@ pub fn judge_accounting(
     let fix = format!(
         "turn it off for good (systemctl mask --now, with the one that runs here: acct.service on \
          Debian and Ubuntu, psacct.service on Fedora, atop.service or atopacct.service for atop; \
-         on NixOS programs.atop.enable = false), {LATER}"
+         on NixOS programs.atop.enable = false), then delete what it kept, since those records \
+         date the programs that ran, this one too (the accounting files in /var/log/account or \
+         /var/account, the atop files in /var/log/atop), {LATER}"
     );
     Some(Refusal::new("log-accounting", with_fix(text, &fix)))
 }
@@ -860,11 +851,6 @@ pub fn states(dir: &Path) -> Result<Vec<String>, Refusal> {
     smartd_files(dir, |name| name.ends_with(b".state") || name.ends_with(b".state~"))
 }
 
-/// The JSON state files in `dir` ([`SMARTD_DIR`]).
-pub fn json_states(dir: &Path) -> Result<Vec<String>, Refusal> {
-    smartd_files(dir, |name| name.ends_with(b".json"))
-}
-
 /// Where each keyring kind keeps its files under a home, the files' ending,
 /// and what a saved passphrase leaves in them in clear.
 const KEYRINGS: [(&str, &str, &[u8]); 2] = [
@@ -1035,8 +1021,7 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     let (units, grown) = accounting(places.systemctl.as_deref(), &places.accounting)?;
     refused.extend(judge_accounting(&processes, &units, &grown));
     let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
-    let json = json_states(&places.smartd)?;
-    refused.extend(judge_smartd(&processes, &logs, &saved, &json));
+    refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
     Ok(refused)
 }

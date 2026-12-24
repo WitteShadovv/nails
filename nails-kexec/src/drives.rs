@@ -68,14 +68,21 @@ pub fn drives(
     Ok(found)
 }
 
+/// The drives that keep the event log and whose serial `accepted` lacks.
+fn unaccepted<'a>(drives: &'a [Drive], accepted: &'a [String]) -> impl Iterator<Item = &'a Drive> {
+    drives.iter().filter(|drive| drive.event_log && !accepted.contains(&drive.serial))
+}
+
+/// The settings lines that lift [`check`]'s refusal, one for each drive.
+pub fn lines(drives: &[Drive], accepted: &[String]) -> Vec<String> {
+    unaccepted(drives, accepted).map(|drive| format!("accept-drive-log {}", drive.serial)).collect()
+}
+
 /// Refuse the drives that keep the event log unless `accepted` names the
 /// serial of each; the refusal names them all, with the lines that accept
 /// them.
 pub fn check(drives: &[Drive], accepted: &[String]) -> Result<(), Refusal> {
-    let logging: Vec<&Drive> = drives
-        .iter()
-        .filter(|drive| drive.event_log && !accepted.contains(&drive.serial))
-        .collect();
+    let logging: Vec<&Drive> = unaccepted(drives, accepted).collect();
     if logging.is_empty() {
         return Ok(());
     }

@@ -28,10 +28,11 @@
 //! The report fails closed: a check that refused, and one that was not
 //! made because an earlier one refused, both mean "not ready".
 
+use crate::accepts::Accepts;
 use crate::activate::{self, read_opt, unreadable};
 use crate::terminal::{Text, terminal};
 use crate::words::MODPROBE_DIRS;
-use crate::{Cancel, Refusal, checks, firmware, header, iommu, journal, platform, volume};
+use crate::{Cancel, Refusal, checks, firmware, iommu, journal, platform, volume};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
 use nails_fence::sys;
@@ -105,6 +106,18 @@ impl Report {
     pub fn refused(&mut self, refusal: &Refusal) {
         let fix = Fix::Own(remedy(refusal.id));
         self.push(Mark::Refused, refusal.id, &refusal.text, Some(fix));
+    }
+
+    /// What the settings of the volume at `root` do not accept, each a
+    /// refusal, then the one block of lines that accepts it all. True when
+    /// nothing is left to accept.
+    pub fn accepts(&mut self, accepts: &Accepts, root: &Path) -> bool {
+        accepts.refused.iter().for_each(|refusal| self.refused(refusal));
+        match accepts.block(root) {
+            Some(block) => self.warn("settings", &block),
+            None => self.ready("drive", "the settings accept every record and header found here"),
+        }
+        accepts.refused.is_empty()
     }
 
     /// The checks `what` not made, since `after` refused.
@@ -357,8 +370,11 @@ fn record_remedy(id: &str) -> Option<Text> {
         "log-audit" => Some(terminal!(
             "turn the audit daemon off, restart, and unlock the volume only after that"
         )),
+        "core-dump" => Some(terminal!(
+            "run it as root on the computer itself, outside a container or sandbox that forbids the setting"
+        )),
         "log-accounting" => Some(terminal!(
-            "turn the process accounting or atop off for good, restart, and unlock the volume only after that"
+            "turn the process accounting or atop off for good, delete the records it kept, restart, and unlock the volume only after that"
         )),
         "terminal-recorded" => Some(terminal!(
             "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
@@ -453,14 +469,8 @@ fn computer_checks(
     sys: &Sysfs,
     (disk, partition): (nails_fence::sysfs::DevNum, u32),
     root: &File,
+    root_dir: &Path,
 ) {
-    let drive = activate::check_drive(sys, disk, root);
-    let text = "no NVMe drive or management controller keeps a log the settings do not accept";
-    report.step("drive", text, drive);
-    let header = volume::settings(rustix::fd::AsFd::as_fd(root))
-        .and_then(|text| header::check(sys, disk, partition, &text, close::read_first));
-    let text = "the volume's partition starts with no header the settings do not accept";
-    report.step("header", text, header);
     let attached = attached::check(sys, disk);
     report.step("storage-attached", "no other disk or stick is attached", attached);
     let guarded = sys
@@ -470,6 +480,13 @@ fn computer_checks(
     report.step("iommu-off", "the IOMMU guards the disk", guarded);
     let display = gpu::check(&sys.root).and_then(|()| activate::nvidia(&sys.root).map(drop));
     report.step("display", "the display can start again warm", display);
+    // Last, so that the lines to add stand near the report's end.
+    match activate::to_accept(sys, (disk, partition), root) {
+        Ok((_, accepts)) => {
+            report.accepts(&accepts, root_dir);
+        }
+        Err(refusal) => report.refused(&refusal),
+    }
 }
 
 /// The checks of the volume's stack, its disk and its kernel, in
@@ -491,7 +508,7 @@ fn volume_checks(
     let stack = stack::read(&sys, table, dev)?;
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
-    computer_checks(report, &sys, (stack.disk, stack.range.partition), &root);
+    computer_checks(report, &sys, (stack.disk, stack.range.partition), &root, root_dir);
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;

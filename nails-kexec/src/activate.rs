@@ -5,6 +5,7 @@
 //! step that can refuse comes while the volume is still open, then the
 //! close, the configuration and the end ([`crate::finish`]).
 
+use crate::accepts::Accepts;
 use crate::checks::{self, Facts};
 pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
@@ -557,16 +558,17 @@ pub fn nvidia(sys: &Path) -> Result<Vec<String>, Refusal> {
     Ok(lines)
 }
 
-/// Refuse what keeps a dated record of the session's power cycles out of
-/// this program's reach, unless the volume's settings accept it: an NVMe
-/// drive's event log, on every drive of the computer ([`drives::drives`]),
-/// and a management controller's ([`firmware::management`]). Returns the
-/// `nobind` lines of the NVMe drives beside the volume's ([`others`]).
-pub(crate) fn check_drive(
+/// What the volume's settings must accept on this computer ([`Accepts`]):
+/// the event log of an NVMe drive, on every drive ([`drives::drives`]), a
+/// management controller's log ([`firmware::management`]), and a header that
+/// shows on the volume's partition (`disk` and the partition's number,
+/// [`header::check`]). With it the `nobind` lines of the NVMe drives beside
+/// the volume's ([`others`]). A read that fails refuses on its own.
+pub(crate) fn to_accept(
     sys: &Sysfs,
-    disk: nails_fence::sysfs::DevNum,
+    (disk, partition): (nails_fence::sysfs::DevNum, u32),
     root: &File,
-) -> Result<Vec<String>, Refusal> {
+) -> Result<(Vec<String>, Accepts), Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
     let class = sys.root.join("class/nvme");
     let controller = drive::controller(sys, disk)
@@ -579,16 +581,16 @@ pub(crate) fn check_drive(
         // No NVMe driver loads in the session, so none needs a line.
         None => Vec::new(),
     };
-    let accepted = settings::read(&volume::settings(root.as_fd())?)?;
+    let text = volume::settings(root.as_fd())?;
+    let accepted = settings::read(&text)?;
     let identify = |name: &str| -> io::Result<Vec<u8>> {
         let open = File::open(Path::new("/dev").join(name))?;
         sys::nvme_identify_controller(open.as_fd())
     };
     let found = drives::drives(&class, identify)
         .map_err(|e| refused(format!("an NVMe drive did not answer: {e}")))?;
-    drives::check(&found, &accepted.serials)?;
-    firmware::management(&sys.root, &accepted.controllers)?;
-    Ok(nobind)
+    let header = header::check(sys, disk, partition, &text, close::read_first);
+    Ok((nobind, Accepts::judge(&found, &sys.root, header, &accepted)?))
 }
 
 /// The storage form the modules `names` need (nails-fence's `STORAGE`).
@@ -953,8 +955,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let text = volume::settings(root.as_fd())?;
     // Read whole on every disk, so a line this version does not read refuses.
     let settings = settings::read(&text)?;
-    let mut nobind = check_drive(&sys, stack.disk, &root)?;
-    header::check(&sys, stack.disk, stack.range.partition, &text, close::read_first)?;
+    let (mut nobind, accepts) = to_accept(&sys, (stack.disk, stack.range.partition), &root)?;
+    accepts.refuse(&volume.root, say)?;
     attached::check(&sys, stack.disk)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;

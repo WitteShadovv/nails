@@ -51,6 +51,7 @@
 //! times, so reading the configuration dates nothing.
 
 use crate::Refusal;
+use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
@@ -724,10 +725,10 @@ pub fn progress(
 pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
 
 /// How `init` reads the volume's crypt stack and names its disk.
-pub type CryptOnly = dyn Fn(DevNum) -> Result<DevNum, Refusal>;
+pub type CryptOnly = dyn Fn(DevNum) -> Result<(DevNum, u32), Refusal>;
 
 /// How `init` checks the disk's drive for the volume at a path.
-pub type Drive = dyn Fn(DevNum, &Path) -> Result<(), Refusal>;
+pub type Drive = dyn Fn((DevNum, u32), &Path) -> Result<(), Refusal>;
 
 /// What `init` asks of the running system, which the tests replace.
 pub struct System {
@@ -738,10 +739,10 @@ pub struct System {
     /// The volume that holds the program at a path.
     pub volume: Box<FindVolume>,
     /// Refuse unless a device is dm-crypt over a partition or a whole disk,
-    /// and name that disk.
+    /// and name that disk and the partition's number (0 for the whole disk).
     pub crypt_only: Box<CryptOnly>,
-    /// Refuse the disk's drive as `activate` does, by the settings of the
-    /// volume mounted at a path.
+    /// Warn of what `activate` refuses until the settings of the volume
+    /// mounted at a path accept it.
     pub drive: Box<Drive>,
     /// Start a command without access times.
     pub isolate: fn(&mut Command),
@@ -823,13 +824,7 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
 /// a whole disk, read as `activate` reads it: the system would otherwise go
 /// onto the disk in plain text.
-pub(crate) fn crypt_only(dev: DevNum) -> Result<DevNum, Refusal> {
-    crypt_place(dev).map(|(disk, _)| disk)
-}
-
-/// The disk of the volume `dev` and the partition its crypt layers lie on
-/// (0 for a whole disk), refused as [`crypt_only`] refuses.
-pub(crate) fn crypt_place(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
+pub(crate) fn crypt_only(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let ctl = nails_fence::sys::open_control().map_err(|e| {
         Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
@@ -838,17 +833,28 @@ pub(crate) fn crypt_place(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
         .map(|s| (s.disk, s.range.partition))
 }
 
-/// The check of the hidden disk's drive `activate` makes, at setup: a drive
-/// that keeps the persistent event log refuses unless the volume's settings
-/// accept it. Asked with Identify alone, as `activate` asks; the other NVMe
-/// drives' `nobind` lines are `activate`'s to write.
-fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
-    // An encrypted file system of this system's own is no volume.
+/// The volume's drives and header at setup, once it is known to be none of
+/// this system's own file systems: [`warn_to_accept`].
+fn drive(disk: (DevNum, u32), root: &Path) -> Result<(), Refusal> {
     crate::checks::not_this_systems(&nails_core::RealFilesystem, root)?;
+    warn_to_accept(disk, root, |all| all)
+}
+
+/// Say, before anything is built or copied, all that `activate` will refuse
+/// until the settings of the volume at `root` accept it
+/// ([`crate::activate::to_accept`]), with the lines to add; `told` takes out
+/// what the caller asks about itself. What could not be read refuses.
+pub(crate) fn warn_to_accept(
+    disk: (DevNum, u32),
+    root: &Path,
+    told: impl FnOnce(Accepts) -> Accepts,
+) -> Result<(), Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
-    let root = nails_enter::kernel::open_root(root)
+    let top = nails_enter::kernel::open_root(root)
         .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;
-    crate::activate::check_drive(&sys, disk, &std::fs::File::from(root)).map(drop)
+    let (_, accepts) = crate::activate::to_accept(&sys, disk, &std::fs::File::from(top))?;
+    told(accepts).warn(root, say);
+    Ok(())
 }
 
 /// Ask for each account's own password, refuse one that opens an account of

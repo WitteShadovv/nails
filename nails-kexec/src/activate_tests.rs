@@ -474,6 +474,7 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
         conf: Some(Secret::new(b"the keys".to_vec())),
         cmdline: "",
         busctl,
+        systemctl: None,
         guard: None,
     };
     // The keys stay in this process's locked memory until the load, which
@@ -507,6 +508,7 @@ fn the_real_machine_looks_at_the_guard_it_started() {
         conf: None,
         cmdline: "",
         busctl,
+        systemctl: None,
         guard: None,
     };
     assert!(!machine.guard_alive(), "no guard started");
@@ -931,7 +933,9 @@ fn the_header_is_judged_on_the_volume_partition_before_the_question_and_the_clos
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    let call = "header::check(&sys, stack.disk, stack.range.partition, &text, close::read_first)?";
+    let call = "accepts.refuse(&volume.root, say)?";
+    let judged = "to_accept(&sys, (stack.disk, stack.range.partition), &root)?";
+    assert!(at(judged) < at(call));
     assert!(at("let text = volume::settings(root.as_fd())?;") < at(call));
     assert!(at(call) < at("confirm(&decoy"));
     assert!(at(call) < at("close::close("));
@@ -945,7 +949,7 @@ fn the_settings_are_read_whole_and_the_network_mode_judged_before_the_question()
     let read = "let settings = settings::read(&text)?;";
     let fits = "network::fits(settings.network, network::marker_of(root.as_fd(), &start)?";
     assert!(at("let text = volume::settings(root.as_fd())?;") < at(read));
-    assert!(at(read) < at("check_drive(&sys, stack.disk, &root)?"));
+    assert!(at(read) < at("to_accept(&sys, (stack.disk, stack.range.partition), &root)?"));
     assert!(at("pick(&root, locked, wanted, running_kernel)?") < at(fits));
     assert!(at("if settings.network != settings::Network::None") < at(fits));
     assert!(at(fits) < at("confirm(&decoy"));

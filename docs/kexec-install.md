@@ -224,8 +224,8 @@ distribution sections below give the commands.
   (`load-kexec`), no `kexec_load_disabled` and no load limit (`kexec-disabled`,
   `kexec-limit`), and systemd's `kexec.target` and `systemd-kexec.service` not
   masked (`kexec-target`).
-- **No record of smartd's** (`smartd-log`): no attribute log, saved state or
-  JSON state in `/var/lib/smartmontools`, and no running smartd that writes one.
+- **No record of smartd's** (`smartd-log`): no attribute log or saved
+  state in `/var/lib/smartmontools`, and no running smartd that writes one.
   Debian's and Ubuntu's smartd writes both by default: start it with `-A -` and
   `-s -`, or disable it.
 - **No fapolicyd** (`fapolicyd`), off for good before you unlock the volume.
@@ -329,10 +329,9 @@ makes the difference smaller and does not remove it.
 
 ### Install it
 
-Write [the settings file](#the-settings-file) first if your volume needs it:
-`accept-visible-header` for a LUKS volume, or `activate` refuses it, and
-`accept-drive-log` for an NVMe drive with a persistent event log, which `init`
-checks before it writes anything. Then:
+Before it writes anything, `init` lists every record and header `activate`
+refuses until [the settings file](#the-settings-file) accepts it, with the
+lines to add. It goes on: add them now or when it is done.
 
 ```bash
 sudo /mnt/data/nails init /mnt/data/nixos#<name>
@@ -567,6 +566,10 @@ On NixOS write the file before `init`. For a clone write it **after**
 `init --clone`: the clone refuses a volume that already holds an `etc`
 directory. `accept-visible-header` is there already when you typed `yes` to the
 clone's question.
+
+`check` and `activate` name everything these `accept-` lines cover in one run,
+and end with one block: the file and every line to add. `init` and
+`init --clone` show the same block as a warning before they build or copy.
 
 ```bash
 sudo mkdir -p /mnt/data/etc/nails

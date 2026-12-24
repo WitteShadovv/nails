@@ -429,6 +429,7 @@ const REFUSAL_IDS: &[&str] = &[
     "close",
     "close-align",
     "copy",
+    "core-dump",
     "crash-collector",
     "crash-kernel",
     "crash-reporter",
@@ -550,7 +551,8 @@ const DENIED: &[&str] = &[
 const NOT_PRINTED: &[&str] = &[
     // The configuration's file name inside the RAM disk.
     "nails.conf",
-    // The settings file's path in the volume, read and never named.
+    // The settings file's path in the volume: named only as the file to add
+    // the accepting lines to, on a terminal nothing records.
     "etc/nails/kexec.conf",
     // The power-off hook's path in the volume's system, written into the
     // configuration.
