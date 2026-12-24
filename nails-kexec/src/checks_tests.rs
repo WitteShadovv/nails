@@ -249,8 +249,10 @@ fn load_kexec_refuses_only_when_true() {
 
 #[test]
 fn the_registry_runs_the_kept_checks_in_their_pinned_order() {
-    let registry = registry(Path::new("/mnt/volume"), true, None);
-    assert_eq!(registry.names(), KEPT);
+    let root = Path::new("/mnt/volume");
+    assert_eq!(registry(root, true, None).names(), KEPT);
+    let others: Vec<&str> = KEPT.into_iter().filter(|name| *name != ON_A_LAYER).collect();
+    assert_eq!(registry(root, false, None).names(), others);
     assert!(!KEPT.contains(&BEFORE_COPY));
     assert!(!KEPT.contains(&"pending-offline-update"));
 }
@@ -264,6 +266,9 @@ fn the_refusals_of_the_volumes_traces_are_shown() {
          /etc/crypttab: 'data /dev/sdb' (it opens the volume at /mnt/data or a device it is \
          stored on). Such an entry is stored on the decoy, where an examination reads it, and \
          can open or mount the volume at boot.",
+        "suspicious-nails-reference: refused: The decoy's /etc/nixos names the hidden \
+         environment: /etc/nixos/configuration.nix, line 3: 'device = \"/dev/mapper/data\";' (it \
+         names the device of the volume). An examination of the decoy reads this file.",
         nails_core::preflight::backend_entries::REMEDIATION,
         nails_core::preflight::backend_entries::STORAGE_OF_ITS_OWN,
         nails_core::preflight::backend_entries::REMOVE_AND_MOVE,
