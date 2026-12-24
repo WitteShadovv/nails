@@ -182,7 +182,7 @@ pub struct KexecRunData {
 pub const CLONE_WITH: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
 
 /// The longest password a clone takes, in bytes (`clone::PASSWORD_MAX`).
-pub const CLONE_PASSWORD_MAX: usize = 512;
+pub const CLONE_PASSWORD_MAX: usize = 511;
 
 /// The arguments of `nails-kexec init --clone`: the folders to add, and the
 /// password the copy's accounts get, which the helper gives the program on

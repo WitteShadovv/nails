@@ -311,7 +311,8 @@ Every password hash of the copy's `shadow` and `gshadow` and of their backups
 of the system opens the copy. A new password that opens any account of the
 decoy's `/etc/shadow` is refused, as `init` refuses it on NixOS.
 `--with /var/lib/sss` leaves out what sssd keeps of
-a domain's passwords (each domain's `db/cache_*.ldb`, `secrets` and `mc`), so a
+a domain's passwords (each domain's `db/cache_*.ldb` and what `secrets` and
+`mc` hold, both copied empty), so a
 domain account logs in to the copy only where its domain answers. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
 <method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
@@ -833,7 +834,15 @@ The next kernel writes to the screen only. A serial console on this system's
 command line (`console=ttyS0,115200n8`) is not carried over, since another
 machine, a VM's host or a serial-over-LAN controller can record that line with
 its time; `check` and `activate` name the word among the start settings they
-drop.
+drop. On a machine with a serial line and no screen you see no message from the
+start of the session: not that it runs, and not why a start stopped and powered
+the machine off.
+
+While the volume is mounted, the hidden homes are open to the accounts of this
+system with the same user number: a program of yours on the decoy can read them
+and leave a file there that the session starts. `check` warns (`volume-access`)
+unless a directory on the way to the mount point is root's with mode 0700. Mount
+the volume below one, such as `/root/volume`.
 
 Start `activate` from a login on a console or over ssh, or from a terminal
 window that runs in a scope of its own. `activate` refuses to run in a systemd
