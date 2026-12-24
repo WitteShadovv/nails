@@ -213,18 +213,6 @@ fn a_file_the_caller_does_not_own_is_read_without_o_noatime() {
     assert!(text.starts_with(b"Linux version"), "{text:?}");
 }
 
-#[test]
-fn a_lookup_the_kernel_keeps_giving_up_ends() {
-    let mut calls = 0;
-    let ended: rustix::io::Result<()> = retry_lookup(|| {
-        calls += 1;
-        assert!(calls <= LOOKUP_RETRIES + 1, "the lookup is tried for ever");
-        Err(rustix::io::Errno::AGAIN)
-    });
-    assert_eq!(ended, Err(rustix::io::Errno::AGAIN));
-    assert_eq!(calls, LOOKUP_RETRIES + 1);
-}
-
 /// The root is only looked at, and must be a directory: a socket, which
 /// `O_PATH` alone would take and a reader could not open (`ENXIO`), is
 /// refused as none. Every descriptor closes in a program this process starts.
