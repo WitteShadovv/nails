@@ -109,9 +109,31 @@ fn a_file_with_retired_keys_loads_and_names_them() {
         "{warning}"
     );
     assert!(
-        warning.ends_with(" config unset persona.mode minimum_space_mb session_mounts.alert`"),
+        warning.ends_with(
+            " config unset --config /x/nails.toml persona.mode backend_watch.made_up \
+             minimum_space_mb session_mounts.alert`"
+        ),
         "{warning}"
     );
+}
+
+/// The line leaves the file out only when the command finds it by itself, and
+/// every word of it is one word for a shell.
+#[test]
+fn the_unset_line_names_the_file_it_is_about() {
+    use crate::config::{discover_config_path, retired::unset_line};
+    let keys = ["persona.a b".to_string()];
+    let line = unset_line(&discover_config_path(None), &keys);
+    assert!(line.ends_with(" config unset 'persona.a b'"), "{line}");
+    let line = unset_line(Path::new("/x/my nails.toml"), &keys);
+    assert!(
+        line.ends_with(" config unset --config '/x/my nails.toml' 'persona.a b'"),
+        "{line}"
+    );
+    let line = unset_line(Path::new("nails.toml"), &keys);
+    let here = std::env::current_dir().unwrap().join("nails.toml");
+    let here = crate::next_step::shell_word(here.as_os_str());
+    assert!(line.contains(&format!(" --config {here} ")), "{line}");
 }
 
 /// An error beside a retired key still names its own line and column.

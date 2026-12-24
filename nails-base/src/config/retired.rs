@@ -8,11 +8,13 @@
 //! it. `config unset` takes it out of the file
 //! ([`RETIRED`](super::edit::RETIRED)).
 
-use crate::next_step::{NextStep, sudo_line};
+use std::path::Path;
+
+use crate::next_step::{NextStep, shell_word, sudo_line};
 use toml::de::{DeTable, DeValue};
 
 /// The tables every key of which is retired.
-const TABLES: &[&str] = &["persona", "backend_watch", "sleep_policy"];
+pub(super) const TABLES: &[&str] = &["persona", "backend_watch", "sleep_policy"];
 
 /// Take the retired keys out of a file's table and name them, each written as
 /// docs/configuration.md writes a key. A table of theirs that is empty, as an
@@ -44,31 +46,34 @@ pub(super) fn take(table: &mut DeTable<'_>) -> Vec<String> {
 }
 
 /// The warning for the retired keys of the file at `path`, with the command
-/// that takes them out. A name the retired tables never had is not one
-/// `config unset` knows, so the command leaves it out.
-pub(super) fn warning(path: &std::path::Path, keys: &[String]) -> String {
+/// that takes them out.
+pub(super) fn warning(path: &Path, keys: &[String]) -> String {
     let named: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
-    let known: Vec<&str> = keys
-        .iter()
-        .map(String::as_str)
-        .filter(|key| super::edit::retired(key).is_some())
-        .collect();
     let has = if keys.len() == 1 {
         "it has"
     } else {
         "they have"
     };
-    let mut text = format!(
-        "{}: nothing reads {} any more, so {has} no effect",
+    format!(
+        "{}: nothing reads {} any more, so {has} no effect; to clean the file: `{}`",
         path.display(),
         named.join(", "),
-    );
-    if !known.is_empty() {
-        let unset = sudo_line(NextStep::ConfigUnset);
-        text.push_str(&format!(
-            "; to clean the file: `{unset} {}`",
-            known.join(" ")
-        ));
+        unset_line(path, keys),
+    )
+}
+
+/// The command that takes `keys` out of the file at `path`. It names the file
+/// unless that is the one the command changes by itself, so that the line
+/// never changes another file than the one the message is about.
+pub(super) fn unset_line(path: &Path, keys: &[String]) -> String {
+    let mut line = sudo_line(NextStep::ConfigUnset);
+    if path != super::discover_config_path(None) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        line.push_str(&format!(" --config {}", shell_word(path.as_os_str())));
     }
-    text
+    for key in keys {
+        line.push(' ');
+        line.push_str(&shell_word(key.as_ref()));
+    }
+    line
 }

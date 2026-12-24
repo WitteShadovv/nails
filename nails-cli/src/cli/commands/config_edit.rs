@@ -34,7 +34,7 @@ pub(super) fn set(
     json: bool,
 ) -> Printed {
     let Some(setting) = config_edit::setting(key) else {
-        return usage(config_edit::unknown_key(key), json);
+        return usage(config_edit::unknown_key(key, config_override), json);
     };
     match setting.parse(words) {
         Ok(value) => edit(
@@ -51,9 +51,9 @@ pub(super) fn set(
 pub(super) fn unset(config_override: Option<&Path>, keys: &[String], json: bool) -> Printed {
     let mut edits = Vec::with_capacity(keys.len());
     for key in keys {
-        match config_edit::setting(key).or_else(|| config_edit::retired(key)) {
-            Some(setting) => edits.push(Edit::Unset(setting)),
-            None => return usage(config_edit::unknown_key(key), json),
+        match config_edit::unset(key) {
+            Some(edit) => edits.push(edit),
+            None => return usage(config_edit::unknown_key(key, config_override), json),
         }
     }
     edit(config_override, &edits, "config unset", json)
@@ -122,11 +122,14 @@ fn failed(failure: &Failure, command: &str, json: bool) -> Printed {
 fn human(applied: &Applied) -> String {
     let mut out = String::new();
     for change in &applied.changes {
-        let key = change.key;
+        let key = &change.key;
         let line = match (&change.before, &change.after) {
             (_, Some(after)) if !change.changed() => format!("{key} = {after} (already)"),
             (Some(before), Some(after)) => format!("{key} = {after} (was {before})"),
             (None, Some(after)) => format!("{key} = {after} (was not set)"),
+            (Some(before), None) if config_edit::setting(key).is_none() => {
+                format!("{key} removed (was {before})")
+            }
             (Some(before), None) => format!("{key} removed (was {before}): its default applies"),
             (None, None) => format!("{key} is not set"),
         };
@@ -255,9 +258,10 @@ Wrote /mnt/data/config/nails.toml.
             printed.stderr
         );
         assert!(
-            printed
-                .stderr
-                .ends_with(" config unset persona.mode` takes it out of the file\n"),
+            printed.stderr.ends_with(
+                " config unset --config /nonexistent/config/nails.toml persona.mode` takes it \
+                     out of the file\n"
+            ),
             "{}",
             printed.stderr
         );

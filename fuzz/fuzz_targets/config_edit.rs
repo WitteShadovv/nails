@@ -46,9 +46,9 @@ fuzz_target!(|data: &[u8]| {
         for edit in &edits {
             let wanted = match edit {
                 Edit::Set(_, value) => Some(value.to_toml()),
-                Edit::Unset(_) => None,
+                Edit::Unset(_) | Edit::Drop(_) => None,
             };
-            let setting = edit.setting();
+            let setting = edit.setting().expect("the edits are of settings");
             let value = value_of(&written, setting);
             assert!(
                 same_option(value.as_ref(), wanted.as_ref()),
@@ -76,7 +76,7 @@ fn edits(lines: &str) -> Vec<Edit> {
         let Some(setting) = words.next().and_then(setting) else {
             continue;
         };
-        if edits.iter().any(|edit| edit.setting() == setting) {
+        if edits.iter().any(|edit| edit.setting() == Some(setting)) {
             continue;
         }
         let words: Vec<String> = words.map(str::to_string).collect();
@@ -102,7 +102,7 @@ fn value_of(table: &toml::Table, setting: &edit::Setting) -> Option<toml::Value>
 fn without(table: &toml::Table, edits: &[Edit]) -> toml::Table {
     let mut table = table.clone();
     for edit in edits {
-        let setting = edit.setting();
+        let setting = edit.setting().expect("the edits are of settings");
         match setting.table() {
             None => {
                 table.remove(setting.name());

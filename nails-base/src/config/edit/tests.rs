@@ -233,10 +233,10 @@ fn a_list_takes_one_word_per_entry() {
 #[test]
 fn an_unknown_key_names_the_closest_setting() {
     assert_eq!(
-        unknown_key("window.emergancy"),
+        unknown_key("window.emergancy", None),
         "unknown key `window.emergancy` (did you mean `window.emergency`?)"
     );
-    assert!(unknown_key("colour").starts_with("unknown key `colour`"));
+    assert!(unknown_key("colour", None).starts_with("unknown key `colour`"));
     assert!(setting("persona").is_none());
     assert!(setting("persona.mode.x").is_none());
 }
@@ -245,7 +245,7 @@ fn an_unknown_key_names_the_closest_setting() {
 fn a_retired_key_is_no_setting_and_says_how_to_take_it_out() {
     for retired in RETIRED {
         assert!(setting(retired.key).is_none(), "{}", retired.key);
-        let said = unknown_key(retired.key);
+        let said = unknown_key(retired.key, None);
         assert!(
             said.contains(&format!(" config unset {}`", retired.key)),
             "{said}"
@@ -681,13 +681,59 @@ fn a_setting_named_twice_a_bad_value_and_a_file_that_is_not_toml_are_refused() {
         ],
     )
     .unwrap_err();
-    assert_eq!(error, EditError::Repeated("persona.mode"));
+    assert_eq!(error, EditError::Repeated("persona.mode".into()));
     let error = apply("", &[set("persona.mode", string("separate-user"))]).unwrap_err();
     assert!(matches!(error, EditError::Value(_)), "{error}");
     let error = apply("minimum_space_mb = \n", &[unset("minimum_space_mb")]).unwrap_err();
     assert!(matches!(error, EditError::Syntax(_)), "{error}");
     let error = apply("a = 1\na = 2\n", &[unset("minimum_space_mb")]).unwrap_err();
     assert!(matches!(error, EditError::Syntax(_)), "{error}");
+}
+
+/// Whatever a file has where nothing reads it any more, `unset` takes it out
+/// by the name the loader gives it, and no comment or other key goes with it.
+#[test]
+fn whatever_is_retired_goes_by_the_name_the_loader_gives_it() {
+    for text in [
+        "[persona]\nfoo = 1\nmode = \"x\"  # mine\n",
+        "# a\n[persona.foo]  # b\nbar = 1  # c\n# end",
+        "persona.foo.bar = 1  # a\npersona.\"a.b\" = 2\n",
+        "persona = { foo = 1, mode = [1] }  # a\n",
+        "persona = { foo.bar = 1, baz = 2 }\n",
+        "[persona.mode]\n# a\nx = 1\n[persona.mode.deep]  # b\n",
+        "persona = 5  # a\n",
+        "# a\n[[persona]]\nx = 1  # b\n[[persona]]\n",
+        "[[backend_watch.foo]]\nx = 1  # a\n[sleep_policy.\"a b\"]\n",
+        "[minimum_space_mb]\nx = 1  # a\n[session_mounts.alert]\n",
+    ] {
+        let top = "hidden_volume_root = \"/mnt/hv\"\nlog_path = \"/mnt/hv/l\"  # log\n";
+        let text = format!("{top}{text}");
+        let path = Path::new("/x/nails.toml");
+        let named = LoadedConfig::parse(path, &text).unwrap().retired().to_vec();
+        assert!(!named.is_empty(), "{text}");
+        let edits: Vec<Edit> = named.iter().map(|key| super::unset(key).unwrap()).collect();
+        let result = apply(&text, &edits).unwrap();
+        for change in &result.changes {
+            assert!(
+                change.before.is_some() && change.after.is_none(),
+                "{change:?}"
+            );
+        }
+        let left = LoadedConfig::parse(path, &result.text).unwrap();
+        assert!(left.retired().is_empty(), "{text}\n{}", result.text);
+        assert_eq!(left.config.log_path, Path::new("/mnt/hv/l"));
+        assert_eq!(sorted_comments(&result.text), sorted_comments(&text));
+        let again = apply(&result.text, &edits).unwrap();
+        assert_eq!(again.text, result.text);
+    }
+    for key in [
+        "colour",
+        "window.foo",
+        "session_mounts.foo",
+        "personas.mode",
+    ] {
+        assert!(super::unset(key).is_none(), "{key}");
+    }
 }
 
 #[test]
@@ -704,12 +750,12 @@ fn the_changes_say_what_each_edit_did() {
         result.changes,
         vec![
             Change {
-                key: "minimum_space_mb",
+                key: "minimum_space_mb".into(),
                 before: Some(toml::Value::Integer(750)),
                 after: Some(toml::Value::Integer(1000)),
             },
             Change {
-                key: "persona.mode",
+                key: "persona.mode".into(),
                 before: None,
                 after: Some(toml::Value::String("fresh-home".into())),
             },
@@ -849,10 +895,10 @@ proptest! {
         let result = apply(&text, &edits).expect("every edit fits the generated documents");
         let after: toml::Table = result.text.parse().unwrap_or_else(|e| panic!("{e}:\n{}", result.text));
         for setting in SETTINGS {
-            let edit = edits.iter().find(|edit| edit.setting() == setting);
+            let edit = edits.iter().find(|edit| edit.setting() == Some(setting));
             let expected = match edit {
                 Some(Edit::Set(_, value)) => Some(value.to_toml()),
-                Some(Edit::Unset(_)) => None,
+                Some(Edit::Unset(_) | Edit::Drop(_)) => None,
                 None => read(&before, setting),
             };
             prop_assert_eq!(read(&after, setting), expected, "{}:\n{}", setting.key, result.text);

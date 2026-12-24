@@ -161,9 +161,9 @@ fn a_file_with_retired_keys_warns_and_blocks_nothing() {
             .stderr(predicate::str::contains(
                 "nothing reads `persona.mode`, `minimum_space_mb` any more",
             ))
-            .stderr(predicate::str::contains(
-                "config unset persona.mode minimum_space_mb`",
-            ));
+            .stderr(predicate::str::contains(format!(
+                "config unset --config {path} persona.mode minimum_space_mb`",
+            )));
     }
 }
 

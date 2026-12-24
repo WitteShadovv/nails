@@ -25,7 +25,7 @@
 //! reads the file with ([`LoadedConfig::parse`](super::LoadedConfig::parse))
 //! before anything is written.
 
-use crate::next_step::{NextStep, sudo_line};
+use std::path::Path;
 
 mod document;
 mod removal;
@@ -161,13 +161,31 @@ pub fn retired(key: &str) -> Option<&'static Setting> {
     RETIRED.iter().find(|setting| setting.key == key)
 }
 
+/// Whether nothing reads `key` any more: a retired key, a table that is
+/// retired as a whole, or anything a file has in one.
+fn is_retired(key: &str) -> bool {
+    let table = key.split_once('.').map_or(key, |(table, _)| table);
+    retired(key).is_some() || super::retired::TABLES.contains(&table)
+}
+
+/// The edit that removes `key`, a setting or anything nothing reads any more;
+/// `None` for any other key.
+pub fn unset(key: &str) -> Option<Edit> {
+    match setting(key) {
+        Some(setting) => Some(Edit::Unset(setting)),
+        None => is_retired(key).then(|| Edit::Drop(key.to_string())),
+    }
+}
+
 /// The sentence for a key that is not a setting, with the closest one when
-/// the key looks like a typo of it.
-pub fn unknown_key(key: &str) -> String {
-    if retired(key).is_some() {
+/// the key looks like a typo of it. `config` is the file the command was
+/// given, if any, which the line for a retired key names.
+pub fn unknown_key(key: &str, config: Option<&Path>) -> String {
+    if is_retired(key) {
+        let path = super::discover_config_path(config);
         return format!(
-            "nothing reads `{key}` any more; `{} {key}` takes it out of the file",
-            sudo_line(NextStep::ConfigUnset)
+            "nothing reads `{key}` any more; `{}` takes it out of the file",
+            super::retired::unset_line(&path, &[key.to_string()])
         );
     }
     let keys: Vec<&str> = SETTINGS.iter().map(|setting| setting.key).collect();
@@ -321,13 +339,25 @@ pub enum Edit {
     Set(&'static Setting, Value),
     /// Remove the setting from the file, so its default applies.
     Unset(&'static Setting),
+    /// Remove a key nothing reads any more, whatever it holds: a value, or a
+    /// table with all its keys.
+    Drop(String),
 }
 
 impl Edit {
-    /// The setting this edit changes.
-    pub fn setting(&self) -> &'static Setting {
+    /// The setting this edit changes; `None` for a key that is none.
+    pub fn setting(&self) -> Option<&'static Setting> {
         match self {
-            Edit::Set(setting, _) | Edit::Unset(setting) => setting,
+            Edit::Set(setting, _) | Edit::Unset(setting) => Some(setting),
+            Edit::Drop(_) => None,
+        }
+    }
+
+    /// The key this edit changes.
+    pub fn key(&self) -> &str {
+        match self {
+            Edit::Set(setting, _) | Edit::Unset(setting) => setting.key,
+            Edit::Drop(key) => key,
         }
     }
 }
@@ -336,8 +366,8 @@ impl Edit {
 /// does not set the key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
-    /// The setting's key.
-    pub key: &'static str,
+    /// The key.
+    pub key: String,
     /// The value the file held.
     pub before: Option<toml::Value>,
     /// The value the file holds after the edit.
@@ -371,7 +401,7 @@ pub enum EditError {
     Value(String),
     /// One request names a setting twice, so one edit would undo the other.
     #[error("`{0}` is named twice")]
-    Repeated(&'static str),
+    Repeated(String),
     /// The file holds something else where the setting goes: a table the
     /// setting's table is not (`persona = 5`), or a table where its value is.
     #[error("`{key}` cannot be changed: `{at}` is {found} in the file")]
@@ -397,9 +427,9 @@ pub enum EditError {
 /// goes.
 pub fn apply(text: &str, edits: &[Edit]) -> Result<Edited, EditError> {
     for (index, edit) in edits.iter().enumerate() {
-        let key = edit.setting().key;
-        if edits[..index].iter().any(|seen| seen.setting().key == key) {
-            return Err(EditError::Repeated(key));
+        let key = edit.key();
+        if edits[..index].iter().any(|seen| seen.key() == key) {
+            return Err(EditError::Repeated(key.to_string()));
         }
         if let Edit::Set(setting, value) = edit {
             setting.check(value).map_err(EditError::Value)?;
