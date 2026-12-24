@@ -20,6 +20,13 @@ Two boots of the decoy, each under a window over every writable drive:
    instant) is judged by the strict verdict, with the canary scan. The flow
    cells judge ``activate``'s own ``decoy-down`` phase against a control;
    this cell does not repeat that.
+
+Before the windows open, two more rows on the decoy. :func:`decoy_flake`:
+``init`` from a flake in the decoy's ``/etc/nixos``, the operator's own
+configuration under its ordinary name, leaves that directory as it was: no lock
+file, no access time. :func:`references`: ``check`` passes whole beside such
+a neutral ``/etc/nixos``, and refuses (``suspicious-nails-reference``) once a
+file there names the volume or NAILS.
 """
 
 from __future__ import annotations
@@ -72,6 +79,24 @@ GROUPS = "dumpe2fs /dev/disk/by-label/decoy 2>/dev/null | grep -E '^Group |free 
 STAMP = "/root/kexec-init-stamp"
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
+
+
+#: The decoy's own configuration directory.
+DECOY_CONFIG = "/etc/nixos"
+#: ``check``, run by the installed program's path.
+CHECK = flow.ACTIVATE.removesuffix("activate") + "check"
+#: The kept check of the decoy's configuration, and lines it must refuse.
+REFERENCE = "suspicious-nails-reference"
+NAMING = (
+    f"# the volume is mounted at {flow.MNT}",
+    '{ fileSystems."/x".device = "/dev/mapper/volume"; }',
+    "{ imports = [ ./nails/configuration.nix ]; }",
+)
+#: The residue catalog's rows this cell proves (:func:`references`); a unit
+#: test of nails-forensics holds the catalog to it.
+ROWS = ("nixos-config-reference",)
+#: Every entry of the decoy's configuration directory with its times.
+TIMES = f"find {DECOY_CONFIG} -printf '%p %s %A@ %T@ %C@\\n' | LC_ALL=C sort"
 
 
 @dataclass(frozen=True)
@@ -185,6 +210,66 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
     )
 
 
+def marked(output: str, name: str) -> str:
+    """The mark ``check``'s report gives the check ``name``, or nothing."""
+    for line in output.splitlines():
+        mark, _, rest = line.partition(" ")
+        if rest.strip().startswith(f"{name}: "):
+            return mark
+    return ""
+
+
+def _decoy_config(init: Init) -> str:
+    return (
+        f"rm -rf {DECOY_CONFIG} && "
+        f"cp -r --no-preserve=mode {init.operator} {DECOY_CONFIG} && sync"
+    )
+
+
+def decoy_flake(machine: Any, init: Init) -> list[str]:
+    """``init`` from the decoy's own ``/etc/nixos``, ended at two passwords
+    that differ, which it asks for once it has evaluated the flake."""
+    # The first listing sets the directories' own access times.
+    machine.succeed(_decoy_config(init), TIMES)
+    before = machine.succeed(TIMES)
+    status, output = machine.execute(
+        f"set -o pipefail; printf 'a\\nb\\n' | {PROGRAM} init {DECOY_CONFIG}#host 2>&1",
+        timeout=INIT_WAIT,
+    )
+    failures = []
+    if status == 0 or "(init-password)" not in output:
+        failures.append(f"init from the decoy's flake ended {status}: {output[-600:]}")
+    after = machine.succeed(TIMES)
+    if after != before:
+        failures.append(f"init changed the decoy's flake: {before!r} -> {after!r}")
+    if OPERATOR != DECOY_CONFIG:
+        machine.succeed(f"rm -rf {DECOY_CONFIG}")
+    return failures
+
+
+def references(machine: Any, init: Init) -> list[str]:
+    """``check`` beside a neutral ``/etc/nixos``, then beside each line of
+    :data:`NAMING`. The neutral one stays for the entry."""
+    failures = []
+    machine.succeed(_decoy_config(init))
+    status, output = machine.execute(f"{flow._scoped(CHECK)} 2>&1", timeout=300)
+    if status != 0 or marked(output, REFERENCE) != "ready":
+        failures.append(f"check beside a neutral one ended {status}: {output}")
+    extra = f"{DECOY_CONFIG}/extra.nix"
+    for line in NAMING:
+        machine.succeed(f"printf '%s\\n' {shlex.quote(line)} > {extra}")
+        status, output = machine.execute(f"{flow._scoped(CHECK)} 2>&1", timeout=300)
+        if status == 0 or marked(output, REFERENCE) != "refused":
+            failures.append(f"check does not refuse {line!r}: {output}")
+    status, output = machine.execute(
+        f"echo no | {flow._scoped(flow.ACTIVATE)} 2>&1", timeout=300
+    )
+    if status == 0 or "(kept-check)" not in output:
+        failures.append(f"activate does not refuse {NAMING[-1]!r}: {output}")
+    machine.succeed(f"rm {extra}; sync")
+    return failures
+
+
 def setup(
     create_machine: Callable[..., Any],
     inputs: flow.Inputs,
@@ -198,6 +283,7 @@ def setup(
     machine = boot.machine
     failures: list[str] = []
     _prepare(machine, layout, init)
+    failures += decoy_flake(machine, init)
     before = machine.succeed(GROUPS).splitlines()
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
@@ -294,6 +380,7 @@ def session(
             f"printf {flow._settings(inputs.stack)} > {flow.MNT}/etc/nails/kexec.conf",
             "sync",
         )
+        failures += references(machine, init)
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         machine.execute(
             f"(printf 'yes\\n' | {flow._scoped(flow.ACTIVATE)}) "

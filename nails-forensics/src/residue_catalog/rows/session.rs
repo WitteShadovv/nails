@@ -5,7 +5,7 @@
 //! causes to be written. Data only; [`super`] concatenates them into the
 //! catalog, session classes first.
 
-use super::CHECKS_CELL;
+use super::{CHECKS_CELL, INIT_CELL};
 use crate::residue_catalog::{
     Channel, E2e, Platforms, Probe, ProbeSeverity, ResidueClass, ResidueKind,
 };
@@ -292,7 +292,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("artifact-files"),
         mitigation: "Take the line out, and keep a configuration of the volume's own on the volume (`<volume>/nixos`). verify finds only the link and the import line of earlier releases there; the pre-flight check reads every .nix file.",
         doc_anchor: "decoy-requirements.md#nixos",
-        e2e: E2e::None("the check is unit tested; no kexec cell asserts this row yet"),
+        e2e: E2e::Kexec(INIT_CELL),
         residual: false,
         conclusion: None,
     },

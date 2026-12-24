@@ -21,6 +21,17 @@ class InitCellTest(unittest.TestCase):
             ["1:5:6 -> 1:4:6"],
         )
 
+    def test_marked_reads_the_reports_mark(self) -> None:
+        output = (
+            "ready    hidden-volume: fine\n"
+            "refused  suspicious-nails-reference: /etc/nixos names it\n"
+            "         fix: take suspicious-nails-reference: out\n"
+        )
+        self.assertEqual(init_cell.marked(output, init_cell.REFERENCE), "refused")
+        self.assertEqual(init_cell.marked(output, "hidden-volume"), "ready")
+        self.assertEqual(init_cell.marked(output, "swap"), "")
+        self.assertTrue(init_cell.CHECK.endswith("/nails-kexec check"))
+
     def test_beyond_idle(self) -> None:
         self.assertEqual(init_cell.beyond_idle({"a"}, {"a", "b"}), [])
         self.assertEqual(

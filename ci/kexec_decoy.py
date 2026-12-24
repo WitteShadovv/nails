@@ -135,7 +135,7 @@ LOCK_HOLDER = (
     "fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(3600)"
 )
 
-FAULTS = (
+FAULTS: tuple[Fault, ...] = (
     Fault(
         name="a persistent journal",
         setup="mkdir -p /etc/systemd/journald.conf.d /var/log/journal; "
