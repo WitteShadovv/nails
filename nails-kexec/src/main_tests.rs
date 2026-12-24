@@ -60,7 +60,7 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
     ] {
         assert_eq!(refusal(verb), Some("core-dump"));
     }
-    // Said before the terminal is known not to be recorded.
+    // Said to an operator who may not be root: no word the decoy may not hold.
     let text = dump_refusal(&Verb::Check, &error).expect("refused").text.to_ascii_lowercase();
     assert_eq!(crate::checks::WITHHELD.iter().find(|word| text.contains(**word)), None);
     for verb in
@@ -68,4 +68,22 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
     {
         assert_eq!(refusal(verb), None);
     }
+}
+
+#[test]
+fn a_recorded_terminal_is_refused_before_the_core_dumps() {
+    let dumps = || Refusal::new("core-dump", "on");
+    let recorded = || Err(Refusal::new("terminal-recorded", "by script"));
+    for verb in [
+        Verb::Activate { kernel: None },
+        Verb::Check,
+        Verb::Init { source: "/x#y".into() },
+        Verb::Clone { with: Vec::new() },
+    ] {
+        assert_eq!(first_refusal(&verb, dumps(), recorded).id, "terminal-recorded");
+        assert_eq!(first_refusal(&verb, dumps(), || Ok(())).id, "core-dump");
+    }
+    // The others never ask, so neither does this.
+    let asked = || -> Result<(), Refusal> { panic!("asked") };
+    assert_eq!(first_refusal(&Verb::Status, dumps(), asked).id, "core-dump");
 }

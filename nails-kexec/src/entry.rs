@@ -33,7 +33,8 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
         return ExitCode::from(2);
     };
     if let Some(refusal) = core_dumps.and_then(|error| dump_refusal(&verb, &error)) {
-        say(&refusal.to_string());
+        let recorded = || unrecorded_root().map(drop);
+        crate::readiness::say_refused(&first_refusal(&verb, refusal, recorded));
         return ExitCode::FAILURE;
     }
     let done = match verb {
@@ -146,6 +147,21 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
             format!("cannot turn core dumps off for this program: {error}"),
         )),
     }
+}
+
+/// Which refusal `verb` says where core dumps stay on ([`dump_refusal`]
+/// gave `dumps`): a verb that asks `recorded` first of all ([`unrecorded_root`])
+/// asks it here too, so nothing is said on a terminal that is recorded.
+fn first_refusal(
+    verb: &Verb,
+    dumps: Refusal,
+    recorded: impl FnOnce() -> Result<(), Refusal>,
+) -> Refusal {
+    let asks = matches!(
+        verb,
+        Verb::Activate { .. } | Verb::Check | Verb::Init { .. } | Verb::Clone { .. }
+    );
+    if asks { recorded().err().unwrap_or(dumps) } else { dumps }
 }
 
 /// Whether `systemctl` says `unit` is active; without it, not.
