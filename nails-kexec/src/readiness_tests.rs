@@ -158,10 +158,10 @@ fn a_refusal_of_the_hardware_hides_no_other() {
     let root = File::open(empty.path()).expect("open the volume");
     let mut report = Report::default();
     let disk = nails_fence::sysfs::DevNum { major: 8, minor: 0 };
-    computer_checks(&mut report, &sys, (disk, 1), &root);
-    assert_eq!(report.0.len(), 5, "{report:?}");
+    computer_checks(&mut report, &sys, (disk, 1), &root, empty.path());
+    assert_eq!(report.0.len(), 4, "{report:?}");
     let refused = report.0.iter().filter(|line| line.mark == Mark::Refused).count();
-    assert!(refused >= 4, "{report:?}");
+    assert!(refused >= 3, "{report:?}");
     assert!(!report.is_ready());
 }
 
