@@ -1421,10 +1421,11 @@ run on NixOS only.
   `kexec-clone-f45-kexec` and `kexec-clone-f45-halt` end it with `kexec -f`
   and `halt -f`: each must end in a power-off.
 - In every clone cell that enters, a person's account runs `sudo /nails status`
-  in the session, with the password given to `init --clone`. The Debian cells
-  and those on Ubuntu 26.04, `kexec-clone-arch-deactivate` and
+  in the session, with the password given to `init --clone`. The Debian cells,
+  `kexec-clone-u2404`, `kexec-clone-u2604`, `kexec-clone-arch-deactivate` and
   `kexec-clone-f44-deactivate` end the session by `sudo /nails deactivate` from
-  that account, and `kexec-clone-u2404` by `sudo /nails emergency`.
+  that account, and `kexec-clone-u2604-sb` by `sudo /nails emergency`. The two
+  cells of the quick endings end it by those.
 - `kexec-clone-d13-posture` is the Debian cell with power-profiles-daemon and
   UPower on the decoy. In the session it checks the posture: the vendor and
   firmware-setting daemons are masked, the restorers' state directories are on

@@ -313,7 +313,6 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": NOBLE,
         "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
-        "end": "emergency",
     },
     # It enters by the daily line of docs/kexec-preview.md. A stock 26.04
     # loads no AppArmor profile for the line's `unshare`; the log names any.
@@ -328,6 +327,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
         "secure_boot": True,
+        "end": "emergency",
     },
     # The decoy's kernel is updated after the clone (Ubuntu 24.04's HWE
     # kernel, a newer release), and the decoy restarts into it: in lockdown
@@ -492,7 +492,7 @@ out() { printf '\nPROBE %s\n' "$*" > /dev/ttyS0; }
 [ -e /etc/cell-marker ] || exit 0
 # The session's program as the guide has a person run it: logged in, by sudo,
 # with the password they gave the copy.
-person() { echo 'HIDDEN' | runuser -l op -c "sudo -S -p '' /nails $1"; }
+person() { echo 'HIDDEN' | su - op -c "sudo -S -p '' /nails $1"; }
 out begin
 state=$(timeout 600 systemctl is-system-running --wait)
 out state=$state
@@ -563,8 +563,17 @@ if [ -e /etc/cell-verbs ]; then
   person 'config path' > /run/cell-config 2>&1
   out config-exit=$?
   person verify > /run/cell-verify 2>&1
-  out verify-exit=$?
+  # 10 and 11 are its findings; anything else is a run that broke off.
+  case $? in 0 | 10 | 11) out verify=ran ;; *) out verify=broke ;; esac
   tail -n 5 /run/cell-verify | while read -r line; do out verify-line="$line"; done
+  # The start is recorded as finished once a person is logged in.
+  su - op -c 'sleep 90' < /dev/null > /dev/null 2>&1 &
+  for i in $(seq 60); do
+    person status > /run/cell-status 2>&1
+    if grep -q "^This session's start finished " /run/cell-status; then break; fi
+    sleep 1
+  done
+  out status-finished=$(grep -c "^This session's start finished " /run/cell-status)
 fi
 # For the forensic oracle's images: what the session writes on its own disk
 # and the decoy's image must not hold.
@@ -1690,7 +1699,7 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     if spec.get("account_local"):
         out |= {"local-owner": "root:root:755 root:root:755"}
     if spec.get("verbs"):
-        out |= {"config-exit": "0"}
+        out |= {"config-exit": "0", "verify": "ran", "status-finished": "1"}
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     if spec.get("ending") == "chord":
@@ -1835,9 +1844,10 @@ def verdict(
             f"the session's end ended nothing: {found.get('end-exit')} "
             f"{found.get('end-line')}"
         )
-    # 10 and 11 are its findings; anything else is a run that broke off.
-    if any(code not in ("0", "10", "11") for code in found.get("verify-exit", [])):
-        wrong.append(f"verify in the session ended {found['verify-exit']}")
+    # None where the power-off came first; over 128, its signal ended the
+    # command.
+    if any(code != "0" and int(code or 0) <= 128 for code in found.get("end-exit", [])):
+        wrong.append(f"the session's end failed: end-exit={found['end-exit']}")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
     wrong += [f"not the account's: {path}" for path in found.get("foreign-home", [])]
     return wrong

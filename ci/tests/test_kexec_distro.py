@@ -65,7 +65,7 @@ class ProbeTest(unittest.TestCase):
             ("PROBE hidden-password=no", "hidden-password"),
             ("PROBE status-exit=1", "status-exit"),
             ("PROBE status-start=0", "status-start"),
-            ("PROBE verify-exit=1", "verify"),
+            ("PROBE end-exit=1", "the session's end failed"),
             ("PROBE end-missed", "the session's end ended nothing"),
             ("PROBE foreign-homes=1", "foreign-homes"),
         ]:
@@ -109,10 +109,15 @@ class ProbeTest(unittest.TestCase):
             self.assertNotIn("ENDCOMMAND", script)
             (line,) = re.findall(r"^(.*) > /run/cell-end 2>&1$", script, re.M)
             ends[name] = line
-        for name in ("d13", "arch-deactivate", "f44-deactivate", "u2604"):
+        for name in ("d13", "arch-deactivate", "f44-deactivate", "u2404", "u2604"):
             self.assertEqual(ends[f"kexec-clone-{name}"], "person deactivate")
-        self.assertEqual(ends["kexec-clone-u2404"], "person emergency")
+        self.assertEqual(ends["kexec-clone-u2604-sb"], "person emergency")
         self.assertEqual(ends["kexec-clone-arch"], "systemctl reboot -f")
+
+    def test_an_end_the_power_off_cut_short_is_no_failure(self) -> None:
+        for line in ("PROBE end-exit=0", "PROBE end-exit=143"):
+            found = kexec_distro.probe_results([*GOOD, line])
+            self.assertEqual(kexec_distro.verdict(found), [])
 
     def test_the_wants_follow_the_cell(self) -> None:
         decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
@@ -129,10 +134,17 @@ class ProbeTest(unittest.TestCase):
                 "pvpanic": "unbound,unbound,",
                 "local-owner": owner,
                 "config-exit": "0",
+                "verify": "ran",
+                "status-finished": "1",
             },
         )
-        for key in ("pvpanic", "local-owner", "config-exit"):
+        for key in ("config-exit", "verify", "status-finished"):
+            # A line that never came fails the cell like a wrong one.
+            wrong = kexec_distro.verdict(kexec_distro.probe_results(GOOD), plain)
+            self.assertTrue(any(w.startswith(f"{key}=None") for w in wrong), wrong)
+        for key in ("pvpanic", "local-owner", "config-exit", "verify"):
             del plain[key]
+        del plain["status-finished"]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)

@@ -159,7 +159,7 @@ the copy, systemd-oomd and systemd-ssh-issue may not send to the journal's
 socket where their domains enforce, so their log lines are lost.
 
 Tested by `kexec-clone-f44` and `kexec-clone-f45`, each with SELinux enforcing,
-and by their `-kexec` and `-halt` variants.
+by their `-kexec` and `-halt` variants, and by `kexec-clone-f44-deactivate`.
 
 ### Arch
 

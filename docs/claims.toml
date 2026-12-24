@@ -1084,7 +1084,7 @@ id = "dr-fedora-cells"
 doc = "docs/decoy-requirements.md"
 anchor = "Tested by `kexec-clone-f44` and `kexec-clone-f45`, each with SELinux enforcing"
 kind = "kexec-cell"
-proof = ["kexec-clone-f44", "kexec-clone-f45", "kexec-clone-f44-kexec", "kexec-clone-f44-halt", "kexec-clone-f45-kexec", "kexec-clone-f45-halt"]
+proof = ["kexec-clone-f44", "kexec-clone-f45", "kexec-clone-f44-kexec", "kexec-clone-f44-halt", "kexec-clone-f44-deactivate", "kexec-clone-f45-kexec", "kexec-clone-f45-halt"]
 
 [[claim]]
 id = "dr-tuned-refused"
