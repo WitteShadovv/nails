@@ -3,7 +3,7 @@
 
 """Run the bundle's window as the launcher starts it and check what it loads.
 
-Usage: run-window.py <bundle> <out dir> <name>
+Usage: run-window.py <bundle> <out dir> <name> <loader fd>
 
 The window starts from the bundle's entry (gui/bin/session) as `session`, with
 one end of a socket pair as its standard input, as `nails gui` starts it, and
@@ -13,7 +13,8 @@ and waits for the hello. With the loader's log (LD_DEBUG=libs,files) the
 script checks, after a few seconds:
 
 - the window still runs, as `session` with the command line `session`;
-- every library the loader mapped lies in the bundle's gui/lib;
+- every library the loader mapped lies in the bundle's gui/lib (the loader
+  itself is named after the descriptor the entry opened it on);
 - every library the window asked for by name was found, apart from the ones
   a library only tries (ALLOWED_MISSING).
 """
@@ -37,6 +38,7 @@ INIT = re.compile(r"calling init: (\S+)")
 
 def main() -> int:
     bundle, out, name = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    loader_fd = int(sys.argv[4])
     entry = bundle / "gui/bin/session"
     lib = (bundle / "gui/lib").resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -100,6 +102,9 @@ def main() -> int:
     if not asked:
         failures.append("the loader's log names no library: did LD_DEBUG work?")
     for path in sorted(set(paths)):
+        # The loader's own name is the descriptor the entry opened it on.
+        if path == f"/proc/self/fd/{loader_fd}":
+            continue
         if Path(os.path.normpath(path)).parent != lib:
             failures.append(f"loaded from outside the bundle: {path}")
     for soname in sorted(asked - mapped - ALLOWED_MISSING):

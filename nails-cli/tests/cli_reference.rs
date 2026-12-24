@@ -60,9 +60,10 @@ const PREVIEW_COMMANDS: &str = r"
 
 **Usage:** `sudo <root>/nails gui`
 
-Open the window, with the engine's root helper behind it. It is built only with
-the `gui` cargo feature and is hidden from `--help` while the window is not
-part of a release. It takes no arguments.
+Open the window, with the engine's root helper behind it. It is built with
+the `gui` cargo feature, which the release enables, and the release archive
+carries the window in `gui/` (see [docs/gui.md](gui.md#installing-the-window)).
+It is hidden from `--help` and takes no arguments.
 
 As root, the launcher refuses to run the window as root, decides whether the
 window may open here, and starts the root helper (`nails helper --stdio`) and

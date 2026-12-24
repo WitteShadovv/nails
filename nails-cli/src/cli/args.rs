@@ -215,7 +215,8 @@ pub enum Commands {
     Helper(HelperArgs),
     /// Open the window, with the engine's root helper behind it
     ///
-    /// Hidden while the window is not part of a release.
+    /// Hidden from `--help`: it is typed from the line the docs and the
+    /// refusals name.
     #[cfg(feature = "gui")]
     #[command(hide = true)]
     Gui,
