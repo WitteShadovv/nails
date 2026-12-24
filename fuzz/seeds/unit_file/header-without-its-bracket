@@ -1,4 +1,0 @@
-[Mount]
-What=/dev/vdb1
-[Mount
-Type=tmpfs

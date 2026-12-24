@@ -57,7 +57,7 @@ never to build or download on the decoy
   ```
 
 Each NixOS test VM gets 2 cores and 2 GB of memory, a graphical one 4 GB
-([VM test suite](../nix/e2e-tests/README.md#running-tests)). The first run
+(VM test suite). The first run
 builds NAILS and the VM images, so it takes a while.
 
 ## 1. Watch a whole session
@@ -86,7 +86,7 @@ checks each step. `-L` prints the log as it runs. The main steps, in order:
 This test looks for the file by its path and for the line in the journal. It
 does not search the raw decoy disk. Other tests of the suite read the
 powered-off decoy disk from the host; see
-[The disk-image oracle](../nix/e2e-tests/README.md#the-disk-image-oracle).
+The disk-image oracle.
 
 When the build ends without an error, every step passed. There is no special
 success message: the command just returns. If a step fails, the build fails
@@ -94,7 +94,7 @@ and the log shows where. A second run reuses the result and returns at once,
 with no log and no VM. `nix log .#e2e.session-lifecycle` prints the stored log.
 Add `--rebuild` to run the VM again, or use the interactive driver below. The
 test is
-[`session-lifecycle.nix`](../nix/e2e-tests/tests/session/session-lifecycle.nix).
+`session-lifecycle.nix`.
 
 ## 2. See what NAILS prints
 
@@ -135,7 +135,7 @@ the plain decoy after the last cold boot. For the sessions, watch its log.
 
 The same prompt opens with `./scripts/run-e2e-tests.sh -i session-lifecycle`
 inside `nix develop`. See the
-[VM test suite](../nix/e2e-tests/README.md#running-tests) for more.
+VM test suite for more.
 
 Two things in the test VM differ from a real setup:
 
@@ -164,7 +164,7 @@ These download the pinned cloud image first. Fedora 44 and 45, Cloud edition,
 are provisional until a run on real hardware has passed. Arch is refused: it
 has no validated backend yet. See
 [Requirements](using-nails.md#requirements) and the
-[distribution tier](../nix/e2e-tests/README.md#portable-distribution-tier-nixdistro-tests).
+distribution tier.
 
 ## 5. By hand, in a VM of your own
 

@@ -11,7 +11,6 @@ members = [
     "nails-kexec",
     "nails-oracle",
     "nails-platform",
-    "nails-session",
     "nails-sys",
     "nails-teardown",
     "nails-tripwire",

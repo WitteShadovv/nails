@@ -53,7 +53,7 @@ Read these before relying on NAILS, in roughly this order.
 | [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, the root-only tests. |
 | [Testing strategy](testing-strategy.md) | Which test tier covers what, and the mock policy. |
 | [Try NAILS in a virtual machine](try-it.md) | Running a whole session in the project's own VM tests, and what a VM run does and does not show. |
-| [VM test suite](../nix/e2e-tests/README.md) | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
+| VM test suite | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
 | [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
 | [Installing the kexec entry](kexec-install.md) | The preview's install steps per distribution (NixOS, Debian, Ubuntu, Fedora, Arch), what the decoy needs, the settings file and the first entry. |
 | [What the kexec entry refuses](kexec-refusals.md) | What a stock install of each distribution must change, and every identifier the preview prints, with what to do. |

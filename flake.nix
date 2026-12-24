@@ -7,13 +7,6 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Boots real Debian/Ubuntu cloud images on the NixOS test driver, so the
-    # overlay-only backend is exercised on a non-NixOS host. See
-    # nix/distro-tests/. flake.lock must be regenerated on a networked host to
-    # pin this input; the development sandbox cannot fetch it.
-    # nix-vm-test keeps its own nixpkgs: it drives the NixOS test driver with a
-    # command line that newer drivers reject, so it must not follow ours.
-    nix-vm-test.url = "github:numtide/nix-vm-test";
   };
 
   outputs =
@@ -21,7 +14,6 @@
       self,
       nixpkgs,
       rust-overlay,
-      nix-vm-test,
       ...
     }:
     let
@@ -90,7 +82,6 @@
         ./nails-kexec
         ./nails-oracle/Cargo.toml
         ./nails-platform
-        ./nails-session
         ./nails-sys
         ./nails-teardown
         ./nails-tripwire
@@ -457,37 +448,19 @@
             printf '%s  %s\n' "$binary_sha256" "nails" >> "$out/checksums.txt"
           '';
 
-      rawE2eTests = import ./nix/e2e-tests { inherit self pkgs nixpkgs; };
-      e2eTests = lib.filterAttrs (name: _: !(lib.hasPrefix "_" name)) rawE2eTests;
+      # The distribution image table (nix/distro-tests/images.nix), plain data
+      # the `distro-images` check serialises to force its evaluation.
+      distroImages = {
+        table = import ./nix/distro-tests/images.nix { inherit pkgs; };
+      };
 
-      # The portable distribution smoke suite (Debian/Ubuntu on nix-vm-test).
-      # Kept separate from the NixOS `e2e` set: it uses a different driver input
-      # and its own CI tier. `_metadata` is the plain data the ci.e2e distro
-      # planner reads.
-      rawDistroTests = import ./nix/distro-tests { inherit self pkgs nix-vm-test; };
-      distroTests = lib.filterAttrs (name: _: !(lib.hasPrefix "_" name)) rawDistroTests;
-      distroMetadata = rawDistroTests._metadata;
-      distroImages = rawDistroTests._images;
-
-      # The kexec harness: its own directory and Python package, beside the
-      # soft-reboot suites and sharing none of their test files. Its cells
-      # boot the packaged nails-init, the static build above.
+      # The kexec harness, the VM tests of the entry: its cells boot the
+      # packaged nails-init, the static build above, and the flow and clone
+      # cells run the entry program beside it.
       kexecTests = import ./nix/kexec-tests {
         inherit pkgs nixpkgs;
         init = nails-init;
         kexec = nails-kexec;
-      };
-      e2eTestMetadata = {
-        # Research spikes, soak and media tests build as `e2e.<name>` but are
-        # not runner targets: they stay out of the nightly and `--affected`.
-        availableTargets = lib.subtractLists (
-          rawE2eTests._researchTargets ++ rawE2eTests._soakTargets ++ rawE2eTests._mediaTargets
-        ) (builtins.attrNames e2eTests);
-        leafTests = rawE2eTests._testNames;
-        groups = rawE2eTests._groups;
-        # Former test names that now run as scenarios of a merged test.
-        aliases = rawE2eTests._aliases;
-        timeouts = lib.mapAttrs (_: meta: meta.timeout) rawE2eTests._meta;
       };
     in
     {
@@ -508,10 +481,6 @@
       # `nix flake check` and `nix flake show` do not descend into
       # legacyPackages, which also holds the plain-data metadata.
       legacyPackages.${system} = {
-        e2e = e2eTests;
-        e2e-metadata = e2eTestMetadata;
-        e2e-distro = distroTests;
-        e2e-distro-metadata = distroMetadata;
         kexec = kexecTests;
         # The program that builds the archinstall test image, which the
         # test-images workflow runs and publishes (needs KVM and the network).
@@ -531,7 +500,6 @@
           kexecTests
           ;
         guiFontsConf = guiTestFontsConf;
-        e2eMetadata = e2eTestMetadata;
       };
 
       devShells.${system}.default = pkgs.mkShell {

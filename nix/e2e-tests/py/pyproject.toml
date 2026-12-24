@@ -1,5 +1,5 @@
 # Build metadata for the in-VM helper package. The NixOS test driver installs
-# it through `extraPythonPackages` (nix/e2e-tests/default.nix); it is never
+# it through `extraPythonPackages` (nix/kexec-tests/default.nix); it is never
 # published. Repository-wide ruff and mypy configuration lives in the top-level
 # pyproject.toml, which the `e2e-helpers` flake check points at this tree.
 [build-system]
@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nails-e2e"
 version = "0"
-description = "In-VM helpers for the NAILS NixOS end-to-end test driver."
+description = "The block-write oracle core of the NAILS VM tests."
 requires-python = ">=3.14"
 
 [tool.setuptools.packages.find]

@@ -1,38 +1,30 @@
-"""Run resolved E2E tests and record their outcomes and durations.
+"""Build VM tests and record their outcomes and durations, for the kexec
+harness (ci/kexec.py).
 
-Two ways to run a set of tests:
-
-* ``run_build`` builds every resolved attribute in one ``nix build
-  --keep-going -L``, so VMs that do not share a dependency run in parallel,
-  one failure does not abandon the rest, and a test that already passed with
-  the same derivation is substituted from a binary cache instead of booting.
-* ``run_drivers`` builds each test's ``.driver`` and executes it directly, so
-  every test boots even when a cached result exists. The nightly run uses it
-  to catch tests that only pass by being cached.
+``run_build`` builds every resolved attribute in one ``nix build --keep-going
+-L``, so VMs that do not share a dependency run in parallel, one failure does
+not abandon the rest, and a test that already passed with the same derivation
+is substituted from a binary cache instead of booting.
 
 A test whose output is missing from the store after its build failed. Failed
 tests can be retried; one that passes on a retry is a flaky pass, reported as
 FLAKY rather than hidden. A test of the kexec harness is judged by a strict
 oracle, and one with a write it found is never retried: it may run once more
 only when its log shows that no oracle window opened (:func:`retry_refusal`).
-A run that must boot every test (``require_boot``)
-fails a test that was not built in it, because the store or a binary cache
-already held its output, rather than count an earlier run's pass. Durations
-are written as the same ``{"test","result","seconds"}`` JSON lines the weight
-tools read.
+A run that must boot every test (``require_boot``) fails a test that was not
+built in it, because the store or a binary cache already held its output,
+rather than count an earlier run's pass. Durations are written as
+``{"test","result","seconds"}`` JSON lines.
 
-Either way can run under a :class:`TimeLimit`, as a CI shard does: one attempt
-of a test runs at most a share of the run's time, so a test that hangs is
-stopped by name, its driver and VMs with it, and its log kept; and the run
-itself ends before the CI job would be cancelled, stopping whatever still
-runs, so the job can still upload the logs instead of losing them all.
+A run can go under a :class:`TimeLimit`, as a CI job does: one attempt of a
+test runs at most a share of the run's time, so a test that hangs is stopped
+by name and its log kept; and the run itself ends before the CI job would be
+cancelled, so the job can still upload the logs instead of losing them all.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import resource
 import shutil
 import signal
 import subprocess
@@ -40,7 +32,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -53,9 +45,6 @@ ACT_BUILD = 105
 RES_BUILD_LOG_LINE = 101
 _NIX_PREFIX = "@nix "
 DEFAULT_ATTR_PREFIX = ".#legacyPackages.x86_64-linux.e2e"
-# Extra time a directly executed driver gets beyond its own globalTimeout, so
-# the driver reports the timeout itself before it is killed.
-DRIVER_GRACE_SECONDS = 120
 # Of a CI job's timeout, the minutes kept for the steps around the run:
 # checking out and setting up Nix before it, and after it the drift report and
 # the upload of the durations and of the logs of failed tests.
@@ -70,29 +59,6 @@ STOP_GRACE_SECONDS = 30
 # Lines of a failed driver's log repeated on stderr, so the cause shows in the
 # job log without downloading the artifact.
 LOG_TAIL_LINES = 60
-# A directly executed driver's scratch directory is this prefix plus the eight
-# random characters of mkdtemp, in RUNNER_TEMP or else the temporary directory.
-SCRATCH_PREFIX = "e2e-"
-# A Unix socket path holds at most this many bytes (sun_path, without its
-# terminating NUL).
-SOCKET_PATH_MAX = 107
-# The longest socket below the scratch directory is virtiofsd's, which nixpkgs'
-# qemu-vm.nix puts at vm-state-<node>/tmp.XXXXXXXXXX/<share>, nix-store being
-# the longest share name. The reserve fits the suite's longest node name,
-# notify_send. ci/tests/test_e2e_run.py fails on a longer one, and on a test's
-# own share or TPM, whose sockets this budget does not count.
-NODE_NAME_RESERVE = 11
-SOCKET_TAIL_BYTES = (
-    len(f"/{SCRATCH_PREFIX}XXXXXXXX/vm-state-")
-    + NODE_NAME_RESERVE
-    + len("/tmp.XXXXXXXXXX/nix-store")
-)
-# virtiofsd asks for 1,000,000 open files and settles for the hard limit it
-# inherits. Unprivileged, it holds a descriptor for every file the guest has
-# looked up, about 150,000 in a test that copies a whole NixOS closure through
-# the host store: the 65,536 of a GitHub job run out, and systemd's default
-# hard limit, 524,288, leaves room.
-MIN_HARD_OPEN_FILES = 524_288
 
 
 class RunError(Exception):
@@ -282,22 +248,6 @@ class BuildWatch:
             print(text, file=self._progress, flush=True)
 
 
-def durations_from_internal_json(
-    lines: Iterable[str],
-    drv_to_test: Mapping[str, str],
-    clock: Callable[[], float] = time.monotonic,
-) -> dict[str, TestOutcome]:
-    """Each test's outcome in a ``--log-format internal-json`` stream.
-
-    See :class:`BuildWatch`, which this feeds every line and finishes.
-    """
-    watch = BuildWatch(drv_to_test, clock)
-    for line in lines:
-        watch.feed(line)
-    watch.finish()
-    return watch.outcomes
-
-
 def write_durations(
     path: Path, tests: Sequence[str], outcomes: Mapping[str, TestOutcome]
 ) -> None:
@@ -346,36 +296,6 @@ def eval_drvs(
         batch_size=batch_size,
     )
     return {test: str(drv) for test, drv in paths.items()}
-
-
-# Host memory one running test can take: a 2 GiB guest (4 GiB for the
-# graphical profile, which the reserve absorbs), QEMU and the driver, and the
-# raw disk images the forensic tests write into the build directory. Measured
-# with virtiofs and the guest RAM in a shared memfd over a full run of the
-# suite, a test with a 2 GiB guest peaked at 2.2 GiB.
-GIB_PER_TEST = 3.5
-# Host memory kept free for the Nix daemon, the desktop and the page cache.
-RESERVED_GIB = 3.0
-
-
-def auto_jobs(meminfo: Path = Path("/proc/meminfo"), cpus: int | None = None) -> int:
-    """How many VM tests fit on this host at once, from its RAM and cores.
-
-    Every VM gets two cores, so at most one test per two host cores, and at
-    most as many tests as fit in RAM next to the reserve. A 15 GiB, 12-core
-    host gets 3.
-    """
-    total_kib = 0
-    try:
-        for line in meminfo.read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemTotal:"):
-                total_kib = int(line.split()[1])
-                break
-    except (OSError, ValueError, IndexError):
-        total_kib = 0
-    by_memory = int((total_kib / (1024 * 1024) - RESERVED_GIB) // GIB_PER_TEST)
-    cores = cpus if cpus is not None else (os.cpu_count() or 2)
-    return max(1, min(cores // 2, by_memory))
 
 
 def missing_outputs(drv_to_test: Mapping[str, str]) -> list[str]:
@@ -814,268 +734,6 @@ def _tail(path: Path, count: int) -> str:
     except OSError:
         return ""
     return "\n".join(lines[-count:])
-
-
-def build_drivers(
-    tests: Sequence[str],
-    attr_prefix: str,
-    batch_size: int | None = None,
-    workers: int | None = None,
-    limit: TimeLimit | None = None,
-) -> dict[str, Path]:
-    """Build the driver of every test and return each one's store path.
-
-    The drivers are evaluated in parallel batches like the tests themselves
-    (see :func:`eval_drvs`), then built in one ``nix build``, which builds
-    what they share once and the rest side by side. A driver that does not
-    build, or not before the ``limit``'s deadline, is a RunError.
-    """
-    drvs = evaluate.evaluate(
-        attr_prefix,
-        tests,
-        "t: t.driver.drvPath",
-        workers=workers or evaluate.auto_workers(),
-        batch_size=batch_size,
-    )
-    try:
-        completed = subprocess.run(
-            [
-                "nix",
-                "build",
-                "--no-link",
-                "--json",
-                *(f"{drv}^*" for drv in drvs.values()),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=None if limit is None else limit.left(),
-        )
-    except subprocess.TimeoutExpired:
-        raise RunError(
-            "the test drivers did not build before the run's time limit"
-        ) from None
-    if completed.returncode != 0:
-        detail = completed.stderr.strip().splitlines()[-LOG_TAIL_LINES:]
-        raise RunError(
-            "the test drivers did not build:\n" + "\n".join(detail)
-            if detail
-            else f"the test drivers did not build (exit {completed.returncode})"
-        )
-    outputs = {
-        str(built["drvPath"]): str(built["outputs"]["out"])
-        for built in json.loads(completed.stdout)
-    }
-    return {test: Path(outputs[str(drv)]) for test, drv in drvs.items()}
-
-
-def scratch_base(environ: Mapping[str, str] = os.environ) -> Path:
-    """The directory that holds the scratch directory of every driver.
-
-    In a GitHub job that is RUNNER_TEMP, which a hosted runner keeps on its
-    root disk; elsewhere the temporary directory (TMPDIR, or /tmp without one).
-    """
-    return Path(os.path.abspath(environ.get("RUNNER_TEMP") or tempfile.gettempdir()))
-
-
-def check_scratch_base(base: Path) -> None:
-    """Refuse a base too long for the drivers' sockets, or not a directory."""
-    longest = len(os.fsencode(base)) + SOCKET_TAIL_BYTES
-    if longest > SOCKET_PATH_MAX:
-        raise RunError(
-            f"{base} is too long for the drivers' scratch directories: the "
-            f"longest Unix socket below it would take {longest} bytes, and a "
-            f"socket path holds at most {SOCKET_PATH_MAX}. In a GitHub job "
-            "RUNNER_TEMP follows the runner's work folder (config.sh --work); "
-            "for a local run, set RUNNER_TEMP or TMPDIR to a directory whose "
-            f"path has at most {SOCKET_PATH_MAX - SOCKET_TAIL_BYTES} bytes."
-        )
-    if not base.is_dir():
-        raise RunError(
-            f"{base} is not a directory, so it cannot hold the drivers' scratch "
-            "directories. Create it, or point RUNNER_TEMP at one that exists."
-        )
-
-
-def open_file_warning(hard_limit: int) -> str | None:
-    """Explain why a hard open-file limit is too low for virtiofsd, or None."""
-    if hard_limit == resource.RLIM_INFINITY or hard_limit >= MIN_HARD_OPEN_FILES:
-        return None
-    return (
-        f"the hard open-file limit is {hard_limit}, below {MIN_HARD_OPEN_FILES}. "
-        "virtiofsd inherits it and can run out of descriptors in the tests that "
-        "copy a whole NixOS closure through the host store; raise it in the "
-        "calling shell first, for example with "
-        "'sudo prlimit --pid $$ --nofile=1048576:1048576'"
-    )
-
-
-def _execute_driver(
-    driver: Path,
-    timeout: float,
-    log_path: Path,
-    clock: Callable[[], float],
-    base: Path,
-) -> TestOutcome:
-    """Run one driver in a scratch directory of its own and time it.
-
-    The driver keeps every machine's state (its disks, the Nix store image and
-    the sockets of QEMU and virtiofsd) and the VLAN sockets in XDG_RUNTIME_DIR,
-    falling back to TMPDIR, which is the build directory inside a Nix build.
-    On a hosted runner XDG_RUNTIME_DIR is a small tmpfs in RAM, so both name
-    the scratch directory on disk, and removing it after the test removes the
-    VM state too. Its name is short, so that the sockets below it stay within
-    SOCKET_PATH_MAX.
-
-    The driver runs in a process group of its own, with the QEMU, virtiofsd
-    and VLAN processes it starts. A driver still running after ``timeout``
-    seconds timed out: the whole group is stopped, as it is whenever the driver
-    ends, so no VM outlives its test into the next one.
-    """
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=base))
-    env = {**os.environ, "TMPDIR": str(scratch), "XDG_RUNTIME_DIR": str(scratch)}
-    start = clock()
-    timed_out = False
-    try:
-        with log_path.open("w", encoding="utf-8") as log:
-            process = subprocess.Popen(
-                [str(driver / "bin" / "nixos-test-driver")],
-                cwd=scratch,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            try:
-                process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-            finally:
-                _stop_group(process)
-        result = "pass" if process.returncode == 0 and not timed_out else "fail"
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    return TestOutcome(result, round(clock() - start), timed_out=timed_out)
-
-
-def _stop_group(process: subprocess.Popen[bytes]) -> None:
-    """Stop every process left in a driver's process group, the driver too.
-
-    The group keeps its id while any member lives, so it is signalled after
-    the driver itself exited, too.
-    """
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            break
-        if sig == signal.SIGTERM:
-            try:
-                process.wait(timeout=STOP_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                pass
-    process.wait()
-
-
-def run_drivers(
-    tests: Sequence[str],
-    timeouts: Mapping[str, int],
-    attr_prefix: str = DEFAULT_ATTR_PREFIX,
-    durations_out: Path | None = None,
-    clock: Callable[[], float] = time.monotonic,
-    retries: int = 0,
-    log_dir: Path | None = None,
-    report: Callable[[Sequence[str], Mapping[str, TestOutcome]], None] | None = None,
-    eval_batch: int | None = None,
-    eval_workers: int | None = None,
-    limit: TimeLimit | None = None,
-) -> int:
-    """Execute every test's driver one after another, ignoring cached results.
-
-    The drivers are built first, all at once (see :func:`build_drivers`).
-    Logs of failed tests stay in ``log_dir`` (passing logs are removed), and
-    so does the log of each failed attempt before a retry; the retry, strict
-    and flaky rules match ``run_build``. A driver runs at most its own
-    timeout and a grace beyond it, and with a ``limit`` at most its share of
-    the run and no further than the run's deadline; past that it timed out and
-    is stopped with its VMs. No test starts, and none is retried, with less
-    than MIN_TEST_SECONDS left: one never started was not run. Returns 0 when
-    every test passed and 1 otherwise. Before any driver is built, a scratch
-    base that is too long for the drivers' sockets, or not a directory, raises
-    RunError, and a hard open-file limit too low for virtiofsd prints a
-    warning.
-    """
-    if not tests:
-        return 0
-    base = scratch_base()
-    check_scratch_base(base)
-    warning = open_file_warning(resource.getrlimit(resource.RLIMIT_NOFILE)[1])
-    if warning is not None:
-        print(f"warning: {warning}", file=sys.stderr)
-    keep_logs = log_dir is not None
-    logs = log_dir if log_dir is not None else Path(tempfile.mkdtemp(prefix="e2e-"))
-    drivers = build_drivers(tests, attr_prefix, eval_batch, eval_workers, limit)
-    outcomes: dict[str, TestOutcome] = {}
-    refused: set[str] = set()
-    for attempt in range(retries + 1):
-        pending = [
-            test
-            for test in tests
-            if test not in outcomes or outcomes[test].result == "fail"
-        ]
-        if attempt:
-            pending = _retryable(pending, logs, attempt, refused)
-        if not pending:
-            break
-        if attempt and limit is not None and limit.left() < MIN_TEST_SECONDS:
-            print(
-                f"no time left to retry {len(pending)} failed test(s): "
-                f"{' '.join(pending)}",
-                file=sys.stderr,
-            )
-            break
-        if attempt:
-            print(
-                f"retrying {len(pending)} failed test(s): {' '.join(pending)}",
-                file=sys.stderr,
-            )
-        for test in pending:
-            if limit is not None and limit.left() < MIN_TEST_SECONDS:
-                # A failure keeps its outcome; only a test that never ran is
-                # reported as not run.
-                if test not in outcomes:
-                    outcomes[test] = TestOutcome("fail", 0, not_run=True)
-                    print(f"{test}: not run, out of time", file=sys.stderr)
-                continue
-            print(f"running {test}", file=sys.stderr)
-            log_path = logs / f"{test}.log"
-            if attempt:
-                _keep_failed_attempt(logs, test, attempt)
-            own = timeouts.get(test, 900)
-            seconds = own + DRIVER_GRACE_SECONDS
-            if limit is not None:
-                seconds = min(seconds, limit.for_test())
-            outcome = _execute_driver(drivers[test], seconds, log_path, clock, base)
-            if outcome.result == "pass":
-                outcome.flaky = attempt > 0
-                keep_oracle_report(log_path)
-                log_path.unlink(missing_ok=True)
-            else:
-                # The driver's own global timeout ends it with a failure too.
-                outcome.timed_out = outcome.timed_out or ran_out(outcome.seconds, own)
-                print(_tail(log_path, LOG_TAIL_LINES), file=sys.stderr)
-            shown = "timed out" if outcome.timed_out else outcome.result
-            print(f"{test}: {shown} in {outcome.seconds}s", file=sys.stderr)
-            outcomes[test] = outcome
-    if not keep_logs:
-        shutil.rmtree(logs, ignore_errors=True)
-    if durations_out is not None:
-        write_durations(durations_out, tests, outcomes)
-    if report is not None:
-        report(tests, outcomes)
-    return 1 if any(o.result == "fail" for o in outcomes.values()) else 0
 
 
 def _label(outcome: TestOutcome) -> str:

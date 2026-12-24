@@ -28,10 +28,6 @@ const GRAPH: &[(&str, &[&str])] = &[
     ("nails-base", &["nails-api", "nails-sys", "nails-teardown"]),
     ("nails-platform", &["nails-base"]),
     (
-        "nails-session",
-        &["nails-base", "nails-platform", "nails-teardown"],
-    ),
-    (
         "nails-forensics",
         &["nails-base", "nails-platform", "nails-teardown"],
     ),
@@ -42,7 +38,6 @@ const GRAPH: &[(&str, &[&str])] = &[
             "nails-base",
             "nails-forensics",
             "nails-platform",
-            "nails-session",
             "nails-teardown",
         ],
     ),

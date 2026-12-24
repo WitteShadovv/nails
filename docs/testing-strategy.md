@@ -105,8 +105,8 @@ records its kernel and systemd version.
 ### (c) NixOS and distribution VM tests
 
 Whatever needs a booted system runs in the VM suites:
-[nix/e2e-tests](../nix/e2e-tests/README.md) for NixOS and the distribution
-tests in [nix/distro-tests](../nix/distro-tests/) for Debian and Ubuntu. They cover the soft-reboot in both directions,
+nix/e2e-tests for NixOS and the distribution
+tests in nix/distro-tests for Debian and Ubuntu. They cover the soft-reboot in both directions,
 emergency, recover, the forensic scans of the decoy disk after a session (on
 Debian also after a Nix install inside the session), and
 the time budgets in `performance` (the `trigger_to_settled` time of activate and
@@ -359,15 +359,12 @@ and checks more than that nothing panics or hangs:
 | --- | --- | --- |
 | `mountinfo` | a mount table and its overlay options | entries printed back as the kernel prints them parse the same; overlay layers survive NAILS's escaping and the kernel's; a lookup answers with a mount at the path asked for |
 | `utab` | libmount's `utab` and two mount tables | each line reads as libmount 2.42 reads it; across a switch only whole input lines survive, changed at most in their ID |
-| `fstab_crypttab` | a decoy's fstab, crypttab and mount table | every swap and mount the session keeps off is masked or skipped under the unit name systemd generates, a skip waits for no device that is not there, and deciding the fstab twice keeps off what deciding it once does; a crypttab device is the node systemd opens |
 | `nixos_reference` | `configuration.nix` and udev's record of the hidden volume's partition | every reference lies in the file; ASCII case changes nothing; the scan reads forward only |
 | `udev_label` | udev's record of a block device, `/run/udev/data/b<major>:<minor>` | a label read is never empty and is what the record's first `ID_FS_LABEL_ENC` decodes to; a label written in front of the record as udev writes it reads back unchanged |
 | `udev_partition_entry` | udev's record of a partition, `/run/udev/data/b<major>:<minor>` | an entry has the record's first table kind and type, and flags of 0 where the record has none, else the number its first `0x` value spells; an entry written in front of the record as udev writes one reads back unchanged |
 | `systemd_conf` | logind, journald, coredump and sleep configuration with drop-ins | the assignments are the ones the daemon applies, in order |
-| `unit_file` | a decoy's systemd unit file | the assignments of the sections NAILS reads are the ones systemd applies, in order, and a unit file systemd refuses is refused |
-| `unit_name` | the name of a mount, swap or automount unit a decoy's unit directory links | a name decodes only to a plain absolute path systemd gives that name, and a path's name decodes back to the path |
 | `exec_command` | a decoy's `ExecStart=` value | the words of each command, quoted and escaped again, split into the same command |
-| `autologin` | GDM's, SDDM's, Plasma Login Manager's and LightDM's configuration with drop-ins | the accounts listed are the ones each display manager may log in, read with its parser in each order its locale may sort the drop-ins in |
+| `crypttab` | a decoy's crypttab, which `verify`'s examiner reads | each entry has a name and a source without white space, a resolved device is the node systemd opens, and an entry written back as one line reads the same |
 | `os_release` | `/etc/os-release` | written back with os-release(5) quoting, it reads the same |
 | `config_edit` | an operator's `nails.toml`, then the edits `config set` and `config unset` make of it, one a line | an edit of a file that parses writes TOML that parses; each key set holds the value asked for and each key unset is gone, while every other key, known or not, holds what it held; every comment stays; when no value changes the file comes back byte for byte; the same edits a second time change nothing |
 | `nix_db` | the dump `run-scan.sh` writes of a decoy's Nix store database for the forensic oracle, one JSON row a line, then after a NUL the rows a session adds | the oracle reads exactly the lines a model of the row reads, one finding each, and reads each row the same under other ids, times and pages; two rows give one finding exactly when the model holds them the same; the verdict fails on exactly the added rows `before` holds none like, as added, and as removed when the session takes them away |

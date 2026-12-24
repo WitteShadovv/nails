@@ -1,0 +1,5 @@
+	# indented comment
+  swap  PARTUUID=0a1b-02   /dev/urandom   swap,cipher=aes-xts-plain64,size=256
+onefield
+data LABEL=my\x20disk - nofail,,x-systemd.device-timeout=0
+ #nbsp-name /dev/vdc none

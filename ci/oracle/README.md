@@ -389,7 +389,7 @@ writes. It compares a file by its digest, not a database by its
 rows, so a row added to a database the control cycle changed as well would
 read as noise; the distribution tests' records checks judge the rows of the
 decoy's login records instead
-([the gate](../../nix/e2e-tests/README.md#the-admission-gate-of-fedora)).
+(the gate).
 `planted.json`, beside the verdict, names each planted path with whether the
 planting made it new or changed it, and the databases it found absent.
 

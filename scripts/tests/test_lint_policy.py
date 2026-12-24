@@ -24,7 +24,6 @@ LINTED_CRATES = (
     "nails-forensics",
     "nails-init",
     "nails-kexec",
-    "nails-session",
     "nails-sys",
     "nails-teardown",
 )
