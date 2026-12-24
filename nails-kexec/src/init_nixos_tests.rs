@@ -935,7 +935,7 @@ fn a_volume_that_holds_a_store_is_not_held_to_the_floor() {
 }
 
 #[test]
-fn init_writes_each_accounts_hash_and_the_list_before_the_check() {
+fn init_writes_each_accounts_hash_and_lists_them_before_the_check() {
     let f = fake("end\\n", true);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut sys = f.system();
@@ -985,6 +985,28 @@ fn init_refuses_the_decoys_password_a_mismatch_and_no_answer_before_any_build() 
         assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password", "{given:?}");
         assert!(!f.log().contains(" build "), "{}", f.log());
         assert!(!f.root.join(crate::password::DIR).join("root").exists());
+    }
+}
+
+/// A repeated `init` that is refused or fails leaves the system that is there,
+/// so it must leave the passwords that open it too.
+#[test]
+fn an_init_that_does_not_finish_leaves_the_passwords_that_are_there() {
+    for (out, mark, id) in [
+        ("boot.loader.grub.enable\\nend\\n", None, "init-option"),
+        ("FAIL", None, "init-evaluate"),
+        ("end\\n", Some("failbuild"), "init-build"),
+    ] {
+        let f = fake(out, true);
+        let dir = f.root.join(crate::password::DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("root"), b"earlier\n").unwrap();
+        if let Some(mark) = mark {
+            std::fs::write(f.root.join(mark), b"").unwrap();
+        }
+        assert_eq!(f.run().unwrap_err().id, id);
+        assert_eq!(std::fs::read(dir.join("root")).unwrap(), b"earlier\n", "{id}");
+        assert!(!dir.join("op").exists(), "{id}");
     }
 }
 
@@ -1174,16 +1196,16 @@ mod kernel_tests {
     }
 
     /// Red team 12-23: the volume unmounted lazily (`umount -l`) while
-    /// `init` waits for the passwords. The hashes go to the volume `init`
-    /// holds open, the next Nix run refuses to start, and the directory
+    /// `init` waits for the passwords. The accounts' list goes to the volume
+    /// `init` holds open, the next Nix run refuses to start, and the directory
     /// under the mount point takes nothing at all, the `nails` link
     /// included. The fake Nix writes into its working directory and its
     /// state directory each run, as the real one does, so a run on the
     /// decoy would show.
     #[test]
-    fn a_volume_unmounted_meanwhile_takes_the_hashes_and_the_decoy_none() {
+    fn a_volume_unmounted_meanwhile_takes_the_accounts_and_the_decoy_none() {
         let name = nails_core::test_path!(
-            a_volume_unmounted_meanwhile_takes_the_hashes_and_the_decoy_none
+            a_volume_unmounted_meanwhile_takes_the_accounts_and_the_decoy_none
         );
         let _ = Rerun::new(name).in_user_mount_ns().run(|| {
             let f = fake("end\\n", true);
@@ -1217,13 +1239,10 @@ mod kernel_tests {
             assert!(left.is_empty(), "the decoy took {left:?}");
             use std::os::fd::AsRawFd;
             let volume = format!("/proc/self/fd/{}", held.as_raw_fd());
-            let hashes = Path::new(&volume).join(crate::password::DIR);
-            let mut names: Vec<String> = std::fs::read_dir(hashes)
-                .expect("the volume holds the hashes")
-                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            assert_eq!(names, ["op", "root"], "the volume took the hashes");
+            let list = Path::new(&volume).join(WRAPPER).join("accounts.nix");
+            let list = std::fs::read_to_string(list).expect("the volume holds the list");
+            assert_eq!(list, "[ \"root\" \"op\" ]\n", "the volume took the list");
+            assert!(!Path::new(&volume).join(crate::password::DIR).exists(), "no hash yet");
             let ran = Path::new(&volume).join("ran");
             assert!(ran.exists(), "the fake Nix never wrote: the test proves nothing");
         });

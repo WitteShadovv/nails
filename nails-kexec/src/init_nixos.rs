@@ -904,8 +904,14 @@ pub(crate) fn warn_to_accept(
 }
 
 /// Ask for each account's own password, refuse one that opens an account of
-/// the decoy's, and write each hash and the accounts' list into `volume`.
-fn passwords(volume: &Top, accounts: &[String], sys: &System) -> Result<(), Refusal> {
+/// the decoy's, and write the accounts' list into `volume`. Each account's
+/// hash is answered, not written: a system that is there already opens with
+/// the old ones until the new one is built.
+fn passwords(
+    volume: &Top,
+    accounts: &[String],
+    sys: &System,
+) -> Result<Vec<(String, String)>, Refusal> {
     use crate::password;
     let shadow = password::read_shadow(&sys.shadow)?;
     password::comparable(&shadow)?;
@@ -925,14 +931,11 @@ fn passwords(volume: &Top, accounts: &[String], sys: &System) -> Result<(), Refu
                 Err(refusal) => return Err(refusal),
             }
         };
-        hashes.push((name, hash));
-    }
-    // Nothing is written before every account has its password.
-    for (name, hash) in hashes {
-        password::write_hash(volume, name, &hash)?;
+        hashes.push((name.clone(), hash));
     }
     let list = password::nix_list(accounts);
-    volume.write(WRAPPER, "accounts.nix", list.as_bytes(), 0o644).map_err(write_failed)
+    volume.write(WRAPPER, "accounts.nix", list.as_bytes(), 0o644).map_err(write_failed)?;
+    Ok(hashes)
 }
 
 /// `init`'s steps on the volume at `root`.
@@ -988,7 +991,7 @@ fn init_on(
     let listing = nix.command(program, &nix.accounts_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
-    passwords(&volume, &accounts, sys)?;
+    let hashes = passwords(&volume, &accounts, sys)?;
     say("1/3 Checking the configuration");
     let check = nix.command(program, &nix.eval_args(), path.clone());
     let listed = finished(nix_run::run(check, stop), "init-evaluate", "cannot evaluate")?;
@@ -1028,6 +1031,9 @@ fn init_on(
         return Err(stopped());
     }
     say("3/3 Installing the start files");
+    for (name, hash) in &hashes {
+        crate::password::write_hash(&volume, name, hash)?;
+    }
     install(&volume, origin, &init, &top)?;
     say("Done.");
     say("Next: run `check` from the volume.");
