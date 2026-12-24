@@ -120,8 +120,8 @@ class StubMachine:
         self.taken = {False: 3, True: 0}
         self.saved = "[0]\nappId=org.kde.konsole\n"
         self.kept = ""
-        #: What each phase's look at the files open for writing finds.
-        self.held = lambda look: ""
+        #: From which look at the files open for writing on one is found.
+        self.held_from: int | None = None
         self.looks = 0
         self.cores = {"control": "/var/lib/systemd/coredump/core.x\n"}
 
@@ -140,7 +140,8 @@ class StubMachine:
         self.commands.append(command)
         if "find /proc/[0-9]*/fd" in command:
             self.looks += 1
-            return 0, self.held(self.looks)
+            held = self.held_from is not None and self.looks >= self.held_from
+            return 0, "/proc/7/fd /home/testuser/lock\n" if held else ""
         if "/etc/os-release" in command:
             return 0, "nixos 26.11\n"
         if command.startswith("id -u"):
@@ -484,9 +485,7 @@ class TraceTest(unittest.TestCase):
         for first, clean in ((4, False), (3, True), (2, True)):
             with self.subTest(first=first):
                 self.setUp()
-                self.machine.held = lambda look, first=first: (
-                    "/proc/7/fd /home/testuser/lock\n" if look >= first else ""
-                )
+                self.machine.held_from = first
                 self.run_all()
                 if clean:
                     self.trace.verdict()
