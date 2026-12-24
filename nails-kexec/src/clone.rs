@@ -542,9 +542,9 @@ fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> 
     Ok(())
 }
 
-/// A command with a clean environment: tar and chpasswd must not take
-/// options from the caller's (`TAR_OPTIONS`).
-pub(crate) fn clean(program: &str) -> Command {
+/// A command with a clean environment: tar, chpasswd and cryptsetup must not
+/// take options from the caller's (`TAR_OPTIONS`).
+pub(crate) fn clean(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
     command.env_clear().env("PATH", "/usr/sbin:/usr/bin").env("LC_ALL", "C");
     command

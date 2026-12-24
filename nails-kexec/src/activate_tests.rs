@@ -977,15 +977,16 @@ fn the_settings_are_read_whole_and_the_network_mode_judged_before_the_question()
     assert!(at(fits) < at("close::close("));
 }
 
-/// A fake cryptsetup in a directory of its own: it exits 0 when its
-/// standard input is `want`, `/dev/pts/*` for a terminal, and 1 otherwise.
+/// A fake cryptsetup in a directory of its own: it exits 0 when the shell's
+/// test `want` holds, and 1 otherwise. It runs no other program, since the
+/// `PATH` it gets need not lead to one here.
 fn fake_cryptsetup(want: &str) -> (tempfile::TempDir, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("a directory");
     let fake = dir.path().join("cryptsetup");
     let body = format!(
         "#!/bin/sh\n[ \"$*\" = 'refresh --disable-keyring -- data' ] || exit 2\n\
-         case \"$(readlink /proc/$$/fd/0)\" in {want}) exit 0 ;; *) exit 1 ;; esac\n"
+         {want} || exit 1\n"
     );
     std::fs::write(&fake, body).expect("the fake");
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("its mode");
@@ -1031,7 +1032,7 @@ fn terminal() -> std::fs::File {
 /// `/dev/null`, never the answer meant for the question.
 #[test]
 fn the_keyring_refresh_reads_no_passphrase_from_a_pipe() {
-    let (_dir, fake) = fake_cryptsetup("/dev/null");
+    let (_dir, fake) = fake_cryptsetup("[ /proc/$$/fd/0 -ef /dev/null ]");
     let (reader, mut writer) = std::io::pipe().expect("a pipe");
     writer.write_all(b"yes\n").expect("the answer");
     let (mut command, terminal) = refresh_command(&fake, "data", reader.into());
@@ -1042,10 +1043,23 @@ fn the_keyring_refresh_reads_no_passphrase_from_a_pipe() {
 /// On the operator's terminal cryptsetup asks there.
 #[test]
 fn the_keyring_refresh_asks_on_a_terminal() {
-    let (_dir, fake) = fake_cryptsetup("/dev/pts/*");
+    let (_dir, fake) = fake_cryptsetup("[ -t 0 ]");
     let (mut command, terminal) = refresh_command(&fake, "data", terminal().into());
     assert!(terminal);
     assert!(ran(&mut command), "cryptsetup did not get the terminal");
+}
+
+/// cryptsetup reads the passphrase, so nothing of the caller's environment
+/// (`sudo -E`, a root shell) reaches it. Cargo gives every test the variable
+/// looked for here.
+#[test]
+fn the_keyring_refresh_hands_over_no_environment() {
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let clean = "[ \"$PATH $LC_ALL ${CARGO_MANIFEST_DIR-none}\" = '/usr/sbin:/usr/bin C none' ]";
+    let (_dir, fake) = fake_cryptsetup(clean);
+    let input = std::fs::File::open("/dev/null").expect("no input");
+    let (mut command, _) = refresh_command(&fake, "data", input.into());
+    assert!(ran(&mut command), "cryptsetup got the caller's environment");
 }
 
 #[test]
