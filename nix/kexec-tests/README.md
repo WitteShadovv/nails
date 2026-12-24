@@ -187,7 +187,7 @@ and the expiry cell (below) runs three boots:
 The entry's window has three phases: `decoy-up` (the decoy's boot and the
 test's setup, never judged), `decoy-down` (rule 3 below, outside the hidden
 data area) and `strict` (the rules below, over the flow disk and the
-firmware's variable store). The flow cells run no access-time scan yet, so
+firmware's variable store). The runs with a session scan no access times (the power-off cell does, below), so
 rule 3's access-time part does not apply to them, and their hidden system
 runs no attack table (the fence lane's cells run it on the same nails-init). The handover cell (`kexec-flow-h1`) runs the same
 with TCP connects to the decoy's e1000e during the kexec and QEMU's trace of
@@ -301,6 +301,17 @@ and the preview claims nothing about it.
   the note that names taint W and reach the question. It then writes 128 (D,
   an oops) and answers `yes`: `activate` must refuse `crash-collector` and
   name systemd-pstore, load no kernel and leave the volume mounted.
+- **Access times.** The test sets the access time of every file, directory
+  and link of the decoy's root, mounted `relatime`, three days back, so that
+  any read would change one, and lists them all before and after `check` and
+  an `activate` answered `no` (`py/nails_kexec/atimes.py`). The row fails on
+  every path either of them changed. The test's own tools run in a mount
+  namespace with no access times, what a control command changes is taken
+  off, and a path counts only when each of three runs changed it, so another
+  program's read does not. It plants the settings files the entry reads on
+  other distributions, a user's keyring, a crypttab, an LVM archive, udisks2's
+  state and an `/etc/nixos` with links in it, one of them into the store, and fails when the control hides
+  one of them or does not show a read the test makes itself.
 - **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and
