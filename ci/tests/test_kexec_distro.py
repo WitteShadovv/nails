@@ -526,6 +526,36 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertIn("release-artifact: release-bundle", clone)
 
 
+class Commands(kexec_distro.VM):
+    """A machine that notes its commands and answers each with ``said``."""
+
+    def __init__(self, said: str = "") -> None:
+        self.ran: list[str] = []
+        self.said = said
+
+    def must(self, command: str, timeout: int = 900, stdin: str | None = None) -> str:
+        self.ran.append(command)
+        return self.said
+
+
+class CloneControlTest(unittest.TestCase):
+    def test_the_control_holds_a_device_event(self) -> None:
+        vm = Commands("1")
+        times = kexec_distro.Times(vm)
+        self.assertEqual(times.control(), {"1"})
+        event = [i for i, line in enumerate(vm.ran) if "udevadm trigger" in line]
+        self.assertEqual(len(event), 1, vm.ran)
+        self.assertIn("awk", vm.ran[event[0] + 1], "listed right after it")
+        self.assertIn("nsenter", vm.ran[event[0]], "without access times")
+
+    def test_the_clones_device_events_are_told(self) -> None:
+        vm = Commands("monitor will print\nKERNEL[1.5] change /devices/x (block)\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            kexec_distro.Times(vm).tell_devices()
+        self.assertIn("/devices/x", out.getvalue())
+        self.assertNotIn("will print", out.getvalue())
+
+
 class BtrfsTimesTest(unittest.TestCase):
     def test_a_stamp_since_counts_on_a_file_that_was_there(self) -> None:
         listing = "\0".join(

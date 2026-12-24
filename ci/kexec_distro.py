@@ -1190,6 +1190,14 @@ def stamped_since(listing: str, begun: int) -> set[str]:
     return found
 
 
+#: Where the kernel's device events of the clone's window are listed.
+UEVENTS = "/run/cell-uevents"
+#: A device event with no program of its own, more than three seconds after the
+#: last one: systemd-udevd then lists its rules' directories, and dates them,
+#: whichever device sent it.
+DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
+
+
 class Times:
     """The decoy's access times in a cell marked ``atimes``: around ``init
     --clone``, and after a whole session against an ordinary power-off
@@ -1207,6 +1215,9 @@ class Times:
         vm.must("findmnt -no OPTIONS / | tr , '\\n' | grep -qx relatime")
         vm.must("; ".join(["set -e", *at.plant(nixos=False)]))
         script = shlex.quote(at.hold(MNT))
+        # timesyncd dates its clock file at times of its own, in one window
+        # and not in the other by chance.
+        vm.must("systemctl stop systemd-timesyncd.service 2>/dev/null || :")
         vm.must(
             "systemd-run --quiet --unit=kexec-atimes "
             "--property=DefaultDependencies=no --expand-environment=no "
@@ -1221,6 +1232,31 @@ class Times:
     def age(self) -> int:
         """Age every access time; the decoy's clock just before."""
         return int(self.at.since(self.vm.must))
+
+    def control(self) -> set[str]:
+        """What a login, a scope, a `sync` and a device event read on the aged
+        decoy: opening the volume, just before, sent such events too."""
+        self.age()
+        self.vm.must("sync")
+        self.vm.must(self.at.watched("true"))
+        self.vm.must(self.at.quiet(DEVICE_EVENT))
+        idle = self.stamped()
+        self.wrong += self.at.judge_off(idle)
+        return idle
+
+    def watch_devices(self) -> None:
+        """List the kernel's device events from here on, to tell whether the
+        clone sends one."""
+        self.vm.must(
+            "systemd-run --quiet --unit=cell-uevents "
+            f"/bin/sh -c 'exec udevadm monitor --kernel > {UEVENTS}'"
+        )
+
+    def tell_devices(self) -> None:
+        """Log the events since :func:`watch_devices`."""
+        said = self.vm.must(f"systemctl stop cell-uevents; cat {UEVENTS}")
+        events = [line for line in said.splitlines() if line.startswith("KERNEL[")]
+        log(f"access times: device events during init --clone: {events}")
 
     def stamped(self) -> set[str]:
         """What was stamped since [`age`], listed on the running decoy."""
@@ -1974,12 +2010,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     if aged:
         aged.hold()
         clone = aged.at.watched(clone)
-        aged.age()
-        # The control: what a login, a scope and the `sync` below read.
-        vm.must("sync")
-        vm.must(aged.at.watched("true"))
-        idle = aged.stamped()
-        aged.wrong += aged.at.judge_off(idle)
+        idle = aged.control()
+        aged.watch_devices()
         begun = aged.age()
     # The setup window: every file of the decoy's root file system, with
     # its change and modification times, before and after init --clone.
@@ -1992,6 +2024,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     vm.must("sync; " + snapshot("after"))
     if aged:
         aged.judge("init --clone", aged.stamped(), idle)
+        aged.tell_devices()
         aged.drop()
     vm.must(LAYOUT)
     moved = changed(vm.must("cat /run/cell-before"), vm.must("cat /run/cell-after"))
