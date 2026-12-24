@@ -902,6 +902,14 @@ graphics firmware version.
 
 ## Firmware-setting drivers and services that reach other machines
 
+A QEMU virtual machine can carry a pvpanic device, through which a guest
+whose kernel panics tells the host so (the event only, none of the crash's
+text). The command line keeps its two drivers, `pvpanic_mmio` and
+`pvpanic_pci`, from loading, so a panic of the hidden system is not reported
+that way, and a decoy with the device is not refused. Debian, Ubuntu, Fedora
+and Arch build both as modules or not at all, and NixOS's kernels not at all. A
+kernel of your own that builds one in still reports the panic.
+
 The command line keeps `firmware_attributes_class` and `gsmi` from loading,
 so no driver writes firmware settings through the firmware-attributes class
 or coreboot's SMI variables in the session. A word on the command line keeps

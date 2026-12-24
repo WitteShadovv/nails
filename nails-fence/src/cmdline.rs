@@ -23,8 +23,10 @@
 //! or one freed since, faults instead of writing the session's memory; a
 //! machine without an IOMMU has no such guard. And it keeps from loading the NVIDIA
 //! drivers, the firmware-attributes class (so no driver that writes
-//! firmware settings through it can load) and Google's SMI firmware
-//! variables.
+//! firmware settings through it can load), Google's SMI firmware variables
+//! and the two pvpanic drivers, through which a QEMU guest tells its host
+//! that its kernel panicked. No Debian, Ubuntu, Fedora or Arch kernel
+//! builds either in, and NixOS's builds neither.
 //!
 //! [`CLAIM`] gives every NVIDIA PCI function (vendor `10de`, any device) to
 //! `pci-stub`, a driver that drives nothing, whenever the function comes:
@@ -68,7 +70,7 @@ pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic \
     intel_iommu=on iommu.passthrough=0 iommu.strict=1 pci_stub.ids=10de:ffffffff \
     module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
-    firmware_attributes_class,gsmi";
+    pvpanic_mmio,pvpanic_pci,firmware_attributes_class,gsmi";
 
 /// The word that gives every NVIDIA function to `pci-stub` (a word of
 /// [`HIDDEN`]).
