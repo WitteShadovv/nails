@@ -136,7 +136,9 @@ impl EventSink for EventOut {
 
 /// Serve one session over `lines` and `writer` with `dispatch`, until the
 /// window closes the pipe, a request is refused, a signal asks the helper to
-/// stop (`stopped`, asked after each answer) or the pipe fails.
+/// stop (`stopped`, asked after each answer) or the pipe fails. An answer
+/// nobody takes any more ends it too, after an Emergency the window sent
+/// before it went ([`last_emergency`]).
 pub(crate) fn serve<R: Read, W: FnMut() -> Readiness>(
     lines: &mut LineReader<R, W>,
     writer: &FrameWriter,
@@ -203,10 +205,36 @@ pub(crate) fn serve<R: Read, W: FnMut() -> Readiness>(
             },
         };
         if writer.write(&frame).is_err() {
+            if greeted {
+                last_emergency(lines, writer, dispatch);
+            }
             return End::Broken;
         }
         if stopped() {
             return End::Stopped;
+        }
+    }
+}
+
+/// Run the Emergency among the requests the window wrote before it went, if
+/// there is one: pressed while the helper was still on another request, it
+/// has to end the session all the same. Every other request is dropped, since
+/// nobody waits for its answer.
+fn last_emergency<R: Read, W: FnMut() -> Readiness>(
+    lines: &mut LineReader<R, W>,
+    writer: &FrameWriter,
+    dispatch: &mut impl Dispatch,
+) {
+    while let Ok(Some(line)) = lines.next_line() {
+        if let Ok(request) = decode_request(&line.0)
+            && matches!(request.op, Op::Emergency(_))
+        {
+            let events = EventOut {
+                writer: writer.clone(),
+                id: request.id,
+            };
+            dispatch.run(request.op, events);
+            return;
         }
     }
 }

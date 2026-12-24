@@ -201,6 +201,7 @@ fn open(
         mailbox.put(update);
     });
     let line = worker.hang_up();
+    let fired = emergency.clone();
     let weak = window.as_weak();
     let hooks = Hooks {
         // The worker is gone only when the session is over, which the page
@@ -230,9 +231,12 @@ fn open(
     window.show()?;
     // The loop ends with the window, whether its own Close or the window
     // manager's closed it.
-    slint::run_event_loop()?;
+    let ended = slint::run_event_loop();
+    // An Emergency pressed before the window closed still powers off, however
+    // the loop ended. The worker and its line to the helper stay until then.
+    fired.finish();
     CONTROLLER.with(|slot| slot.borrow_mut().take());
-    Ok(())
+    ended
 }
 
 #[cfg(test)]

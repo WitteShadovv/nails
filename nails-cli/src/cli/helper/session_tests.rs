@@ -271,3 +271,39 @@ fn each_end_has_its_exit_status() {
     assert_eq!(End::Refused.exit_status(), ExitStatus::Failed);
     assert_eq!(End::Broken.exit_status(), ExitStatus::Failed);
 }
+
+/// The window pressed Emergency while the helper was on another request, and
+/// was closed before that one answered: the answer finds nobody, and the
+/// Emergency still waits in the pipe.
+#[test]
+fn an_emergency_sent_before_the_window_went_still_runs() {
+    use nails_api::protocol::EmergencyArgs;
+    use std::os::unix::net::UnixStream;
+    let emergency = Op::Emergency(EmergencyArgs {
+        poweroff: true,
+        reboot: false,
+    });
+    let (mut window, helper) = UnixStream::pair().unwrap();
+    let requests = [
+        hello_line(),
+        line(2, Op::SessionMedia),
+        line(3, Op::SessionStatus),
+        line(0, emergency.clone()),
+    ];
+    window.write_all(requests.concat().as_bytes()).unwrap();
+
+    /// Closes the window's end while the first request runs.
+    struct Closes(Option<UnixStream>, Recorder);
+    impl Dispatch for Closes {
+        fn run(&mut self, op: Op, events: EventOut) -> Answer {
+            drop(self.0.take());
+            self.1.run(op, events)
+        }
+    }
+    let writer = FrameWriter::new(Box::new(helper.try_clone().unwrap()));
+    let mut reader = LineReader::new(helper, || Readiness::Ready);
+    let mut dispatch = Closes(Some(window), Recorder::default());
+    let end = serve(&mut reader, &writer, &mut dispatch, || false);
+    assert_eq!(end, End::Broken);
+    assert_eq!(dispatch.1.ran, [Op::SessionMedia, emergency]);
+}

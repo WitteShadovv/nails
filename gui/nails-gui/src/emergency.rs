@@ -38,7 +38,9 @@
 //! emergency fired while the session still opens waits for it within the
 //! grace. Nothing of the window delays any of it: not a worker stuck on its
 //! request, not a question that is open, not updates the window has not
-//! drawn yet.
+//! drawn yet. Closing the window does not end it either: the process stays,
+//! without its window, until the power-off was asked for
+//! ([`Emergency::finish`]).
 //!
 //! The emergency's request carries the id [`EMERGENCY_ID`], which no request
 //! of the client's has: the client skips the frames that answer it.
@@ -49,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
-use std::thread::Thread;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use nails_api::protocol::{EmergencyArgs, Op, PROTOCOL_VERSION, Request};
@@ -157,7 +159,8 @@ impl Shared {
 #[derive(Clone)]
 pub struct Emergency {
     shared: Arc<Shared>,
-    thread: Option<Thread>,
+    /// The emergency's thread, until [`Emergency::finish`] waited for it.
+    thread: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl Emergency {
@@ -174,9 +177,11 @@ impl Emergency {
         // starts it, the window's neutral name, which a list of threads shows.
         let thread = std::thread::Builder::new()
             .spawn(move || run(&theirs, &fallback, &report))
-            .ok()
-            .map(|handle| handle.thread().clone());
-        Self { shared, thread }
+            .ok();
+        Self {
+            shared,
+            thread: Arc::new(Mutex::new(thread)),
+        }
     }
 
     /// Fire the emergency to end the session. True the one
@@ -186,10 +191,29 @@ impl Emergency {
         if self.shared.fired.swap(true, Ordering::SeqCst) {
             return false;
         }
-        if let Some(thread) = &self.thread {
-            thread.unpark();
+        if let Some(thread) = &*self.thread() {
+            thread.thread().unpark();
         }
         true
+    }
+
+    /// Wait until an emergency that fired has asked for the power-off; return
+    /// at once where none fired. The window calls it once it closed and before
+    /// its process ends: the thread ends with the process, and the power-off
+    /// of the operator's own with it.
+    pub fn finish(&self) {
+        if !self.fired() {
+            return;
+        }
+        let thread = self.thread().take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+
+    /// Held for a moment only: [`Emergency::finish`] joins without it.
+    fn thread(&self) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+        self.thread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether it has fired.

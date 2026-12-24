@@ -161,6 +161,28 @@ fn the_helper_gets_the_request_and_a_window_still_here_after_the_grace_powers_of
     assert_eq!(fake.calls(), ["poweroff --no-ask-password"]);
 }
 
+/// The window closed within the grace: its process ends once `finish`
+/// returned, and nothing may be left for the thread to do then.
+#[test]
+fn a_window_closed_right_after_the_press_ends_only_after_the_power_off() {
+    let fake = FakePowerOff::new("exit 0");
+    let (emergency, _heard) = started(fake.fallback());
+    let (line, _busy_helper) = pipe();
+    emergency.open(line);
+    let window = emergency.clone();
+    window.fire();
+    emergency.finish();
+    assert_eq!(fake.calls(), ["poweroff --no-ask-password"]);
+}
+
+#[test]
+fn a_window_that_closes_with_no_emergency_waits_for_nothing() {
+    let fake = FakePowerOff::new("exit 0");
+    let (emergency, _heard) = started(fake.fallback());
+    emergency.finish();
+    assert!(fake.calls().is_empty());
+}
+
 #[test]
 fn without_a_helper_the_window_powers_off_itself() {
     let fake = FakePowerOff::new("exit 0");
