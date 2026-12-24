@@ -1259,6 +1259,26 @@ class Times:
         )
         self.vm.must(self.at.quiet(DEVICE_EVENT))
 
+    def show_devices(self) -> None:
+        """Show the kernel's device events on the serial console from here on,
+        with their uptimes, up to the power-off or the kexec."""
+        self.vm.must(
+            "systemd-run --quiet --unit=cell-shown "
+            "/bin/sh -c 'exec udevadm monitor --kernel > /dev/ttyS0'"
+        )
+        self.vm.must(self.at.quiet(DEVICE_EVENT))
+
+    def log_shown(self, name: str, start: int) -> None:
+        """Log the events the console showed since its line ``start``, and the
+        kernel's lines of the steps they fall between."""
+        steps = ("KERNEL[", "unmounting filesystem", "Starting new kernel")
+        lines = [line.strip() for line in self.vm.lines[start:]]
+        told = [line for line in lines if any(step in line for step in steps)]
+        if not any(MARKER in line for line in told):
+            log(f"device events of {name}: not known, the list is blind")
+        for line in told:
+            log(f"device events of {name}: {line}")
+
     def tell_devices(self) -> None:
         """Log the events since :func:`watch_devices`. A `SYNTH_UUID` is one a
         program asked for: udevd itself does when a disk opened for writing is
@@ -1340,13 +1360,15 @@ echo 'Unattended-Upgrade::InstallOnShutdown "false";' > /etc/apt/apt.conf.d/99-c
 
 
 def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
-    """Power the aged decoy off as usual and start it again: the new QMP
-    connection, and what that power-off stamped."""
-    vm.must(f"umount {MNT} && cryptsetup close data")
+    """Close the volume of the aged decoy, power it off as usual and start it
+    again: the new QMP connection, and what that stamped."""
+    shown = len(vm.lines)
     # Before the control, which then reads the file as the session does.
     vm.must(APT_SAYS_NO)
     times.hold()
+    times.show_devices()
     begun = times.age()
+    vm.must(times.at.close(MNT, "cryptsetup close data", nixos=False))
     # What the wait for the entry runs, too.
     vm.ssh("cat /run/activate.log", timeout=20)
     down = times.at.quiet("sleep 1; systemctl poweroff")
@@ -1356,6 +1378,7 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     vm.wait_exit(60)
     stamped = times.on_the_drive(begun)
     log(f"access times: an ordinary power-off changed {sorted(stamped)}")
+    times.log_shown("the ordinary power-off", shown)
     times.wrong += times.at.judge_off(stamped)
     vm.start(clock=ZONE)
     fresh = Qmp(vm.work / "qmp.sock")
@@ -2231,9 +2254,11 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             opened.append(f"{time.time():.3f} {line.strip()}")
 
     activate = f"systemd-run --scope --quiet {MNT}/nails activate"
+    entered = len(vm.lines)
     if aged:
         aged.hold()
         activate = aged.at.watched(f"{MNT}/nails activate")
+        aged.show_devices()
         begun = aged.age()
     enter = (
         f"nohup sh -c {shlex.quote(f'echo yes | {activate}; echo activate-ended=$?')}"
@@ -2312,6 +2337,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         memory.unlink()
     quit_qemu(vm, qmp)
     if aged:
+        aged.log_shown("the entry", entered)
         aged.judge("a whole session", aged.on_the_drive(begun), ordinary)
     if images:
         keep_image(vm, images, "after", whole)

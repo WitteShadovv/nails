@@ -549,6 +549,24 @@ class CloneControlTest(unittest.TestCase):
         self.assertIn("awk", vm.ran[event[0] + 1], "listed right after it")
         self.assertIn("nsenter", vm.ran[event[0]], "without access times")
 
+    def test_the_entrys_device_events_are_told_with_its_steps(self) -> None:
+        vm = Commands()
+        marker = f"KERNEL[9.1] change {kexec_distro.MARKER} (mem)"
+        step = "[   12.1] EXT4-fs (dm-0): unmounting filesystem x."
+        event = "KERNEL[12.2] remove /devices/virtual/block/dm-0 (block)"
+        for lines, told, blind in (
+            (["KERNEL[1.0] old", marker, step, "other", event], [step, event], False),
+            (["KERNEL[1.0] old", step], [step], True),
+        ):
+            vm.lines = lines
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                kexec_distro.Times(vm).log_shown("the entry", 1)
+            for line in told:
+                self.assertIn(line, out.getvalue())
+            self.assertNotIn("old", out.getvalue())
+            self.assertNotIn("other", out.getvalue())
+            self.assertEqual("the list is blind" in out.getvalue(), blind)
+
     def test_the_clones_device_events_are_told(self) -> None:
         banner = "monitor will print\n\n"
         marker = f"KERNEL[1.1] change {kexec_distro.MARKER} (mem)\nSEQNUM=1\n\n"

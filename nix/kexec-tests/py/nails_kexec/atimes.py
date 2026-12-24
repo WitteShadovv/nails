@@ -20,7 +20,14 @@ time.
 
 A whole session ends the decoy, so nothing there can compare: the decoy's
 drive is read on the host instead, once the machine is off (:func:`offline`).
-What an ordinary power-off of the decoy stamps the same way is taken off.
+What an ordinary power-off of the decoy stamps the same way is taken off, one
+of an owner who first unmounts and closes the volume (:func:`close`): its
+going is a device event, at which systemd-udevd lists its rules' directories
+and dates them. An entry sends the same event when it closes the volume. On a
+real decoy the volume's opening has dated them already, and the closing dates
+them again only a day later, with or without NAILS; here the opening comes
+before the times are set back. The comparison cannot see a second event of the
+entry's own that dates the same directories.
 """
 
 from __future__ import annotations
@@ -145,6 +152,34 @@ def quiet(command: str) -> str:
     the decoy that is read outside the namespace."""
     enter = f'nsenter -t "$at" -m sh -c {shlex.quote(command)}'
     return f"{{ read -r at < {PID} && {enter}; }}"
+
+
+#: Unmounts in the decoy's own namespace, from a program that was read whole
+#: in the ``noatime`` one: a tool started there would date itself.
+UNMOUNT = """import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+def must(result):
+    if result:
+        sys.exit(os.strerror(ctypes.get_errno()))
+decoy = os.open("/proc/1/ns/mnt", os.O_RDONLY)
+must(libc.setns(decoy, 0x20000))
+must(libc.umount2(sys.argv[1].encode(), 0))
+"""
+
+
+def close(volume: str, command: str, nixos: bool = True) -> str:
+    """Unmount ``volume`` and close it with ``command``, as an owner who uses
+    an encrypted drive without NAILS does, and leave the access times of the
+    tools alone: what is left is what the decoy itself reads at the drive's
+    going. It waits first, because systemd-udevd looks at its directories at
+    most once in three seconds."""
+    if nixos:
+        # The store, where the tools and their libraries are, is mounted
+        # read-only, which keeps their access times.
+        unmount = f"nsenter -t 1 -m umount {volume}"
+    else:
+        unmount = f"python3 -I -S -c {shlex.quote(UNMOUNT)} {volume}"
+    return quiet(f"sleep 4 && {unmount} && {command}")
 
 
 def watched(command: str) -> str:

@@ -312,8 +312,9 @@ and NAILS claims nothing about it.
   other distributions, a user's keyring, a crypttab, an LVM archive, udisks2's
   state and an `/etc/nixos` with links in it, one of them into the store, and fails when the control hides
   one of them or does not show a read the test makes itself.
-- **Access times of a session.** The same aged decoy powers off as usual, and
-  in another boot from the same drive enters with `yes` and powers off from
+- **Access times of a session.** The same aged decoy unmounts and closes the
+  volume, as an owner who uses an encrypted drive without NAILS does, and
+  powers off as usual, and in another boot from the same drive enters with `yes` and powers off from
   the session. The host then reads each access time from the drive's inode
   tables. The row fails on a path that every entry changed and the ordinary
   power-off did not, and when the ordinary one hides a tool the entry calls.

@@ -148,6 +148,15 @@ class AtimesTest(unittest.TestCase):
             self.assertNotIn("$(<", command)
             self.assertIn(f"read -r at < {atimes.PID} && nsenter -t ", command)
 
+    def test_the_volume_closes_from_the_namespace_without_access_times(self) -> None:
+        for nixos in (True, False):
+            command = atimes.close("/v", "shut it", nixos)
+            self.assertTrue(command.startswith(atimes.quiet("sleep 4")[:-9]), command)
+            self.assertIn("&& shut it", command)
+        # The store keeps its times; elsewhere the tool itself would be dated.
+        self.assertNotIn("umount /v", atimes.close("/v", "true", nixos=False))
+        compile(atimes.UNMOUNT, "unmount", "exec")
+
     def _bash_only(self, line: str) -> list[str]:
         """What a POSIX ``sh`` does not know in ``line`` (shellcheck's SC3xxx)."""
         out = subprocess.run(
@@ -169,6 +178,8 @@ class AtimesTest(unittest.TestCase):
             atimes.hold("/v"),
             atimes.quiet("true"),
             atimes.watched("true"),
+            atimes.close("/v", "true"),
+            atimes.close("/v", "true", nixos=False),
             *atimes.plant(),
         ]
         for line in lines:

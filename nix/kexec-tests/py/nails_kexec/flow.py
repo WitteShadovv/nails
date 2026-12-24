@@ -1768,9 +1768,9 @@ def _times_after(
         f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
     )
     atimes.prepare(machine, _detached, MNT)
-    if not entry:
-        machine.succeed(f"umount {MNT}", _close(inputs.stack))
     begun = atimes.since(lambda command: str(machine.succeed(command, timeout=600)))
+    if not entry:
+        machine.succeed(atimes.close(MNT, _close(inputs.stack)))
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
     if entry:
         machine.execute(
