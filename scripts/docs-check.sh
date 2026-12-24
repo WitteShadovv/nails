@@ -4,9 +4,10 @@
 #
 # Two independent checks run over the git-tracked Markdown:
 #
-#   1. Link check. `lychee --offline` resolves every relative link and anchor
-#      without touching the network, so a renamed or deleted doc is caught the
-#      moment something still points at it.
+#   1. Link check. `lychee --offline` resolves every relative link without
+#      touching the network, and `--include-fragments` every `#anchor` against
+#      the target's headings, so a renamed or deleted doc or a moved section is
+#      caught the moment something still points at it.
 #
 #   2. Retired-name guard. Old paths, keys, flags, commands and file names that
 #      the project has moved away from must not reappear in the user-facing
@@ -82,7 +83,7 @@ if ! command -v lychee >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! lychee --offline --no-progress "${all_docs[@]}"; then
+if ! lychee --offline --no-progress --include-fragments "${all_docs[@]}"; then
   echo "docs-check: lychee found a broken link above" >&2
   status=1
 fi

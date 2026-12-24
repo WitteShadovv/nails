@@ -15,7 +15,7 @@ Short version: install Nix, clone the repository, and run the command in
 passed.
 
 NAILS is alpha software (see the README's
-[Project status](../README.md#project-status)). A session replaces the running
+[Status](../README.md#status)). A session replaces the running
 system of the machine it runs on: `activate` soft-reboots into it, and
 `deactivate` and `emergency` power the machine off. Do not try it first on a
 computer whose data you care about.
@@ -38,7 +38,7 @@ none was measured for it.
 Do not run any of this on a machine you use as a decoy, or plan to. The clone,
 the Nix store and the caches would put NAILS on its disk, and the README says
 never to build or download on the decoy
-([Installation](../README.md#installation)).
+([Installation](using-nails.md#installation)).
 
 ## What you need
 
@@ -141,7 +141,7 @@ Two things in the test VM differ from a real setup:
 
 - The test VM has `nails` on its `PATH`. On a real machine the binary lives
   only on the hidden volume and you run it by its full path
-  ([README, Installation](../README.md#installation)).
+  ([Using NAILS, Installation](using-nails.md#installation)).
 - The hidden volume's passphrase is a fixed test value in the harness. Never
   reuse anything from the test setup for real use.
 
@@ -162,17 +162,17 @@ nix build --no-link -L .#legacyPackages.x86_64-linux.e2e-distro.fedora-44-smoke
 The quotes in the second command keep the dot in `24.04` inside the name.
 These download the pinned cloud image first. Fedora 44 and 45, Cloud edition,
 are provisional until a run on real hardware has passed. Arch is refused: it
-has no validated backend yet. See the README's
-[Requirements](../README.md#requirements) and the
+has no validated backend yet. See
+[Requirements](using-nails.md#requirements) and the
 [distribution tier](../nix/e2e-tests/README.md#portable-distribution-tier-nixdistro-tests).
 
 ## 5. By hand, in a VM of your own
 
 If you want to type the commands yourself, make a VM you can throw away. Give
-it a supported distribution from the README's
-[Requirements](../README.md#requirements) and a second virtual disk for the
-hidden volume. Then follow [Installation](../README.md#installation) and the
-[Quick start](../README.md#quick-start) inside it. Take a snapshot before you
+it a supported distribution from
+[Requirements](using-nails.md#requirements) and a second virtual disk for the
+hidden volume. Then follow [Installation](using-nails.md#installation) and the
+[Quick start](using-nails.md#quick-start) inside it. Take a snapshot before you
 start, so you can go back. If you only want to watch, the
 [short version](#1-watch-a-whole-session) above is quicker.
 
