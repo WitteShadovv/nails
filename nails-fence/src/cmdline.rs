@@ -139,9 +139,14 @@ fn carried(word: &str) -> Option<(String, &str)> {
     ok.then_some((name, value))
 }
 
-/// Whether the hidden command line carries the decoy's `word`.
+/// Whether the entry carries the decoy's `word` into the hidden command line:
+/// a storage driver's parameter, or an output word but a serial console's
+/// (`console=ttyS0,115200n8`), a line another machine can record. nails-init
+/// takes such a word ([`check`]), and nothing the entry composes holds one:
+/// only the harness, which writes a kernel's command line itself, uses it.
 pub fn is_carried(word: &str) -> bool {
-    carried(word).is_some()
+    let serial = word.split_once("=tty").is_some_and(|(_, t)| t.starts_with(char::is_alphabetic));
+    carried(word).is_some() || (is_output(word) && !serial)
 }
 
 /// The load parameters of the module `module` from the carried words of
@@ -163,10 +168,9 @@ pub fn params(cmdline: &str, module: &str) -> String {
 /// [`locks_down`] says so, then the decoy's output and carried words in their order,
 /// and no other word.
 pub fn compose(decoy: &str, storage: &str, init: &str) -> String {
-    let output = decoy.split_ascii_whitespace().filter(|word| is_output(word) || is_carried(word));
-    let constant = format!("{HIDDEN}{storage}");
-    let lockdown = locks_down(init).then_some(LOCKDOWN);
-    std::iter::once(constant.as_str()).chain(lockdown).chain(output).collect::<Vec<_>>().join(" ")
+    let output = decoy.split_ascii_whitespace().filter(|word| is_carried(word));
+    let words = locks_down(init).then_some(LOCKDOWN).into_iter().chain(output);
+    words.fold(format!("{HIDDEN}{storage}"), |line, word| line + " " + word)
 }
 
 /// Refuse a command line (as `/proc/cmdline` holds it) that is not the

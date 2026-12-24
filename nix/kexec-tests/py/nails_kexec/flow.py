@@ -90,6 +90,7 @@ from . import (
     expiry,
     handover,
     nvme,
+    screen,
     session,
     standby,
     usbguard,
@@ -100,6 +101,7 @@ from .layout import load as load_layout
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
 HOLD = "kexec-flow hold"
 RELEASE = "kexec-flow-release"
+RELEASED = "kexec-flow released"
 #: The test volume's passphrase (disks.nix).
 PASSPHRASE = "kexec-harness-test"
 #: Where the decoy mounts the volume.
@@ -199,6 +201,11 @@ GUARD_OFF = 50
 #: The reboot load limit the limit row sets: the kernel lets it only go
 #: down, and any value but -1 must refuse the entry.
 LOAD_LIMIT = 2
+#: What ``activate`` says of the decoy's serial console, and what the serial
+#: line may not show once the shutdown is released: the start of a kernel
+#: whose console it is, and a word of nails-init's.
+SERIAL_DROPPED = "console=ttyS0 (a serial line, which another machine can record)"
+ON_SERIAL = re.compile(r"Linux version|nails-init")
 #: What the console shows of the decoy kernel's panic, and the seconds the
 #: crash rows wait for it, and then for QEMU to pause at the panic's restart.
 PANIC_LINE = "Kernel panic - not syncing"
@@ -813,6 +820,8 @@ def _declined(machine: Any) -> list[str]:
     loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
     if loaded != "0":
         failures.append(f"the declined entry left kexec_loaded at {loaded}")
+    if SERIAL_DROPPED not in out:
+        failures.append(f"the declined entry did not say {SERIAL_DROPPED!r}")
     muted = machine.succeed(
         "cat /sys/module/pstore/parameters/kmsg_bytes 2>/dev/null || echo none"
     ).strip()
@@ -1208,6 +1217,9 @@ def run(
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
         failures += nvme.judge(after)
+    after = machine.get_console_log().rpartition(RELEASED)[2]
+    if shown := ON_SERIAL.search(after):
+        failures.append(f"the session's start reached the serial line: {shown[0]!r}")
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
     failures += _guard_time(boot, log, said)
@@ -1457,7 +1469,6 @@ def _expiry_row(
             f"mkdir -p {MNT}/etc/nails",
             f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(tokens[0])} > {MNT}/kexec-flow-canary",
-            *expiry.SERIAL_CONSOLE,
             "sync",
         )
         _detached(machine, "kexec-flow-expiry", expiry.watch(expired))
@@ -1467,13 +1478,12 @@ def _expiry_row(
         )
         machine.wait_for_console_text(expiry.ALIVE_LINE.pattern, timeout=HOLD_WAIT)
         _at_hold(boot, verdict.STRICT_PHASE)
-        released = len(machine.get_console_log())
         if expired:
             boot.window.wait_for_power_off(boot.qmp, timeout=expiry.POWER_OFF)
-            stop = expiry.stop_of(machine.get_console_log()[released:])
-            if stop != expiry.STALE:
+            stops = set(screen.read(boot.qmp, work, expiry.STOP))
+            if stops != {expiry.STALE}:
                 failures.append(
-                    f"the {name} row: nails-init stopped with {stop or 'no stop'}, "
+                    f"the {name} row: nails-init's stops are {sorted(stops)}, "
                     f"not stop {expiry.STALE}"
                 )
         else:

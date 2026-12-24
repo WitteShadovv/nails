@@ -28,14 +28,9 @@ its own, answered ``yes``. The watch:
    by kexec, which logind does when a kernel is loaded, so the decoy's
    shutdown kexecs the image the entry left.
 
-Before ``activate`` starts, each row lays a copy of ``/proc/cmdline`` with
-``console=ttyS0`` appended over it (:data:`SERIAL_CONSOLE`). The decoy's
-last console word is the test instrumentation's ``console=tty0``, a virtual
-terminal with no display under ``-nodefaults``, and ``activate`` carries the
-decoy's console words to the kernel it loads, so ``nails-init``'s stop line
-would go where the host cannot read it. An output word appended makes the
-serial port that kernel's console: ``activate`` reads it as it reads the
-decoy's own, and ``nails-init`` takes it as it takes any output word.
+``activate`` carries no serial console, so nails-init's stop line goes to the
+hidden kernel's screen, which has no display here: the host reads it from the
+guest's memory once QEMU pauses at the power-off (:mod:`screen`).
 
 The watch does every step after ``activate``'s start by itself: the entry
 kills the operator's shells, perhaps the test driver's with them, and the
@@ -69,16 +64,8 @@ CLOCK = "kexec-flow: clock"
 KILLED_LINE = re.compile(re.escape(KILLED) + r" (\d+) (\S+) (\S+)")
 ALIVE_LINE = re.compile(re.escape(ALIVE) + r" (\d+)")
 CLOCK_LINE = re.compile(re.escape(CLOCK) + r" (\d+) (\d+)")
-#: nails-init's console line of a stop.
-STOP_LINE = re.compile(r"nails-init: stop (\S+)")
-#: The commands that lay the decoy's command line with ``console=ttyS0``
-#: appended over ``/proc/cmdline``, so the serial port is the console of the
-#: kernel ``activate`` loads (the module's doc says why).
-SERIAL_CONSOLE = (
-    'printf "%s console=ttyS0\\n" "$(cat /proc/cmdline)" > /run/kexec-flow-cmdline',
-    "mount --bind /run/kexec-flow-cmdline /proc/cmdline",
-    "grep -q 'console=ttyS0$' /proc/cmdline",
-)
+#: nails-init's line of a stop, up to its number.
+STOP = "nails-init: stop "
 #: How far the expired row moves the clocks, and nails-init's bound
 #: (``nails-init/src/clock.rs``), which the move must pass.
 MOVE = 1200
@@ -149,13 +136,6 @@ def marks(found: Marks, expired: bool) -> list[str]:
     elif found.clock is not None:
         failures.append(f"the control moved the hardware clock: {found.clock}")
     return failures
-
-
-def stop_of(console: str) -> str | None:
-    """The number of nails-init's last stop line in ``console``, ``None``
-    when it printed none."""
-    found = STOP_LINE.findall(console)
-    return str(found[-1]) if found else None
 
 
 def watch(expired: bool) -> str:

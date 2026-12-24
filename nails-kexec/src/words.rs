@@ -26,11 +26,16 @@ pub const SYSTEM_CONF_DIRS: [&str; 4] = [
 pub const SYSCTL_DIRS: [&str; 4] =
     ["/etc/sysctl.d", "/run/sysctl.d", "/usr/local/lib/sysctl.d", "/usr/lib/sysctl.d"];
 
+/// What is said of a serial console, which the next kernel does not get.
+pub const SERIAL: &str = "(a serial line, which another machine can record)";
+
 /// The words of the command line `cmdline` the next kernel does not get.
 pub fn dropped_words(cmdline: &str) -> Vec<String> {
     use nails_fence::cmdline::{is_carried, is_output};
-    let dropped = cmdline.split_ascii_whitespace().filter(|w| !is_output(w) && !is_carried(w));
-    dropped.map(String::from).collect()
+    let dropped = cmdline.split_ascii_whitespace().filter(|word| !is_carried(word));
+    // An output word is dropped only when it is a serial console's.
+    let said = |word: &str| if is_output(word) { format!("{word} {SERIAL}") } else { word.into() };
+    dropped.map(said).collect()
 }
 
 /// The `options` lines of the modprobe settings `text` for a module named

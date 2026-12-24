@@ -83,7 +83,7 @@ fn compose_keeps_only_the_decoy_s_output_words_in_their_order() {
                  console=ttyS0,115200n8 loglevel=3 rd.luks.uuid=y";
     assert_eq!(
         compose(decoy, ",nvme,vmd", PROFILE_INIT),
-        format!("{HIDDEN},nvme,vmd console=tty0 quiet console=ttyS0,115200n8 loglevel=3")
+        format!("{HIDDEN},nvme,vmd console=tty0 quiet loglevel=3")
     );
     for storage in STORAGE {
         assert_eq!(compose("", storage, PROFILE_INIT), format!("{HIDDEN}{storage}"));
@@ -207,10 +207,10 @@ fn a_clone_boots_locked_down_and_a_nix_profile_does_not() {
     let decoy = "quiet lockdown=none console=ttyS0";
     for storage in STORAGE {
         let line = compose(decoy, storage, "/usr/lib/systemd/systemd");
-        assert_eq!(line, format!("{HIDDEN}{storage} lockdown=integrity quiet console=ttyS0"));
+        assert_eq!(line, format!("{HIDDEN}{storage} lockdown=integrity quiet"));
         assert_eq!(check(&line).unwrap(), (storage, true));
         let nix = compose(decoy, storage, PROFILE_INIT);
-        assert_eq!(nix, format!("{HIDDEN}{storage} quiet console=ttyS0"));
+        assert_eq!(nix, format!("{HIDDEN}{storage} quiet"));
         assert_eq!(check(&nix).unwrap(), (storage, false));
     }
     let base = format!("{HIDDEN},vmd");
@@ -278,4 +278,19 @@ fn the_claim_gives_every_nvidia_function_to_the_stub_and_its_module_its_ids() {
     // Only the constant's word: the decoy's own ids are never carried.
     assert!(!is_carried("pci_stub.ids=8086:ffffffff"));
     assert_eq!(params("pci_stub.ids=8086:ffffffff", "pci_stub"), "");
+}
+
+/// A serial line is one another machine can record: the entry carries no
+/// console on one, whatever its driver, while nails-init takes the word a
+/// harness wrote.
+#[test]
+fn no_serial_console_is_carried_and_a_screen_is() {
+    for word in ["console=ttyS0", "console=ttyS0,115200n8", "console=ttyUSB0", "console=ttyAMA0"] {
+        assert!(is_output(word) && !is_carried(word), "{word}");
+        assert_eq!(compose(word, "", PROFILE_INIT), HIDDEN);
+        assert!(check(&format!("{HIDDEN} {word}")).is_ok(), "{word}");
+    }
+    for word in ["console=tty0", "console=tty12", "quiet", "loglevel=4"] {
+        assert!(is_carried(word), "{word}");
+    }
 }
