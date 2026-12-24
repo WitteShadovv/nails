@@ -14,10 +14,10 @@
 //!
 //! - `/dev/zramN` passes only when `/sys/block/zramN/backing_dev` reads `none`
 //!   (no disk backing); a backed zram device fails.
-//! - dm-crypt swap (`/dev/mapper/*`) whose crypttab entry is keyed from a random
-//!   ephemeral source (`/dev/urandom`, `/dev/random`, or the `swap` option)
-//!   warns rather than fails: its contents are unrecoverable after reboot, but
-//!   it is still worth surfacing.
+//! - dm-crypt swap (`/dev/mapper/*`) whose crypttab entry opens it as plain
+//!   dm-crypt with `/dev/urandom` or `/dev/random` as its key file warns rather
+//!   than fails: its contents are unrecoverable after reboot, but it is still
+//!   worth surfacing. The `swap` option gives no such key by itself.
 //! - every other device (plain partition, file swap, or a mapper without a
 //!   random key) fails.
 //!
@@ -35,6 +35,8 @@
 
 use super::{CheckResult, PreFlightCheck};
 use crate::crypttab::{CrypttabEntry, parse_crypttab};
+use crate::fstab::any_named;
+use crate::hidden_root::separation::opens_plain;
 use crate::{Filesystem, Result};
 use std::path::{Path, PathBuf};
 
@@ -321,18 +323,38 @@ fn classify_device<F: Filesystem>(
     )
 }
 
+/// Whether the boot opens the crypttab line `entry` with a new random key each
+/// time: `/dev/urandom` or `/dev/random` is its key file, and it is opened as
+/// plain dm-crypt.
+///
+/// `swap` and `tmp` only choose plain dm-crypt and have swap or a filesystem
+/// made on the mapping (systemd 255 to 262, `parse_one_option()` and the
+/// crypttab generator). The key stays the one the line names. Where it names
+/// none (`none`, `-` or no field), systemd takes `<name>.key` from
+/// `/etc/cryptsetup-keys.d`, or else asks for a passphrase, and either opens
+/// what the swap holds after a reboot. A LUKS volume has a key of its own in
+/// its header, so a random key file does not open it and systemd asks for the
+/// passphrase. With `keyscript=`, Debian's scripts take the key from that
+/// program (`decrypt_derived` prints one made from another volume's key), and
+/// a token option has systemd take it from the token. systemd knows
+/// `/dev/hwrng` as a random source too, but where that is missing it asks for
+/// a passphrase, so it does not count.
+fn opened_with_a_random_key(entry: &CrypttabEntry) -> bool {
+    matches!(entry.key.as_deref(), Some("/dev/urandom" | "/dev/random"))
+        && opens_plain(entry)
+        && !any_named(
+            &entry.options,
+            &["keyscript", "pkcs11-uri", "fido2-device", "tpm2-device"],
+        )
+}
+
 /// Whether the crypttab entry for `name` is keyed from a random ephemeral
-/// source: a `/dev/urandom`/`/dev/random` keyfile, or the `swap` option (which
-/// makes systemd format the device with a fresh random key on every boot).
+/// source ([`opened_with_a_random_key`]).
 ///
 /// The initramfs may have opened the swap by a line of its own crypttab, so a
 /// line there for `name` with another key makes it no random one, and so does
 /// that file where it cannot be read. A random key there alone does not count.
 fn crypttab_random_key<F: Filesystem>(fs: &F, name: &str) -> bool {
-    let random = |entry: &CrypttabEntry| {
-        matches!(entry.key.as_deref(), Some("/dev/urandom" | "/dev/random"))
-            || entry.has_option("swap")
-    };
     let Ok(content) = fs.read_file_content(Path::new(CRYPTTAB)) else {
         return false;
     };
@@ -344,11 +366,11 @@ fn crypttab_random_key<F: Filesystem>(fs: &F, name: &str) -> bool {
     parse_crypttab(&content)
         .iter()
         .find(|entry| entry.name == name)
-        .is_some_and(random)
+        .is_some_and(opened_with_a_random_key)
         && parse_crypttab(&initramfs)
             .iter()
             .filter(|entry| entry.name == name)
-            .all(random)
+            .all(opened_with_a_random_key)
 }
 
 /// Hibernation findings: a configured resume device or a `resume=` kernel
@@ -663,19 +685,79 @@ mod tests {
         assert!(result.message().contains("cryptswap"));
     }
 
-    #[test]
-    fn dmcrypt_swap_option_warns() {
+    /// What the swap check says of the swap `cryptswap`, whose crypttab line
+    /// ends in `rest`, its key field and its options.
+    fn keyed_by(rest: &str) -> CheckResult {
         let fs = MockFilesystem::new();
         fs.mock_add_file(
             PROC_SWAPS,
             &proc_swaps(&["/dev/mapper/cryptswap partition 8388604 0 -2"]),
         );
-        fs.mock_add_file(
-            CRYPTTAB,
-            "cryptswap /dev/sda2 none swap,cipher=aes-xts-plain64\n",
-        );
-        let result = SwapCheck::new().run(&fs).unwrap();
-        assert!(result.is_warn(), "{result:?}");
+        fs.mock_add_file(CRYPTTAB, &format!("cryptswap /dev/sda2 {rest}\n"));
+        SwapCheck::new().run(&fs).unwrap()
+    }
+
+    #[test]
+    fn plain_dmcrypt_swap_with_a_random_key_file_warns() {
+        for rest in [
+            "/dev/urandom swap",
+            "/dev/random swap",
+            "/dev/urandom tmp",
+            "/dev/urandom tmp=ext2",
+            "/dev/urandom plain,cipher=aes-xts-plain64",
+            // Debian's README and archinstall write these.
+            "/dev/urandom plain,cipher=aes-xts-plain64,size=256,swap",
+            "/dev/urandom cipher=aes-xts-plain64,size=512,swap,discard,x-initrd.attach",
+            // The last option that sets the type wins.
+            "/dev/urandom luks,swap",
+        ] {
+            let result = keyed_by(rest);
+            assert!(result.is_warn(), "{rest}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn the_swap_option_makes_no_random_key() {
+        for rest in [
+            // A key that stays on a disk.
+            "/etc/keys/swap.key swap",
+            "/etc/keys/swap.key swap,cipher=aes-xts-plain64,size=512",
+            "/etc/keys/swap.key tmp",
+            "/etc/keys/swap.key plain",
+            "/swap.key:UUID=0a1b swap",
+            "/dev/sda9 swap",
+            // No key file: the boot takes one from /etc/cryptsetup-keys.d or
+            // asks for a passphrase.
+            "none swap,cipher=aes-xts-plain64",
+            "- swap",
+            "none tmp",
+            "",
+            // A key file that is no absolute path is left out, and one on
+            // another device is no random source.
+            "dev/urandom swap",
+            "/dev/urandom:/dev/sda9 swap",
+            // Opened as LUKS, whose key lies in its header.
+            "/dev/urandom",
+            "/dev/urandom luks",
+            "/dev/urandom swap,luks",
+            "/dev/urandom cipher=aes-xts-plain64,size=512",
+            // A program or a token gives the key. The first is Debian's own
+            // line for hibernation to a swap.
+            "cryptroot cipher=aes-xts-plain64,size=256,hash=sha1,keyscript=decrypt_derived,swap",
+            "/dev/urandom swap,keyscript=/usr/local/bin/key",
+            "/dev/urandom swap,tpm2-device=auto",
+            "/dev/urandom swap,fido2-device=auto",
+            "/dev/urandom swap,pkcs11-uri=auto",
+            // Where it is missing, systemd asks for a passphrase.
+            "/dev/hwrng swap",
+        ] {
+            let result = keyed_by(rest);
+            assert!(result.is_fail(), "{rest}: {result:?}");
+            assert!(
+                result.message().contains("not keyed from a random"),
+                "{rest}: {result:?}"
+            );
+        }
     }
 
     #[test]

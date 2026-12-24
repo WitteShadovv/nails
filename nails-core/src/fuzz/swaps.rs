@@ -61,7 +61,7 @@ fn host(areas: &[Area]) -> MockFilesystem {
                     "/etc/keys/swap.key"
                 };
                 crypttab.push_str(&format!(
-                    "{name}\t/dev/sda3\t{key}\tcipher=aes-xts-plain64\n"
+                    "{name}\t/dev/sda3\t{key}\tswap,cipher=aes-xts-plain64\n"
                 ));
             }
             Area::Zram(n) => fs.mock_add_file(&format!("/sys/block/zram{n}/backing_dev"), "none\n"),
