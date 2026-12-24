@@ -65,8 +65,7 @@
 //!   `hv_acpi_init` registers only on Hyper-V (`vmbus_drv.c`), shows one
 //!   too, in case the sysctl could not be registered. Either refuses.
 //!
-//! nails-teardown's write fence (`whole_root::fence`) and the kexec entry's
-//! decoy side read the stores through this module.
+//! The kexec entry's decoy side reads the stores through this module.
 
 use rustix::mount::{FsOpenFlags, FsPickFlags};
 use std::io;

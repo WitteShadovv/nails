@@ -168,7 +168,6 @@ class SelectTest(unittest.TestCase):
             "nails-oracle/src/verdict.rs",
             "nails-platform/src/lib.rs",
             "nails-session/src/lib.rs",
-            "nails-teardown/src/lib.rs",
             "nails-cli/tests/cli_integration.rs",
             "nails-core/benches/performance.rs",
             "benches/performance.rs",
@@ -255,10 +254,10 @@ class SelectTest(unittest.TestCase):
 
     def test_fuzz_crate_runs_its_own_filter(self) -> None:
         for path in (
-            "fuzz/fuzz_targets/utab.rs",
+            "fuzz/fuzz_targets/mountinfo.rs",
             "fuzz/src/libmount.rs",
             "fuzz/Cargo.lock",
-            "fuzz/seeds/utab/odd-lines",
+            "fuzz/seeds/mountinfo/odd-lines",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("fuzz"))

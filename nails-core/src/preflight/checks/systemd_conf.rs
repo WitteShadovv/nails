@@ -83,7 +83,7 @@
 //! reads. The flag covers that file alone: on NixOS `/etc/systemd/NAME.conf` is
 //! a link into `/etc/static`, and a lookup that follows the links, an existence
 //! test as much as a read, can still update their access times
-//! ([`nails_teardown::noatime`]).
+//! ([`nails_sys::noatime`]).
 
 use crate::error::Skip;
 use crate::{Filesystem, NailsError};

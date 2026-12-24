@@ -5,7 +5,7 @@
 //!
 //! Warns, never fails. Activation SIGKILLs the decoy's interactive shells, so
 //! a shell that writes its history only when it ends never writes the decoy
-//! commands ([`nails_teardown::shells`]), unless it ends before that. A shell
+//! commands ([`nails_sys::shells`]), unless it ends before that. A shell
 //! that writes each command line to its history file as it runs has written
 //! them before activation starts, and no kill takes that back: bash with
 //! `history -a` or `history -w` in `PROMPT_COMMAND` at the next prompt, fish,
@@ -59,7 +59,7 @@ pub enum ShellOrigin {
     Typed,
     /// The command was likely typed into it: the nearest interactive shell
     /// on the command's terminal, with the command in its foreground
-    /// ([`nails_teardown::proc::TypingShell::Likely`]). The check reads
+    /// ([`nails_sys::proc::TypingShell::Likely`]). The check reads
     /// every shell it knows besides.
     Likely,
     /// No typed shell was found: it is the operator's login shell, and the
@@ -97,7 +97,7 @@ impl InspectedShell {
     }
 
     /// The interactive shell the running command was typed into, as `/proc`
-    /// shows it ([`nails_teardown::proc::typing_shell`]), with the home of
+    /// shows it ([`nails_sys::proc::typing_shell`]), with the home of
     /// the account it runs as and, for another account than `operator`'s
     /// (root's, for a shell `sudo -i` or `sudo -s` opened), `operator`'s home
     /// too, which such a shell can run with. A shell the command was only
@@ -105,7 +105,7 @@ impl InspectedShell {
     /// was not typed into a shell, when the shell's account cannot be found,
     /// and in a test, which never reads the host's processes.
     pub fn typed(operator: Option<&TargetUser>) -> Option<Self> {
-        use nails_teardown::proc::{self, TypingShell};
+        use nails_sys::proc::{self, TypingShell};
         if crate::runtime_safety::should_skip_host_interaction() {
             return None;
         }
@@ -142,7 +142,7 @@ impl InspectedShell {
 /// process name (`comm`), so xonsh, which Python runs, is named xonsh.
 fn program_name(exe: Option<&Path>, comm: Option<String>) -> Option<String> {
     exe.map(file_name)
-        .filter(|name| nails_teardown::shells::shell_syntax(name).is_some())
+        .filter(|name| nails_sys::shells::shell_syntax(name).is_some())
         .or(comm)
 }
 
@@ -170,7 +170,7 @@ enum Kind {
 }
 
 fn kind(program: &str) -> Kind {
-    match nails_teardown::shells::unwrapped(program) {
+    match nails_sys::shells::unwrapped(program) {
         "bash" | "rbash" => Kind::Bash,
         "zsh" => Kind::Zsh,
         "fish" => Kind::Fish,
@@ -247,7 +247,7 @@ struct Judged<'a> {
 
 /// The result for one shell, whose startup files `fs` holds.
 fn judge_one<F: Filesystem>(fs: &F, shell: &Judged) -> CheckResult {
-    let program = nails_teardown::shells::unwrapped(shell.program);
+    let program = nails_sys::shells::unwrapped(shell.program);
     let part = shell.part;
     match kind(program) {
         Kind::Zsh => CheckResult::Warn(format!(
@@ -257,9 +257,9 @@ fn judge_one<F: Filesystem>(fs: &F, shell: &Judged) -> CheckResult {
              `fc -W` in a hook make it do. If it does, {ON_DISK}. {ZSH_FIX}"
         )),
         Kind::Bash => judge_bash(&startup::bash(fs, shell.homes), program, part),
-        Kind::Fish if nails_teardown::shells::fish_is_private(shell.argv) => CheckResult::Pass(
-            format!("{program} ({part}) runs in private mode and writes no history"),
-        ),
+        Kind::Fish if nails_sys::shells::fish_is_private(shell.argv) => CheckResult::Pass(format!(
+            "{program} ({part}) runs in private mode and writes no history"
+        )),
         Kind::Fish => CheckResult::Warn(format!(
             "{program}, {part}, writes each command line to its history file as it starts the \
              command, unless it runs in private mode. So {ON_DISK}. Type the decoy commands in \
@@ -335,7 +335,7 @@ fn judge<F: Filesystem>(fs: &F, shell: &InspectedShell) -> CheckResult {
                     .filter(|login| !same_shell(login, &shell.program))
                     .map(|login| unsure(login, &shell.homes, "the operator's login shell")),
             );
-            let program = nails_teardown::shells::unwrapped(&shell.program);
+            let program = nails_sys::shells::unwrapped(&shell.program);
             every_shell(
                 fs,
                 first,
@@ -372,7 +372,7 @@ fn unsure<'a>(program: &'a str, homes: &'a [PathBuf], part: &'a str) -> Judged<'
 /// Whether the check reads `a` and `b` alike: the same program, or two it
 /// reads the settings of the same way.
 fn same_shell(a: &str, b: &str) -> bool {
-    let unwrapped = nails_teardown::shells::unwrapped;
+    let unwrapped = nails_sys::shells::unwrapped;
     unwrapped(a) == unwrapped(b) || (kind(a) == kind(b) && kind(a) != Kind::Unknown)
 }
 

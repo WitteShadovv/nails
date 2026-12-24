@@ -13,7 +13,7 @@
 //!
 //! The flag covers the inode that is opened and nothing else: a lookup still
 //! updates the access time of each symlink it follows, such as a NixOS decoy's
-//! links into `/etc/static` ([`nails_teardown::noatime`]). While the kexec entry
+//! links into `/etc/static` ([`nails_sys::noatime`]). While the kexec entry
 //! runs, a [`nails_sys::decoy::quiet`] guard covers those too: every read, link
 //! and lookup of `RealFilesystem` then goes through its copy of the mounts.
 
@@ -36,7 +36,7 @@ pub enum OpenKind {
 }
 
 /// Open `path` read-only with `O_NOATIME`, retrying without it on `EPERM`
-/// ([`with_noatime`](nails_teardown::noatime::with_noatime), the rule the
+/// ([`with_noatime`](nails_sys::noatime::with_noatime), the rule the
 /// next root's reads follow too), or through the quiet copy of the mounts
 /// while one is kept ([`nails_sys::decoy::quiet`]).
 pub fn open_noatime(path: &Path, kind: OpenKind) -> io::Result<OwnedFd> {
@@ -58,7 +58,7 @@ pub(super) fn open_flags_noatime(path: &Path, flags: rustix::fs::OFlags) -> io::
     if let Some(opened) = nails_sys::decoy::open_kept(path, flags) {
         return opened;
     }
-    nails_teardown::noatime::with_noatime(|noatime| open(path, flags | noatime, Mode::empty()))
+    nails_sys::noatime::with_noatime(|noatime| open(path, flags | noatime, Mode::empty()))
         .map_err(io::Error::from)
 }
 
@@ -138,7 +138,7 @@ impl NoatimeEntry {
             return Ok(file_type);
         }
         use rustix::fs::FileType;
-        let found = nails_teardown::nomount::look(&parent.join(&self.name), false)?;
+        let found = nails_sys::nomount::look(&parent.join(&self.name), false)?;
         Ok(match FileType::from_raw_mode(found.stx_mode.into()) {
             FileType::Directory => EntryType::Directory,
             FileType::RegularFile => EntryType::File,

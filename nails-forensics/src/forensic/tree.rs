@@ -9,7 +9,7 @@
 //! budget so a huge tree cannot make an audit unbounded.
 
 use crate::filesystem::real::{EntryType, read_dir_noatime};
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use rustix::fs::Statx;
 use std::path::{Path, PathBuf};
 

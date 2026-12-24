@@ -98,6 +98,9 @@ pub mod systemd_lines;
 // The names of the hidden session's own units.
 pub mod session_units;
 
+// What a session of a release before 0.4 leaves in `/run`.
+pub mod old_session;
+
 // The stack of block devices under a filesystem, read from sysfs.
 pub mod blockdev;
 

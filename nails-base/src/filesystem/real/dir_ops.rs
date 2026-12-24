@@ -5,7 +5,7 @@
 
 use super::noatime::{OpenKind, open_noatime, read_dir_noatime};
 use crate::{NailsError, Result};
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use rustix::fs::{FileType, Statx};
 use std::collections::HashMap;
 use std::ffi::OsStr;

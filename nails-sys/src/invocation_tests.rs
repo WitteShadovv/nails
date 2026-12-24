@@ -3,8 +3,7 @@
 
 //! The invocation rule on process trees written out by hand: the desktops,
 //! windows, terminals and wrappers an emergency runs from, and which of their
-//! processes it spares. `nails-core/tests/whole_root_kernel/spare.rs` builds
-//! such trees with real processes.
+//! processes it spares.
 
 use super::{Invocation, Node, Stat, TypingShell};
 use std::collections::HashMap;

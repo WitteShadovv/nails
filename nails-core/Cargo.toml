@@ -65,9 +65,9 @@ nails-base = { path = "../nails-base" }
 nails-platform = { path = "../nails-platform" }
 # Verification, the examiner's view and the residue catalog.
 nails-forensics = { path = "../nails-forensics" }
-# The whole-root session mechanics: the plan format, the mountinfo parser,
-# the transition and the emergency hot path.
-nails-teardown = { path = "../nails-teardown" }
+# The leaf modules: the mount table, process and shell readers and the
+# lookups that change no access time and fire no automount.
+nails-sys = { path = "../nails-sys" }
 
 [dev-dependencies]
 # Workspace testing dependencies

@@ -57,7 +57,7 @@ impl<F: Filesystem> Verifier<F> {
             // runtime directory, as critical: one finding per leftover.
             if session.is_none()
                 && !self.is_offline()
-                && path == Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
+                && path == Path::new(nails_base::old_session::RUNTIME_DIR)
             {
                 continue;
             }

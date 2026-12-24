@@ -17,7 +17,7 @@ pub(super) fn nails_process_matches() -> Result<Vec<ProcessMatch>> {
     let excluded_pids = collect_ancestor_pids();
     let mut matches = Vec::new();
 
-    if !nails_teardown::nomount::exists(proc_path) {
+    if !nails_sys::nomount::exists(proc_path) {
         return Ok(matches);
     }
 
@@ -93,7 +93,7 @@ pub(super) fn nails_process_matches() -> Result<Vec<ProcessMatch>> {
 /// The inode number of the file `exe_link` resolves to, or `None` when it cannot
 /// be read (the process exited, or we lack permission to follow its `exe` link).
 fn exe_inode(exe_link: &Path) -> Option<u64> {
-    nails_teardown::nomount::look(exe_link, true)
+    nails_sys::nomount::look(exe_link, true)
         .ok()
         .map(|meta| meta.stx_ino)
 }
@@ -118,5 +118,5 @@ fn collect_ancestor_pids() -> HashSet<u32> {
 }
 
 fn read_ppid(pid: u32) -> Option<u32> {
-    nails_teardown::proc::stat(pid).map(|s| s.ppid)
+    nails_sys::proc::stat(pid).map(|s| s.ppid)
 }

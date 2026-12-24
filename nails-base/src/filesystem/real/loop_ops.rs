@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The loop driver's record of what a loop device is bound to, read by the
-//! teardown crate's reader ([`nails_teardown::loop_device::record`]).
+//! reader of [`nails_sys::loop_device`].
 
 use crate::filesystem::LoopRecord;
 use crate::{IoResultExt, Result};
@@ -11,7 +11,7 @@ use std::path::Path;
 /// The loop driver's record of the backing file of the loop device at
 /// `node`. The node is opened read-only and never written.
 pub(super) fn loop_record(node: &Path) -> Result<LoopRecord> {
-    let record = nails_teardown::loop_device::record(node).at_path(node)?;
+    let record = nails_sys::loop_device::record(node).at_path(node)?;
     Ok(LoopRecord {
         device: record.device,
         inode: record.inode,

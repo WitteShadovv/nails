@@ -53,11 +53,8 @@ fn reading_the_fstab_in_a_root_leaves_its_atime_on_a_relatime_fs() {
             "control: a plain read updates atime on this filesystem"
         );
 
-        let text = nails_teardown::whole_root::nextroot::read_in_root(
-            scratch.path(),
-            Path::new("/etc/fstab"),
-        )
-        .expect("read the fstab in the root");
+        let text = nails_sys::in_root::read_in_root(scratch.path(), Path::new("/etc/fstab"))
+            .expect("read the fstab in the root");
         assert_eq!(text, b"UUID=0a1b / ext4 defaults 0 1\n");
         assert_eq!(atime(&fstab), old, "the fstab's atime is untouched");
     });

@@ -989,9 +989,9 @@ fn the_sessions_own_mounts_of_the_volume_pass() {
          \"upper\":\"/mnt/data/root/upper\",\"work\":\"/mnt/data/root/work\",\
          \"decoy_root\":{{\"source\":\"/dev/vda1\",\"fstype\":\"ext4\"}},\
          \"decoy\":{{\"init\":\"/sbin/init\"}},\"hidden\":{{\"init\":\"/sbin/init\"}}}}",
-        version = nails_teardown::whole_root::plan::PLAN_VERSION
+        version = nails_base::old_session::PLAN_VERSION
     );
-    let path = nails_teardown::whole_root::plan::default_plan_path();
+    let path = nails_base::old_session::plan_path();
     fs.mock_set_file_content(path.to_str().unwrap(), &plan);
     let result = run_allowing(&fs, Allow::Nothing);
     assert!(result.is_pass(), "got {result:?}");
