@@ -386,13 +386,17 @@ mod tests {
         assert!((0..20).any(|_| late() == Ok("late\n".to_string())));
     }
 
-    /// The killed program's end is collected: no dead process stays behind.
+    /// The killed program's end is collected as soon as it comes: no dead
+    /// process stays behind, and the wait for one is not used up. One of a
+    /// few tries is enough, as above.
     #[test]
     fn a_tool_that_overruns_leaves_no_dead_process() {
         let collected = || {
+            let start = Instant::now();
             let (answer, pid) = timed("echo $$ > \"$0\"; exec sleep 6", SHORT);
+            let soon = start.elapsed() < SHORT + GRACE;
             assert_eq!(answer, Err(NoOutput::Overran));
-            pid.is_some_and(|pid| !Path::new("/proc").join(pid.trim()).exists())
+            soon && pid.is_some_and(|pid| !Path::new("/proc").join(pid.trim()).exists())
         };
         assert!((0..10).any(|_| collected()));
     }

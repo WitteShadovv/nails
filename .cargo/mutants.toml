@@ -462,8 +462,6 @@ exclude_re = [
     # Only whether read_until pauses 5 ms before the next read.
     'nails-sys/src/tools\.rs:\d+:18: replace match guard more with (true|false) in read_until$',
 
-    # kill_group's wait: one look more at the very end, and one without an
-    # end for a program stuck in the kernel, which no test can make.
+    # One look more at the very end of kill_group's wait.
     'nails-sys/src/tools\.rs:\d+:66: replace < with <= in kill_group$',
-    'nails-sys/src/tools\.rs:\d+:48: replace && with \|\| in kill_group$',
 ]
