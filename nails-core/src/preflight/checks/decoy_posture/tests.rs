@@ -47,7 +47,7 @@ fn clean_decoy_on_a_disk_root_passes() {
 }
 
 #[test]
-fn sudo_io_logging_warns() {
+fn a_sudo_log_file_warns() {
     let fs = MockFilesystem::new();
     fs.mock_add_file(
         "/etc/systemd/journald.conf",
@@ -56,12 +56,11 @@ fn sudo_io_logging_warns() {
     fs.mock_add_file(MOUNTINFO, &root_mountinfo("ext4", "rw,noatime"));
     fs.mock_add_file(
         "/etc/sudoers",
-        "Defaults env_reset\nDefaults log_output\nDefaults logfile=/var/log/sudo.log\n",
+        "Defaults env_reset\nDefaults logfile=/var/log/sudo.log\n",
     );
 
     let result = DecoyPersistenceCheck::new(false, true).run(&fs).unwrap();
-    assert!(result.is_warn(), "sudo I/O logging must warn: {result:?}");
-    assert!(result.message().contains("sudo I/O logging"), "{result:?}");
+    assert!(result.is_warn(), "a sudo log file must warn: {result:?}");
     assert!(result.message().contains("/var/log/sudo.log"), "{result:?}");
 }
 

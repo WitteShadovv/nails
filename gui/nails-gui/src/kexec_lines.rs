@@ -432,6 +432,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "fapolicyd runs or starts at boot. Turn it off for good, restart, and unlock the volume only after that.",
     ),
     (
+        "terminal-recorded",
+        "Something records what this terminal shows, by sudo's settings or a recording program. Turn it off, delete its records, and start again in a new terminal.",
+    ),
+    (
         "log-accounting",
         "This system keeps a record of every program that runs. Turn the process accounting or atop off for good, restart, and unlock the volume only after that.",
     ),

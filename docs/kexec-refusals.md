@@ -226,6 +226,7 @@ same.
 | `smartd-log` | smartd keeps the drive's counters in files, or would write them when it stops. | Turn its attribute log and saved state off, remove their files and restart. |
 | `suspicious-nails-reference` | On NixOS: a `.nix` file in the decoy's `/etc/nixos` names the volume, its device or mount point, or NAILS. | Take the line out, and keep a configuration of the volume's own on the volume (`<volume>/nixos#<name>`). |
 | `swap` | A swap on a disk. | Turn it off and remove it from `/etc/fstab`; zram without a backing disk is fine. |
+| `terminal-recorded` | sudo's I/O logging (`log_input`, `log_output`, a `LOG_OUTPUT:` tag) or a program such as `script` or tlog records the terminal, or sudo's settings cannot be told. | Take the setting out of sudoers or end the program, delete the records in `/var/log/sudo-io`, and start again in a new terminal. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
 | `watch-mark` | A program watches the volume's files. | Close the window or end the program. |
 

@@ -92,8 +92,8 @@ pub(super) const ROWS: &[ResidueClass] = &[
         channel: Channel::Paths(&["/var/log/sudo-io"]),
         platforms: Platforms::ALL,
         risk: "`log_input`, `log_output` or the LOG_INPUT/LOG_OUTPUT tags record whole terminal sessions, keystrokes and output included, under iolog_dir on the decoy disk.",
-        preflight: Probe::Check("decoy-persistence"),
-        preflight_blocks: false,
+        preflight: Probe::Check("terminal-recorded"),
+        preflight_blocks: true,
         verify: Probe::Paths {
             paths: &["/var/log/sudo-io"],
             severity: ProbeSeverity::Warn,

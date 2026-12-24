@@ -64,9 +64,9 @@
 //!   `/var/spool/abrt` (see [`services`]),
 //! - the NixOS `nixos-upgrade.timer` (which can rebuild and touch EFI NVRAM
 //!   from the decoy profile while the hidden session runs),
-//! - sudo logging in sudoers (`logfile=`, I/O logging with `log_input`,
-//!   `log_output` and friends, `iolog_dir=`), which records the activation
-//!   command or whole terminal sessions on the decoy disk (see
+//! - sudo logging in sudoers (`logfile=`, `iolog_dir=`), which records the
+//!   activation command on the decoy disk; I/O logging, which records whole
+//!   terminal sessions, is refused before this check runs (see
 //!   [`sudo_logging`]),
 //! - sssd in use on the decoy, the service through which a decoy joins a
 //!   domain: NAILS is not tested on a decoy joined to a domain, whose domain
@@ -125,7 +125,7 @@ mod sysctl;
 mod triggers;
 // The unattended-upgrade-run check asks whether a unit runs the same way.
 pub(in crate::preflight::checks) use loggers::{Activity, unit_active};
-pub use sudo_logging::{SudoLogging, scan_sudoers};
+pub use sudo_logging::{SudoLogging, SudoRecords, Who, scan_sudoers, sudo_records};
 
 /// `/proc/self/mountinfo`, the authoritative mount table.
 const MOUNTINFO: &str = "/proc/self/mountinfo";

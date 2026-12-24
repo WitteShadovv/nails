@@ -436,6 +436,7 @@ detail. This is what the window tells you for each one:
 | `stack-unreadable` | The volume's crypt stack could not be read. See the text. |
 | `storage-attached` | A disk that can be unplugged holds media. Unplug it, or eject the disc or virtual CD, then try again. |
 | `storage-unreadable` | The attached disks could not be read. See the text. |
+| `terminal-recorded` | Something records what this terminal shows, by sudo's settings or a recording program. Turn it off, delete its records, and start again in a new terminal. |
 | `tools` | busctl or systemctl was not found in the system's directories. |
 | `unit` | The window runs in a unit that stops when the terminal closes. Start it with systemd-run --scope sudo nails gui, or from a console or ssh login. |
 | `unreadable` | Something the checks need could not be read. See the text: a check that cannot read refuses. |

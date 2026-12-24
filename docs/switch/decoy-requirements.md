@@ -59,10 +59,12 @@ that may reach other machines.
 - **No crash dump on a disk.** kdump off and no crash kernel loaded; no
   apport, no kerneloops while every user may read the kernel log, no abrt that
   does not stop. Core dumps set to `Storage=none` and `ProcessSizeMax=0`.
-- **No sudo log of its own.** Remove `Defaults logfile=` and every I/O
-  logging option (`log_input`, `log_output`, the `LOG_INPUT` and `LOG_OUTPUT`
-  tags) from sudoers: `decoy-persistence` warns of them, and each records the
-  `activate` command line on the decoy's disk.
+- **No record of the terminal.** Remove every sudo I/O logging option
+  (`log_input`, `log_output`, the `LOG_INPUT` and `LOG_OUTPUT` tags) from
+  sudoers, and use no recorder such as `script` or tlog: `terminal-recorded`
+  refuses them before anything else is printed. Remove `Defaults logfile=` too:
+  it holds the `activate` command line, as the journal does, and
+  `decoy-persistence` warns of it.
 - **No disk swap and no hibernation.** zram swap is fine.
 - **No locate database run**, no unattended upgrade at shutdown, none in
   progress at the entry.

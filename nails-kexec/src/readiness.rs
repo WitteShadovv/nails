@@ -256,6 +256,9 @@ pub fn remedy(id: &str) -> &'static str {
         "log-accounting" => {
             "turn the process accounting or atop off for good, restart, and unlock the volume only after that"
         }
+        "terminal-recorded" => {
+            "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
+        }
         "log-audit" => "turn the audit daemon off, restart, and unlock the volume only after that",
         "log-journal" => {
             "make the journal volatile, restart, and unlock the volume only after that"

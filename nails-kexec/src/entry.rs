@@ -81,15 +81,13 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
         Verb::Refence => root()
             .and_then(|()| Places::running())
             .and_then(|places| media::refence_or_off(&places, &media::Real, &Real)),
-        Verb::Init { source } => root().and_then(|()| {
-            let _quiet = activate::quiet()?;
+        Verb::Init { source } => unrecorded_root().and_then(|_quiet| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
             crate::init_nixos::init(&origin, &source)
         }),
-        Verb::Clone { with } => root().and_then(|()| {
-            let _quiet = activate::quiet()?;
+        Verb::Clone { with } => unrecorded_root().and_then(|_quiet| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
@@ -121,6 +119,19 @@ fn root() -> Result<(), Refusal> {
     Ok(())
 }
 
+/// [`root`], and refuse where something records this terminal
+/// ([`crate::recorded`]): the first question of every verb that says what it
+/// does on the decoy. sudo's settings are files of the decoy, so the guard
+/// under which no read changes an access time ([`activate::quiet`]) is taken
+/// before they are read, and handed on for the verb's own reads.
+fn unrecorded_root() -> Result<nails_sys::decoy::Quiet, Refusal> {
+    crate::recorded::by_a_program()?;
+    root()?;
+    let quiet = activate::quiet()?;
+    crate::recorded::by_settings()?;
+    Ok(quiet)
+}
+
 /// `activate`: run again from a copy in RAM, then enter from there.
 fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCode {
     let ended = match memfd::running_from_memfd() {
@@ -147,10 +158,9 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
     }
 }
 
-/// Before the copy: root, the volume, the location check, the copy.
+/// Before the copy: root and no record of the terminal, the volume, the location check, the copy.
 fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
-    let checked = root().and_then(|()| {
-        let _quiet = activate::quiet()?;
+    let checked = unrecorded_root().and_then(|_quiet| {
         let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
         let volume = volume::of_program(&origin)?;
@@ -169,8 +179,7 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
 /// `check`: the readiness report on standard output, and success only when
 /// `activate` would go on.
 fn check(arg0: &OsString) -> ExitCode {
-    let origin = root().and_then(|()| {
-        let quiet = activate::quiet()?;
+    let origin = unrecorded_root().and_then(|quiet| {
         std::fs::canonicalize(memfd::SELF_EXE)
             .map(|origin| (origin, quiet))
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))

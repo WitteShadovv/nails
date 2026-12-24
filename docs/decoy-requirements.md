@@ -507,15 +507,15 @@ volatile can count as persistent. Run them with sudo.
   module force-disables `system.autoUpgrade`, but with `--overlay-only`, or
   with a hidden flake that does not import that module, the decoy's own timer
   runs in the hidden session.
-- **sudo's own logs** — `Defaults logfile=` in `/etc/sudoers` or
-  `/etc/sudoers.d/*` writes every sudo command line to a file, and I/O logging
-  (`log_input`, `log_output`, the `log_stdin`/`log_ttyout`/... flags, or the
-  `LOG_INPUT:`/`LOG_OUTPUT:` command tags, stored under `iolog_dir`) records
-  whole terminal sessions, keystrokes and output included. Both write to the
-  decoy disk, outside the journal. A sudoers file behind an automount point
-  that nothing is mounted on yet is not read, and the check names the point.
-  One that is there but cannot be read, or an include directory that cannot
-  be listed, warns that NAILS cannot tell, and names it.
+- **sudo's log file** — `Defaults logfile=` in `/etc/sudoers` or
+  `/etc/sudoers.d/*` writes every sudo command line to a file on the decoy
+  disk. Like the journal's record of the same line it warns here, since it
+  holds the command and nothing of its output. A sudoers file behind an
+  automount point that nothing is mounted on yet is not read, and the check
+  names the point. One that is there but cannot be read, or an include
+  directory that cannot be listed, warns that NAILS cannot tell, and names it.
+  A record of the whole terminal is refused: see
+  [A recorded terminal](#a-recorded-terminal).
 - **sssd** — sssd in use on the decoy: one of its units or daemons running,
   its Kerberos ticket cache listening on its socket, or one of nine state
   files it writes under `/var/lib/sss`. Where NAILS cannot look up a place
@@ -1310,6 +1310,30 @@ no sudo `logfile` or I/O logging in sudoers) so the sudo record is never durably
 written, and keep the binary at a neutral path
 on the hidden volume. NAILS cannot suppress sudo's own logging without tampering
 with the decoy, which would itself be a tell.
+
+### A recorded terminal
+
+sudo's I/O logging writes whole terminal sessions, output and mostly
+keystrokes, below `/var/log/sudo-io` (or `iolog_dir`), so it would keep every
+line NAILS prints. `check`, `activate` and `init` ask for it before they print
+anything else, and refuse with one plain line (`terminal-recorded`):
+
+- a flag `log_input`, `log_output`, `log_stdin`, `log_stdout`, `log_stderr`,
+  `log_ttyin` or `log_ttyout`, or a tag `LOG_INPUT:` or `LOG_OUTPUT:`, that may
+  apply to you. A `!log_output` counts for everyone without a scope; with one,
+  only when it names your user (`Defaults:alice !log_output`) or the program
+  that runs (`Defaults!/mnt/data/nails !log_output`) in full. A group, an alias
+  or a wildcard there does not count, and neither does a `NOLOG_OUTPUT:` tag.
+- a place NAILS cannot tell: a sudoers file that does not read, includes nested
+  more than eight deep, a plugin in `/etc/sudo.conf` other than sudo's own
+  `sudoers.so`, sudoers from LDAP, or from sssd where it is configured.
+- a program above NAILS that records now: a sudo that holds an I/O log open,
+  `script`, `tlog-rec-session`, `asciinema`, `ttyrec` or `termrec`.
+
+Remove the setting or end the program, delete the records that are there, and
+start again in a new terminal. `iolog_dir` alone records nothing and warns.
+sudo-rs (Ubuntu's default since 25.10) and doas have no I/O logging. A terminal
+emulator, tmux or an ssh client that logs by itself is not seen.
 
 ### What the decoy journal keeps
 
