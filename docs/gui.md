@@ -51,7 +51,12 @@ included:
 | `gui/share/licenses/` | The licence text of each of them. |
 
 What the window still reads from the computer is data, not code: the
-fontconfig setup in `/etc/fonts` and the fonts it names, and a locale archive.
+fontconfig setup in `/etc/fonts` and the fonts it names, and, where `LANG` or
+an `LC_` variable names a locale, the bundled glibc's locale archive:
+`/run/current-system/sw/lib/locale/locale-archive` on NixOS, else
+`/usr/lib/locale/locale-archive`. Every path into a Nix store that the bundled
+libraries were built with now points into `/dev/null`, so no code and no data
+is ever looked for in a store.
 The bundle carries no keyboard Compose tables, so dead keys and Compose
 sequences may not work in the window's text fields.
 
