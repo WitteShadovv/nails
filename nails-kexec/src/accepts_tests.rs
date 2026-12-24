@@ -91,6 +91,10 @@ fn only_what_is_not_accepted_is_listed_and_a_clean_computer_says_nothing() {
     assert_eq!(left.lines, ["accept-drive-log S2"]);
     let clean = judge(&[], Ok(()), &Settings::default());
     clean.warn(Path::new("/mnt/x"), |line| panic!("{line}"));
+    let header = Err(Refusal::new("visible-header", "seen"));
+    let asked = judge(&[drive("S1")], header, &Settings::default()).without_header();
+    assert_eq!(asked.lines, ["accept-drive-log S1"], "the clone asks about the header");
+    assert_eq!(asked.refused.len(), 1);
 }
 
 #[test]
