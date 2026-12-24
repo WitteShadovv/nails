@@ -417,7 +417,8 @@ fn the_smartd_files_are_listed_and_a_missing_directory_has_none() {
 }
 
 /// Only a place that is not there holds nothing. One that cannot be looked
-/// into refuses, whoever asks: a file on the way, and links in a loop.
+/// into refuses, whoever asks: links in a loop, and for smartd's also a file
+/// on the way, which for an account is only that it has no home.
 #[test]
 fn a_place_that_cannot_be_looked_into_is_not_taken_for_empty() {
     let dir = tempfile::tempdir().unwrap();

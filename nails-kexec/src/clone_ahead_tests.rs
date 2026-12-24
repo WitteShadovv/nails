@@ -86,7 +86,7 @@ fn what_a_copy_needs_is_counted_from_the_root() {
     std::fs::write(&file, vec![7_u8; 1 << 20]).expect("write");
     let list = [file.as_os_str().as_encoded_bytes(), b"\0"].concat();
     // Paths of the walk are below `/`, without it.
-    let need = fits(dir.path(), &list[1..]).expect("room for a MiB");
+    let need = fits(dir.path(), &list[1..]).expect("room for a MiB and what a copy leaves");
     assert!(need >= 1 << 20, "{need}");
 }
 
