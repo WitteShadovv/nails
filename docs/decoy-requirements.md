@@ -132,7 +132,7 @@ into the volume's Nix store. The decoy needs:
 - no syslog, audit, tuned or locate service
 - no `swapDevices`
 - discarded core dumps
-- `intel_iommu=on`
+- `intel_iommu=on`, or `amd_iommu=force_isolation` on AMD
 
 `init` turns these off in the configuration:
 
@@ -161,8 +161,9 @@ Tested by `kexec-clone-d13` and `kexec-clone-d13-posture`.
 ### Ubuntu
 
 Ubuntu 24.04 and 26.04 work as Debian does. A default install also has rsyslog,
-apport and a swap file. Servers and desktops from 24.10 also have an armed
-kdump-tools. All of them have to go. 24.04's 6.8 kernel needs
+apport and a swap file. Servers and desktops from 24.10 also have
+kdump-tools. The installer arms it on a computer with enough CPU threads, memory and
+disk space. All of them have to go. 24.04's 6.8 kernel needs
 `linux-modules-extra`. Stop snapd for the copy.
 
 Tested by:
@@ -324,7 +325,7 @@ examiner can compare them with each other:
   that.
 
 Between them they leave hours in which the drive ran and the decoy has no
-records. Use the decoy normally so that such gaps are not rare and long.
+records. Use the decoy normally so that such gaps are ordinary.
 
 ## Decoys joined to a domain
 

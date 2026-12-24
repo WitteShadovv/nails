@@ -805,9 +805,9 @@ proof = ["nails-kexec/src/clone_tests.rs::the_decoys_password_is_refused_and_ask
 [[claim]]
 id = "kx3-clone-late-refusals-leave-volume"
 doc = "docs/kexec-preview.md"
-anchor = "Two refusals also come after the copy and leave a written volume, which the next run refuses as not empty"
+anchor = "Some refusals come only after the copy and leave a written volume, which the next run refuses as not empty"
 kind = "rust-test"
-proof = ["nails-kexec/src/clone_tests.rs::passwords_need_the_copy_s_strong_hash_method", "nails-kexec/src/selinux_tests.rs::relabel_reads_the_copy_s_rule", "nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone"]
+proof = ["nails-kexec/src/clone_tests.rs::passwords_need_the_copy_s_strong_hash_method", "nails-kexec/src/selinux_tests.rs::relabel_reads_the_copy_s_rule", "nails-kexec/src/clone_tests.rs::the_copy_s_kernel_must_start_the_lockdown_module", "nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone"]
 note = "Each piece is tested apart; no test runs a refused clone and then a second run on the same volume."
 
 [[claim]]

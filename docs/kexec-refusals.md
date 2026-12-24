@@ -126,7 +126,7 @@ Everything in the Debian table applies here too. Ubuntu adds:
 | rsyslog, started by `syslog.socket` | `decoy-persistence`, `log-syslog` | Mask both with `sudo systemctl mask --now syslog.socket rsyslog.service`. Then restart and delete its files in `/var/log`. |
 | apport | `crash-reporter` | `sudo systemctl disable --now apport.service`. Where systemd-coredump is installed, also mask `apport-coredump-hook@.service`. |
 | kerneloops where installed, while every user may read the kernel log | `crash-reporter` | Stop and disable it, or set `kernel.dmesg_restrict=1`. |
-| kdump-tools, armed by default from 24.10 where installed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
+| kdump-tools, which the installer arms from 24.10 on a computer with enough CPU threads, memory and disk space | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
 | The swap file `/swap.img` | `swap` | Run `sudo swapoff -a` and remove its line from `/etc/fstab`. |
 | snapd runs, at `init --clone` | `clone-busy` | `sudo systemctl stop snapd.socket snapd.service` for the copy. |
 | 24.04's 6.8 kernel keeps `pci_stub` in `linux-modules-extra` | `module-missing` | `sudo apt install linux-modules-extra-$(uname -r)` before `init --clone`. For any other module the text names, install the extra modules package of that kernel. |

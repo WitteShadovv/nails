@@ -105,7 +105,6 @@ disk. These pass the check and are built into the volume's system as they are:
 - mount units and automounts (`systemd.mounts`, `systemd.automounts`)
 - `/etc/crypttab` entries
 - smartd
-- the fstrim timer
 - zram with a writeback device
 
 In the session only the device fence and the kernel's `luks=no` stand between
@@ -366,8 +365,8 @@ unit wants.
 Where the configuration runs UPower, the system powers off at a critical
 battery instead of hibernating or sleeping. It does so at 5 %. The low and
 critical levels are at 20 % and 10 %, since UPower takes them only in descending
-order. UPower reads drop-ins in `/etc/UPower/UPower.conf.d/` after that file, and
-`init` does not read them. A drop-in from `environment.etc` that sets another
+order. These settings are in `/etc/UPower/UPower.conf`. UPower reads drop-ins in
+`/etc/UPower/UPower.conf.d/` after that file, and `init` does not read them. A drop-in from `environment.etc` that sets another
 action wins.
 
 The kexec lane's init cell (`kexec-init-n1`) runs `init` as root in a test decoy
@@ -486,10 +485,12 @@ root account is locked. An account whose home is not under `/home` gets it and n
 home.
 
 It is asked before the copy, up to three times, so a refused answer costs nothing.
-It stays in that buffer during the copy. Two refusals also come after the copy and
-leave a written volume, which the next run refuses as not empty. One is for a
-`login.defs` without a hash method it takes. The other is for a copy whose SELinux
-configuration it cannot read for certain.
+It stays in that buffer during the copy. Some refusals come only after the copy and
+leave a written volume, which the next run refuses as not empty. They are for:
+
+- a `login.defs` without a hash method it takes
+- a copy whose SELinux configuration it cannot read for certain
+- a kernel of the copy without a lockdown module that starts (`kernel-lockdown-lsm`)
 
 Before it asks for the password, `init --clone` refuses a volume without room for the
 copy (`init-space`). It also says when the volume's partition starts with a LUKS or
