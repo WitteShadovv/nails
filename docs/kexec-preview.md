@@ -801,18 +801,38 @@ the decoy then runs that kernel too.
 
 The session's own kernel starts with `intel_iommu=on`,
 `amd_iommu=force_isolation`, `iommu.passthrough=0` and `iommu.strict=1`, so it
-translates every device wherever the kernel lets its command line decide. Two
-limits follow from the AMD word. The kernel offers no PASID to a device under
-it, so the driver of AMD's NPU (amdxdna), which needs one, does not work in
-the session; the graphics driver asks the IOMMU for none. And a kernel of
-Linux 7.4 or newer leaves AMD graphics in passthrough in the session whatever
-these words say, also when the decoy runs an older kernel: a stale access of
-the graphics would then not be stopped, and a flaw in their driver would reach
-all memory.
+translates every device wherever the kernel lets its command line decide.
+Three limits follow from the AMD word.
+
+Under the word the kernel offers a device no PASID, so the driver of AMD's NPU
+(amdxdna), which asks for one, does not work in the session as it comes. From
+Linux 7.3 that driver has a mode without one (`force_iova`), which has not
+been tried here. The graphics driver asks the IOMMU for none.
+
+AMD graphics that are translated this way can flicker on some laptops with
+integrated graphics. Under the word the kernel also leaves ATS off for the
+device, and such a display reads its picture from system memory through the
+IOMMU. The decoy runs in the same state, since the entry asks it for the same
+word, so the flicker shows there first, and what cures it there cures it in
+the session. The graphics driver's own remedy is its parameter
+`sg_display=0`, which keeps the picture in the graphics' own memory. The
+session's command line is fixed and carries no such word, so set it in the
+volume's system: a file under its `/etc/modprobe.d` with the line
+`options amdgpu sg_display=0` (on NixOS,
+`boot.extraModprobeConfig = "options amdgpu sg_display=0";` in the volume's
+configuration). modprobe reads it when the session loads the driver, from the
+next entry on. A clone takes the file over from the decoy when it is made.
+Neither the flicker nor the remedy was run here on an AMD computer.
+
+And a kernel of Linux 7.4 or newer leaves AMD graphics in passthrough in the
+session whatever these words say, also when the decoy runs an older kernel: a
+stale access of the graphics would then not be stopped, and a flaw in their
+driver would reach all memory.
 
 So the volume's kernel is held to the decoy's rule. On a computer with an AMD
-IOMMU and AMD graphics of that kind, `activate` refuses a volume whose kernel is Linux 7.4 or newer (`kernel-amd-graphics`),
-before it closes or loads anything, and `check` reports the same. It goes by
+IOMMU and AMD graphics of that kind, `activate` refuses a volume whose kernel
+is Linux 7.4 or newer (`kernel-amd-graphics`), before it closes or loads
+anything, and `check` reports the same. It goes by
 the release the kernel's image names, and a release that names no version
 refuses too, as does whatever of the computer does not read. A kernel older
 than 7.4 passes. What to do is in the text: install a kernel older than 7.4 in

@@ -184,7 +184,8 @@ pub fn check_volume(sys: &Path, release: &str) -> Result<(), Refusal> {
     Err(volume_refused(match newer {
         Some(_) => format!(
             "the volume's kernel ({shown}) would leave the AMD graphics at {address} out of the \
-             IOMMU: from Linux 7.4 on no command line changes that; {fix}"
+             IOMMU: from Linux 7.4 on none of the words this kernel is started with changes \
+             that; {fix}"
         ),
         None => format!(
             "the release of the volume's kernel ({shown}) names no version, so it is not known \
