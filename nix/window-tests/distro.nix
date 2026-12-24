@@ -204,9 +204,15 @@ let
         with subtest("no program of the operator takes the window's input as it ends"):
             trace.exit_race("${parts.exitRace}/bin/exit-race", open_kernel=${desktop.openKernel})
 
+        with subtest("a logout with the window open"):
+            kept = trace.kept_at_logout()
+
         with subtest("the verdict: no unexplained trace"):
             trace.verdict(
-                {"files that hold the copied value": trace.files_holding_the_clip_canary()}
+                {
+                    "what the logout kept of the window": kept,
+                    "files that hold the copied value": trace.files_holding_the_clip_canary(),
+                }
             )
       '';
     });

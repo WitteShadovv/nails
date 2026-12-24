@@ -118,6 +118,8 @@ class StubMachine:
         self.aged: dict[str, Any] = {"aged": 1000, "failed": []}
         #: How often the exit race is won, by whether it is the window's group.
         self.taken = {False: 3, True: 0}
+        self.saved = "[0]\nappId=org.kde.konsole\n"
+        self.kept = ""
 
     def _file(self, path: str) -> bytes:
         if path.endswith("-listing.json"):
@@ -159,6 +161,12 @@ class StubMachine:
                 },
             }
             return 8, json.dumps(refused) + "\n"
+        if "^(Gid|Groups):" in command:
+            return 0, "Gid:\t65534\t65534\t65534\t65534\nGroups:\t \n"
+        if "plasmasessionrestorestaterc" in command:
+            return 0, self.saved
+        if "xargs -0r grep -aHioE" in command:
+            return 0, self.kept
         if command.startswith("grep tried"):
             readable = int(any("chmod 0755" in c for c in self.commands))
             return 0, f"tried 9 attached {readable} pipes {readable}\n"
@@ -279,7 +287,19 @@ class TraceTest(unittest.TestCase):
         self.trace.refresh_packages()
         self.trace.run_phases()
         self.trace.analyse()
+        self.assertEqual(self.trace.kept_at_logout(), [])
         self.assertEqual(self.trace.files_holding_the_clip_canary(), [])
+
+    def test_the_logout_reports_what_the_desktop_kept_of_the_window(self) -> None:
+        self.trace.login()
+        self.trace.gate()
+        self.machine.kept = "/home/testuser/.local/state/x:appId=session\n"
+        self.assertEqual(self.trace.kept_at_logout(), [self.machine.kept.strip()])
+        # A Plasma that saved no window at all proves nothing.
+        self.machine.saved = ""
+        self.trace.focus = "kde"
+        with self.assertRaisesRegex(AssertionError, "saved no Konsole"):
+            self.trace.kept_at_logout()
 
     def test_every_command_the_harness_sends_parses_at_every_depth(self) -> None:
         self.run_all()

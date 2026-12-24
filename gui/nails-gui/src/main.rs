@@ -179,8 +179,10 @@ fn open(
 ) -> Result<(), slint::PlatformError> {
     let window = AppWindow::new()?;
     // The menu entry of a hidden session has this name, so the desktop puts
-    // the window with it; it names nothing about NAILS.
-    slint::set_xdg_app_id(text::APP_ID)?;
+    // the window with it; it names nothing about NAILS. Beside a decoy's
+    // Plasma, which saves it at a logout, it is one the desktop saves anyway.
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    slint::set_xdg_app_id(text::app_id(kexec_session, &desktop))?;
     let waits_for_password = matches!(connect, Connect::Pkexec { .. });
     // Its thread starts before the worker's and waits for nothing but the
     // control's gesture.
