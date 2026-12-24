@@ -57,6 +57,8 @@ MOUNTINFO = (
     "1052 1051 0:6 / /proc rw,relatime - proc proc rw\n"
 )
 BUS = (
+    "method call time=0.5 sender=:1.4 -> destination=org.freedesktop.DBus serial=2 "
+    "path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=GetId\n"
     "signal time=1.0 sender=org.freedesktop.DBus -> destination=:1.5 serial=2 "
     "path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired\n"
     "method call time=1.1 sender=:1.5 -> destination=org.freedesktop.DBus serial=1 "
@@ -171,6 +173,12 @@ class StubMachine:
             )
         if "list --acquired" in command:
             return 0, "org.example\n"
+        if "is-active --quiet packagekit" in command:
+            return 3, ""
+        if "ps -eo user" in command:
+            return 0, "root systemd\ntestuser plasmashell\n"
+        if "pgrep -f" in command and "[g]one" in command:
+            return 1, ""
         if "readlink /proc/1/ns/mnt" in command:
             return 0, "mnt:[4026531841]\n"
         if "readlink /proc/" in command:
@@ -261,6 +269,7 @@ class TraceTest(unittest.TestCase):
     def run_all(self) -> None:
         self.trace.login()
         self.trace.gate()
+        self.trace.refresh_packages()
         self.trace.run_phases()
         self.trace.analyse()
         self.assertEqual(self.trace.files_holding_the_clip_canary(), [])
@@ -336,6 +345,7 @@ class TraceTest(unittest.TestCase):
         for name, dead, why in (
             ("FATRACE", "", "fanotify missed the write canary"),
             ("JOURNAL", '{"_COMM": "x"}\n', "no entry of the phase's sudo"),
+            ("BUS", BUS.split("\n", 1)[1], "monitor missed the bus canary"),
         ):
             with (
                 self.subTest(name),
@@ -358,6 +368,12 @@ class TraceTest(unittest.TestCase):
         self.machine.aged = {"aged": 1000, "failed": ["/etc/immutable"]}
         self.run_all()
         with self.assertRaisesRegex(AssertionError, "/etc/immutable"):
+            self.trace.verdict()
+
+    def test_a_default_program_that_did_not_run_fails_the_verdict(self) -> None:
+        self.trace.background = ["[p]resent", "[g]one"]
+        self.run_all()
+        with self.assertRaisesRegex(AssertionError, r"window: \[g\]one"):
             self.trace.verdict()
 
     def test_a_write_on_the_volume_is_not_the_decoys(self) -> None:

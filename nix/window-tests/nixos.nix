@@ -18,6 +18,10 @@ let
       # A pgrep -f pattern of the process that shows the desktop runs.
       shell = "[g]nome-shell";
       focus = "gnome";
+      background = [
+        "[e]volution-source-registry"
+        "[l]ocalsearch"
+      ];
       module = {
         # The first-login tour covers the screen, so the window's page would
         # not show.
@@ -51,6 +55,7 @@ let
     nixos-26-11-plasma = {
       shell = "[p]lasmashell";
       focus = "kde";
+      background = [ "[b]aloo_file" ];
       module = {
         services = {
           displayManager.sddm = {
@@ -109,7 +114,17 @@ let
           initialPassword = "test";
         };
         security.sudo.wheelNeedsPassword = false;
+        # What the graphical installer's configuration turns on beside the
+        # desktop's own module, whose defaults all stay.
+        programs.firefox.enable = true;
+        security.rtkit.enable = true;
         services = {
+          printing.enable = true;
+          pipewire = {
+            enable = true;
+            alsa.enable = true;
+            pulse.enable = true;
+          };
           displayManager.autoLogin = {
             enable = true;
             user = "testuser";
@@ -168,6 +183,7 @@ let
             config="/mnt/data/config/nails.toml",
             neutral="${parts.neutral}",
             focus="${desktop.focus}",
+            background=${builtins.toJSON desktop.background},
             shot="window-on-${name}",
         )
 

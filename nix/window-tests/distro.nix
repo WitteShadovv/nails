@@ -18,21 +18,37 @@ let
 
   desktopVm = import ./desktop-vm.nix { inherit pkgs nix-vm-test; };
   hiddenRoot = import ./hidden-root.nix;
+  defaults = import ./defaults.nix { inherit pkgs; };
   images = lib.importJSON ../distro-tests/images.json;
 
   # The desktop images (nix/distro-tests/desktop): the family that says how
-  # nix-vm-test prepares each, a pgrep -f pattern of its shell and its
-  # compositor (window_trace.py, focus).
+  # nix-vm-test prepares each, a pgrep -f pattern of its shell, its
+  # compositor (window_trace.py, focus) and what a default installation runs
+  # in the background there (window_trace.py, background).
   desktops = {
     debian-13-gnome = {
       family = "debian";
       shell = "[g]nome-shell";
       focus = "gnome";
+      writers = "${pkgs.fatrace}/bin/fatrace -t -t -f '+WD<>' -o";
+      background = [
+        "[g]nome-software"
+        "[e]volution-source-registry"
+        "[l]ocalsearch|[t]racker-miner-fs"
+      ];
     };
     fedora-44-kde = {
       family = "fedora";
       shell = "[p]lasmashell";
       focus = "kde";
+      # Its disk is btrfs.
+      writers = "${parts.writes}/bin/writes";
+      background = [
+        "[a]brtd"
+        "[b]aloo_file"
+        "[D]iscoverNotifier"
+        "[k]deconnectd"
+      ];
     };
   };
 
@@ -76,6 +92,9 @@ let
         vm.wait_for_unit("multi-user.target")
         print(vm.succeed("cat /etc/os-release; uname -r; findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS"))
 
+        with subtest("what a default installation has and the image lacks"):
+            vm.succeed("""${defaults.${name}}""", timeout=900)
+
         with subtest("prepare the decoy, then boot it once more"):
             vm.succeed("""${hiddenRoot.makeDecoyAmnesic}""")
             vm.succeed(
@@ -83,10 +102,12 @@ let
                 + "| awk '{print $1}'); do systemctl mask \"$timer\"; done; "
                 + "if [ -d /etc/cloud ]; then touch /etc/cloud/cloud-init.disabled; fi"
             )
-            # PackageKit, which the desktop's software centre starts on a
-            # schedule of its own to refresh its metadata: a refresh lands
-            # in one phase and not the others.
-            vm.succeed("systemctl mask packagekit.service packagekit-offline-update.service")
+            # cron and anacron run the same daily and hourly jobs as the timers,
+            # with the same effect.
+            vm.succeed(
+                "for unit in cron.service crond.service anacron.service; do "
+                + "if systemctl cat $unit >/dev/null 2>&1; then systemctl mask $unit; fi; done"
+            )
             # The operator's sudo needs no password here: no one can type it.
             vm.succeed(
                 f"echo '{USER} ALL=(ALL:ALL) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/zz-operator "
@@ -137,9 +158,10 @@ let
             config="/mnt/data/config/nails.toml",
             neutral="${parts.neutral}",
             focus="${desktop.focus}",
+            background=${builtins.toJSON desktop.background},
             shot="window-on-${name}",
             dbus_monitor="${pkgs.dbus}/bin/dbus-monitor",
-            fatrace="${pkgs.fatrace}/bin/fatrace",
+            fatrace="${desktop.writers}",
         )
 
         with subtest("the desktop runs, logged in by its display manager on Wayland"):
@@ -151,6 +173,9 @@ let
 
         with subtest("the gate, with no hook, where the desktop is not admitted"):
             trace.gate()
+
+        with subtest("the software centre's metadata is fresh"):
+            trace.refresh_packages()
 
         with subtest("the phases"):
             trace.run_phases()

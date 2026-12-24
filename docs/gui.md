@@ -31,7 +31,9 @@ starts the window, which holds the root helper's pipe, and refuses with
 `gui/bin/session` and `gui/libexec/session`, but not read them (mode 0711, as
 the archive has them): the kernel then lets no other program of yours attach to
 the window from the moment it starts, so none can take the root helper's pipe
-from it. The launcher refuses readable ones and names the `chmod`, and it
+from it. The window also runs in the group `nogroup`, which none of your
+programs is in, so the kernel refuses them as well while the window ends, when
+some kernels forget the first rule (CVE-2026-46333). The launcher refuses readable ones and names the `chmod`, and it
 refuses where `fs.suid_dumpable` is 1, which undoes this.
 
 `nails` and the window come from one release: at the start they compare
@@ -153,6 +155,17 @@ What the trace test does not cover, and what follows from how the window runs:
   into it and closes it, beside an ordinary window that every phase opens and
   the controls type into. It opens no other page: what a page's action leaves is
   what the command it runs leaves, and the entry's own tests cover that.
+- The trace test runs what a default installation of the desktop runs: Debian's
+  GNOME task, Fedora's KDE edition, and NixOS with the desktop's module and what
+  the installer adds. Software you installed yourself is not covered: a
+  clipboard manager, a program that logs or records windows, a shell extension
+  or an indexer may keep a trace of the window that the test never saw.
+- When you close the terminal that started the window, systemd may log how much
+  memory and CPU time that terminal's scope used, the window's share included.
+  The line names no program, and the journal has to be in RAM for the window to
+  open at all.
+- systemd's timers and cron are masked on Debian and Fedora while the test runs,
+  as each would fall into one phase alone.
 - Nothing is walked after the desktop session ends: what the desktop writes
   only at logout is not compared. On the distributions other than NixOS the
   files are searched, after the logout, for the text the test typed, and for
