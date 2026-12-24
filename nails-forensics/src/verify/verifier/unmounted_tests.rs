@@ -1041,3 +1041,46 @@ fn a_subvolume_that_a_shell_would_read_is_quoted_in_the_mount_command() {
         "{line}"
     );
 }
+
+#[test]
+fn a_mapping_of_another_table_of_the_decoy_is_named_with_its_table() {
+    let fs = MockFilesystem::new();
+    fs.mock_set_path_type("/mnt/decoy", PathKind::Dir);
+    fs.mock_set_path_type("/mnt/decoy/etc", PathKind::Dir);
+    for (file, text) in [
+        (
+            "fstab",
+            "/dev/mapper/both /both ext4 defaults 0 2\n\
+             /dev/mapper/copy /copy ext4 defaults 0 2\n\
+             /dev/mapper/early /early ext4 defaults 0 2\n\
+             /dev/mapper/ver /ver ext4 defaults 0 2\n",
+        ),
+        ("crypttab", "both /dev/sdb1 none luks\n"),
+        (
+            "crypttab.initramfs",
+            "both /dev/sdb2 none luks\nearly /dev/sdb3 none luks\n",
+        ),
+        ("clonetab", "copy /dev/sdc1 /dev/sdc2 /dev/sdc3\n"),
+        ("veritytab", "ver /dev/sdd1 /dev/sdd2 ab12\n"),
+    ] {
+        fs.mock_add_file(&format!("/mnt/decoy/etc/{file}"), text);
+    }
+
+    let result = Verifier::new(fs)
+        .offline_under("/mnt/decoy".into())
+        .run(false)
+        .unwrap();
+
+    let lines = unmounted(&result.areas_not_checked);
+    assert_eq!(lines.len(), 4, "{lines:#?}");
+    for (line, says) in lines.iter().zip([
+        "/etc/crypttab.initramfs that is not open here: open it read-only and mount it there \
+         without a journal replay before the scan, with `sudo cryptsetup open --readonly /dev/sdb2 \
+         both",
+        "a mapping of the decoy's /etc/clonetab that is not open here. NAILS gives no command",
+        "`sudo cryptsetup open --readonly /dev/sdb3 early",
+        "a mapping of the decoy's /etc/veritytab that is not open here. NAILS gives no command",
+    ]) {
+        assert!(line.contains(says), "{line}");
+    }
+}

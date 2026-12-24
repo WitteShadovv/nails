@@ -207,7 +207,7 @@ pub(crate) use paths::as_written;
 pub use paths::{NamedPaths, UntoldPath};
 pub use plain::{Unplain, UnplainLine, UnplainLines, read_crypttab, read_fstab};
 pub use root_place::{RootPlace, root_place};
-pub use tables::{TABLES, table_entries};
+pub use tables::{TABLES, table_entries, table_lines};
 
 use crate::crypttab::CrypttabEntry;
 use crate::filesystem::mountinfo::MountEntry;

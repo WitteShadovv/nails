@@ -9,6 +9,7 @@ use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
 use nails_base::crypttab::parse_crypttab;
+use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
 use rustix::fs::FileType;
 use std::fs::File;
@@ -105,16 +106,21 @@ fn config_lines(text: &str) -> impl Iterator<Item = &str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// crypttab entries, and fstab entries that mount a mapper or a loop file.
+/// The entries of both crypttabs, every line of the clonetab, veritytab and
+/// integritytab, and fstab entries that mount a mapper or a loop file.
 ///
 /// A crypttab entry warns when it opens a TrueCrypt or VeraCrypt volume (by
 /// any option systemd opens as one,
 /// [`is_tcrypt`](nails_base::crypttab::CrypttabEntry::is_tcrypt)), a
-/// headerless `plain` mapping or a file.
+/// headerless `plain` mapping or a file. A line of the other three tables
+/// warns when it names a file.
 pub(super) fn config_entries(root: &Path, not_checked: &mut Vec<String>) -> Vec<ExaminerFinding> {
     const PURPOSE: &str = "the crypttab and fstab entries";
     let mut out = Vec::new();
-    if let Some(text) = read_decoy(root, "/etc/crypttab", PURPOSE, not_checked) {
+    for file in CRYPTTABS {
+        let Some(text) = read_decoy(root, file, PURPOSE, not_checked) else {
+            continue;
+        };
         for entry in parse_crypttab(&text) {
             let deniable = entry.is_tcrypt() || entry.has_option("plain");
             let source = entry.source.as_str();
@@ -128,11 +134,28 @@ pub(super) fn config_entries(root: &Path, not_checked: &mut Vec<String>) -> Vec<
             if !entry.options.is_empty() {
                 evidence.push_str(&format!(" ({})", entry.options.join(",")));
             }
+            out.push(finding("crypttab-fstab", severity, file, evidence));
+        }
+    }
+    for file in TABLES {
+        let Some(text) = read_decoy(root, file, PURPOSE, not_checked) else {
+            continue;
+        };
+        for line in table_lines(&text) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let names_a_file = fields
+                .iter()
+                .any(|field| field.starts_with('/') && !field.starts_with("/dev/"));
+            let severity = if names_a_file {
+                Severity::Warn
+            } else {
+                Severity::Info
+            };
             out.push(finding(
                 "crypttab-fstab",
                 severity,
-                "/etc/crypttab",
-                evidence,
+                file,
+                format!("device mapping {}", fields.join(" ")),
             ));
         }
     }

@@ -62,14 +62,17 @@ struct Row {
     names: Vec<(Named, String)>,
 }
 
-/// The lines of `text`, the table `file`, but blank ones and comments. systemd
+/// The lines of `text`, one of [`TABLES`], but blank ones and comments. systemd
 /// ends a line at a carriage return or a NUL too.
-fn rows(file: &'static str, text: &str) -> Vec<Row> {
+pub fn table_lines(text: &str) -> impl Iterator<Item = &str> {
     text.split(['\n', '\r', '\0'])
         .map(|line| line.trim_matches([' ', '\t']))
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| row(file, line))
-        .collect()
+}
+
+/// The lines of `text`, the table `file`, with what each names.
+fn rows(file: &'static str, text: &str) -> Vec<Row> {
+    table_lines(text).map(|line| row(file, line)).collect()
 }
 
 /// The line `line` of the table `file`.

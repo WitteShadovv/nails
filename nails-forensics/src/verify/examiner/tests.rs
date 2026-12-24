@@ -639,3 +639,89 @@ fn a_probe_path_that_cannot_be_looked_up_is_not_checked() {
         ]
     );
 }
+
+#[test]
+fn every_table_of_mappings_the_decoy_sets_up_at_boot_is_reported() {
+    let root = clean_root();
+    for (file, text) in [
+        (
+            "/etc/crypttab.initramfs",
+            "root UUID=0a1b none luks\nvault /dev/sdb none tcrypt\n",
+        ),
+        // systemd ends the comment at the carriage return, and it ignores the
+        // one-field line, which is a record all the same.
+        (
+            "/etc/clonetab",
+            "# old\rcopy /dev/sdb1 /dev/sdc1 /dev/sdc2\nlonely\n",
+        ),
+        ("/etc/veritytab", "usr /srv/usr.img /dev/sdc3 ab12\n"),
+        ("/etc/integritytab", "\n  data /dev/sdb2 - noauto\n"),
+    ] {
+        write(root.path(), file, text.as_bytes());
+    }
+
+    let report = examine(root.path(), &ExaminerOptions::default());
+
+    let found: Vec<(Severity, &str, &str)> = report
+        .findings()
+        .filter(|f| f.catalog_id == "crypttab-fstab")
+        .map(|f| (f.severity, f.location.as_str(), f.evidence.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                Severity::Info,
+                "/etc/crypttab.initramfs",
+                "encrypted mapping root from UUID=0a1b (luks)"
+            ),
+            (
+                Severity::Warn,
+                "/etc/crypttab.initramfs",
+                "encrypted mapping vault from /dev/sdb (tcrypt)"
+            ),
+            (
+                Severity::Info,
+                "/etc/clonetab",
+                "device mapping copy /dev/sdb1 /dev/sdc1 /dev/sdc2"
+            ),
+            (Severity::Info, "/etc/clonetab", "device mapping lonely"),
+            (
+                Severity::Warn,
+                "/etc/veritytab",
+                "device mapping usr /srv/usr.img /dev/sdc3 ab12"
+            ),
+            (
+                Severity::Info,
+                "/etc/integritytab",
+                "device mapping data /dev/sdb2 - noauto"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_table_of_mappings_that_cannot_be_read_is_not_checked() {
+    let root = clean_root();
+    let files = [
+        "crypttab.initramfs",
+        "clonetab",
+        "veritytab",
+        "integritytab",
+    ];
+    for name in files {
+        std::os::unix::fs::symlink("/etc/static/gone", root.path().join("etc").join(name)).unwrap();
+    }
+    let report = examine(root.path(), &ExaminerOptions::default());
+    for name in files {
+        let area = format!("/etc/{name}, read for the crypttab and fstab entries (");
+        assert!(
+            report
+                .not_checked
+                .iter()
+                .any(|line| line.starts_with(&area)),
+            "{name}: {:#?}",
+            report.not_checked
+        );
+    }
+}
