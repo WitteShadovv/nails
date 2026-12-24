@@ -3,18 +3,22 @@
 
 use super::*;
 
-fn muted(backend: &str) -> Facts {
-    Facts {
+/// The store `backend` with a dump size of 0.
+fn store(backend: &str) -> crash_store::Facts {
+    crash_store::Facts {
         kmsg_bytes: Some("0\n".into()),
         backend: Some(format!("{backend}\n")),
-        console_size: None,
-        efi_disable: None,
-        erst_open: false,
-        ipmi_panic_op: None,
-        mtdoops_dev: None,
-        hyperv: false,
-        tainted: "0\n".into(),
+        ..crash_store::Facts::default()
     }
+}
+
+/// The facts of a kernel without a taint flag.
+fn clean(store: crash_store::Facts) -> Facts {
+    Facts { store, tainted: "0\n".into() }
+}
+
+fn muted(backend: &str) -> Facts {
+    clean(store(backend))
 }
 
 #[test]
@@ -23,9 +27,18 @@ fn a_muted_store_with_a_backend_that_keeps_nothing_passes() {
     for off in ["(null)", "none", ""] {
         assert!(judge(&muted(off)).is_ok(), "{off:?}");
     }
-    assert!(judge(&Facts { efi_disable: Some("Y\n".into()), ..muted("efi_pstore") }).is_ok());
+    assert!(
+        judge(&clean(crash_store::Facts {
+            efi_disable: Some("Y\n".into()),
+            ..store("efi_pstore")
+        }))
+        .is_ok()
+    );
     assert!(judge(&muted("efi_pstore")).is_ok(), "a kernel without the switch, muted");
-    assert!(judge(&Facts { console_size: Some("0\n".into()), ..muted("ramoops") }).is_ok());
+    assert!(
+        judge(&clean(crash_store::Facts { console_size: Some("0\n".into()), ..store("ramoops") }))
+            .is_ok()
+    );
     assert!(
         judge(&Facts { tainted: "4096\n".into(), ..muted("(null)") }).is_ok(),
         "an out-of-tree module"
@@ -35,10 +48,10 @@ fn a_muted_store_with_a_backend_that_keeps_nothing_passes() {
 #[test]
 fn anything_that_could_keep_a_crash_report_refuses() {
     for facts in [
-        Facts { kmsg_bytes: Some("10240\n".into()), ..muted("(null)") },
-        Facts { kmsg_bytes: None, ..muted("(null)") },
-        Facts { efi_disable: Some("N\n".into()), ..muted("efi_pstore") },
-        Facts { console_size: Some("65536\n".into()), ..muted("ramoops") },
+        clean(crash_store::Facts { kmsg_bytes: Some("10240\n".into()), ..store("(null)") }),
+        clean(crash_store::Facts { kmsg_bytes: None, ..store("(null)") }),
+        clean(crash_store::Facts { efi_disable: Some("N\n".into()), ..store("efi_pstore") }),
+        clean(crash_store::Facts { console_size: Some("65536\n".into()), ..store("ramoops") }),
         muted("ramoops"),
         muted("erst"),
         muted("pstore_blk"),
@@ -88,13 +101,12 @@ fn the_firmware_store_is_switched_off_and_the_switch_read_back() {
         ("sys/module/ramoops/parameters/console_size", "0\n"),
     ]);
     let facts = mute(&dir.path().join("sys"), &dir.path().join("proc")).expect("read");
-    let expected = Facts {
+    let expected = crash_store::Facts {
         efi_disable: Some("Y".into()),
         console_size: Some("0\n".into()),
-        tainted: "0\n".into(),
-        ..Facts::default()
+        ..crash_store::Facts::default()
     };
-    assert_eq!(facts, expected);
+    assert_eq!(facts, clean(expected));
 }
 
 #[test]

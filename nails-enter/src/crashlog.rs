@@ -41,22 +41,8 @@ pub const WARN_NOTE: &str = "note: the running kernel has logged a warning since
 /// What the entry reads of the crash collectors after the mute.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Facts {
-    /// `pstore`'s `kmsg_bytes`, `None` without pstore.
-    pub kmsg_bytes: Option<String>,
-    /// `pstore`'s `backend`, `None` without pstore.
-    pub backend: Option<String>,
-    /// `ramoops`' `console_size`, `None` without ramoops.
-    pub console_size: Option<String>,
-    /// `efi_pstore`'s `pstore_disable`, `None` without the switch.
-    pub efi_disable: Option<String>,
-    /// An ACPI ERST table without `erst_disable` on the command line.
-    pub erst_open: bool,
-    /// `ipmi_msghandler`'s `panic_op`, `None` without the IPMI handler.
-    pub ipmi_panic_op: Option<String>,
-    /// `mtdoops`' `mtddev`, `None` without mtdoops.
-    pub mtdoops_dev: Option<String>,
-    /// A Hyper-V guest that reports its panics to the host.
-    pub hyperv: bool,
+    /// The crash stores.
+    pub store: crash_store::Facts,
     /// `/proc/sys/kernel/tainted`.
     pub tainted: String,
 }
@@ -75,17 +61,7 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
             "the running kernel has had an oops since it booted, whose crash record systemd-pstore copies to the disk at the next boot; restart it first",
         ));
     }
-    let store = crash_store::Facts {
-        kmsg_bytes: facts.kmsg_bytes.clone(),
-        backend: facts.backend.clone(),
-        console_size: facts.console_size.clone(),
-        efi_disable: facts.efi_disable.clone(),
-        erst_open: facts.erst_open,
-        ipmi_panic_op: facts.ipmi_panic_op.clone(),
-        mtdoops_dev: facts.mtdoops_dev.clone(),
-        hyperv: facts.hyperv,
-    };
-    match crash_store::keeps(&store) {
+    match crash_store::keeps(&facts.store) {
         // Bit 9 is a warning (`W`).
         None => Ok((tainted & (1 << 9) != 0).then_some(WARN_NOTE)),
         Some(Keeps::Unmuted) => Err(refused("the kernel's crash store could not be muted")),
@@ -108,16 +84,8 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
 /// `proc` (`/sys`, `/proc`; nails-sys's `crash_store::mute`), then read
 /// the facts back.
 pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
-    let store = crash_store::mute(sys, proc)?;
     Ok(Facts {
-        kmsg_bytes: store.kmsg_bytes,
-        backend: store.backend,
-        console_size: store.console_size,
-        efi_disable: store.efi_disable,
-        erst_open: store.erst_open,
-        ipmi_panic_op: store.ipmi_panic_op,
-        mtdoops_dev: store.mtdoops_dev,
-        hyperv: store.hyperv,
+        store: crash_store::mute(sys, proc)?,
         tainted: std::fs::read_to_string(proc.join("sys/kernel/tainted"))?,
     })
 }
