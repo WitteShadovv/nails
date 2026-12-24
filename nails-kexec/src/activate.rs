@@ -282,9 +282,10 @@ fn check(volume: &volume::Volume) -> Result<(), Refusal> {
     checks::report(&checks::kept(root)?)?;
     let mut refused = judged()?;
     refused.extend(pre_entry::check(pre_entry::target(root, volume.dev)?)?);
-    // The first is returned, and the caller prints it: no refusal twice.
-    refused.iter().skip(1).for_each(crate::readiness::say_refused);
-    refused.into_iter().next().map_or(Ok(()), Err)
+    // The last is returned, and the caller prints it: each once, in order.
+    let last = refused.pop();
+    refused.iter().for_each(crate::readiness::say_refused);
+    last.map_or(Ok(()), Err)
 }
 
 /// Every refusal the kexec facts and the unit the entry runs in give: none

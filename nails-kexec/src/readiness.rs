@@ -55,6 +55,22 @@ pub enum Mark {
     Skipped,
 }
 
+/// The words of a `fix:` line.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Fix {
+    /// This program's own, for the operator's terminal alone.
+    Own(Text),
+    /// A kept check's, from nails-core.
+    Kept(String),
+}
+
+/// Not the words: a [`Text`] leaves only through a printer.
+impl std::fmt::Debug for Fix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fix")
+    }
+}
+
 /// A line of the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
@@ -62,7 +78,7 @@ pub struct Line {
     pub id: String,
     pub text: String,
     /// What to do, for a refusal.
-    pub remedy: Option<String>,
+    pub remedy: Option<Fix>,
 }
 
 /// The report's lines, in the order the checks ran.
@@ -70,7 +86,7 @@ pub struct Line {
 pub struct Report(pub Vec<Line>);
 
 impl Report {
-    fn push(&mut self, mark: Mark, id: &str, text: &str, remedy: Option<String>) {
+    fn push(&mut self, mark: Mark, id: &str, text: &str, remedy: Option<Fix>) {
         let (id, text) = (id.to_string(), text.to_string());
         self.0.push(Line { mark, id, text, remedy });
     }
@@ -87,7 +103,7 @@ impl Report {
 
     /// A refusal, with its remedy.
     pub fn refused(&mut self, refusal: &Refusal) {
-        let fix = fix_of(refusal.id);
+        let fix = Fix::Own(remedy(refusal.id));
         self.push(Mark::Refused, refusal.id, &refusal.text, Some(fix));
     }
 
@@ -112,9 +128,9 @@ impl Report {
 
     /// A kept check's result under its `name`, with its own remediation.
     pub fn kept(&mut self, name: &str, result: &CheckResult) {
-        let fix = result.remediation().map(str::to_string);
+        let fix = result.remediation().map(|fix| Fix::Kept(fix.to_string()));
         if result.is_fail() {
-            let fix = fix.unwrap_or_else(|| fix_of(name));
+            let fix = fix.unwrap_or_else(|| Fix::Own(remedy(name)));
             self.push(Mark::Refused, name, result.message(), Some(fix));
         } else if result.is_warn() || result.is_skipped() {
             // A skip never blocks `activate`; a failure it follows does.
@@ -142,6 +158,10 @@ impl Report {
             };
             out.push_str(&format!("{mark:<8} {}: {}\n", line.id, line.text));
             if let Some(fix) = &line.remedy {
+                let fix = match fix {
+                    Fix::Own(text) => text.shown(),
+                    Fix::Kept(text) => text,
+                };
                 out.push_str(&format!("{:<8} fix: {fix}\n", ""));
             }
         }
@@ -158,26 +178,21 @@ impl Report {
     }
 }
 
-/// The remedy of `id` as the report prints it.
-fn fix_of(id: &str) -> String {
-    remedy(id).shown().to_string()
-}
-
-/// The `fix:` line under a refusal of `id` that `activate` and the other
+/// The fix under a refusal of `id` that `activate` and the other
 /// verbs print, as the report has one: none where the refusal is the
 /// operator's own answer or signal, says what to do itself after the close,
 /// or was printed with its fixes before.
-pub fn fix_line(id: &str) -> Option<String> {
+fn fix_line(id: &str) -> Option<Text> {
     let own = matches!(id, "not-confirmed" | "cancelled" | "end" | "cancel" | "kept-check");
-    let known = remedy(id) != remedy("");
-    (!own && known).then(|| format!("  fix: {}", fix_of(id)))
+    let fix = remedy(id);
+    (!own && fix != remedy("")).then_some(fix)
 }
 
 /// Print `refusal` and, under it, its [`fix_line`].
-pub fn say_refused(refusal: &Refusal) {
+pub(crate) fn say_refused(refusal: &Refusal) {
     activate::say(&refusal.to_string());
     if let Some(fix) = fix_line(refusal.id) {
-        activate::say(&fix);
+        crate::terminal::say_fix(fix);
     }
 }
 
@@ -226,7 +241,9 @@ pub fn remedy(id: &str) -> Text {
         "kexec-limit" => terminal!("a kexec count limit is set: restart this computer to reset it"),
         "load-kexec" => terminal!("set LOAD_KEXEC=false in /etc/default/kexec"),
         "kexec-target" => {
-            terminal!("unmask both units: systemctl unmask kexec.target systemd-kexec.service")
+            terminal!(
+                "unmask both units: systemctl unmask kexec.target systemd-kexec.service; if one is missing, install the systemd package that holds it"
+            )
         }
         "watchdog" => terminal!("remove the systemd watchdog setting the text names and restart"),
         "hardware-watchdog" => {
@@ -285,13 +302,13 @@ pub fn remedy(id: &str) -> Text {
         }
         "settings-line" => {
             terminal!(
-                "correct the line the text names in etc/nails/kexec.conf on the volume, or remove it"
+                "correct the line the text names in etc/nails/kexec.conf on the volume; remove it only if you do not want that setting"
             )
         }
         "nvme-other" => terminal!("unplug the other NVMe drive, or put the volume on the only one"),
         "storage-attached" => {
             terminal!(
-                "unplug every other disk, stick and memory card, and eject discs; the volume's own disk stays"
+                "unplug every other USB disk, stick and memory card, and eject discs; the volume's own disk and the disks inside the computer stay"
             )
         }
         "disk-tunnel" => {
@@ -371,7 +388,7 @@ fn system_remedy(id: &str) -> Option<Text> {
             "if the volume holds no system yet, install one with `init`; otherwise install a kernel with its modules in the volume's system"
         )),
         "kernel-lockdown" => Some(terminal!(
-            "mount securityfs at /sys/kernel/security if it is not, or start this computer on its distribution's own kernel, then check again"
+            "if the text names securityfs, mount it at /sys/kernel/security; otherwise run this as root outside a container, or start this computer on its distribution's own kernel; then check again"
         )),
         "kernel-release" | "kernel-header" | "kernel-modules" => Some(terminal!(
             "install the kernel and its modules the text names into the volume's system"

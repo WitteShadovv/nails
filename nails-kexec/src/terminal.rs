@@ -13,7 +13,7 @@
 //!
 //! The type keeps the two apart in the code: a [`Text`] has no `Display`, no
 //! `Debug` and no conversion to a string, so it cannot be formatted into an
-//! argument, a file or a log line. [`say`] prints it, and [`Text::shown`]
+//! argument, a file or a log line. [`say`] and [`say_fix`] print it, and [`Text::shown`]
 //! gives it to the one other printer, the report's.
 
 /// A text for the operator's terminal alone, made by [`terminal!`].
@@ -45,4 +45,9 @@ pub(crate) use terminal;
 /// Write `text` as a line to the operator's terminal.
 pub fn say(text: Text) {
     crate::activate::say(text.shown());
+}
+
+/// Write `text` as the `fix:` line under a refusal.
+pub fn say_fix(text: Text) {
+    crate::activate::say(&format!("  fix: {}", text.shown()));
 }
