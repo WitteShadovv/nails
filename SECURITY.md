@@ -30,16 +30,15 @@ If you are unsure whether something is in scope, report it anyway. We would rath
 
 ## Supported Versions
 
-NAILS is currently released as **alpha** software. The current supported stable line is `0.2.x`, and only its most recent release carries security fixes; there are no backports to earlier lines. `0.4.0` is not released yet, and no `0.4.0` release candidate is published; it becomes the supported line once `0.4.0` is released. `0.3.0` was never released as final: its candidates stopped at `0.3.0-rc.3`, the newest pre-release, and its changes ship with `0.4.0`.
+NAILS is **alpha** software. Security fixes go into the newest `0.4.0` release or release candidate, and there are no backports. The earlier releases are withdrawn and get no fixes. `0.3.0` was never released as final: its changes ship with `0.4.0`.
 
 | Version | Status | Security support |
 | --- | --- | --- |
-| `0.2.x` | Current supported stable line | Supported |
-| `0.4.0` | Not released yet, no candidate published | Not yet the supported line |
-| `0.3.0` release candidates | Skipped, never released as final | Not supported |
-| `0.1.x` and earlier alpha builds | Superseded | Not supported |
+| `0.4.0` and its release candidates | Alpha, the current line | Only the newest one |
+| `0.3.0` release candidates | Withdrawn, never released as final | Not supported |
+| `0.2.x` and earlier | Withdrawn, an earlier design | Not supported |
 
-Run the latest release and verify its artifacts before use; how releases are produced and numbered is described in [RELEASING.md](RELEASING.md). The README and the documents under `docs/`, [Verify a release](docs/verify-release.md) included, describe `0.4.0`. `0.2.x` is the earlier per-directory live-overlay design for NixOS: its documentation, including how to verify its artifacts, is at the [`v0.2.0` tag](https://github.com/WitteShadovv/nails/tree/v0.2.0).
+Run the latest release and verify its artifacts before use; how releases are produced and numbered is described in [RELEASING.md](RELEASING.md). The README and the documents under `docs/`, [Verify a release](docs/verify-release.md) included, describe `0.4.0`.
 
 ## Reporting a Vulnerability
 
