@@ -104,7 +104,7 @@ use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::fs::File;
 use std::io::{self, PipeReader, Read};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,13 +118,24 @@ pub const READY: u8 = b'+';
 /// report on.
 pub const REPORT_WITHIN: Duration = Duration::from_secs(5);
 
+/// The variables that name the guard's `busctl` and `systemctl`.
+const TOOLS: [&str; 2] = ["BUSCTL", "SYSTEMCTL"];
+
 /// Start the guard from this process's own file and wait for its report
-/// ([`start`]). Returns the started guard, which `activate` keeps to look
-/// at again ([`alive`]).
-pub fn spawn() -> io::Result<Child> {
+/// ([`start`]). It gets the paths of `busctl` and `systemctl` that `activate`
+/// found before the question, so it looks nothing up on the decoy. Returns
+/// the started guard, which `activate` keeps to look at again ([`alive`]).
+pub fn spawn(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Child> {
+    start(command(busctl, systemctl), REPORT_WITHIN)
+}
+
+/// The guard's command line and environment: the two tools and nothing else.
+fn command(busctl: &Path, systemctl: Option<&Path>) -> Command {
     let mut guard = Command::new(memfd::SELF_EXE);
-    guard.arg0("copy").arg("guard");
-    start(guard, REPORT_WITHIN)
+    guard.arg0("copy").arg("guard").env_clear();
+    let paths = [Some(busctl), systemctl];
+    guard.envs(TOOLS.into_iter().zip(paths).filter_map(|(name, path)| Some((name, path?))));
+    guard
 }
 
 /// Whether the started `guard` still runs, as far as its parent sees: it
@@ -248,7 +259,8 @@ pub fn run() -> End {
     match report_in() {
         Ok(()) | Err(_) => {}
     }
-    let (busctl, systemctl) = (tools::find(None, "busctl"), tools::find(None, "systemctl"));
+    // A guard started by hand has neither: it sees nothing and stops.
+    let [busctl, systemctl] = TOOLS.map(|name| std::env::var_os(name).map(PathBuf::from));
     let each = || {
         look(
             || term.load(Ordering::SeqCst),

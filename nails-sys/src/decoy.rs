@@ -265,9 +265,15 @@ pub fn look_kept(path: &Path, follow: bool, want: StatxFlags) -> Option<Result<S
     )
 }
 
-/// [`look_kept`], or plainly without a guard, where a lookup stamps the links
-/// on the way.
+/// [`look_kept`], without a guard through a copy of its own, since a plain
+/// lookup stamps each link on the way. Plainly only below the file systems in
+/// memory and where the process may not make a copy.
 pub(crate) fn look(path: &Path, follow: bool, want: StatxFlags) -> io::Result<Statx> {
+    let _quiet = if in_memory(path) {
+        None
+    } else {
+        Some(quiet()?)
+    };
     let plain = || rustix::fs::statx(CWD, path, crate::nomount::flags(follow), want);
     Ok(look_kept(path, follow, want).unwrap_or_else(plain)?)
 }

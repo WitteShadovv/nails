@@ -26,8 +26,12 @@ const SYSTEM_BIN_DIRS: &[&str] = &[
 ];
 
 /// `recorded` when it exists, else `name` in the first system directory that
-/// has it.
+/// has it. The links on the way (on NixOS each tool is one into the store)
+/// take no access time: the lookup keeps one copy of the mounts for itself
+/// ([`crate::decoy::quiet`]), and finds nothing for root where the kernel
+/// refuses one.
 pub fn find(recorded: Option<&Path>, name: &str) -> Option<PathBuf> {
+    let _quiet = crate::decoy::quiet().ok()?;
     if let Some(path) = recorded
         && crate::nomount::is_file(path)
     {
