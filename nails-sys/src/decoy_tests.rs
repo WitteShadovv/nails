@@ -121,7 +121,7 @@ fn without_the_right_to_change_mounts_no_copy_is_kept() {
     if may_spawn_without_access_times() {
         return;
     }
-    let quiet = quiet().unwrap();
+    let _quiet = quiet().unwrap();
     assert!(open_kept(Path::new("/etc"), OFlags::PATH).is_none());
     assert!(read_link_kept(Path::new("/etc")).is_none());
     assert!(canonicalize_kept(Path::new("/etc")).is_none());

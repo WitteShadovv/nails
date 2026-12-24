@@ -1789,9 +1789,11 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         aged.hold()
         clone = aged.at.watched(clone)
         aged.age()
-        vm.must("true", stdin="")
+        # The control: what a login, a scope and the `sync` below read.
+        vm.must("sync")
         vm.must(aged.at.watched("true"))
         idle = aged.stamped()
+        aged.wrong += aged.at.judge_off(idle)
         begun = aged.age()
     # The setup window: every file of the decoy's root file system, with
     # its change and modification times, before and after init --clone.
