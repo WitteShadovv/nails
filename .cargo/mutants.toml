@@ -448,7 +448,7 @@ exclude_re = [
     # the mutants end in an error too, as every answer that is not whole.
     'nails-sys/src/tools\.rs:\d+:27: replace match guard e\.kind\(\) == ErrorKind::WouldBlock with true in read_until$',
     'nails-sys/src/tools\.rs:\d+:27: replace match guard e\.kind\(\) == ErrorKind::Interrupted with (true|false) in read_until$',
-    'nails-sys/src/tools\.rs:220:36: replace == with != in read_until$',
+    'nails-sys/src/tools\.rs:225:36: replace == with != in read_until$',
 
     # Only whether read_until pauses 5 ms before the next read.
     'nails-sys/src/tools\.rs:\d+:18: replace match guard more with (true|false) in read_until$',

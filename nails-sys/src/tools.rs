@@ -58,8 +58,9 @@ pub enum Outcome {
 }
 
 /// Run `program args…` and wait at most `budget`; a child that overruns is
-/// killed, and left behind if it does not end then ([`reap`]). The child ignores SIGTERM, SIGINT and SIGHUP: enqueueing a
-/// shutdown stops the unit it runs in, and the call must outlive that stop.
+/// killed, and left behind if it does not end then ([`reap`]). The child
+/// ignores SIGTERM, SIGINT and SIGHUP: enqueueing a shutdown stops the unit
+/// it runs in, and the call must outlive that stop.
 pub fn run(program: &Path, args: &[&str], budget: Duration) -> Outcome {
     let mut command = Command::new(program);
     command
