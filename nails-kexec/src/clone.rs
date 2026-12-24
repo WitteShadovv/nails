@@ -495,6 +495,12 @@ fn automount(path: &Path) -> io::Result<bool> {
 /// is refused too, since tar would mount it.
 fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> {
     let at = |path: &str| from.join(path.trim_start_matches('/'));
+    let nixos = nails_sys::nomount::file_type(&at("/etc/NIXOS"), false);
+    if nixos.map_err(refused("clone-source"))?.is_some() {
+        let text = "this is NixOS, which is not copied: install a configuration of its own with \
+                    `init <flake directory>#<configuration>`";
+        return Err(Refusal::new("clone-source", text));
+    }
     for tree in &plan.trees {
         match automount(&at(tree)) {
             Ok(false) => {}
@@ -793,7 +799,9 @@ fn init_by(
     // Read before the copy: a hash that cannot be compared with refuses now.
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
-    say("copying this system onto the volume");
+    say(
+        "copying this system onto the volume: this can take many minutes, and nothing is shown until it is done; then it asks for the copy's new password",
+    );
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     // After the walk, which refuses an automount point the copy would read;
     // the busy check looks at its own paths' directories the same way.
@@ -809,6 +817,9 @@ fn init_by(
     crate::selinux::relabel(&root)?;
     check(&root, &init)?;
     say("done: the volume holds a copy of this system");
+    say(
+        "next: a volume with a LUKS header on the disk needs the line accept-visible-header in etc/nails/kexec.conf on it; then run `check`",
+    );
     Ok(())
 }
 

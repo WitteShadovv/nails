@@ -46,6 +46,6 @@ Options:
           Print help (see a summary with '-h')
 
 EXAMPLES:
-  sudo nails media                    Each disk, its identity and whether it is open
+  sudo /nails media                   Each disk, its identity and whether it is open
 
 ----- stderr -----

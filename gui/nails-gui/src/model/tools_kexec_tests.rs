@@ -15,7 +15,7 @@ use crate::client::{Answer, Plan, PlanData};
 use crate::model::View;
 use crate::worker::{Ask, Kind, Update};
 
-const QUESTION: &str = "This system shuts down now and the volume closes. Type yes to go on:";
+const QUESTION: &str = "This system shuts down now and the volume closes. Save your work first: what is not saved is lost. Type yes to go on:";
 
 fn answered(kind: Kind, envelope: Value) -> Update {
     let exit = u8::from(envelope["ok"] != true);

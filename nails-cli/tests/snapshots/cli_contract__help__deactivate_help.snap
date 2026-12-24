@@ -46,6 +46,6 @@ Options:
           Print help (see a summary with '-h')
 
 EXAMPLES:
-  sudo nails deactivate               In the hidden session: end it, power off
+  sudo /nails deactivate              In the hidden session: end it, power off
 
 ----- stderr -----

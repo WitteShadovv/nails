@@ -10,7 +10,7 @@ Commands:
   activate     Enter the hidden system: check the decoy, then start the volume's kernel
   check        The readiness report: activate's checks, entering nothing
   deactivate   End the hidden session and power off
-  emergency    Power off at once
+  emergency    Power off at once: unsaved work is lost
   status       Show the last entry and whether a kernel is loaded
   init         Install the hidden system onto the volume
   media        In a hidden session: list the disks and whether each is open

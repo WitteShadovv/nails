@@ -34,7 +34,9 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
         Verb::Activate { kernel } => return activate(arg0, rest, kernel.as_deref()),
         Verb::Cancel => root().and_then(|()| {
             let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
-            power::cancel(&Real, loaded, load::unload)
+            power::cancel(&Real, loaded, load::unload)?;
+            say("No kernel was loaded: nothing changed, and this computer stays on.");
+            Ok(())
         }),
         Verb::Check => return check(arg0),
         Verb::Deactivate => power::deactivate(),

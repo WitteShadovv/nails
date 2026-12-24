@@ -18,9 +18,10 @@ const ROOT_LONG_ABOUT: &str = "\
 Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
-checks the decoy, then starts the volume's own kernel with kexec, so the decoy
-system is gone from memory and its disks stay closed while the hidden system
-runs. A hidden session never goes back to the decoy: it ends in a power-off.
+checks the decoy, shuts it down and starts the volume's own kernel with kexec.
+The decoy's disks stay closed while the hidden system runs; what the decoy held
+in memory stays there until it is overwritten or the power is off. A hidden
+session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
 mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
 decoy disk.
@@ -37,12 +38,13 @@ The workflow has four steps:
 const EXIT_STATUS_HELP: &str = "\
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.
+  # In the hidden session the volume is /, so the program is /nails.
   sudo /mnt/data/nails init --clone     Copy this system onto the volume (once)
   sudo /mnt/data/nails check            The readiness report, entering nothing
   sudo /mnt/data/nails activate         Enter the hidden system
-  sudo nails deactivate                 End the hidden session and power off
-  sudo nails emergency                  Power off at once
-  source <(/mnt/data/nails completions bash)   Load completions in the session
+  sudo /nails deactivate                End the hidden session and power off
+  sudo /nails emergency                 Power off at once
+  source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:
   0    success
@@ -170,18 +172,18 @@ EXAMPLES:
     /// End the hidden session and power off
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails deactivate               In the hidden session: end it, power off")]
+  sudo /nails deactivate              In the hidden session: end it, power off")]
     Deactivate,
-    /// Power off at once
+    /// Power off at once: unsaved work is lost
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails emergency                Power off now, no questions")]
+  sudo /nails emergency               Power off now, no questions")]
     Emergency,
     /// Show the last entry and whether a kernel is loaded
     #[command(after_long_help = "\
 EXAMPLES:
   sudo /mnt/data/nails status         On the decoy: how the last entry ended
-  sudo nails status                   In the hidden session: its network mode")]
+  sudo /nails status                  In the hidden session: its network mode")]
     Status,
     /// Install the hidden system onto the volume
     #[command(after_long_help = INIT_HELP)]
@@ -189,12 +191,12 @@ EXAMPLES:
     /// In a hidden session: list the disks and whether each is open
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails media                    Each disk, its identity and whether it is open")]
+  sudo /nails media                   Each disk, its identity and whether it is open")]
     Media,
     /// In a hidden session: open the removable disk of this identity
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails unfence 8:16:42          Open the disk media lists as 8:16:42")]
+  sudo /nails unfence 8:16:42         Open the disk media lists as 8:16:42")]
     Unfence {
         /// The disk's identity as `media` prints it, `<major>:<minor>:<diskseq>`
         identity: String,
@@ -234,15 +236,16 @@ EXAMPLES:
 const ACTIVATE_HELP: &str = "\
 WHAT HAPPENS:
   activate runs again from a sealed copy of itself in RAM, checks the decoy
-  and the volume, mutes the decoy kernel's crash stores, loads the volume's
-  kernel and asks once before it starts it. From then on the decoy system is
-  gone: the hidden system's first process keeps the decoy's disks closed, and
-  every ending powers off. docs/threat-model.md lists the residual channels.
+  and the volume, mutes the decoy kernel's crash stores, tries the volume's
+  kernel and asks once. After `yes` the decoy shuts down and the volume's
+  system starts: save your work first, what is not saved is lost. The hidden
+  system's first process keeps the decoy's disks closed, and every ending
+  powers off. docs/threat-model.md lists the residual channels.
 
 EXAMPLES:
   sudo /mnt/data/nails activate              Enter the hidden system
   sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
-  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, and power off";
+  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, power off at once";
 
 /// `nails activate` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -250,7 +253,8 @@ pub struct ActivateArgs {
     /// Enter with this kernel release of the volume's system
     #[arg(long, value_name = "RELEASE", conflicts_with = "cancel")]
     pub kernel: Option<String>,
-    /// Unload a kernel left loaded, and power off: it may hold the keys
+    /// Unload a kernel left loaded, which may hold the keys, and power off at
+    /// once without asking: unsaved work is lost
     #[arg(long)]
     pub cancel: bool,
 }
@@ -259,7 +263,7 @@ const INIT_HELP: &str = "\
 EXAMPLES:
   sudo /mnt/data/nails init /mnt/data/nixos#laptop   Install this NixOS configuration
   sudo /mnt/data/nails init --clone             Copy the running system
-  sudo /mnt/data/nails init --clone --with /srv Copy it with /srv";
+  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt";
 
 /// `nails init` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -274,7 +278,8 @@ pub struct InitArgs {
     /// Copy the running system onto the volume instead
     #[arg(long)]
     pub clone: bool,
-    /// A directory the copy adds (repeat for more)
+    /// A directory the copy adds: /opt, /usr/local or /var/lib/sss (repeat for
+    /// more)
     #[arg(long, value_name = "DIRECTORY", requires = "clone")]
     pub with: Vec<std::path::PathBuf>,
 }

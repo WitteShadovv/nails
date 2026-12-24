@@ -50,6 +50,6 @@ Options:
           Print help (see a summary with '-h')
 
 EXAMPLES:
-  sudo nails unfence 8:16:42          Open the disk media lists as 8:16:42
+  sudo /nails unfence 8:16:42         Open the disk media lists as 8:16:42
 
 ----- stderr -----

@@ -566,6 +566,21 @@ impl Fake {
     }
 }
 
+/// A system without Nix is one to copy, and the clone takes only an empty
+/// volume: the refusal comes before a byte is written.
+#[test]
+fn a_system_without_nix_is_refused_before_anything_is_written() {
+    let f = fake("end\\n", true);
+    let empty = tempfile::tempdir().unwrap();
+    let mut sys = f.system();
+    sys.path = Some(empty.path().as_os_str().to_owned());
+    let refused = f.run_on(&sys).unwrap_err();
+    assert_eq!(refused.id, "init-source");
+    assert!(refused.text.contains("`init --clone`"), "{}", refused.text);
+    assert!(!f.root.join(WRAPPER).exists(), "the volume was written to");
+    assert_eq!(f.log(), "");
+}
+
 #[test]
 fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
     let f = fake("end\\n", true);

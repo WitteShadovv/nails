@@ -776,6 +776,9 @@ pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal>
 /// next start, whose end then powers off.
 pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
 
+/// The question, a line of its own: the window's helper knows it by its text.
+pub const QUESTION: &str = "This system shuts down now and the volume closes. Save your work first: what is not saved is lost. Type yes to go on:";
+
 /// List what the next start does not carry, and ask the operator.
 fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Result<(), Refusal> {
     let dropped =
@@ -787,7 +790,7 @@ fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Resu
     if update {
         say(UPDATE_NOTE);
     }
-    say("This system shuts down now and the volume closes. Type yes to go on:");
+    say(QUESTION);
     let mut answer = String::new();
     io::stdin()
         .read_line(&mut answer)
@@ -942,6 +945,7 @@ pub fn activate(origin: &Path, wanted: Option<&str>) -> Ended {
 
 fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let cancel = Cancel::install()?;
+    say("Checking this system and the volume. This can take a while.");
     // A working directory on the volume would keep it from unmounting.
     std::env::set_current_dir("/").map_err(unreadable("/"))?;
     memfd::harden()
