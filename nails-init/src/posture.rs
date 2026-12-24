@@ -146,7 +146,8 @@ pub const ENDINGS_UNIT: (&str, &str) = (
 
 /// The drop-ins, each `zz-nails.conf` in its directory below `/run`, so it
 /// sorts after the hidden system's own.
-const DROP_INS: [(&str, &str); 4] = [
+const DROP_INS: [(&str, &str); 5] = [
+    ("systemd/system.control/poweroff.target.d", JOB_TIMEOUT),
     (
         "systemd/logind.conf.d",
         "[Login]
@@ -183,7 +184,7 @@ CrashAction=poweroff
 pub fn write(run: &Path) -> Result<(), Why> {
     let write = || -> io::Result<()> {
         let control = run.join("systemd/system.control");
-        std::fs::create_dir_all(&control)?;
+        std::fs::create_dir_all(control.join("sysinit.target.wants"))?;
         for target in TARGETS {
             std::fs::write(control.join(target), POWEROFF)?;
         }
@@ -199,14 +200,10 @@ pub fn write(run: &Path) -> Result<(), Why> {
             std::fs::write(control.join(mount_unit(path)), text)?;
             symlink(format!("../{}", mount_unit(path)), local.join(mount_unit(path)))?;
         }
-        std::fs::write(control.join(tripwire::UNIT), tripwire::UNIT_TEXT)?;
-        let wants = control.join("sysinit.target.wants");
-        std::fs::create_dir(&wants)?;
-        symlink(format!("../{}", tripwire::UNIT), wants.join(tripwire::UNIT))?;
-        std::fs::write(control.join(ENDINGS_UNIT.0), ENDINGS_UNIT.1)?;
-        symlink(format!("../{}", ENDINGS_UNIT.0), wants.join(ENDINGS_UNIT.0))?;
-        std::fs::create_dir(control.join("poweroff.target.d"))?;
-        std::fs::write(control.join("poweroff.target.d/zz-nails.conf"), JOB_TIMEOUT)?;
+        for (unit, text) in [(tripwire::UNIT, tripwire::UNIT_TEXT), ENDINGS_UNIT] {
+            std::fs::write(control.join(unit), text)?;
+            symlink(format!("../{unit}"), control.join("sysinit.target.wants").join(unit))?;
+        }
         std::fs::create_dir_all(run.join("systemd/user"))?;
         // The one unit masked for every user manager.
         symlink("/dev/null", run.join("systemd/user/timers.target"))?;
