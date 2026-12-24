@@ -18,8 +18,12 @@
 //! - **End** runs `deactivate`, the power-off through systemd. Where it
 //!   cannot be started, or ends with any code but 0, the helper runs
 //!   `emergency`, then powers off itself. Where it ends with 0 the
-//!   power-off has begun, and the helper waits [`END_WATCH`] for it: still
-//!   running then, it runs `emergency` and powers off itself.
+//!   power-off has begun, and the helper watches it for [`END_WATCH`]: still
+//!   running then, it runs `emergency` and powers off itself. The watch is a
+//!   thread of the helper and ends with it, when the window closes for
+//!   example. What holds without the helper is systemd's own limit on the
+//!   shutdown, which `nails-init` sets to 30 seconds before a forced
+//!   power-off.
 //! - **Emergency** (the window's Emergency control, whatever finish it
 //!   names) runs `emergency`, which powers off at once, and powers off
 //!   itself if that returns at all.
