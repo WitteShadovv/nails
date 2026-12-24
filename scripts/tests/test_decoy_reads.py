@@ -82,7 +82,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-enter/src/netdma.rs": (3, KERNEL),
     "nails-enter/src/stack.rs": (1, KERNEL),
     "nails-kexec/src/activate.rs": (
-        11,
+        10,
         "kernel file systems, device nodes, open directories",
     ),
     "nails-kexec/src/battery.rs": (2, KERNEL),

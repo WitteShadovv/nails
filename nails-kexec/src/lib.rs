@@ -128,6 +128,7 @@ pub mod stub;
 pub mod terminal;
 pub mod volume;
 pub mod volume_files;
+mod waiting;
 mod wiped;
 pub mod words;
 

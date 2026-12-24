@@ -635,7 +635,7 @@ from that load on, any failure that NAILS sees powers the computer off.
 
 The first entry with a kernel and firmware is a trial: `activate` says so. If
 the screen stays dark, wait about ten minutes (two hours when `activate` said
-that an update is waiting), then hold the power button
+that an update or an SELinux relabel is waiting), then hold the power button
 ([why](operator-guide.md#the-first-entry)).
 
 Inside the session, `/nails` is the program:

@@ -173,6 +173,10 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+/// The targets of a start in which nobody can log in, which has [`UPDATE`].
+/// nails-kexec's `waiting.rs` names what makes systemd boot into each.
+pub const LONG: [&str; 2] = ["system-update.target", "selinux-autorelabel.target"];
+
 /// The seconds this start has until a user must have logged in: [`UPDATE`]
 /// when systemd boots into an offline update or an SELinux relabel,
 /// [`ARRIVAL`] otherwise. Nobody can log in during either, and both end in a
@@ -190,8 +194,7 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 /// logs in for one that failed.
 pub fn limit(w: &impl Watch) -> u64 {
     let link = std::fs::read_link(at(w, "/run/systemd/generator.early/default.target"));
-    let long = ["system-update.target", "selinux-autorelabel.target"];
-    if !matches!(link, Ok(to) if long.iter().any(|unit| to.ends_with(unit))) {
+    if !matches!(link, Ok(to) if LONG.iter().any(|unit| to.ends_with(unit))) {
         return ARRIVAL;
     }
     drop(record(w, "update"));

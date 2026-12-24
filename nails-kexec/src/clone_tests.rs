@@ -98,6 +98,11 @@ fn the_plan_copies_the_allowlist_and_only_the_skeleton_of_the_rest() {
     assert_eq!(plan.alone, alone);
     // The root's kernel links are not copied: the copy's own come from its /boot.
     assert!(!plan.alone.iter().any(|name| name == "vmlinuz" || name == "initrd.img"));
+    // No file directly in `/` is copied, so a relabel that waits on the decoy
+    // does not wait on the copy.
+    let relabel = entries(&[(".autorelabel", Kind::Other), ("etc", Kind::Dir)]);
+    let plan = super::plan(&relabel, &[], &[], &[]);
+    assert_eq!((plan.trees, plan.alone), (vec!["etc".to_string()], vec![]));
 }
 
 #[test]

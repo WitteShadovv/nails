@@ -578,8 +578,8 @@ fn volume_checks(
         Path::new("/sys/class/rtc/rtc0/wakealarm"),
     )?;
     report.ready("platform", "the volume's system holds nothing the session's posture cannot stop");
-    if activate::update_waiting(rustix::fd::AsFd::as_fd(&root))? {
-        report.warn("update", activate::UPDATE_NOTE);
+    if crate::waiting::update_waiting(rustix::fd::AsFd::as_fd(&root))? {
+        report.warn("update", crate::waiting::UPDATE_NOTE);
     }
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let dropped = crate::words::dropped(&decoy, &listed, &MODPROBE_DIRS)

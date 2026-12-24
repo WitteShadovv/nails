@@ -1291,24 +1291,6 @@ fn the_listing_names_the_decoys_dropped_words() {
     assert!(words::dropped_words(&hidden).iter().all(|w| !w.contains("i8042")));
 }
 
-#[test]
-fn a_waiting_offline_update_is_seen_by_its_link_and_a_bad_root_refuses() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let open = |path: &Path| File::open(path).expect("open");
-    assert!(!update_waiting(open(dir.path()).as_fd()).expect("read"));
-    // The link's target need not exist: the link alone means an update.
-    std::os::unix::fs::symlink("/var/cache/none", dir.path().join(SYSTEM_UPDATE)).expect("link");
-    assert!(update_waiting(open(dir.path()).as_fd()).expect("read"));
-    let file = dir.path().join("file");
-    std::fs::write(&file, b"").expect("file");
-    let refusal = update_waiting(open(&file).as_fd()).expect_err("no directory");
-    assert_eq!(refusal.id, "unreadable");
-    assert!(!UPDATE_NOTE.to_lowercase().contains("other system"));
-    // The note names the tripwire's own limit.
-    assert_eq!(nails_tripwire::effects::UPDATE, 2 * 60 * 60);
-    assert!(UPDATE_NOTE.contains("after two hours at the latest"));
-}
-
 /// Real mounts in a user and mount namespace (the kernel lane).
 mod kernel_tests {
     use super::*;

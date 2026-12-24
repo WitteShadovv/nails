@@ -105,11 +105,12 @@ which is why the journal has to be in RAM before you start.
    session's system started but nobody logged in, the computer turns itself
    off after about ten minutes. A kernel that crashed or hung leaves it on, with
    the keys in memory: if it has not turned off after about ten minutes, hold the
-   power button. When `activate` said that an update is waiting, give it two
-   hours instead ([below](#in-the-session)).
+   power button. When `activate` said that an update or an SELinux relabel is
+   waiting, give it two hours instead ([below](#in-the-session)).
 5. Log in as your normal user, with the volume system's password, not the
-   decoy's. A login as root alone does not stop the ten-minute limit, and
-   neither does a domain user whose UID is below 1000.
+   decoy's. A login as root alone does not stop the ten-minute limit, not even
+   with `su - <user>` after it, and neither does a domain user whose UID is
+   below 1000.
 
 On GNOME and KDE Plasma the volume's system shows a marker: a striped dark
 image on the desktop and the lock screen. If you do not see it, you are not in

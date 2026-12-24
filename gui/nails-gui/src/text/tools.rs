@@ -346,7 +346,7 @@ pub const KEXEC_STATUS_NO_ARRIVAL_FIX: &str = "If the sentence names a kernel re
 /// What to do on a trial entry, as the program's own notes say it.
 pub const KEXEC_TRIAL_FIX: &str = "If the screen stays dark after the restart, wait: the \
      computer turns off by itself within about ten minutes, or after two hours at the latest \
-     when an update is waiting. Do not hold the power button before that.";
+     when an update or an SELinux relabel is waiting. Do not hold the power button before that.";
 /// The field of `--kernel`.
 pub const FIELD_KEXEC_KERNEL: &str = "Kernel release (optional)";
 /// The line under it.

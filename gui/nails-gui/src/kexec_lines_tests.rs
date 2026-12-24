@@ -241,7 +241,7 @@ fn the_install_reads_only_known_refusals_as_refusals() {
 fn the_advice_for_a_first_start_says_what_the_programs_notes_say() {
     let advice = crate::text::KEXEC_TRIAL_FIX;
     let journal = include_str!("../../../nails-kexec/src/journal.rs");
-    let activate = include_str!("../../../nails-kexec/src/activate.rs");
+    let waiting = include_str!("../../../nails-kexec/src/waiting.rs");
     for phrase in [
         "turns off by itself within about ten minutes",
         "Do not hold the power button before that.",
@@ -249,8 +249,13 @@ fn the_advice_for_a_first_start_says_what_the_programs_notes_say() {
         assert!(advice.contains(phrase), "{advice}");
         assert!(journal.contains(phrase), "journal.rs: {phrase:?}");
     }
-    let update = "after two hours at the latest";
-    assert!(advice.contains(update) && activate.contains(update));
+    for phrase in [
+        "after two hours at the latest",
+        "n update or an SELinux relabel is waiting",
+    ] {
+        assert!(advice.contains(phrase), "{advice}");
+        assert!(waiting.contains(phrase), "waiting.rs: {phrase:?}");
+    }
 }
 
 /// The status and trial phrases the page reads are the program's own.

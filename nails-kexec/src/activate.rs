@@ -9,6 +9,7 @@ use crate::accepts::Accepts;
 use crate::checks::{self, Facts};
 pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
+use crate::waiting::{UPDATE_NOTE, update_waiting};
 use crate::wiped::Wiped;
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
@@ -771,26 +772,6 @@ fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
     }
     Ok(false)
 }
-
-/// The link a pending offline update leaves at the root of a system
-/// (PackageKit's, read by systemd's system-update generator).
-pub const SYSTEM_UPDATE: &str = "system-update";
-
-/// Whether the system under the volume's root `root` has an offline update
-/// waiting: its link, looked at without following it. Any error but its
-/// absence refuses.
-pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal> {
-    match rustix::fs::statat(root, SYSTEM_UPDATE, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => Ok(true),
-        Err(rustix::io::Errno::NOENT) => Ok(false),
-        Err(e) => Err(unreadable("the volume's update link")(e.into())),
-    }
-}
-
-/// What the operator is told when an update waits: it installs at the next
-/// start, whose end then powers off, at the tripwire's limit for an update
-/// at the latest ([`nails_tripwire::effects::UPDATE`]).
-pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off, after two hours at the latest, finished or not. The volume is open until then, so stay with the computer, and do not hold the power button, even if the screen stays dark. Start again after that.";
 
 /// A line of standard input: the operator's answer, empty at its end.
 pub(crate) fn answer() -> io::Result<String> {

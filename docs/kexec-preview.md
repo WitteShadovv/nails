@@ -633,9 +633,10 @@ through tor's SOCKS port, as Tor Browser does, work.
 ## How the entry ends
 
 `activate` asks once, closes the volume and puts the volume's keys into the RAM
-disk of the kernel it loads. When the volume's system has an offline update
-waiting (its `/system-update` link), the question says so first: the update
-installs during that start, and the computer then turns off
+disk of the kernel it loads. When an offline update or an SELinux relabel waits
+in the volume's system (`/system-update`, `/etc/system-update` or
+`/.autorelabel`), the question says so first: it runs during that start, and the
+computer then turns off
 ([the limit](#an-offline-update)). From there it ends in one of three ways.
 
 - **A refusal, up to the final load.** `activate` overwrites the RAM disk and
@@ -1108,10 +1109,11 @@ An SELinux relabel has the same two hours by the same rule. On Fedora
 `fixfiles onboot` or a file `/.autorelabel` makes the next start relabel every
 file, before anyone can log in, and then restart, which a session turns into a
 power-off. The start after that is an ordinary one. The file goes away only when
-the relabel is done, so one that is cut off starts again at the next start,
-until you delete the file on the opened volume (`<volume>/.autorelabel`).
-`activate` does not say beforehand that a relabel is waiting. `init --clone`
-labels the copy itself and causes none.
+the relabel is done, so one that is cut off starts again at every start. To stop
+that, remove `.autorelabel` from the root of the opened volume, with the shell's
+[history off](operator-guide.md#history-off-on-the-decoy). `init --clone` labels
+the copy itself and does not copy the decoy's `/.autorelabel`, so it causes no
+relabel.
 
 ## Firmware-setting drivers and services that reach other machines
 
