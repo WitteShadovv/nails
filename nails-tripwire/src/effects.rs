@@ -24,12 +24,10 @@
 //!    writable.
 //! 7. No more NVMe functions are bound than at the tripwire's start.
 //!
-//! And the session must arrive: a process of a user (a real UID from 1000
-//! to 60000, which leaves out `nobody`, systemd's dynamic users and build
-//! users) in a login session (a `session-*.scope` of its cgroup) within
-//! [`ARRIVAL`] seconds of the tripwire's start. A user who waits at the
-//! login screen past it is powered off too: the greeter runs under a system
-//! UID.
+//! And the session must arrive: a user must have logged in within
+//! [`ARRIVAL`] seconds of the tripwire's start ([`arrived`]). A user who
+//! waits at the login screen past it is powered off too: a greeter's session
+//! is no login.
 
 use crate::{Alarm, Baseline, Watch};
 use nails_fence::devices;
@@ -45,9 +43,6 @@ pub const ARRIVAL: u64 = 600;
 
 /// The device-mapper control node.
 const CONTROL: DevNum = DevNum { major: 10, minor: 236 };
-
-/// The UIDs of users who log in.
-const USERS: std::ops::RangeInclusive<u32> = 1000..=60000;
 
 /// `path` below the watched system's root.
 fn at(w: &impl Watch, path: &str) -> PathBuf {
@@ -171,26 +166,34 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-/// Whether a user's process runs in a login session: a real UID in
-/// [`USERS`] in `/proc/<pid>/status`, and a `session-*.scope` in its
-/// `/proc/<pid>/cgroup`. A process that ends while it is read is skipped.
+/// Whether a user is logged in, by the file logind keeps for each session
+/// it registered: a user's `UID=` and `CLASS=user` or `user-light`. A
+/// session's file that goes while it is read is skipped.
+///
+/// - The class keeps out greeters and lock screens, whatever their UID, and
+///   the sessions of jobs and services, which have no terminal
+///   (`background`). A process with no session of its own (a service, a
+///   container, a lingering user's manager) has no such file.
+/// - The UID keeps out root, system users (below 1000 on every family) and
+///   60514 to 65535: container maps, GDM's greeters, dynamic users, `nobody`
+///   and the 16-bit -1. It takes in homed's users (60001 to 60513) and a
+///   domain's (sssd maps them to 200000 to 2000200000 unless told otherwise,
+///   which containers' ranges overlap, so the UID alone tells nothing there).
+///
+/// A domain user with a UID below 1000 does not count.
 pub fn arrived(w: &impl Watch) -> io::Result<bool> {
-    for pid in names(&at(w, "/proc"))? {
-        if !pid.bytes().all(|b| b.is_ascii_digit()) {
+    let dir = at(w, "/run/systemd/sessions");
+    for id in names(&dir)? {
+        // Beside a session's file lies a FIFO, `<id>.ref`, never opened.
+        if !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             continue;
         }
-        let read = |file: &str| std::fs::read_to_string(at(w, &format!("/proc/{pid}/{file}")));
-        let (Ok(status), Ok(cgroup)) = (read("status"), read("cgroup")) else {
-            continue;
-        };
-        let uid = status.lines().find_map(|line| line.strip_prefix("Uid:"));
-        let real = uid.and_then(|uids| uids.split_whitespace().next());
-        let user =
-            real.and_then(|uid| uid.parse::<u32>().ok()).is_some_and(|uid| USERS.contains(&uid));
-        let session = cgroup.split('/').any(|part| {
-            part.trim_end().starts_with("session-") && part.trim_end().ends_with(".scope")
-        });
-        if user && session {
+        let Ok(text) = std::fs::read_to_string(dir.join(id)) else { continue };
+        let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
+        let uid = value("UID=").and_then(|uid| uid.parse::<u32>().ok());
+        if matches!(uid, Some(1000..=60513 | 65536..=0xffff_fffe))
+            && matches!(value("CLASS="), Some("user" | "user-light"))
+        {
             return Ok(true);
         }
     }

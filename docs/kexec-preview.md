@@ -1053,8 +1053,11 @@ and the session adds one:
   It is the last write to the volume before it closes. A volume mounted
   read-only or full cannot take it, and `activate` refuses before its question.
 - In the session, the tripwire appends `arrived`, with whether a display and
-  a Wi-Fi device have a driver, once a user's process runs in a login
-  session. When none comes within ten minutes, it appends `no-arrival` and
+  a Wi-Fi device have a driver, once a user has logged in: logind holds a
+  session of the class `user` or `user-light` for a UID from 1000 to 60513
+  (systemd-homed's users included) or above 65535 (a domain's users). A login
+  screen, a cron job, a service, root, and a domain user with a UID below 1000
+  do not count. When none comes within ten minutes, it appends `no-arrival` and
   powers off. A user who waits at the login screen that long is powered off
   too.
 - Before its confirmation, the next `activate` judges the kernel it would

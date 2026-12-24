@@ -75,7 +75,6 @@ ASKED: dict[str, tuple[int, str]] = {
     "nails-kexec/src/pre_entry.rs": (1, "the find of the tool checks.rs runs"),
     "nails-kexec/src/readiness.rs": (3, "the finds of tools"),
     "nails-platform/src/nixos/config/verify/nix_text.rs": (1, WORD),
-    "nails-tripwire/src/effects.rs": (1, WORD),
     "nails-tripwire/src/lib.rs": (1, SESSION),
 }
 

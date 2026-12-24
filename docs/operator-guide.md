@@ -107,7 +107,8 @@ which is why the journal has to be in RAM before you start.
    the keys in memory: if it has not turned off after about ten minutes, hold the
    power button.
 5. Log in as your normal user, with the volume system's password, not the
-   decoy's. A login as root alone does not stop the ten-minute limit.
+   decoy's. A login as root alone does not stop the ten-minute limit, and
+   neither does a domain user whose UID is below 1000.
 
 On GNOME and KDE Plasma the volume's system shows a marker: a striped dark
 image on the desktop and the lock screen. If you do not see it, you are not in

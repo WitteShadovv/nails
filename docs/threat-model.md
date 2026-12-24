@@ -230,7 +230,8 @@ Every end of a session is meant to be a power-off:
   handles the lid itself
   ([details](kexec-preview.md#ending-the-session-at-once)).
 - The tripwire powers off when no normal user has logged in within ten minutes.
-  A login as root does not count, so root alone is powered off as well.
+  A user of a domain or of systemd-homed counts too. A login as root does not
+  count, so root alone is powered off as well.
 - `nails-init` powers off when the loaded kernel is more than 15 minutes old by
   the hardware clock, so that a kernel left loaded is not entered later.
 

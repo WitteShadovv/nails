@@ -155,7 +155,7 @@ id = "tm-arrival-bound"
 doc = "docs/threat-model.md"
 anchor = "The tripwire powers off when no normal user has logged in within ten minutes."
 kind = "rust-test"
-proof = ["nails-tripwire/src/lib_tests.rs::a_session_with_no_user_powers_off_at_the_arrival_bound", "nails-tripwire/src/effects_tests.rs::arrival_needs_a_user_uid_in_a_login_session"]
+proof = ["nails-tripwire/src/lib_tests.rs::a_session_with_no_user_powers_off_at_the_arrival_bound", "nails-tripwire/src/effects_tests.rs::arrival_needs_a_user_uid_in_a_login_session", "nails-tripwire/src/effects_tests.rs::arrival_needs_a_session_a_user_logged_in_to"]
 
 [[claim]]
 id = "tm-image-age"

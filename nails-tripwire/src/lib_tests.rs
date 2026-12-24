@@ -226,8 +226,7 @@ impl World {
         put("proc/sys/kernel/kexec_load_disabled", "1\n");
         put("sys/kernel/kexec_loaded", "0\n");
         put("proc/devices", "Character devices:\n  1 mem\n 21 sg\n\nBlock devices:\n252 virtblk\n");
-        put("proc/812/status", "Name:\tgnome-shell\nUid:\t1000\t1000\t1000\t1000\n");
-        put("proc/812/cgroup", "0::/user.slice/user-1000.slice/session-2.scope\n");
+        put("run/systemd/sessions/2", "UID=1000\nSTATE=active\nCLASS=user\n");
         w.set(DISK, 1000);
         w.set(D0, 10);
         let run = w.dir.path().join("run/nails");
@@ -502,7 +501,7 @@ fn a_fence_that_lets_an_open_through_alarms() {
 #[test]
 fn a_session_with_no_user_powers_off_at_the_arrival_bound() {
     let w = World::new(u64::MAX, None);
-    std::fs::remove_file(w.dir.path().join("proc/812/status")).unwrap();
+    std::fs::remove_file(w.dir.path().join("run/systemd/sessions/2")).unwrap();
     let journal = w.dir.path().join("var/lib/entry/journal");
     std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
     std::fs::write(&journal, "attempted running=a entered=b firmware=c\n").unwrap();
@@ -514,10 +513,9 @@ fn a_session_with_no_user_powers_off_at_the_arrival_bound() {
 #[test]
 fn a_session_that_ends_before_the_arrival_bound_is_clean() {
     let w = World::new(30, None);
-    let status = w.dir.path().join("proc/812/status");
-    let text = std::fs::read_to_string(&status).unwrap();
-    std::fs::write(&status, text.replace("1000", "0")).unwrap();
-    std::fs::write(w.dir.path().join("proc/self"), "").unwrap();
+    let session = w.dir.path().join("run/systemd/sessions/2");
+    let text = std::fs::read_to_string(&session).unwrap();
+    std::fs::write(&session, text.replace("1000", "0")).unwrap();
     assert_eq!(watch(&w), Ok(()));
 }
 
