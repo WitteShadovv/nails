@@ -885,8 +885,8 @@ fn idle_automount<'a>(mounts: &'a [MountEntry], path: &Path) -> Option<&'a Path>
 /// The refusal of a home at the automount `point`, with nothing mounted.
 fn unmounted(home: &Path, point: &Path) -> Refusal {
     let text = format!(
-        "{} is on the automount {}, where nothing is mounted now, so NAILS cannot read the \
-         keyrings there; open the folder {} once, then try again",
+        "{} is on the automount {}, where nothing is mounted now, so the keyrings there \
+         cannot be read; open the folder {} once, then try again",
         home.display(),
         point.display(),
         home.display()
