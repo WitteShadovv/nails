@@ -464,12 +464,13 @@ out pvpanic=$(PVSTATE)
 # Every entry of a home belongs to its account: a desktop does not start with
 # a ~/.config of root's (skel's Firefox directories make one on Fedora). /root
 # is root's alone: Fedora's system account operator names it as its home too.
-foreign=$(getent passwd |
-  awk -F: '($6 == "/root" && $3 == 0) || $6 ~ "^/home/" {print $3, $6}' |
-  while read -r uid home; do
-    [ ! -d "$home" ] || find "$home" -xdev ! -uid "$uid" -printf '%U:%G %p\n'
-  done)
-out foreign-homes=$(printf '%s' "$foreign" | grep -c .)
+homes=$(getent passwd |
+  awk -F: '($6 == "/root" && $3 == 0) || $6 ~ "^/home/" {print $3, $4, $6}')
+foreign=$(printf '%s\n' "$homes" | while read -r uid gid home; do
+  [ ! -d "$home" ] || find "$home" -xdev \( ! -uid "$uid" -o ! -gid "$gid" \) \
+    -printf '%U:%G %p\n'
+done)
+[ -z "$homes" ] || out foreign-homes=$(printf '%s' "$foreign" | grep -c .)
 printf '%s\n' "$foreign" | grep . | head -n 5 |
   while read -r entry; do out foreign-home=$entry; done
 check() {

@@ -57,6 +57,7 @@ class ProbeTest(unittest.TestCase):
             ("PROBE zone=../usr/share/zoneinfo/Etc/UTC", "zone"),
             ("PROBE decoy-password=yes", "decoy-password"),
             ("PROBE hidden-password=no", "hidden-password"),
+            ("PROBE foreign-homes=1", "foreign-homes"),
         ]:
             key = line.split()[1].split("=")[0]
             lines = [x for x in GOOD if not x.startswith(f"PROBE {key}=")] + [line]

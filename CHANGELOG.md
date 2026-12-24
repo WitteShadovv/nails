@@ -118,6 +118,8 @@ of this changelog for that version becomes the release notes word for word, and
   `tmpf\163` is `tmpfs`. NAILS kept it as written. Such a line is still not plain, and `verify` also
   reads its options as written, as systemd up to 258 does, and lists what either reading would
   leave unchecked. The mount commands `verify` prints quote their options.
+  this change is repaired in its session with
+  `sudo find /home/USER -xdev -uid 0 -exec chown -h USER: {} +`.
 - The advice for the `drive` refusal, in the window and in the CLI report, and for `vmd` in the window,
   now says what they refuse.
 - Activation still refuses when the system manager does not answer in time about the units of the
