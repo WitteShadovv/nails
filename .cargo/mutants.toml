@@ -251,6 +251,17 @@ exclude_re = [
     # so no later name finds it.
     'nails-base/src/filesystem/real/dir_ops\.rs:\d+:\d+: replace > with >= in copy_dir_contents$',
 
+    # The decoy's reader (decoy.rs) and the lookups in a root (in_root.rs)
+    # open with constant flags that are each one distinct bit (RDONLY is
+    # none), so `^` in place of a `|` between them gives the same flags. The
+    # `|` that add CLOEXEC or NOATIME to a caller's flags are not listed:
+    # there the caller may have set the bit, and a test does. But open's
+    # `flags | CLOEXEC ^ NOATIME` (column 41) joins the two constants first.
+    'nails-sys/src/decoy\.rs:\d+:41: replace \| with \^ in open$',
+    'nails-sys/src/decoy\.rs:139:\d+: replace \| with \^ in open_in$',
+    'nails-sys/src/decoy\.rs:\d+:\d+: replace \| with \^ in (read|names|read_link|read_link_kept|look_kept)$',
+    'nails-sys/src/in_root\.rs:\d+:\d+: replace \| with \^ in (open_root|resolve_in_root|read_in_root)$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
@@ -368,4 +379,18 @@ exclude_re = [
     # but nothing in nails-kexec reads one: report prints a check's name and
     # result, and the registry's runs read only the name.
     'nails-kexec/src/checks\.rs:\d+:\d+: replace <impl PreFlightCheck<F> for (Blockers|Tools)>::description -> &.static str with "(xyzzy)?"$',
+
+    # open_in tries a lookup again while the kernel answers EAGAIN, 64 times
+    # at most. The kernel does so where a rename or a mount races the lookup,
+    # about once in twenty under constant renames: 65 in a row, which only
+    # these mutants would try further, cannot be arranged.
+    'nails-sys/src/decoy\.rs:\d+:\d+: replace match guard tries < RETRIES with true in open_in$',
+    'nails-sys/src/decoy\.rs:\d+:\d+: replace < with <= in open_in$',
+    'nails-sys/src/decoy\.rs:\d+:\d+: replace \+= with \*= in open_in$',
+
+    # read_in_root's `RDONLY & CLOEXEC` loses CLOEXEC on a descriptor that
+    # closes before the function returns: only a program another thread starts
+    # within the read would hold it. The other `|`, which carries O_NOATIME,
+    # is column 25, and a test catches it.
+    'nails-sys/src/in_root\.rs:\d+:42: replace \| with & in read_in_root$',
 ]

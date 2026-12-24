@@ -148,3 +148,81 @@ fn a_file_the_caller_does_not_own_is_read_without_o_noatime() {
     let text = read_in_root(Path::new("/"), Path::new("/proc/version")).unwrap();
     assert!(text.starts_with(b"Linux version"), "{text:?}");
 }
+
+#[test]
+fn a_lookup_the_kernel_keeps_giving_up_ends() {
+    let mut calls = 0;
+    let ended: rustix::io::Result<()> = retry_lookup(|| {
+        calls += 1;
+        assert!(calls <= LOOKUP_RETRIES + 1, "the lookup is tried for ever");
+        Err(rustix::io::Errno::AGAIN)
+    });
+    assert_eq!(ended, Err(rustix::io::Errno::AGAIN));
+    assert_eq!(calls, LOOKUP_RETRIES + 1);
+}
+
+/// The root is only looked at, and must be a directory: a socket, which
+/// `O_PATH` alone would take and a reader could not open (`ENXIO`), is
+/// refused as none. Every descriptor closes in a program this process starts.
+#[test]
+fn the_root_is_a_directory_and_no_descriptor_is_inherited() {
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("s");
+    let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let refused = open_root(&socket).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::NotADirectory);
+    let mut opened = vec![open_root(root.path()).unwrap()];
+    for more in [OFlags::empty(), OFlags::CLOEXEC] {
+        let flags = OFlags::PATH | more;
+        opened.push(open_in_root(root.path(), Path::new("/s"), flags).unwrap());
+    }
+    for fd in &opened {
+        let flags = rustix::io::fcntl_getfd(fd).unwrap();
+        assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
+        assert!(rustix::fs::fcntl_getfl(fd).unwrap().contains(OFlags::PATH));
+    }
+}
+
+/// The walk only looks at a directory (`O_PATH`), so one this user may not
+/// read is no obstacle. Root reads every directory: skipped there.
+#[test]
+fn a_link_in_a_directory_that_cannot_be_read_is_followed() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let closed = root.path().join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    symlink("/srv/not-there", closed.join("link")).unwrap();
+    let mode = |mode| std::fs::set_permissions(&closed, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o311);
+    let resolved = resolve_in_root(root.path(), Path::new("/closed/link"));
+    mode(0o755);
+    assert_eq!(resolved, Some(PathBuf::from("/srv/not-there")));
+}
+
+#[test]
+fn a_read_in_a_root_keeps_the_access_time_of_the_callers_own_file() {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("fstab");
+    std::fs::write(&file, "text").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let times = std::fs::FileTimes::new().set_accessed(old);
+    std::fs::File::open(&file)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+    let atime = || std::fs::metadata(&file).unwrap().atime();
+    assert_eq!(
+        read_in_root(root.path(), Path::new("/fstab")).unwrap(),
+        b"text"
+    );
+    assert_eq!(atime(), 1_000_000_000);
+    // The control, where the file system keeps access times at all.
+    std::fs::read(&file).unwrap();
+    if atime() == 1_000_000_000 {
+        eprintln!("the temporary directory keeps no access times: the test proved nothing");
+    }
+}
