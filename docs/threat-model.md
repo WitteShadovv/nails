@@ -191,6 +191,13 @@ then be in the running kernel's memory, so every failure that
 NAILS sees from there powers the computer off at once. A kernel that crashes or
 hangs is not among them ([below](#how-a-session-ends)).
 
+Before that load NAILS has the kernel send Ctrl+Alt+Del to a process of its own
+that ignores it. So the keys do not turn the decoy's shutdown into a plain
+restart, which would leave the session's keys in RAM. One gap stays with systemd
+257 or newer. In the last seconds of the shutdown it gives the keys back to the
+kernel, and one press then restarts the computer into the decoy without a power
+cut.
+
 ## The write fence
 
 The fence keeps the session's writes off every disk but the volume's own

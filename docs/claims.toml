@@ -59,6 +59,22 @@ proof = ["nails-kexec/src/finish_tests.rs::every_way_out_from_the_load_on_powers
 note = "In a VM: kexec-flow-p1."
 
 [[claim]]
+id = "tm-ctrl-alt-del-at-the-entry"
+doc = "docs/threat-model.md"
+anchor = "Before that load NAILS has the kernel send Ctrl+Alt+Del to a process of its own"
+kind = "rust-test"
+proof = ["nails-kexec/src/guard_tests.rs::the_guard_takes_ctrl_alt_del_from_pid_1", "nails-kexec/src/guard_tests.rs::a_guard_that_could_not_take_the_keys_is_refused_and_says_why", "nails-kexec/src/guard_tests.rs::the_keys_go_back_only_when_the_guard_stops_with_nothing_loaded", "nails-kexec/src/guard_tests.rs::the_guard_ignores_a_hangup_and_an_interrupt_and_reads_sigterm"]
+note = "The tests write a file in the kernel's place. No VM test presses the keys while the decoy shuts down."
+
+[[claim]]
+id = "tm-ctrl-alt-del-late-in-the-shutdown"
+doc = "docs/threat-model.md"
+anchor = "In the last seconds of the shutdown it gives the keys back to the"
+kind = "residual"
+proof = []
+note = "systemd-shutdown's first call is reboot(RB_ENABLE_CAD) from systemd 257 on. Read in its source, not run."
+
+[[claim]]
 id = "tm-device-program"
 doc = "docs/threat-model.md"
 anchor = "A device program on the root control group denies every process of the session every block device but the volume's mapping"
