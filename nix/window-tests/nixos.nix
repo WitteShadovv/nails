@@ -171,9 +171,9 @@ let
             options = [
               "-machine q35"
               "-device intel-iommu,intremap=off"
-              # The power-off that ends the session stays readable.
-              "-action shutdown=pause"
-            ];
+            ]
+            # The power-off that ends the session stays readable.
+            ++ lib.optional (end != null) "-action shutdown=pause";
             drives = [
               {
                 name = "volume";
@@ -247,6 +247,7 @@ let
                     config="",
                     user="kexec",
                     shot="session-on-${name}",
+                    kept="window-session.json",
                 ),
                 end=${if end == null then "None" else ''"${end}"''},
             )

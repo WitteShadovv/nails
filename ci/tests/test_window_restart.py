@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import queue
 import sys
 import unittest
@@ -123,6 +124,24 @@ class SessionEndTest(unittest.TestCase):
         restart = self.restart({"#root": 512, "#volume": 4096})
         restart._record_writes()
         self.assertEqual(restart._written(), {"decoy": 512, "volume": 4096})
+
+    def test_the_stick_step_puts_the_windows_entry_back(self) -> None:
+        said: list[str] = []
+        opened = {"ok": True, "data": {"window_pid": 7, "helper_pid": 8}}
+
+        def succeed(*commands: str) -> str:
+            said.extend(commands)
+            return json.dumps(opened)
+
+        machine = mock.Mock()
+        machine.succeed = succeed
+        machine.execute.side_effect = [(1, "busy"), (0, "")]
+        window_restart.Restart(
+            mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
+        ).unplug()
+        entry, kept = "/gui/bin/session", window_restart.KEPT_ENTRY
+        self.assertIn(f"mv {entry} {kept} && mv /gui/hold {entry}", said)
+        self.assertEqual(said[-1], f"mv {kept} {entry}")
 
     def test_the_reason_of_the_power_off_is_qemus(self) -> None:
         restart = self.restart({"#root": 0, "#volume": 0})

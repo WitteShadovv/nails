@@ -46,6 +46,8 @@ HOLDER = "window-restart-holder"
 
 #: What a page says when something failed.
 ERRORS = r"(?i)could not|\berror\b|\bfailed\b|\brefused\b"
+#: Where the window's entry waits while hold.c stands in for it.
+KEPT_ENTRY = "/session.kept"
 #: The name of the record of writes on each drive.
 WRITES = "window-restart"
 #: How long each end may take: End Session up to its own forced power-off after
@@ -371,7 +373,7 @@ class Restart:
         m = self.machine
         stick, at = "/run/stick.img", "/run/stick"
         m.succeed(
-            "mv /gui/hold /gui/bin/session",
+            f"mv /gui/bin/session {KEPT_ENTRY} && mv /gui/hold /gui/bin/session",
             f"truncate -s 32M {stick} && mkfs.ext4 -q {stick} && mkdir {at}",
         )
         m.wait_for_unit("user@1000.service")
@@ -401,6 +403,7 @@ class Restart:
                 m.succeed("kill -0 " + " ".join(str(pid) for pid in pids))
                 m.succeed(f"kill {pids[0]}")
             m.succeed(f"losetup -d {device}")
+        m.succeed(f"mv {KEPT_ENTRY} /gui/bin/session")
         self.report["unplug"] = "free while the window is open"
 
     def session(self, hidden: Any, end: str) -> None:
@@ -408,7 +411,6 @@ class Restart:
         Trace of that desktop's operator) opens it, and its ``end``."""
         m = self.machine
         hidden.login()
-        self._record_writes()
         out = m.succeed(hidden.operator(f"sudo {hidden.engine} --json gui"))
         opened = json.loads(out.strip().splitlines()[-1])
         assert opened["ok"] is True, opened
@@ -505,6 +507,8 @@ class Restart:
         self.open_window()
         self.refused_late()
         self.arrive()
+        if end is not None:
+            self._record_writes()
         self.unplug()
         if end is not None:
             self.session(hidden, end)
