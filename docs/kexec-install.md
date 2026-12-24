@@ -478,10 +478,13 @@ For a LUKS volume `activate` also needs a line in [the settings file](#the-setti
 
 ## Fedora 44 and 45
 
+This is for a default Workstation install. You can paste it as one block:
+
 ```bash
-sudo dnf install cryptsetup tar policycoreutils
-sudo grubby --update-kernel=ALL --args=intel_iommu=on   # AMD: amd_iommu=force_isolation
-# ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
+sudo dnf install -y cryptsetup tar policycoreutils
+# IOMMU (AMD: amd_iommu=force_isolation)
+sudo grubby --update-kernel=ALL --args=intel_iommu=on
+# ACPI ERST off, no effect on a computer without it
 sudo grubby --update-kernel=ALL --args=erst_disable
 # journal in RAM (Fedora keeps it on disk by default)
 sudo mkdir -p /etc/systemd/journald.conf.d
@@ -492,6 +495,20 @@ sudo systemctl restart systemd-journald
 sudo systemctl disable auditd.service
 sudo systemctl mask auditd.service
 sudo auditctl --signal stop
+# rsyslog
+sudo systemctl mask --now syslog.socket rsyslog.service
+# plocate, which would index the volume
+sudo dnf remove -y plocate
+# tuned without a log file of its own
+sudo mkdir -p /etc/systemd/system/tuned.service.d /etc/systemd/system/tuned-ppd.service.d
+printf '[Service]\nExecStart=\nExecStart=/usr/sbin/tuned -P\nStandardError=journal\n' |
+  sudo tee /etc/systemd/system/tuned.service.d/50-journal.conf
+printf '[Service]\nExecStart=\nExecStart=/usr/sbin/tuned-ppd\nStandardError=journal\n' |
+  sudo tee /etc/systemd/system/tuned-ppd.service.d/50-journal.conf
+# firewalld logs to the journal
+echo 'FIREWALLD_ARGS=--log-target=syslog' | sudo tee /etc/sysconfig/firewalld
+# ABRT, the crash reporter
+sudo systemctl disable --now abrtd.service
 # core dumps
 sudo mkdir -p /etc/systemd/coredump.conf.d
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
@@ -500,10 +517,8 @@ printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
 sudo systemctl disable --now sssd.service sssd-kcm.socket
 ```
 
-Remove plocate if installed (`sudo dnf remove plocate`). If tuned, firewalld
-or ABRT are installed, see
-[tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt).
-Fedora's swap on zram is in RAM and fine. Restart and
+[tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt) says
+why those three are in it. Fedora's swap on zram is in RAM and fine. Restart and
 [open the volume](#opening-the-volume-on-the-decoy). Then run:
 
 ```bash
