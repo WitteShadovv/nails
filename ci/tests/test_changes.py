@@ -537,6 +537,13 @@ class WorkflowTest(unittest.TestCase):
                     ci_job("docs-check"),
                 )
 
+    def test_a_rust_change_builds_the_flake_check_that_reads_the_crates(self) -> None:
+        # nix/checks.nix gives kexec-helpers fixtures and rules files of
+        # nails-fence and nails-kexec, which only the rust filter matches.
+        self.assertRegex(
+            ci_job("nix-build"), r"\.#checks\.x86_64-linux\.kexec-helpers\b"
+        )
+
     def test_gate_waits_for_every_job(self) -> None:
         # gate never sees the result of a job it does not need, so that job
         # could fail and gate still pass. That holds for every job but those
