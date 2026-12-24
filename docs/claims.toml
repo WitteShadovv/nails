@@ -217,6 +217,14 @@ kind = "rust-test"
 proof = ["nails-kexec/src/firmware_tests.rs::a_management_controller_refuses_unless_this_computers_is_accepted", "nails-kexec/src/settings_tests.rs::a_controllers_line_names_its_computer_in_any_case"]
 
 [[claim]]
+id = "tm-amd-graphics-kernel-refused"
+doc = "docs/threat-model.md"
+anchor = "so `activate` refuses such a kernel there, on the decoy and on the volume"
+kind = "rust-test"
+proof = ["nails-kexec/src/iommu_tests.rs::amd_graphics_on_7_4_are_refused_with_the_kernels_that_work", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_of_7_4_or_newer_is_refused_on_amd_graphics", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_older_than_7_4_is_accepted", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_is_judged_only_where_the_rule_takes_graphics", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+note = "Tests on a fake sysfs; that the refusal comes before the close is held by the order test of the entry's body."
+
+[[claim]]
 id = "kx-init-keyring-and-root-owned"
 doc = "docs/kexec-preview.md"
 anchor = "`init` refuses a LUKS2 key kept in the kernel keyring, the default"
