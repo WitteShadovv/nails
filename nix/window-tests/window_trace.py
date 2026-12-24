@@ -104,6 +104,9 @@ PAGE_TEXT = re.compile(r"(?i)hidden session")
 #: How long PackageKit's daemon may take to end after a refresh: it ends five
 #: minutes after its last use.
 REFRESH_SECONDS = 1200
+#: How long the login's file workers of KDE may take to end: each ends 180 to
+#: 270 seconds after its last use (kio, scheduler.cpp).
+WORKER_SECONDS = 420
 #: How long what the aging woke (indexers, watchers) gets to settle.
 SETTLE_SECONDS = 30
 
@@ -743,6 +746,32 @@ class Trace:
             )
         ).split()
 
+    def _held(self) -> set[str]:
+        """The process and path of each file of the home that is open for
+        writing. One is dated only when its process closes it, which may be
+        after the phase."""
+        return set(
+            self.machine.succeed(
+                self.quiet(
+                    f"find /proc/[0-9]*/fd -lname '/home/{self.user}/*' -perm -200"
+                    " -printf '%h %l\\n' 2>/dev/null || true"
+                )
+            ).splitlines()
+        )
+
+    def _workers_end(self) -> None:
+        """Wait until KDE's file workers that the desktop's start used have
+        ended: each closes the file index's lock then, which dates it, in
+        whichever phase that falls."""
+        self.machine.wait_until_fails(
+            self.quiet(
+                "for at in $(pgrep kioworker); do "
+                f"find /proc/$at/fd -lname '/home/{self.user}/*' -perm -200"
+                " 2>/dev/null; done | grep -q ."
+            ),
+            timeout=WORKER_SECONDS,
+        )
+
     def _open_neutral(self) -> str | None:
         """Open the ordinary window, and return its process id."""
         if not self.neutral:
@@ -779,6 +808,7 @@ class Trace:
         ).strip()
         assert cursor, f"{label}: no journal cursor"
         before = self._acquired()
+        held = self._held()
         files = self._start_monitors(label)
         ref = self.now_ns()
         start = time.monotonic()
@@ -797,6 +827,7 @@ class Trace:
         # Every phase lasts as long, so the three compare
         time.sleep(rest)
         after = self._acquired()
+        held = self._held() - held
         self._stop_monitors()
         m.succeed(
             self.quiet(f"{self.walk} list {ref} {self.work}/{label}-listing.json")
@@ -832,6 +863,7 @@ class Trace:
             "system_bus": self.read_guest(files["system_bus"]),
             "fatrace": self.read_guest(files["fatrace"]),
             "names_started": sorted(set(after) - set(before)),
+            "held": sorted({line.partition(" ")[2] for line in held}),
             "action": found,
         }
         assert result["walked"] > 300, (
@@ -1125,6 +1157,7 @@ class Trace:
         if self.focus == "kde":
             self._open_konsole()
             time.sleep(SETTLE_SECONDS)
+        self._workers_end()
         for label, action in (
             ("control", self.control_action),
             ("window", self.window_action),
@@ -1145,7 +1178,8 @@ class Trace:
 
     def _konsole_action(self, neutral: str | None) -> dict[str, Any]:
         """A Konsole opens, stays open as long as the window does, and is
-        closed."""
+        closed. The window's phase has a sudo too."""
+        self.machine.succeed(self.operator("sudo true"))
         self._open_konsole()
         time.sleep(OPEN_SECONDS)
         self._close_konsole()
@@ -1172,6 +1206,7 @@ class Trace:
         if self.focus != "kde":
             return
         found: dict[str, dict[str, Any]] = {}
+        self.report["against_konsole"] = found
         background = [self.phases["control"], self.phases["control2"]]
         for label, action in (
             ("window_without_konsole", self.window_action),
@@ -1186,6 +1221,7 @@ class Trace:
                 )
             )
             time.sleep(SETTLE_SECONDS)
+            self._workers_end()
             phase = self.phase(label, action)
             found[label] = {
                 kind: sorted(
@@ -1193,6 +1229,7 @@ class Trace:
                 )
                 for kind in ("reads", "changes")
             }
+            self.keep()
         ours, theirs = found["window_without_konsole"], found["konsole"]
         found["compared"] = {
             kind: {
@@ -1202,7 +1239,6 @@ class Trace:
             }
             for kind in ("reads", "changes")
         }
-        self.report["against_konsole"] = found
         self.keep()
         print(f"FINDING: against a Konsole: {json.dumps(found['compared'])}")
 
@@ -1224,7 +1260,7 @@ class Trace:
         """What only the window phase has, by kind, into the report."""
         window = self.phases["window"]
         controls = (self.phases["control"], self.phases["control2"])
-        for kind in ("reads", "changes"):
+        for kind in ("reads", "changes", "held"):
             background: set[str] = set().union(*(set(c[kind]) for c in controls))
             only = sorted(set(window[kind]) - background)
             self.report[f"window_only_{kind}"] = only
@@ -1550,6 +1586,7 @@ class Trace:
         problems: dict[str, list[Any]] = {
             "decoy disk reads": r["window_only_reads"],
             "decoy disk changes": r["window_only_changes"],
+            "files of the home left open for writing": r["window_only_held"],
             "decoy disk writes more or later than every control": r[
                 "window_more_writes"
             ],
