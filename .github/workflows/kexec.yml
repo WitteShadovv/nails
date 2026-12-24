@@ -1,27 +1,39 @@
 name: Kexec lane
 
-# The fence lane of the kexec harness (nix/kexec-tests). Each cell of
-# cells.json boots the hidden kernel into nails-init with the cell's drives
-# (one stop first runs a program that makes a device-mapper device, another
-# has no /init), under the harness's strict oracle from the first
-# instruction, and fails on any byte written outside the hidden data area, on
-# any attack the fence lets through and on any end other than its cell's: a
-# power-off, or the kernel's panic for the stop with no /init (ci/kexec.py,
-# nix/kexec-tests/README.md). The network cells N1 and N0 boot as F1 with a
-# NIC on QEMU's restricted network and judge every frame the guest sent: N1,
-# the tor mode, must send nothing but its allowlist, N0 every probe. It tests an unreleased preview; no release
-# contains nails-init.
+# The kexec harness (nix/kexec-tests), the VM tests of the entry. Its cells
+# come in three groups (ci/kexec.py):
 #
-#   push to next         four cells in turn, when the push changes a file of
-#                        the push filter below: successive runs walk the lane
-#   pull request         every cell, when the change touches a path of the
-#   to main or next      push filter or the pull request has the 'kexec'
-#                        label; otherwise nothing, and kexec-result says so
-#   dispatch             every cell, four in turn, the Secure Boot cells
-#                        or the cells named; next-nightly.yml dispatches
-#                        every cell on next, secure-boot-weekly.yml the
-#                        Secure Boot cells, at most two jobs at a time, and
-#                        a red one of those runs opens a tracking issue
+#   fence   kexec-fence-*: each boots the hidden kernel into nails-init with
+#           the cell's drives (one stop first runs a program that makes a
+#           device-mapper device, another has no /init), under the harness's
+#           strict oracle from the first instruction, and fails on any byte
+#           written outside the hidden data area, on any attack the fence
+#           lets through and on any end other than its cell's. The network
+#           cells N1 and N0 boot as F1 with a NIC on QEMU's restricted
+#           network and judge every frame the guest sent. This workflow's
+#           own runs (kexec-result) take this group.
+#   flow    kexec-flow-* and kexec-init-*: a NixOS decoy runs `nails
+#           activate` and the rest of the entry, `nails init`; e2e.yml calls
+#           this workflow for them (e2e-result).
+#   clone   kexec-clone-*: a distribution's cloud image as the decoy, `nails
+#           init --clone` and an entry (ci/kexec_distro.py); distro-e2e.yml
+#           calls this workflow for them (distro-result).
+#
+#   push to next         four cells of the group in turn, when the push
+#                        changes a file of the group's paths
+#   pull request         every cell of the group, when the change touches a
+#   to main or next      path of the group or the pull request has the 'kexec'
+#                        label; otherwise nothing, and the result says so
+#   dispatch             every cell (group empty) or the group's, four in
+#                        turn, the Secure Boot cells or the cells named;
+#                        next-nightly.yml dispatches every cell on next,
+#                        secure-boot-weekly.yml the Secure Boot cells, at
+#                        most two jobs at a time, and a red one of those
+#                        runs opens a tracking issue
+#
+# The flow and clone groups run the `nails` binary itself, so their paths are
+# every crate, the harness, ci/, the flake and the locks: a change to any
+# code the binary links runs them.
 #
 # A failed cell runs again at most once, and only when its log shows that no
 # oracle window opened: a run with a finding or an oracle error is never
@@ -73,6 +85,31 @@ on:
           spaces
         type: string
         default: all
+      group:
+        description: >-
+          fence, flow or clone: only that group's cells; empty takes every
+          group
+        type: string
+        default: ''
+  # e2e.yml (group flow) and distro-e2e.yml (group clone) call it, each for
+  # its own required status; release.yml calls e2e.yml with cache false.
+  workflow_call:
+    inputs:
+      group:
+        type: string
+        required: true
+      cells:
+        description: >-
+          Empty plans as the caller's event does; all, rotating, secure-boot
+          or cell names as for a dispatch
+        type: string
+        default: ''
+      cache:
+        type: boolean
+        default: true
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -84,7 +121,9 @@ concurrency:
   # waiting run a group, so a third dispatch cancels the one that waits. A
   # merge group's event and ref (gh-readonly-queue/next/...) are its own, so
   # it shares no group with a pull request's runs.
-  group: kexec-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # The group is in the key, so the three callers' runs of one event never
+  # cancel each other.
+  group: kexec-${{ inputs.group || (github.event_name == 'workflow_dispatch' && 'all' || 'fence') }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 defaults:
@@ -121,43 +160,65 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'kexec') }}
           CELLS_INPUT: ${{ inputs.cells }}
+          GROUP_INPUT: ${{ inputs.group }}
           RUN_NUMBER: ${{ github.run_number }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          cells=
-          case "$EVENT_NAME" in
-            workflow_dispatch) cells=${CELLS_INPUT:-all} ;;
-            push) cells=rotating ;;
-            pull_request | merge_group)
-              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
-              # A merge group is compared with next before the group, and
-              # carries no labels.
-              base=HEAD^1
-              if [ "$EVENT_NAME" = merge_group ]; then
-                base=$MERGE_GROUP_BASE
-              fi
-              if [ "$LABELLED" = true ]; then
-                cells=all
-              elif [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
-                echo "Unknown base $base: every cell runs."
-                cells=all
-              else
-                # Read in full before grep looks at it (pipefail and grep -q).
-                changed=$(git diff --name-only --no-renames "$base" HEAD)
-                if grep -qE "$relevant" <<< "$changed"; then
-                  cells=all
-                fi
-              fi
-              ;;
+          # A run of this workflow's own triggers takes the fence group, a
+          # dispatch every group unless it names one, a call its caller's.
+          group=${GROUP_INPUT:-}
+          if [ -z "$group" ] && [ "$EVENT_NAME" != workflow_dispatch ]; then
+            group=fence
+          fi
+          case "$group" in
+            fence)
+              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)' ;;
+            # The nails binary is the entry: every crate it links, nails-init
+            # the cells boot, cargo's manifests, and whatever builds or runs
+            # the cells. nails-oracle is a CI tool: only its manifest.
+            flow | clone | '')
+              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-sys/|nails-teardown/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
+            *) echo "::error::No such group: $group"; exit 1 ;;
           esac
+          cells=${CELLS_INPUT:-}
+          if [ -z "$cells" ]; then
+            case "$EVENT_NAME" in
+              workflow_dispatch) cells=all ;;
+              # This workflow's own pushes walk the fence cells four at a
+              # time; a caller's push to main or next, or its nightly
+              # schedule, runs every cell of its group.
+              push | schedule)
+                if [ "$group" = fence ]; then cells=rotating; else cells=all; fi ;;
+              pull_request | merge_group)
+                # A merge group is compared with next before the group, and
+                # carries no labels.
+                base=HEAD^1
+                if [ "$EVENT_NAME" = merge_group ]; then
+                  base=$MERGE_GROUP_BASE
+                fi
+                if [ "$LABELLED" = true ]; then
+                  cells=all
+                elif [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+                  echo "Unknown base $base: every cell runs."
+                  cells=all
+                else
+                  # Read in full before grep looks at it (pipefail and grep -q).
+                  changed=$(git diff --name-only --no-renames "$base" HEAD)
+                  if grep -qE "$relevant" <<< "$changed"; then
+                    cells=all
+                  fi
+                fi
+                ;;
+            esac
+          fi
           if [ -z "$cells" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No change under the kexec paths and no 'kexec' label: no cell has to run."
+            echo "No change under the paths of the ${group:-whole} lane and no 'kexec' label: no cell has to run."
             exit 0
           fi
           read -ra spec <<< "$cells"
-          matrix=$(python3 -m ci.kexec plan "${spec[@]}" --key "$RUN_NUMBER" --format github-matrix)
+          matrix=$(python3 -m ci.kexec plan "${spec[@]}" ${group:+--group "$group"} --key "$RUN_NUMBER" --format github-matrix)
           if [ "$(jq '.include | length' <<< "$matrix")" = 0 ]; then
             # Only secure-boot may select nothing: the lane has no such cell.
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -177,7 +238,7 @@ jobs:
             echo "max-parallel=$parallel"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "## Kexec lane ($cells)"
+            echo "## Kexec lane (${group:-every group}: $cells)"
             echo
             jq -r '.include[] | "- \(.shard): `\(.cells | split(" ") | join("`, `"))`"' <<< "$matrix"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -212,7 +273,8 @@ jobs:
         with:
           # Trusted events push what they built, so later runs substitute the
           # hidden systems, their volumes and the drivers.
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          cache: ${{ inputs.cache == false && 'false' || 'true' }}
+          cachix-auth-token: ${{ inputs.cache != false && secrets.CACHIX_AUTH_TOKEN || '' }} # zizmor: ignore[secrets-outside-env]
 
       # --job-timeout is this job's timeout-minutes: the run ends five
       # minutes before it, so a cell that hangs fails by name with its log.
@@ -269,7 +331,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: kexec-logs-${{ strategy.job-index }}
+          name: kexec-logs-${{ inputs.group || 'all' }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/kexec-logs/
           if-no-files-found: ignore
           retention-days: 14
