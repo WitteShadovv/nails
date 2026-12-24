@@ -53,6 +53,9 @@ in
     name = "kexec-initrd";
     compressor = "cat";
     prepend = [ "${modules}/modules.cpio" ];
+    # Set here because nixpkgs also has a package of this name, which
+    # callPackage would pass instead of the empty default.
+    symlinks = { };
     contents = [
       {
         source = "${init}/bin/nails-init";

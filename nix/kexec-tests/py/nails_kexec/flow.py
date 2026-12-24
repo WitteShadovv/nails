@@ -986,12 +986,35 @@ def _signalled(machine: Any) -> list[str]:
     return failures
 
 
-def _wait_for_reset(trace: Path, timeout: float = 180.0) -> handover.Handover:
-    """The handover the trace shows once the next kernel reset the card, or
-    when ``timeout`` ran out."""
+def _trace_lines(trace: Path) -> list[str]:
+    return trace.read_text(errors="replace").splitlines()
+
+
+def _decoy_point(trace: Path, run: str, timeout: float = 60.0) -> int:
+    """How many lines ``run``'s trace has with the decoy's driver at work on
+    the card: the next kernel's start comes after them. Taken before the
+    shutdown is asked for, which lets the card go."""
     end = time.monotonic() + timeout
     while True:
-        seen = handover.count(trace.read_text(errors="replace").splitlines())
+        lines = _trace_lines(trace)
+        if handover.running(lines):
+            return len(lines)
+        if time.monotonic() > end:
+            raise FlowError(
+                f"the {run}'s trace does not show the decoy's network card "
+                "running before the shutdown"
+            )
+        time.sleep(1)
+
+
+def _wait_for_reset(
+    trace: Path, decoy: int, timeout: float = 180.0
+) -> handover.Handover:
+    """The handover the trace shows after its first ``decoy`` lines once the
+    next kernel reset the card, or when ``timeout`` ran out."""
+    end = time.monotonic() + timeout
+    while True:
+        seen = handover.count(_trace_lines(trace), decoy)
         if seen.reset or time.monotonic() > end:
             return seen
         time.sleep(1)
@@ -1066,6 +1089,9 @@ def control(
         # the entry's decoy-down items are held to a stock kexec's that
         # leaves the shell running.
         failures += _login(machine, inputs, ("unset HISTFILE",))
+    decoy = 0
+    if inputs.traffic and trace is not None:
+        decoy = _decoy_point(trace, "control")
     machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
     if inputs.session:
@@ -1083,7 +1109,7 @@ def control(
         # and none takes a descriptor of the old ring before it (handover).
         with Traffic(port, trace) as traffic:
             _at_hold(boot, verdict.STRICT_PHASE)
-            seen = _wait_for_reset(trace)
+            seen = _wait_for_reset(trace, decoy)
         failures += traffic_sent("control", traffic.sent_off, log)
     else:
         _at_hold(boot, verdict.STRICT_PHASE)
@@ -1102,12 +1128,44 @@ def control(
     return Control(_items(inputs, boot, reads, work), seen, shutdown, failures, drive)
 
 
+def _log_traces(work: Path, log: Callable[[str], None], whole: bool) -> None:
+    """Log the card's command writes of each run's trace, and the whole trace
+    when asked: a failed build leaves nothing but its log."""
+    for trace in sorted(work.glob("*.trace")):
+        lines = trace.read_text(errors="replace").splitlines()
+        log(
+            f"{bitmaps.MARK}: flow: the {trace.stem}'s command writes of the card: "
+            f"{handover.commands(lines)}"
+        )
+        if whole:
+            for line in lines:
+                log(f"{trace.name}: {line}")
+
+
 def run(
     create_machine: Callable[..., Any],
     inputs: Inputs,
     log: Callable[[str], None] = print,
 ) -> None:
-    """Run the flow cell ``inputs`` names, and raise for anything that fails."""
+    """Run the flow cell ``inputs`` names, and raise for anything that fails.
+    A handover cell logs what its traces show of the card, and the whole
+    traces when it fails."""
+    work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-flow"
+    try:
+        _run(create_machine, inputs, log)
+    except BaseException:
+        if inputs.traffic:
+            _log_traces(work, log, whole=True)
+        raise
+    if inputs.traffic:
+        _log_traces(work, log, whole=False)
+
+
+def _run(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    log: Callable[[str], None],
+) -> None:
     if inputs.off:
         run_off(create_machine, inputs, log)
         return
@@ -1135,6 +1193,7 @@ def run(
     port = _free_port() if inputs.traffic else None
     traced = inputs.traffic or inputs.traces_nvme() or inputs.standby
     trace = work / "entry.trace" if traced else None
+    decoy: int | None = None
     boot = _boot(create_machine, inputs, work, "entry", log, port, trace)
     machine = boot.machine
     try:
@@ -1162,6 +1221,8 @@ def run(
         else:
             _watch_stopping(machine)
         _watch_guard(machine)
+        if inputs.traffic and trace is not None:
+            decoy = _decoy_point(trace, "entry")
         machine.succeed("sync")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         if inputs.session:
@@ -1171,7 +1232,7 @@ def run(
             machine.execute(
                 f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
             )
-        if port is not None:
+        if port is not None and trace is not None:
             # Gated as the control's: frames from the card's last bus
             # mastering off, the unbind's, to the hidden kernel's driver.
             with Traffic(port, trace) as traffic:
@@ -1206,7 +1267,9 @@ def run(
     _quit(boot)
     boot.window.closed()
     if trace is not None and inputs.traffic:
-        seen = handover.count(trace.read_text(errors="replace").splitlines())
+        lines = _trace_lines(trace)
+        # A run that broke off before the hold has no next kernel to judge.
+        seen = handover.count(lines, len(lines) if decoy is None else decoy)
         log(f"{said} the entry's handover: {seen}")
         failures += handover.judge(seen)
     if trace is not None and inputs.standby:
