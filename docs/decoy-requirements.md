@@ -86,7 +86,7 @@ These are printed as warnings and do not stop the entry. Fix them all the same.
   [settings file](kexec-install.md#the-settings-file).
 - **An IOMMU**, on in the firmware and on the kernel command line
   (`intel_iommu=on`, on AMD `amd_iommu=force_isolation`), not in passthrough. With
-  AMD graphics the decoy's kernel must be older than Linux 7.4: from 7.4 on the
+  AMD graphics the decoy's kernel and the volume's must be older than Linux 7.4: from 7.4 on the
   kernel leaves them out of the IOMMU whatever the word says. This was read in the
   kernel's source and has not been run on an AMD computer.
 - **Graphics that start again warm**: not only an NVIDIA GPU driving the

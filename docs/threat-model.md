@@ -320,7 +320,6 @@ means that a fix is a pull request, not that it is in the code.
 | Severity | Finding | State |
 |---|---|---|
 | High | A NixOS system that `init` built shows the local network its own host name, DHCP identity and IPv6 address, on the same network card as the decoy, so a session looks like a second computer (found by reading the code). A clone shows the decoy's as of the day it was copied, which can be out of date. | in work |
-| Not rated | From Linux 7.4 on the kernel leaves AMD graphics out of the IOMMU whatever the command line says. `activate` refuses a decoy that runs such a kernel (`iommu-off`), so it needs an older one, such as 6.18 or 6.12. It does not look at the volume's own kernel: with 7.4 or newer there, a stale graphics access is not stopped in the session, and a flaw in the graphics driver or firmware reaches all memory, the volume's keys included (found by reading the kernel's source; not run on an AMD computer). | open |
 | Low | On x86 the entry disarms a wake alarm the decoy had set (found by reading the code). | open |
 
 ## What has not been validated

@@ -104,7 +104,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/guard.rs": (1, KERNEL),
     "nails-kexec/src/init_nixos.rs": (5, VOLUME),
     "nails-kexec/src/installed.rs": (4, "/proc/self/exe and the volume"),
-    "nails-kexec/src/iommu.rs": (5, KERNEL),
+    "nails-kexec/src/iommu.rs": (7, KERNEL),
     "nails-kexec/src/media.rs": (9, "/proc, /sys, /run and /dev in the session"),
     "nails-kexec/src/network.rs": (1, "the session's own marker"),
     "nails-kexec/src/platform.rs": (1, KERNEL),
