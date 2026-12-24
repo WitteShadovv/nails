@@ -11,7 +11,7 @@ use super::deep_scan::is_login_shell;
 use super::*;
 use crate::filesystem::MountEntry;
 use nails_base::crypttab::parse_crypttab;
-use nails_base::fstab::{FstabEntry, parse_fstab, spec_device};
+use nails_base::fstab::{FstabEntry, is_network_type, parse_fstab, spec_device};
 use nails_base::next_step::shell_word;
 use std::ffi::OsStr;
 
@@ -83,9 +83,14 @@ impl<F: Filesystem> Verifier<F> {
                         && !entry.is_swap()
                         && !entry.is_virtual()
                         && !entry.is_host_share()
-                        && !entry.is_network()
-                        // The source of a bind lies in the image, and was scanned.
-                        && !entry.is_bind()
+                        && !is_network_type(&entry.vfstype)
+                        // Options that held an escape are read two ways:
+                        // systemd up to 258 takes them as written, where
+                        // `\142ind` is no `bind`. Such a line stays listed,
+                        // whatever they say.
+                        && (entry.escaped_options
+                            // The source of a bind lies in the image, and was scanned.
+                            || (!entry.is_bind() && !entry.has_named("_netdev")))
                 })
                 .collect(),
             Err(_) => {
@@ -267,7 +272,8 @@ impl<F: Filesystem> Verifier<F> {
             if options.is_empty() {
                 String::new()
             } else {
-                format!("-o {} ", options.join(","))
+                // A value of the decoy's line may hold what a shell reads.
+                format!("-o {} ", shell_word(OsStr::new(&options.join(","))))
             }
         };
         let replay_free = with(Some(replay_free(&entry.vfstype)));
