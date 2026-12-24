@@ -34,6 +34,7 @@
 //! after activation shows only when `verify` or `check` is run.
 
 use super::{CheckResult, PreFlightCheck};
+use crate::crypttab::{CrypttabEntry, parse_crypttab};
 use crate::{Filesystem, Result};
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,8 @@ use std::path::{Path, PathBuf};
 const PROC_SWAPS: &str = "/proc/swaps";
 /// Maps a dm-crypt mapper name to its backing device and key source.
 const CRYPTTAB: &str = "/etc/crypttab";
+/// The crypttab whose lines an initramfs built by mkinitcpio opens first.
+const INITRAMFS_CRYPTTAB: &str = "/etc/crypttab.initramfs";
 /// The booted kernel command line (carries `resume=` when hibernation is wired).
 const PROC_CMDLINE: &str = "/proc/cmdline";
 /// `major:minor` of the configured hibernation resume device (`0:0` when unset).
@@ -321,17 +324,31 @@ fn classify_device<F: Filesystem>(
 /// Whether the crypttab entry for `name` is keyed from a random ephemeral
 /// source: a `/dev/urandom`/`/dev/random` keyfile, or the `swap` option (which
 /// makes systemd format the device with a fresh random key on every boot).
+///
+/// The initramfs may have opened the swap by a line of its own crypttab, so a
+/// line there for `name` with another key makes it no random one, and so does
+/// that file where it cannot be read. A random key there alone does not count.
 fn crypttab_random_key<F: Filesystem>(fs: &F, name: &str) -> bool {
+    let random = |entry: &CrypttabEntry| {
+        matches!(entry.key.as_deref(), Some("/dev/urandom" | "/dev/random"))
+            || entry.has_option("swap")
+    };
     let Ok(content) = fs.read_file_content(Path::new(CRYPTTAB)) else {
         return false;
     };
-    crate::crypttab::parse_crypttab(&content)
-        .into_iter()
+    let initramfs = match fs.read_file_content(Path::new(INITRAMFS_CRYPTTAB)) {
+        Ok(content) => content,
+        Err(error) if error.nothing_there() => String::new(),
+        Err(_) => return false,
+    };
+    parse_crypttab(&content)
+        .iter()
         .find(|entry| entry.name == name)
-        .is_some_and(|entry| {
-            matches!(entry.key.as_deref(), Some("/dev/urandom" | "/dev/random"))
-                || entry.has_option("swap")
-        })
+        .is_some_and(random)
+        && parse_crypttab(&initramfs)
+            .iter()
+            .filter(|entry| entry.name == name)
+            .all(random)
 }
 
 /// Hibernation findings: a configured resume device or a `resume=` kernel
@@ -688,6 +705,38 @@ mod tests {
         );
         let result = SwapCheck::new().run(&fs).unwrap();
         assert!(result.is_warn(), "{result:?}");
+    }
+
+    #[test]
+    fn a_fixed_key_in_the_initramfs_crypttab_fails() {
+        let run = |crypttab: Option<&str>, initramfs: Option<&str>| {
+            let fs = MockFilesystem::new();
+            fs.mock_add_file(
+                PROC_SWAPS,
+                &proc_swaps(&["/dev/mapper/cryptswap partition 8388604 0 -2"]),
+            );
+            if let Some(text) = crypttab {
+                fs.mock_add_file(CRYPTTAB, text);
+            }
+            match initramfs {
+                Some(text) => fs.mock_add_file(INITRAMFS_CRYPTTAB, text),
+                // It is there, and reading it fails.
+                None => fs.mock_set_lookup_error(INITRAMFS_CRYPTTAB, std::io::ErrorKind::Other),
+            };
+            SwapCheck::new().run(&fs).unwrap()
+        };
+        let random = "cryptswap /dev/sda2 /dev/urandom swap\n";
+        let fixed = "cryptswap /dev/sda2 /etc/keys/swap.key luks\n";
+        for initramfs in [Some(fixed), None] {
+            let result = run(Some(random), initramfs);
+            assert!(result.is_fail(), "{initramfs:?}: {result:?}");
+        }
+        for initramfs in [random, "other /dev/sda3 none luks\n"] {
+            let result = run(Some(random), Some(initramfs));
+            assert!(result.is_warn(), "{initramfs}: {result:?}");
+        }
+        let result = run(None, Some(random));
+        assert!(result.is_fail(), "{result:?}");
     }
 
     #[test]
