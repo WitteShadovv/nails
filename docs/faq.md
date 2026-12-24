@@ -180,7 +180,7 @@ EFI variable. The computer's firmware keeps records of its own.
 | Image-based systems (Silverblue, Kinoite, CoreOS, bootc) | not supported |
 
 Each of them is tested in virtual machines, the distributions other than NixOS
-with their cloud images, which have no desktop.
+with their cloud images, which have no desktop, but for one Fedora KDE Plasma test.
 
 ## Has it been tested on real hardware?
 

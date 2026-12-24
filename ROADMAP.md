@@ -24,7 +24,7 @@ Work in progress for 0.4.0, the first release that enters a session by kexec.
 
 ## Next
 
-- **Desktop images in the tests.** The distribution cells use cloud images without a desktop.
+- **Desktop images in the tests.** All distribution cells but one, on Fedora KDE Plasma, use cloud images without a desktop.
 - **A rehearsal.** A way to test your own setup: write a marker in a session, then search the
   decoy's raw disk for it.
 - **Updating a cloned system's copies of NAILS** with a command instead of by hand.

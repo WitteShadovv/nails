@@ -72,9 +72,8 @@ it takes QEMU, `genisoimage` and Ubuntu's OVMF files (`/usr/share/OVMF`) from
 the host. On such a host, with Nix:
 
 ```bash
-nix build .#nails -o out-nails && nix build .#nails-init -o out-init
-mkdir -p bin && cp out-nails/bin/nails-kexec out-init/bin/nails-init bin/
-python3 -m ci.kexec_distro run kexec-clone-d13 --bin bin --work work
+nix build .#nails-release -o out
+python3 -m ci.kexec_distro run kexec-clone-d13 --archive out/nails-*.tar.gz --work work
 ```
 
 ## 5. By hand, in a VM of your own

@@ -143,9 +143,10 @@ NAILS is alpha. Commands and files can still change between releases.
 | Arch | `init --clone` | the same |
 | Image-based systems, others | not supported | |
 
-The distribution tests use cloud images without a desktop. There is no published
-record of runs on real computers, and the nightly tests do not scan a decoy's disk
-after such a session yet
+All distribution tests but one, on Fedora KDE Plasma, use cloud images without a
+desktop. There is no published
+record of runs on real computers. The nightly tests search a decoy's disk with
+forensic tools after a session on Debian 13 and Fedora 44 only
 ([what has not been validated](docs/threat-model.md#what-has-not-been-validated)).
 The computer needs an IOMMU, graphics that can restart without a power cycle,
 and more: [requirements](docs/using-nails.md#requirements).
