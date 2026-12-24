@@ -442,3 +442,18 @@ fn back_and_escape_leave_a_tool_for_the_main_page() {
     assert_eq!(model.open_tool(), None);
     assert_eq!(model.back(), None, "nothing is open any more");
 }
+
+/// The traces found are the scan's own and the examiner's together.
+#[test]
+fn traces_found_count_the_examiners_with_the_scans_own() {
+    let mut envelope = fixture("verify-image-examiner");
+    envelope["data"]["status"] = "critical".into();
+    let own = fixture("verify-findings")["data"]["findings"][0].clone();
+    assert_ne!(own["severity"], "info");
+    envelope["data"]["findings"] = vec![own].into();
+    let mut model = decoy();
+    open(&mut model, ToolKind::Verify);
+    model.action();
+    model.apply(answered(Kind::Verify, 11, envelope));
+    assert_eq!(model.page().description, text::traces_found(2));
+}

@@ -709,3 +709,12 @@ fn back_is_held_while_an_apply_or_a_checks_withdrawal_runs() {
     assert_eq!(model.page().heading, text::KEXEC_CHECKED);
     plan_asked(model.action());
 }
+
+#[test]
+fn the_check_waits_for_the_answer_to_the_unload_question() {
+    let mut model = left_loaded();
+    assert_eq!(model.action(), None);
+    assert!(model.page().question.is_some());
+    assert_eq!(model.secondary(), None);
+    assert!(model.page().question.is_some());
+}

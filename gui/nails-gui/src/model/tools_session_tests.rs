@@ -360,3 +360,18 @@ fn outside_such_a_session_its_pages_are_never_offered_or_opened() {
         "{tools:?}"
     );
 }
+
+#[test]
+fn the_media_page_reads_the_disks_again_on_its_action() {
+    let mut model = session();
+    open(&mut model, ToolKind::Media);
+    model.apply(answered(
+        Kind::SessionMedia,
+        ended("session_media", Some(0), &MEDIA),
+    ));
+    assert_eq!(model.page().action, Some(text::SESSION_MEDIA_AGAIN));
+    assert_eq!(
+        model.action(),
+        Some(Effect::Ask(Ask::Session(SessionAsk::Media)))
+    );
+}
