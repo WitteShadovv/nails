@@ -7,15 +7,20 @@
 //! The first unit runs this program's copy in RAM ([`run`], the verb
 //! `let-go`). It waits for the SIGTERM of its stop. The shutdown stops it
 //! after every service with systemd's default dependencies, login prompt and
-//! session ([`before`]), so none of these sees the network functions go: it
-//! lets them go, and ends well. systemd-udevd does see it, since no power-off
-//! stops it before systemd's own end: it looks at its rules' directories, as
-//! it did when the volume closed, and runs the decoy's rules for a card that
-//! goes. Its good end is what has systemd queue the second unit
+//! session ([`before`]), so none of these sees the network functions go. No
+//! power-off stops systemd-udevd before systemd's own end, and it would run
+//! the decoy's rules for a card that goes (Debian's ifupdown has one): the
+//! program has systemd stop it first ([`quiet`]), then lets the functions go
+//! and ends well. That end is what has systemd queue the second unit
 //! (`OnSuccess=`), which has no command. That one waits for
 //! `systemd-poweroff.service`, whose last step sets systemd's end to a
 //! power-off, and right after it sets it to a kexec
 //! (`SuccessAction=kexec-force`, from systemd 254).
+//!
+//! The power-off cannot win: `systemd-poweroff.service` has no command
+//! ([`start`] refuses one that has), so its job ends while systemd works
+//! through its queue of jobs, and that end puts the second unit's job on the
+//! queue. systemd looks at the end it was set to only when the queue is empty.
 //!
 //! So whatever fails on the way leaves the ordinary power-off that logind
 //! was asked for: a first unit that ends badly, is killed or overruns
@@ -36,10 +41,11 @@
 
 use crate::checks::{LIST_UNITS, listed};
 use crate::power::{self, Real};
-use nails_enter::{load, netdma};
+use nails_enter::{load, memfd, netdma};
 use nails_sys::proc::ProcessHandle;
 use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,7 +57,11 @@ const START: Duration = Duration::from_secs(5);
 
 /// How long the first unit's stop may take. systemd kills it after that, and
 /// the shutdown stays a power-off.
-const STOP: Duration = Duration::from_secs(10);
+/// The tools' budgets and the unbinding fit in it.
+const STOP: Duration = Duration::from_secs(20);
+
+/// How long systemd has to stop systemd-udevd, which ends its workers first.
+const UDEVD: Duration = Duration::from_secs(5);
 
 /// How often the program looks at what it waits for.
 const POLL: Duration = Duration::from_millis(100);
@@ -59,6 +69,12 @@ const POLL: Duration = Duration::from_millis(100);
 /// The services that start before `sysinit.target`, and so stop after it, and
 /// see a network function go.
 const EARLY: [&str; 2] = ["systemd-networkd.service", "systemd-resolved.service"];
+
+/// What the names of the units begin with whose stop removes a device mapping
+/// and waits until systemd-udevd has seen it go. They stop first: without
+/// systemd-udevd, a removal under way would wait for its answer.
+const MAPPINGS: [&str; 4] =
+    ["systemd-cryptsetup@", "systemd-veritysetup@", "systemd-integritysetup@", "blk-availability."];
 
 /// The two units, by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,11 +95,54 @@ impl Units {
 
 /// What the first unit stops after: everything with systemd's default
 /// dependencies stops before `sysinit.target`, so services, login prompts and
-/// sessions, and of [`EARLY`] what `held`, the answer to [`LIST_UNITS`],
-/// names. A unit systemd does not hold would be read from the disk.
-pub fn before(held: &str) -> Vec<&'static str> {
-    let early = EARLY.into_iter().filter(|unit| listed(held, unit, 1) == Some("loaded"));
+/// sessions, and of [`EARLY`] and [`MAPPINGS`] what `held`, the answer to
+/// [`LIST_UNITS`], names. A unit systemd does not hold would be read from the
+/// disk.
+pub fn before(held: &str) -> Vec<&str> {
+    let early = names(held).filter(|unit| {
+        let named = EARLY.contains(unit) || MAPPINGS.iter().any(|start| unit.starts_with(start));
+        named && listed(held, unit, 1) == Some("loaded")
+    });
     ["shutdown.target", "sysinit.target"].into_iter().chain(early).collect()
+}
+
+/// The units `held` names.
+fn names(held: &str) -> impl Iterator<Item = &str> {
+    held.lines().filter_map(|line| line.split_whitespace().next())
+}
+
+/// The units of systemd-udevd that run, its sockets first: one that still
+/// listened would start it again.
+fn udevd(held: &str) -> Vec<&str> {
+    let runs = |unit: &&str| {
+        unit.starts_with("systemd-udevd")
+            && !matches!(listed(held, unit, 2), None | Some("inactive" | "failed"))
+    };
+    let mut found: Vec<&str> = names(held).filter(runs).collect();
+    found.sort_by_key(|unit| !unit.ends_with(".socket"));
+    found
+}
+
+/// Have systemd stop systemd-udevd, so that no rule of the decoy runs for a
+/// card that goes. Its control socket goes with it, by which device-mapper's
+/// tools tell that nobody will answer them. An error when it may still run.
+fn quiet(systemctl: &Path) -> io::Result<()> {
+    let held = || {
+        tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)
+            .filter(|list| !list.trim().is_empty())
+            .ok_or_else(|| io::Error::other("systemd did not say which units it holds"))
+    };
+    let list = held()?;
+    let running = udevd(&list);
+    if running.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["stop", "--no-ask-password"];
+    args.extend(running);
+    if tools::run(systemctl, &args, UDEVD) != Outcome::Done || !udevd(&held()?).is_empty() {
+        return Err(io::Error::other("systemd-udevd did not stop"));
+    }
+    Ok(())
 }
 
 /// A property for `busctl`: its name, its type and the words of its value.
@@ -151,6 +210,11 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
     let tool = systemctl.to_str().ok_or_else(|| io::Error::other("systemctl's path"))?;
     // Through this process's own link: the copy in RAM has no other path.
     let program = format!("/proc/{own}/exe");
+    if memfd::running_from_memfd()? {
+        let copy = std::fs::File::open(memfd::SELF_EXE)?;
+        crate::selinux::label_as(copy.as_fd(), busctl)
+            .map_err(|e| io::Error::other(format!("its program got no label: {e}")))?;
+    }
     let args = start_args(&names, &program, &["copy", VERB, &own, tool], &before(&held));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if tools::run(busctl, &args, TOOL_BUDGET) != Outcome::Done {
@@ -163,8 +227,25 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
         }
         std::thread::sleep(POLL);
     }
-    Ok(names)
+    // systemd holds the unit now, since the second one names it.
+    match tools::run_output(systemctl, &POWER_OFF_COMMANDS, TOOL_BUDGET) {
+        Some(said) if said.trim().is_empty() => Ok(names),
+        Some(_) => Err(io::Error::other("systemd-poweroff.service runs a command")),
+        None => Err(io::Error::other("systemd did not say what systemd-poweroff.service runs")),
+    }
 }
+
+/// The arguments of `systemctl` for the commands of
+/// `systemd-poweroff.service`, which has none: with one, from a drop-in, its
+/// job would end outside the queue, and the power-off would win over the
+/// kexec.
+const POWER_OFF_COMMANDS: [&str; 5] = [
+    "show",
+    "--value",
+    "--no-pager",
+    "--property=ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecStop,ExecStopPost",
+    "systemd-poweroff.service",
+];
 
 /// Whether the first unit runs, with its program reported in. Both units are
 /// ones systemd holds, so it reads nothing for the answer.
@@ -243,8 +324,8 @@ fn report_in(socket: &std::ffi::OsStr) -> io::Result<()> {
     sender.send_to(b"READY=1", socket).map(drop)
 }
 
-/// The first unit's program: wait for the unit's stop, let every network
-/// function go, and end well. Every other end is an error, after which
+/// The first unit's program: wait for the unit's stop, stop systemd-udevd, let
+/// every network function go, and end well. Every other end is an error, after which
 /// systemd leaves the second unit alone. `entry` is `activate`'s process
 /// number and `systemctl` the tool `activate` found.
 pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
@@ -268,7 +349,10 @@ pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
     }
     let jobs = tools::run_output(systemctl, &LIST_JOBS, TOOL_BUDGET);
     match stopped(jobs.as_deref(), &loaded()) {
-        Stopped::LetGo => netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop),
+        Stopped::LetGo => {
+            quiet(systemctl)?;
+            netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)
+        }
         Stopped::PowerOff => Err(power::off_then_unload(&Real, load::unload)),
         Stopped::Fail => Err(io::Error::other("no kernel is loaded")),
     }

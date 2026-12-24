@@ -10,6 +10,14 @@ const HELD: &str = "sysinit.target loaded active active System Initialization\n\
 #[test]
 fn the_first_unit_stops_after_what_systemd_holds_and_names_nothing_else() {
     assert_eq!(before(HELD), ["shutdown.target", "sysinit.target", "systemd-resolved.service"]);
+    let mapped = "systemd-cryptsetup@a\\x2db.service loaded active exited x\n\
+        systemd-cryptsetup@old.service not-found inactive dead x\n\
+        blk-availability.service loaded active exited x\n\
+        cryptsetup.target loaded active active x\n";
+    assert_eq!(
+        before(mapped).get(2..),
+        Some(&["systemd-cryptsetup@a\\x2db.service", "blk-availability.service"][..])
+    );
     assert_eq!(before(""), ["shutdown.target", "sysinit.target"]);
 }
 
@@ -24,7 +32,7 @@ fn the_call_starts_the_first_unit_and_holds_the_second() {
                 org.freedesktop.systemd1.Manager StartTransientUnit ssa(sv)a(sa(sv)) ";
     let first = "run-0000002a.service fail 9 Type s notify \
                  ExecStart a(sasb) 1 /proc/7/exe 4 copy let-go 7 /s false \
-                 TimeoutStartUSec t 5000000 TimeoutStopUSec t 10000000 \
+                 TimeoutStartUSec t 5000000 TimeoutStopUSec t 20000000 \
                  CollectMode s inactive-or-failed DefaultDependencies b false \
                  Conflicts as 1 shutdown.target Before as 1 shutdown.target \
                  OnSuccess as 1 run-0000002a-1.service ";
@@ -34,6 +42,51 @@ fn the_call_starts_the_first_unit_and_holds_the_second() {
                 SuccessAction s kexec-force";
     assert_eq!(said, format!("{call}{first}{last}"));
     assert!(!said.contains("kexec.target") && !said.contains("systemd-kexec"));
+}
+
+const UDEV: &str = "systemd-udevd.service loaded active running x\n\
+    systemd-udevd-control.socket loaded active running x\n\
+    systemd-udevd-varlink.socket loaded inactive dead x\n\
+    systemd-udev-trigger.service loaded active exited x\n";
+
+/// Its sockets go first, and what does not run is not asked for.
+#[test]
+fn systemd_udevd_is_stopped_with_its_sockets() {
+    assert_eq!(udevd(UDEV), ["systemd-udevd-control.socket", "systemd-udevd.service"]);
+    assert!(udevd(HELD).is_empty());
+}
+
+/// The card goes only after systemd-udevd: a systemd that does not list its
+/// units, one that does not stop it and one that still runs it after are
+/// errors, and the power-off stays an ordinary one.
+#[test]
+fn a_udevd_that_may_still_run_is_an_error() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let gone = dir.path().join("gone");
+    let tool = |name: &str, stop: &str| {
+        let list = format!(
+            "[ -e {0} ] && echo 'a.mount loaded active x' || printf '{UDEV}'",
+            gone.display()
+        );
+        let body = format!("case $1 in stop) {stop};; *) {list};; esac");
+        crate::tests_child::tool(dir.path(), name, &body)
+    };
+    let mute = crate::tests_child::tool(dir.path(), "mute", "exit 0");
+    assert!(quiet(&mute).is_err(), "no list");
+    assert!(quiet(&tool("refuses", "exit 1")).is_err());
+    assert!(quiet(&tool("stays", "exit 0")).is_err());
+    let asked = dir.path().join("asked");
+    let stop = format!("echo \"$@\" > {}; : > {}", asked.display(), gone.display());
+    let stops = tool("stops", &stop);
+    quiet(&stops).expect("stopped");
+    let said = std::fs::read_to_string(&asked).expect("the call");
+    assert_eq!(
+        said.trim(),
+        "stop --no-ask-password systemd-udevd-control.socket systemd-udevd.service"
+    );
+    std::fs::remove_file(&asked).expect("removed");
+    quiet(&stops).expect("nothing to stop");
+    assert!(!asked.exists(), "nothing runs, so nothing is asked for");
 }
 
 #[test]
@@ -94,6 +147,35 @@ fn a_start_that_does_not_come_up_is_an_error() {
     let error = start(&takes, Some(&quiet)).expect_err("never active");
     assert!(error.to_string().contains("did not report in"), "{error}");
     assert!(start(&takes, None).is_err(), "no systemctl");
+}
+
+/// With a command in `systemd-poweroff.service` the power-off would win: the
+/// entry refuses it with nothing loaded, and an answer that does not come too.
+#[test]
+fn a_power_off_that_runs_a_command_is_an_error() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let tool = |name: &str, body: &str| crate::tests_child::tool(dir.path(), name, body);
+    let units = dir.path().join("units");
+    // The names are random: the call tells them.
+    let note = format!(
+        "for w; do case $w in run-*-1.service) echo $w loaded inactive dead x;; \
+         run-*.service) echo $w loaded active running x;; esac; done > {}",
+        units.display()
+    );
+    let takes = tool("busctl", &note);
+    let shows = |name: &str, show: &str| {
+        let list = format!(
+            "echo sysinit.target loaded active active S; cat {} 2>/dev/null",
+            units.display()
+        );
+        tool(name, &format!("case $1 in show) {show};; *) {list}; exit 0;; esac"))
+    };
+    let names = start(&takes, Some(&shows("none", "printf '\\n\\n'"))).expect("held");
+    assert!(names.last.ends_with("-1.service"));
+    let error = start(&takes, Some(&shows("one", "echo '{ path=/x }'"))).expect_err("a command");
+    assert!(error.to_string().contains("runs a command"), "{error}");
+    let error = start(&takes, Some(&shows("mute", "exit 1"))).expect_err("no answer");
+    assert!(error.to_string().contains("did not say what"), "{error}");
 }
 
 #[test]

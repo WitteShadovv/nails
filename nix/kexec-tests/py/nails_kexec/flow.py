@@ -1270,6 +1270,7 @@ def run_off(
         ("not-held", _restart_not_held),
         ("not-queued", _restart_not_queued),
         ("card-stays", _card_that_stays),
+        ("udevd-stays", _udevd_that_stays),
         ("limit", _load_limit),
         ("loaded", _left_loaded),
         ("tainted", _tainted),
@@ -1443,7 +1444,8 @@ ALLOWED = "/run/kexec-flow-allowed"
 NOT_HELD = "systemd does not hold the restart"
 #: systemd-shutdown's last word before an orderly power-off. A power-off by the
 #: guard or by ``activate`` itself does not come by it.
-ORDERLY = re.compile(r"systemd-shutdown\[1\]: .*Powering off")
+#: NixOS's shutdown initrd says it under the name ``shutdown``.
+ORDERLY = re.compile(r"shutdown\[1\]: .*Powering off")
 #: From the answer to an orderly power-off, in seconds.
 ORDERLY_OFF = 60.0
 
@@ -1537,6 +1539,20 @@ def _card_that_stays(machine: Any, boot: Boot) -> list[str]:
         f"ln -s /run/kexec-flow-driver {card}/driver",
     )
     _after_load(machine, "mount --bind /run/kexec-flow-pci /sys/bus/pci/devices")
+    return _enter_to_orderly_off(machine, boot)
+
+
+def _udevd_that_stays(machine: Any, boot: Boot) -> list[str]:
+    """A systemd-udevd that does not stop in the power-off, and would run the
+    decoy's rules for the card: the card stays, and so does the power-off."""
+    drop = "/run/systemd/system/systemd-udevd.service.d"
+    machine.succeed(
+        f"mkdir -p {drop}",
+        f"printf '[Unit]\\nRefuseManualStop=yes\\n' > {drop}/stays.conf",
+        "systemctl daemon-reload",
+    )
+    # Nothing to break after the load: the line says that it happened.
+    _after_load(machine, "true")
     return _enter_to_orderly_off(machine, boot)
 
 

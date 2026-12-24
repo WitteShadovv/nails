@@ -720,14 +720,14 @@ computer then turns off
 - **The restart into the loaded kernel.** `activate` asks logind for an ordinary
   power-off. Two systemd units that `activate` started before the load, held in
   memory only, turn its last step into the restart. The first one lets the
-  network cards go once the services, login prompts and sessions have ended, so
-  none of these reads a file because a card went away. systemd-udevd still runs
-  then, as in every power-off, and follows the running system's rules for a card
-  that goes. If one
-  of the two units fails, for one because a card does not let go within ten
-  seconds, the power-off stays an ordinary one. The units have names like
+  network cards go once the services, login prompts and sessions have ended and
+  it has had systemd-udevd stopped, so none of these reads a file or runs a
+  rule because a card went away. If one of the two units fails, for one because
+  systemd-udevd does not stop or a card does not let go within twenty seconds,
+  the power-off stays an ordinary one. The units have names like
   `run-1a2b3c4d.service`, which the running system's journal, in RAM only,
-  shows, and so does the screen when it lists what stops.
+  shows, and so does the screen when it lists what stops. Both also show
+  systemd-udevd's stop, which an ordinary power-off does not have.
 - **A power-off, from the final load on.** While it loads, the running kernel
   copies the RAM disk into memory of its own, and it frees that memory as it
   is: when the load fails, and when the kernel is unloaded. Nothing `activate`
