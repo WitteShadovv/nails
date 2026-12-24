@@ -1471,7 +1471,11 @@ class Trace:
                 self._wait_for_page()
                 pid = opened[f"{who}_pid"]
                 others = [opened["window_pid"], opened["helper_pid"]]
+            # Twice, as a bad access repeats: a Rust program's own handler
+            # puts the default back at the first and returns.
             m.succeed(f"kill -SEGV {pid}")
+            time.sleep(1)
+            m.execute(f"kill -SEGV {pid}")
             m.wait_until_fails(f"kill -0 {pid}", timeout=120)
             # The handlers take the core and tell each other.
             time.sleep(CRASH_SECONDS)
