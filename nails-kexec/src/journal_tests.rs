@@ -267,13 +267,20 @@ fn a_volume_with_no_room_or_no_write_refuses_before_the_question() {
     let good = rustix::fs::statvfs(dir.path()).expect("statvfs");
     let judged = |change: &dyn Fn(&mut StatVfs)| {
         let mut stat = StatVfs { f_flag: StatVfsMountFlags::empty(), ..good };
-        (stat.f_frsize, stat.f_bfree, stat.f_files, stat.f_ffree) = (4096, 16, 100, INODES);
+        (stat.f_frsize, stat.f_blocks, stat.f_bfree) = (4096, 49, 16);
+        (stat.f_files, stat.f_ffree) = (100, INODES);
         change(&mut stat);
         judge_room(&stat).err().map(|refusal| refusal.id)
     };
     assert_eq!(judged(&|_| {}), None, "exactly enough");
     assert_eq!(judged(&|stat| stat.f_bfree = 15), Some("volume-full"));
     assert_eq!(judged(&|stat| stat.f_ffree = INODES - 1), Some("volume-full"));
+    // ext4 counts what it keeps back as free: a fiftieth, 4096 blocks at most.
+    let sized = |blocks, free| judged(&|stat| (stat.f_blocks, stat.f_bfree) = (blocks, free));
+    assert_eq!(sized(5000, 115), Some("volume-full"));
+    assert_eq!(sized(5000, 116), None);
+    assert_eq!(sized(100_000_000, 4111), Some("volume-full"));
+    assert_eq!(sized(100_000_000, 4112), None);
     // btrfs counts no inodes.
     assert_eq!(judged(&|stat| (stat.f_files, stat.f_ffree) = (0, 0)), None);
     // Only root may use the rest, and root it is.

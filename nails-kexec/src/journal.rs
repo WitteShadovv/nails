@@ -289,6 +289,9 @@ pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
 /// file and their directories take.
 const BYTES: u64 = 64 * 1024;
 const INODES: u64 = 8;
+/// What ext4 keeps back even from root and still counts as free: a fiftieth
+/// of its blocks, and never more than this many (`s_resv_clusters`).
+const KEPT_BACK: u64 = 4096;
 
 /// The refusal of a volume with no room left.
 fn full(text: String) -> Refusal {
@@ -304,18 +307,20 @@ pub fn room(root: &Path) -> Result<(), Refusal> {
     judge_room(&stat)
 }
 
-/// [`room`]'s judgment. Root may use the blocks a file system reserves, so
-/// all that is free counts. A file system that counts no inodes (btrfs) has
+/// [`room`]'s judgment. Root may use the blocks a file system reserves for
+/// it, so what is free counts, less what ext4 keeps back ([`KEPT_BACK`]):
+/// taken off on every file system, since 16 MiB is little anywhere. A file system that counts no inodes (btrfs) has
 /// none to run out of.
 fn judge_room(stat: &StatVfs) -> Result<(), Refusal> {
     if stat.f_flag.contains(StatVfsMountFlags::RDONLY) {
         let text = "the volume is mounted read-only, and the entry writes its journal there";
         return Err(Refusal::new("journal-write", text));
     }
-    let free = stat.f_bfree.saturating_mul(stat.f_frsize);
+    let kept_back = KEPT_BACK.min(stat.f_blocks / 50);
+    let free = stat.f_bfree.saturating_sub(kept_back).saturating_mul(stat.f_frsize);
     if free < BYTES {
         return Err(full(format!(
-            "the volume is full ({free} bytes free), and the entry writes its journal there"
+            "the volume is full ({free} bytes left to write), and the entry writes its journal there"
         )));
     }
     if stat.f_files > 0 && stat.f_ffree < INODES {
