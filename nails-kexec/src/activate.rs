@@ -274,8 +274,7 @@ fn read_link(path: &str) -> Result<String, Refusal> {
 fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
     let id = checks::innermost_unit(cgroup).and_then(checks::session_of)?;
     let busctl = busctl?;
-    let user = logind::session_user(busctl, id)?;
-    Some(checks::Login { user, kill: logind::kill(busctl)? })
+    checks::Login::of(logind::session_user(busctl, id)?, busctl)
 }
 
 /// Refuse a volume in a file of this system before anything else looks at it

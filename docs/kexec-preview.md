@@ -956,7 +956,10 @@ refused too, though it would have worked.
 anywhere. In a login session (a console, ssh, `machinectl shell`, `run0` with
 `pam_systemd` and without `--slice`) the login rule applies: where logind is
 set to end a login's programs when the login ends (`KillUserProcesses`,
-`KillOnlyUsers`, `KillExcludeUsers`), `activate` refuses in such a login.
+`KillOnlyUsers`, `KillExcludeUsers`), `activate` refuses in such a login. An
+empty `KillExcludeUsers=` protects root's login only before systemd 259.11,
+260.7, 261.5 and 262.2, so with systemd 259 or newer `activate` refuses there
+too. Remove the empty line, or name `root` in it.
 
 The interrupt key (`Ctrl-C`) stops `activate` at its next step: before the
 final load as a refusal, from it on as a power-off. The quit key (`Ctrl-\`)

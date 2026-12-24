@@ -419,6 +419,13 @@ pub const FIRST_PID_NS: &str = "pid:[4026531836]";
 /// (`docs/decoy-requirements.md`).
 pub const MIN_SYSTEMD: u32 = 254;
 
+/// The first systemd that may let nobody be for an empty `KillExcludeUsers=`.
+/// Older ones hold such a setting as none, which lets root be, and answer an
+/// empty list for the default. Releases 259.11, 260.7, 261.5 and 262.2 tell the
+/// two apart and answer `root` for the default, so an empty list then lets
+/// nobody be. The major version alone does not tell 259.10 from 259.11.
+const EMPTY_SPARES_NOBODY: u32 = 259;
+
 /// The arguments of `busctl` for the version of the running systemd. It is a
 /// constant of the program, so systemd reads no file for the answer, and it
 /// is asked for alone: every property at once has it read files.
@@ -431,13 +438,16 @@ const VERSION: [&str; 6] = [
     "Version",
 ];
 
-/// Refuse unless the running systemd is [`MIN_SYSTEMD`] or newer, asked
-/// through `busctl`: with no `busctl` or no answer, the version is not known.
+/// The major version of the running systemd, asked through `busctl`: `None`
+/// with no answer.
+fn running_systemd(busctl: &Path) -> Option<u32> {
+    property_version(&tools::run_output(busctl, &VERSION, TOOL_BUDGET)?)
+}
+
+/// Refuse unless the running systemd is [`MIN_SYSTEMD`] or newer: with no
+/// `busctl` or no answer, the version is not known.
 pub fn systemd_version(busctl: Option<&Path>) -> Result<(), Refusal> {
-    let version = busctl
-        .and_then(|busctl| tools::run_output(busctl, &VERSION, TOOL_BUDGET))
-        .and_then(|text| property_version(&text));
-    let found = match version {
+    let found = match busctl.and_then(running_systemd) {
         Some(version) if version >= MIN_SYSTEMD => return Ok(()),
         Some(version) => format!("this system runs systemd {version}"),
         None => "systemd did not tell its version".to_owned(),
@@ -532,6 +542,26 @@ pub struct Login {
     pub user: String,
     /// logind's settings for what a login leaves behind.
     pub kill: Kill,
+    /// The major version of the running systemd, which an empty
+    /// `KillExcludeUsers` is read by; `None` when it did not tell.
+    pub systemd: Option<u32>,
+}
+
+impl Login {
+    /// The login of `user`, its settings asked through `busctl`; `None` when
+    /// logind does not answer.
+    pub fn of(user: String, busctl: &Path) -> Option<Login> {
+        let kill = nails_enter::logind::kill(busctl)?;
+        Some(Login { user, kill, systemd: running_systemd(busctl) })
+    }
+
+    /// Whether logind ends this login's programs once the login ends: with an
+    /// empty `KillExcludeUsers`, root's are let be only under a systemd known
+    /// to be older than [`EMPTY_SPARES_NOBODY`].
+    fn is_ended(&self) -> bool {
+        let older = self.systemd.is_some_and(|version| version < EMPTY_SPARES_NOBODY);
+        self.kill.ends(&self.user, older)
+    }
 }
 
 /// The endings of systemd's unit names.
@@ -584,7 +614,7 @@ pub fn judge_unit(cgroup: &str, login: Option<&Login>) -> Option<Refusal> {
     // Any other scope is no login's: logind's settings do not reach it.
     session_of(unit)?;
     let text = match login {
-        Some(login) if !login.kill.ends(&login.user) => return None,
+        Some(login) if !login.is_ended() => return None,
         Some(login) => format!(
             "logind ends the programs of a login of {} once its shell ends (its settings \
              KillUserProcesses, KillOnlyUsers and KillExcludeUsers), which would stop the \

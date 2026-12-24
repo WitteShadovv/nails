@@ -107,10 +107,12 @@ pub struct Kill {
 impl Kill {
     /// Whether logind stops the scope of a login of `user` once the login
     /// ends, as its own rule decides (`manager_shall_kill`): never root
-    /// while no user is excluded by name, never an excluded user, only the
-    /// named users when some are named, else `KillUserProcesses`.
-    pub fn ends(&self, user: &str) -> bool {
-        if self.exclude.is_empty() && user == "root" {
+    /// while no user is excluded by name and logind takes that to let root be
+    /// (`empty_spares_root`: older ones do, newer ones let nobody be), never
+    /// an excluded user, only the named users when some are named, else
+    /// `KillUserProcesses`.
+    pub fn ends(&self, user: &str, empty_spares_root: bool) -> bool {
+        if self.exclude.is_empty() && user == "root" && empty_spares_root {
             return false;
         }
         if self.exclude.iter().any(|name| name == user) {

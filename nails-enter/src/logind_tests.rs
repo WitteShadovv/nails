@@ -126,7 +126,7 @@ fn logind_ends_a_logins_programs_as_its_own_rule_says() {
         // KillUserProcesses=yes: everybody but the excluded.
         (kill_of(true, &[], &["root"]), "ada", true),
         (kill_of(true, &[], &["root"]), "root", false),
-        // No user excluded by name: root is let be all the same.
+        // No user excluded by name: an older systemd lets root be all the same.
         (kill_of(true, &[], &[]), "root", false),
         (kill_of(true, &[], &[]), "ada", true),
         // Another user excluded by name: root is no longer let be.
@@ -139,7 +139,22 @@ fn logind_ends_a_logins_programs_as_its_own_rule_says() {
         // Excluded wins over named.
         (kill_of(true, &["ada"], &["ada"]), "ada", false),
     ] {
-        assert_eq!(kill.ends(user), ends, "{kill:?} {user}");
+        assert_eq!(kill.ends(user, true), ends, "{kill:?} {user}");
+    }
+}
+
+/// A newer logind takes an empty `KillExcludeUsers` to let nobody be, root
+/// neither. The default, which it answers as `root`, lets root be.
+#[test]
+fn an_empty_exclusion_lets_root_be_only_where_logind_takes_it_so() {
+    assert!(!kill_of(true, &[], &[]).ends("root", true));
+    assert!(kill_of(true, &[], &[]).ends("root", false));
+    assert!(!kill_of(false, &["root"], &[]).ends("root", true));
+    assert!(kill_of(false, &["root"], &[]).ends("root", false));
+    for empty_spares_root in [true, false] {
+        assert!(!kill_of(false, &[], &[]).ends("root", empty_spares_root));
+        assert!(!kill_of(true, &[], &["root"]).ends("root", empty_spares_root));
+        assert!(kill_of(true, &[], &[]).ends("ada", empty_spares_root));
     }
 }
 

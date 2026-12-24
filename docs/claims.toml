@@ -550,6 +550,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell", "nails-enter/src/logind_tests.rs::logind_ends_a_logins_programs_as_its_own_rule_says", "nails-kexec/src/activate_tests.rs::the_login_is_asked_of_logind_for_a_logins_scope_only"]
 
 [[claim]]
+id = "kx-login-empty-exclusion"
+doc = "docs/kexec-preview.md"
+anchor = "An empty `KillExcludeUsers=` protects root's login only before"
+kind = "rust-test"
+proof = ["nails-enter/src/logind_tests.rs::an_empty_exclusion_lets_root_be_only_where_logind_takes_it_so", "nails-kexec/src/checks_tests.rs::a_root_login_nobody_excludes_is_refused_unless_systemd_is_known_to_be_older"]
+
+[[claim]]
 id = "kx-later-activate-refuses-loaded"
 doc = "docs/kexec-preview.md"
 anchor = "A later `activate` refuses and says so."

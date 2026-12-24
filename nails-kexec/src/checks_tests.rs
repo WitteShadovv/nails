@@ -192,7 +192,21 @@ fn the_innermost_unit_is_the_last_unit_name_of_the_unified_line() {
 
 fn login(user: &str, user_processes: bool) -> Login {
     let kill = Kill { user_processes, only: Vec::new(), exclude: vec!["root".into()] };
-    Login { user: user.into(), kill }
+    Login { user: user.into(), kill, systemd: Some(257) }
+}
+
+/// With `KillUserProcesses=yes` and nobody excluded, root's login is refused
+/// unless systemd is known to be one that lets root be all the same.
+#[test]
+fn a_root_login_nobody_excludes_is_refused_unless_systemd_is_known_to_be_older() {
+    let scope = "0::/user.slice/user-0.slice/session-3.scope\n";
+    for (systemd, refused) in
+        [(Some(254), false), (Some(258), false), (Some(259), true), (Some(262), true), (None, true)]
+    {
+        let kill = Kill { user_processes: true, ..Kill::default() };
+        let login = Login { user: "root".into(), kill, systemd };
+        assert_eq!(judge_unit(scope, Some(&login)).is_some(), refused, "{systemd:?}");
+    }
 }
 
 /// The entry runs only in a scope, and in a login's scope only when logind
