@@ -229,8 +229,8 @@ impl HiddenVolumeCheck {
                  mount unit names, in /dev/disk/by-label and in kernel and sudo journal \
                  lines. Use neutral names that reveal nothing (for example a \"data\" \
                  mapper and a /mnt/data mountpoint) and no filesystem label. These names \
-                 also leak before NAILS runs; see the pre-activation residue section of \
-                 docs/operator-guide.md.",
+                 also leak before NAILS runs; see the common host traces section of \
+                 docs/backends.md.",
                 self.hidden_volume_root.display(),
                 hints.join("; ")
             ));

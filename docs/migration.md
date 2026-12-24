@@ -1,0 +1,152 @@
+# Moving from a release before 0.4.0
+
+Releases before 0.4.0 entered a hidden session with a soft-reboot: the
+decoy's own system started again on an overlay, and the session's files went
+into a layer on the hidden volume. That engine is gone. `nails activate` now
+shuts the decoy down and starts a separate system from the volume
+([threat model](threat-model.md#how-a-session-runs)). The commands kept their
+names, but an old volume does not work as it is, and your files do not move by
+themselves.
+
+Moving from 0.2.0, the release before that, works the same way. End its session
+with its own `nails deactivate` first.
+
+## What changes for you
+
+| | Before 0.4.0 | Now |
+|---|---|---|
+| The session's system | the decoy's, on an overlay | the volume's own: a NixOS configuration, or a copy of the decoy |
+| Accounts and home | the decoy's | the volume system's own, with new passwords |
+| The programs | `nails` | `nails` and `nails-init`, side by side |
+| The volume | several kinds | dm-crypt over a partition or a whole disk, ext4 inside, nothing between |
+| Distributions | NixOS, Debian, Ubuntu, Fedora | the same, and Arch |
+| `init` | `init <mount point>` | `init <volume>/nixos#<name>` on NixOS, `init --clone` elsewhere |
+| In the session | `sudo <mount>/nails ...` | `sudo /nails ...` |
+| The end | a power-off | a power-off |
+
+**Commands and options that are gone.** `recover`, `rehearse`, `discard` and
+the options of the old engine (`--json` for the entry's commands,
+`--overlay-only`, `--allow-persistent-decoy` and the rest) are refused with a
+line that names this guide.
+
+| Gone | Instead |
+|---|---|
+| `recover` | nothing to recover: a stopped entry leaves the decoy as it was, or powers off. `activate --cancel` unloads a kernel that stayed loaded. |
+| `rehearse` | no replacement yet. `verify --offline --examiner` checks an image of the decoy for known traces. |
+| `discard` | delete the file in the session. |
+| `--allow-...` | no replacement: the checks have no overrides. |
+| most keys of `nails.toml` | [no effect any more](configuration.md#nailstoml); the entry reads `etc/nails/kexec.conf`. |
+
+`emergency` is the exception: every line whose command is `emergency` still
+powers off, whatever options it holds.
+
+## Panic keys and shortcuts
+
+Look for units, key bindings and scripts of your old hidden system that end a
+session, and take them out of the new one.
+
+- The old operator guide's panic unit ran `/run/overlay-runtime/control`. That
+  file does not exist in a session any more. The unit still powers off, but
+  only because its `FailureAction` does.
+- A unit that runs `<mount>/nails emergency` with an old path does **nothing**
+  when that path is not there, unless it has a `FailureAction` of its own. In
+  a session the program is `/nails`.
+- On NixOS the session has its own quick ending: Ctrl+Alt+Backspace twice, or
+  the lid. On a clone neither works yet
+  ([open findings](threat-model.md#open-findings)), so test the ending you
+  mean to use before you need it.
+
+## Before you start
+
+1. **Back up** the files you need, from inside an old session, to a second
+   encrypted drive that was prepared elsewhere. Do this before you replace the
+   program: only the old one can enter an old session.
+2. **Check the volume.** Open it as you do now and look at it:
+
+   ```bash
+   lsblk -o NAME,TYPE,FSTYPE /dev/sdX
+   ```
+
+   It can stay only if it is one crypt layer, or VeraCrypt's two for a hidden
+   volume, directly on a partition or a whole disk, with `ext4` in it. A file
+   container, LVM, md, an integrity layer or another file system needs a new
+   volume.
+3. **Prepare the decoy and the computer** as
+   [kexec-install.md](kexec-install.md) says. There are new rules: an IOMMU,
+   graphics that start again warm, no hardware watchdog, no firmware event
+   log.
+4. **Get `nails` and `nails-init`** from one release, on another computer or a
+   live system ([The programs](kexec-install.md#the-programs)).
+
+## Path 1: keep the volume (NixOS)
+
+For a NixOS decoy and a volume of the right shape.
+
+1. Unlock the volume with `cryptsetup open --disable-keyring` and mount it.
+2. Move the old program and its window out of the way, and put the new
+   programs in place:
+
+   ```bash
+   sudo mkdir /mnt/data/old
+   sudo mv /mnt/data/nails /mnt/data/old/
+   sudo mv /mnt/data/gui /mnt/data/old/      # if you had the window
+   sudo install -m0755 nails nails-init /mnt/data/
+   ```
+
+   The old program does not work from the new place. It is only there in case
+   you have to move it back.
+3. Write a NixOS configuration for the volume's system, in a flake on the volume
+   that only root can write, for example `/mnt/data/nixos-new`. Do not reuse the old hidden flake: it was built around a
+   module that no longer exists. Leave the old
+   [panic unit](#panic-keys-and-shortcuts) out.
+4. If the volume needs it, write the
+   [settings file](kexec-install.md#the-settings-file)
+   (`accept-visible-header` for a LUKS volume).
+5. Install the system, check, and enter for the first time:
+
+   ```bash
+   sudo /mnt/data/nails init /mnt/data/nixos-new#<name>
+   sudo /mnt/data/nails check
+   sudo /mnt/data/nails activate
+   ```
+
+6. In the session the volume is `/`. The files your old sessions changed are
+   below `/root/upper`, for example `/root/upper/home/<you>`. Copy what you
+   need into your new home as root and give it to your new account with
+   `chown`. Or copy it from the backup drive
+   ([Removable media](operator-guide.md#removable-media)).
+7. When everything is there, delete what is left of the old engine: `/old`,
+   `/root/upper`, `/root/work`, `/root/mounts`, `/root/cache`, `/config`,
+   `/logs`, `/state.json` and the old flake (`/nixos`).
+
+No test covers this path from end to end.
+
+## Path 2: a new volume (every other case)
+
+`init --clone` needs an empty file system, so Debian, Ubuntu, Fedora and Arch
+always take this path. So does a volume whose shape no longer fits.
+
+1. Keep the old volume until the new one works.
+2. Make the new volume on another computer
+   ([The volume](kexec-install.md#the-volume)).
+3. Unlock and mount it, copy `nails` and `nails-init` onto it, and run
+   `init --clone`, or on NixOS `init /mnt/data/nixos#<name>`. Then run `check` and
+   `activate`.
+4. A clone is a copy of the decoy, not of your old hidden system: packages,
+   settings and units you added in old sessions are not in it. That includes
+   your [panic key](#panic-keys-and-shortcuts). Until the open finding is
+   fixed, `sudo /nails emergency` and the power button are the quick endings
+   there.
+5. In the session, copy your files from the backup drive
+   ([Removable media](operator-guide.md#removable-media)).
+6. Wipe the old volume, or keep it as a backup. A second encrypted volume on
+   the computer is a trace of its own.
+
+## What does not carry over
+
+- **The decoy's accounts and homes.** The session no longer sees the decoy's
+  home. A clone has the same account names with a new password and empty
+  homes.
+- **Packages installed in old sessions.** Put them into the NixOS
+  configuration, or install them in the clone.
+- **The old hidden flake and `nails.toml`.**

@@ -1,9 +1,7 @@
-# What the kexec entry refuses, and what to do
+# What NAILS refuses, and what to do
 
-The kexec entry (`nails-kexec`) is an unreleased **preview** and makes no safety
-claim; the [threat model](threat-model.md) describes the released tool only.
-This document lists what a stock install of each distribution must change
-before `init` and `activate` go on, and then every identifier the program can
+This page lists what a stock install of each distribution must change before
+`nails init` and `nails activate` go on, and then every identifier they can
 print, with what to do. The install steps are in
 [kexec-install.md](kexec-install.md), and the reasons behind the decoy's rules
 in [decoy-requirements.md](decoy-requirements.md).
@@ -16,13 +14,14 @@ A refusal is one line that ends with its identifier in parentheses:
 the hardware clock does not read (/dev/rtc0: ...) (clock)
 ```
 
-A check kept from the soft-reboot entry prints its name first instead,
+Some checks of the decoy print their name first instead,
 `<name>: refused: <message>` (or `warning:`), and the line after it says how
 to fix it. Then `activate` ends with `kept-check`.
 
-`sudo <mount>/nails-kexec check` runs every check `activate` makes before the
-close, enters nothing, and prints a `fix:` line under each refusal. Fix the
-first one, then check again: the checks after a refusal are not made. The
+`sudo <mount>/nails check` runs every check `activate` makes before the
+close, enters nothing, and prints a `fix:` line under each refusal. Fix
+what it refuses, then check again: a check that depends on a refused one is not
+made. The
 window's "Enter by Restart" page shows the same identifiers, each with its
 remedy.
 
@@ -37,7 +36,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 
 | Found | Identifier | What to do |
 |---|---|---|
-| The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. |
+| The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. With AMD graphics on Linux 7.4 or newer the word does not help: start a kernel older than 7.4 ([why](kexec-preview.md#how-the-entry-ends)). |
 | The firmware has an ACPI ERST table and the kernel was not started with `erst_disable` | `crash-collector` | Add `erst_disable` to the kernel command line and restart ([how, by distribution](kexec-install.md)). |
 | The volume was opened with its key in the kernel keyring, the default of `cryptsetup open` and of desktop disk tools | `crypt-keyring` | Open it with `cryptsetup open --disable-keyring`. On a terminal `activate` runs `cryptsetup refresh --disable-keyring` itself and asks for the passphrase; from a pipe it cannot, and refuses. |
 | A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
@@ -48,15 +47,15 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | An AMD Raven, Raven2, Dali or Picasso APU (Ryzen 2000 and 3000) | `display-no-reset` | None: this graphics cannot start again warm. Use another computer. |
 | A hardware watchdog runs (the chipset's `iTCO_wdt`, systemd's `RuntimeWatchdogSec=`) | `hardware-watchdog` | `RuntimeWatchdogSec=off`, or stop the program that holds `/dev/watchdog`, or disable it in the firmware. |
 | A watchdog kept armed across the restart (`systemd.watchdog_sec=`, `KExecWatchdogSec=`) | `watchdog` | Remove the setting the text names and restart. |
-| smartd's attribute log (`attrlog.*` in `/var/lib/smartmontools`, or a smartd started with `-A`) | `smartd-log` | Turn the attribute log off, remove its files and restart. |
+| smartd keeps the drive's counters: its attribute log (`attrlog.*` in `/var/lib/smartmontools`, or `-A`) or its saved state (`*.state` there, or `-s`) | `smartd-log` | Start smartd with `-A -` and `-s -`, remove those files and restart. |
 | The desktop saved the volume's passphrase in a GNOME keyring or KWallet | `secret-store` | Remove the saved passphrase from the keyring. |
 | A file manager window, an indexer or another program watches the volume's files | `watch-mark` | Close the window or end the program. |
 | The hardware clock is held open, or set back; or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
 | A program blocks the shutdown, or a shutdown or sleep is under way | `shutdown-blockers`, `shutdown-under-way` | `systemd-inhibit --list` names it: close it, or wait. |
 | `activate` runs in a service: under `systemd-run -t`, under `run0` where it opens no login session, from a desktop's service | `unit` | Run it from a terminal of a local login, a text console or ssh, or with `systemd-run --scope`. |
 | A disk swap | `swap` | `swapoff` it and remove it from `/etc/fstab`. zram without a backing disk is fine. |
-| A shell that writes each command as it starts | `incremental-history-flush` | Turn off zsh's `INC_APPEND_HISTORY`, and `history -a` or `history -w` in bash's `PROMPT_COMMAND`. |
-| An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails-kexec activate --cancel`, which unloads it and powers off. |
+| A shell that writes each command as it starts | `incremental-history-flush` warns | Turn off zsh's `INC_APPEND_HISTORY`, and `history -a` or `history -w` in bash's `PROMPT_COMMAND`. |
+| An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | Under Secure Boot or lockdown, the decoy was updated to a kernel the copy has no modules for | `kernel-modules` | Install that kernel in the volume's system, or start the decoy on a kernel the copy has. |
 
 ### Debian 13
@@ -132,7 +131,7 @@ also stop:
 
 | Found | Identifier | What to do |
 |---|---|---|
-| Something is at `<mount>/nails` already, such as the NAILS engine | `init-link-taken` | Move the engine and both kexec programs into a folder of their own, such as `<mount>/engine/`. |
+| Another program is at `<mount>/nails`, such as the engine of a release before 0.4.0 | `init-link-taken` | See the [migration guide](migration.md). |
 | The configuration sets what the volume's system may not have (a specialisation, for one) | `init-option` | Change the options the text names. |
 | A job that runs on its own that `init` cannot name or turn off | `init-jobs` | Remove it from the configuration. |
 | A password that opens an account of the decoy, or two that differ | `init-password` | Choose one that opens no account of this computer and type it twice the same. |
@@ -160,7 +159,7 @@ same.
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
 | `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. | Remove it from the configuration. |
-| `init-link-taken` | Something is already at `<mount>/nails`. | Keep the engine and both programs in a folder of their own, such as `<mount>/engine/`. |
+| `init-link-taken` | Something is already at `<mount>/nails`. | See the [migration guide](migration.md) for the engine of a release before 0.4.0; move anything else away. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
 | `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`. | Change what the text names. |
@@ -203,16 +202,16 @@ same.
 | `decoy-persistence` | A journal, syslog or audit log on the disk, a tuned log file, an armed kdump, or unattended-upgrades set to install at shutdown. Its warnings (core dumps, sssd, firewalld, ABRT, sudo logs, atime) do not block. | Make the decoy amnesic as the text says; no override. |
 | `fapolicyd` | fapolicyd runs, or systemd starts it at boot. | Turn it off for good, restart, and unlock the volume only after that. |
 | `hidden-volume` | The volume is mounted a second time. | Unmount the other mount. |
-| `incremental-history-flush` | The shell writes each command as it starts it. | Turn that option off for the shell you type into. |
+| `incremental-history-flush` | A warning: the shell writes, or may write, each command as it starts it. | Turn that option off for the shell you type into. |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
 | `log-audit` | An audit daemon writes its records to a disk. | Turn it off, restart, and unlock the volume only after that. |
 | `log-journal` | The journal is kept on a disk. | Make it volatile, restart, and unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart, and unlock the volume only after that. |
-| `outer-volume` | A read-write outer volume of the same device is open. | Close the outer volume. |
+| `outer-volume` | A warning: a read-write outer volume of the same device is open. | Close the outer volume. |
 | `secret-store` | A keyring holds a saved disk passphrase. | Remove it from the keyring. |
 | `shutdown-blockers` | A program blocks the shutdown. | Close it (`systemd-inhibit --list` names it). |
 | `shutdown-under-way` | A shutdown or sleep is under way. | Wait for it, then try again. |
-| `smartd-log` | smartd keeps a log of the drive's counters. | Turn that log off, remove its files and restart. |
+| `smartd-log` | smartd keeps a log or a saved state of the drive's counters. | Turn both off, remove their files and restart. |
 | `swap` | A swap on a disk. | Turn it off and remove it from `/etc/fstab`; zram without a backing disk is fine. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
 | `watch-mark` | A program watches the volume's files. | Close the window or end the program. |
@@ -263,7 +262,7 @@ same.
 | Identifier | When | What to do |
 |---|---|---|
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
-| `kernel-hook` | The volume's copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS), so the volume holds copies of this start program. |
+| `kernel-hook` | The volume's copies of `nails-init` are not the one beside the program. | On NixOS run `init` again. For a clone put the programs in place by hand ([After an update](kexec-install.md#after-an-update)). |
 | `kernel-init` | The volume's system has no init to start. | Set the volume up again. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. | Install a kernel in the volume's system that starts it. |
@@ -286,7 +285,7 @@ by hand now with its power button.
 
 | Identifier | When | What to do |
 |---|---|---|
-| `cancel` | `activate --cancel` could not power off, or could not tell whether a kernel is loaded. | Power off with the power button, or with `nails-kexec emergency`. |
+| `cancel` | `activate --cancel` could not power off, or could not tell whether a kernel is loaded. | Power off with the power button, or with `nails emergency`. |
 | `close` | The volume could not be closed. | Close every program that uses it, mount it again and try again. |
 | `deactivate` | The power-off through systemd did not start. | Switch the computer off by hand. |
 | `emergency` | The immediate power-off did not happen. | Switch the computer off by hand. |
@@ -306,7 +305,7 @@ by hand now with its power button.
 | `media-identity` | That is no disk identity. | Open a disk from the list. |
 | `media-node` | The disk is open, but its device node was not made. | Unplug it and plug it in again. |
 | `media-partition` | That is a partition. | Open its whole disk. |
-| `media-revoke` | The session cannot close a disk again once it is unplugged or its medium is changed. | Restart into the volume's system with a `nails-init` of the same version as its `nails-kexec`, which writes the revocation. |
+| `media-revoke` | The session cannot close a disk again once it is unplugged or its medium is changed. | Restart into the volume's system with a `nails-init` of the same version as its `nails`, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. | Read the text. |
 | `no-diskseq` | The kernel numbers no disk. | Removable media need Linux 5.15 or later in the volume's system. |
 | `not-session` | This runs only in a session the entry started. | Run it in the session. |

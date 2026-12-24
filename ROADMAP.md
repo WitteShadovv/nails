@@ -10,53 +10,33 @@ is about direction, not dates.
 
 ## Now
 
-Work in progress for the current release line.
+Work in progress for 0.4.0, the first release that enters a session by kexec.
 
-- **Debian/Ubuntu support.** Debian 13, Ubuntu 24.04 and Ubuntu 26.04 are the first non-NixOS
-  platform; a later release runs with a warning until it is tested. The platform layer detects the
-  host, refuses unsupported layouts (ostree/rpm-ostree, transactional-update and non-systemd init),
-  and runs the same whole-root session, with the hidden configuration in the upper's `/etc` instead
-  of a NixOS build.
-- **Safer activation, deactivation and recovery.** Reduce partial-failure cases during activation
-  and at the end of a session, tighten handling of a lost hidden volume, and improve recovery when an
-  operation is interrupted or the operator falls back to `nails emergency` / `nails recover`.
-- **Stronger post-deactivation verification.** Widen `nails verify` coverage for common host-side
-  artifacts and keep its output explicit about what was and was not checked, without implying broader
-  guarantees than the threat model supports.
-- **Tighter public documentation.** Keep the top-level docs aligned with the shipped surface and
-  supported workflow, remove stale guidance, and make the limits of the tool clear to an external
-  reader.
+- **Close the open findings.** The threat model lists them under
+  [Open findings](docs/threat-model.md#open-findings).
+- **Evidence from real computers.** The automated tests run in virtual machines. The entry has to be
+  shown on laptops and desktops: graphics, lids, Wi-Fi, docks, firmware logs.
+- **A forensic check of real sessions.** Scan a decoy's disk image after an entry with the forensic
+  oracle, every night.
+- **The window on the decoy.** It opens in a hidden session only, until each desktop has passed a
+  test of what the window leaves on the decoy.
+- **A complete release bundle**, with every program the entry needs.
 
 ## Next
 
-Planned once the current line is stable.
-
-- **Fedora desktops and hardware.** Fedora 44 and 45 run in their Cloud edition, tested in virtual
-  machines. The Workstation and KDE Plasma Desktop editions warn until a test of a graphical
-  session on them passes and so do its first-run counters, the steps a first run takes held to
-  their budgets, and Fedora's support stays provisional until a run on real hardware has passed.
-- **Arch backend.** A validated backend for Arch and close derivatives, with pacman-based drift
-  scanning, admitted once its own admission gate passes. The platform
-  layer is built so a new distribution is a backend plus a detection-table entry, not a rewrite.
-- **aarch64 support.** Build, test and release the binary for 64-bit ARM alongside x86-64, and
-  exercise it in the E2E suite.
+- **Desktop images in the tests.** The distribution cells use cloud images without a desktop.
+- **A rehearsal.** A way to test your own setup: write a marker in a session, then search the
+  decoy's raw disk for it.
+- **Updating a cloned system's copies of NAILS** with a command instead of by hand.
+- **aarch64 support.** Build, test and release for 64-bit ARM.
 
 ## Later / Research
 
-Longer-horizon work and open questions, not yet scheduled.
-
-- **Memory forensics.** Study and harden against RAM-resident traces of a hidden session. The
-  open items (RAM after the power-off, crash-dump channels, swap enabled mid-session) are tracked
-  in [#5](https://github.com/WitteShadovv/nails/issues/5).
-- **Cross-backend evaluation.** Extend the disk-image leak checks and the VM/container smoke tiers so
-  every supported distribution is exercised end-to-end, with adding a distribution being one
-  detection-table entry. The open disk-image work (the full checks on Debian and Ubuntu, a decoy
-  imaged after a power cut mid-session) is tracked in
-  [#6](https://github.com/WitteShadovv/nails/issues/6).
-- **OpenRC / ostree support.** Explore whether non-systemd init systems and image-based
-  (ostree/rpm-ostree) hosts can be supported safely rather than refused.
-- **Usability study.** Evaluate the operator workflow with real users to find where setup, recovery
-  and verification are error-prone.
+- **Memory forensics.** Study what stays in RAM after a session and after the power-off
+  ([#5](https://github.com/WitteShadovv/nails/issues/5)).
+- **More disk-image work**: other distributions and file systems, and a decoy imaged after a power
+  cut ([#6](https://github.com/WitteShadovv/nails/issues/6)).
+- **Usability study.** Watch real users set NAILS up and end sessions, and find where they go wrong.
 
 ## How to read this roadmap
 

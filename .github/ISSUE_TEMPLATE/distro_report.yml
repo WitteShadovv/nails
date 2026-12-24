@@ -7,7 +7,7 @@ body:
       value: |
         **This issue is public and permanent, and it links your GitHub account to NAILS.**
 
-        NAILS 0.4.0 supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, and, provisionally, the Cloud edition of Fedora 44 and 45. Later releases and some derivatives run with a warning that NAILS has not been tested on them. The [requirements](https://github.com/WitteShadovv/nails/blob/main/docs/using-nails.md#requirements) lists what runs, what warns and what is refused. 0.4.0 is not released yet: it is in release-candidate testing. The 0.2.x line, the current stable release, runs on NixOS only. A report from a real machine helps us find what to test before a release moves from untested or provisional to supported, or why it fails.
+        NAILS 0.4.0, which is not released yet, supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, and Arch. The [requirements](https://github.com/WitteShadovv/nails/blob/main/docs/using-nails.md#requirements) list what it needs. The 0.2.x line, the current stable release, runs on NixOS only. The automated tests run in virtual machines, so a report from a real computer helps a lot.
 
         - **Vulnerabilities:** do not report them here. Use [private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new) as described in [SECURITY.md](https://github.com/WitteShadovv/nails/blob/main/SECURITY.md).
         - **A bug on a supported release:** use the bug report form.
@@ -60,7 +60,7 @@ body:
     id: kernel
     attributes:
       label: Kernel release
-      description: "The output of `uname -r` only. NAILS needs Linux 6.1 or newer. If your kernel's release string carries a custom name, replace that part."
+      description: "The output of `uname -r` only. If your kernel's release string carries a custom name, replace that part."
       placeholder: 6.12.48
     validations:
       required: true
@@ -93,10 +93,11 @@ body:
     attributes:
       label: How far did it get
       options:
-        - nails check refused the host
-        - nails check warned, and the session ran
-        - nails check warned, and activate failed
-        - nails check passed, and activate failed
+        - nails init refused or failed
+        - nails check refused
+        - activate refused
+        - The computer powered off during the entry
+        - The screen stayed dark after the entry
         - The session ran, and something went wrong during it or at its end
         - Everything worked
     validations:
@@ -106,7 +107,7 @@ body:
     id: checks
     attributes:
       label: Pre-flight result
-      description: "The names of the checks that warned or refused in `nails check`, and their messages, with paths and hostnames replaced by placeholders."
+      description: "The identifiers `nails check` or `activate` printed, such as `iommu-off`, and their messages, with paths and hostnames replaced by placeholders."
       render: text
 
   - type: textarea

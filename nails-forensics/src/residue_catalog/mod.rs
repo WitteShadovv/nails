@@ -17,8 +17,8 @@
 //!   not checked" list from the rows it could not cover in that run;
 //! - `verify --offline --examiner` groups its findings by the rows'
 //!   [`ResidueClass::conclusion`];
-//! - the tables in `docs/decoy-requirements.md` and `docs/threat-model.md`
-//!   are generated from it ([`docs`]), and a unit test fails when they drift.
+//! - the tables in `docs/residue-catalog.md` are generated from it ([`docs`]),
+//!   and a unit test fails when they drift.
 //!
 //! The artifact registry ([`crate::artifacts`]) stays the list of the exact
 //! paths and markers NAILS itself writes; one catalog row stands for all of

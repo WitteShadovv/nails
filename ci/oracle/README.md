@@ -5,20 +5,13 @@ pass/fail verdict: did a torn-down hidden session leave a trace an examiner
 could find? The verdict tool is the `nails-oracle` crate; this directory holds
 its input policy files and `run-scan.sh`, the scan that feeds it.
 
-The oracle runs in CI are in `.github/workflows/oracle-real-nightly.yml`. Every
-night it images real ext4 decoy roots in two E2E tests, `oracle-images` over
-a LUKS2 hidden volume and `oracle-images-veracrypt` over a VeraCrypt hidden
-volume opened with `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`
-(the configuration the threat model's
-[evaluation scope](../../docs/threat-model.md#evaluation-scope) names, on a
-disk-backed decoy root), runs `run-scan.sh` over each in `ORACLE_IMAGES_DIR`
-mode and renders its verdict,
-its `scan-btrfs` job runs `run-scan.sh` over the synthetic btrfs images
-`make-sample-images.sh` builds, and its `produce-btrfs` and `scan-btrfs-real`
-jobs image three real btrfs decoys, Fedora 44, Fedora 45 and arch-boxes, and
-scan them (see
-[Real btrfs images: Fedora 44 and 45 decoys](#real-btrfs-images-fedora-44-and-45-decoys)
-and [an arch-boxes decoy](#real-btrfs-images-an-arch-boxes-decoy)).
+The oracle's CI run is `.github/workflows/oracle-real-nightly.yml`. Every night its
+`scan-btrfs` job runs `run-scan.sh` over the synthetic btrfs images
+`make-sample-images.sh` builds, which shows that the tools still find what they
+should. **No run images a real decoy at the moment.** The VM tests that made those
+images, and the jobs the sections on real images below describe, went with the
+engine of releases before 0.4.0. The sections stay for whoever connects the oracle to
+the entry's VM cells.
 plaso cannot open btrfs, so a btrfs scan runs no timeline and its verdict is
 `partial` at best, never `clean` (see [btrfs: no timeline](#btrfs-no-timeline)). `oracle-nightly.yml` in this
 directory is a template for the synthetic run alone; it is not installed under

@@ -35,7 +35,7 @@ files the tools below keep in the home directory: cosign's copy of Sigstore's pu
 - **First installation:** boot a live environment that keeps nothing, open and mount the hidden
   volume there, and download into it. [First install from Tails](install-from-tails.md) goes
   through it with Tails.
-- **Updates:** download from inside an active hidden session, into the hidden volume.
+- **Updates:** download from inside a hidden session, or on another computer.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
 `v0.4.0`. That release is not published yet, so until it is, the download below answers 404; the

@@ -16,53 +16,48 @@ To see NAILS work without risking a real machine, start with
 
 ## Operators
 
-Read these before relying on NAILS, in roughly this order.
+In roughly this order.
 
 | Document | What it covers |
 |---|---|
-| [Using NAILS](using-nails.md) | The requirements and the platform matrix, installing the binary, the quick start, the session lifecycle, the safety notes, troubleshooting, the commands, exit codes and JSON output, and upgrading from an earlier release. |
-| [Threat model](threat-model.md) | The adversary, the assumptions, what is out of scope, the residual channels and what was evaluated. The only place the threat model is written down. |
-| [Decoy requirements](decoy-requirements.md) | What the decoy must and must not keep (amnesic journal, no syslog or swap, lid switch, shell history), how to set it up per platform, and the full residue catalog. |
-| [Storage backends](backends.md) | Which hidden-volume backends work, how to open each, and their deniability hazards (discards, timestamps, copy-on-write). |
-| [Operator guide](operator-guide.md) | The whole workflow by where each step runs, ending a session (deactivate, emergency, recover), the panic switch, the recovery runbook, the honest limits and [advice](operator-guide.md#advice-for-you) on returned laptops, passphrases and backups. |
-| [Verify a release](verify-release.md) | Checking a downloaded release (checksum and provenance) without leaving a trace on the decoy. |
-| [First install from Tails](install-from-tails.md) | Installing NAILS for the first time from Tails, a live system that keeps nothing, and why its VeraCrypt volume must use PBKDF2. |
-| [Distribution channels](distribution.md) | Why the only install path is a verified binary on the hidden volume. |
-| [Shell history forensics](bash-history-forensics.md) | Where a shell can record commands, and how NAILS and the decoy setup keep them off the decoy disk. |
+| [Using NAILS](using-nails.md) | The requirements, the quick start, the commands, exit codes and JSON output. |
+| [Threat model](threat-model.md) | What NAILS defends against, what it enforces, the open findings and what has not been tested. The only place the threat model is written down. |
+| [Installing NAILS](kexec-install.md) | Every step for NixOS, Debian, Ubuntu, Fedora and Arch, from an empty disk to the first session. |
+| [What NAILS refuses](kexec-refusals.md) | What a stock install of each distribution must change, and every identifier the program prints, with what to do. |
+| [Operator guide](operator-guide.md) | The routine: setup, entry, session, endings, when something goes wrong, and advice on passphrases, backups and a laptop that was out of your hands. |
+| [Decoy requirements](decoy-requirements.md) | What the decoy must not keep, and why. |
+| [Storage backends](backends.md) | Which volumes the entry takes, how to open each, and what each shows. |
+| [Residue catalog](residue-catalog.md) | Every trace NAILS cannot keep off the decoy or other records. |
+| [Migration guide](migration.md) | Moving a volume from a release before 0.4.0. |
+| [Verify a release](verify-release.md) | Checking a download without leaving a trace on the decoy. |
+| [First install from Tails](install-from-tails.md) | Copying NAILS onto the volume from a live system that keeps nothing. |
+| [Distribution channels](distribution.md) | Why there is no package. |
+| [Shell history forensics](bash-history-forensics.md) | Where a shell records commands, and how to keep them off the decoy. |
 
 ## Reference
 
 | Document | What it covers |
 |---|---|
 | [CLI reference](cli.md) | Every command, flag and exit code. Generated from the code; regenerate with `REGENERATE_CLI_DOCS=1 cargo test -p nails-cli --test cli_reference`. Also shipped as the `nails.1` man page. |
-| [Configuration reference](configuration.md) | Every `nails.toml` key with its default, what the session covers (the fstab policy), persona modes, the backend watcher, the sleep policy. Its key table is checked against the code. |
-| [JSON schemas](schemas/) | The schemas of the `--json` output (contract version 2), one per command. |
+| [Configuration reference](configuration.md) | The volume's settings file, and what is left of `nails.toml`. |
+| [The window](gui.md) | The graphical front end: its pages and where it opens. |
+| [JSON schemas](schemas/) | The schemas of the `--json` output. |
 
-## Design
-
-| Document | What it covers |
-|---|---|
-| [Architecture overview](architecture.md) | Why the session is one overlay over the whole root, entered with a soft-reboot, and what that costs; the crates and how they depend on each other, the platform seam, and the runtime layers of a session. |
-| [Threat model](threat-model.md) | Listed under operators as well; it is also the design's yardstick. |
-
-## Development
+## Design and development
 
 | Document | What it covers |
 |---|---|
+| [Architecture overview](architecture.md) | Why the session is a system of its own, entered by kexec; the crates and how they depend on each other. |
+| [How the entry works](kexec-preview.md) | `init`, `check`, `activate` and the session in detail, with the tests that cover them. |
 | [Contributing](../CONTRIBUTING.md) | Setup, the test tiers in brief, conventions, sign-off. |
-| [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, the root-only tests. |
+| [Development guide](development-guide.md) | The crate layering, the test tiers in detail, the root-only tests. |
 | [Testing strategy](testing-strategy.md) | Which test tier covers what, and the mock policy. |
-| [Try NAILS in a virtual machine](try-it.md) | Running a whole session in the project's own VM tests, and what a VM run does and does not show. |
-| VM test suite | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
-| [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
-| [Installing the kexec entry](kexec-install.md) | The preview's install steps per distribution (NixOS, Debian, Ubuntu, Fedora, Arch), what the decoy needs, the settings file and the first entry. |
-| [What the kexec entry refuses](kexec-refusals.md) | What a stock install of each distribution must change, and every identifier the preview prints, with what to do. |
-| [The window](gui.md) | The GUI's pages, the decoy's kexec pages and a kexec session's, what each refusal line means, and the session marker. A preview. |
+| [The VM tests](../nix/kexec-tests/README.md) | The entry's VM cells: what each one shows and how to run it. |
 | [CI and release automation](ci.md) | Every workflow and job, the gate, the caches, the release workflow. |
 | [Security validation](security-validation.md) | SBOMs, the dependency policy, release verification in automation. |
 | [Release artifact reproducibility](release-artifact-reproducibility.md) | What the reproducible-build claim covers and how to rebuild a release. |
 | [Releasing](../RELEASING.md) | The maintainer's release checklist. |
-| [Documentation assets](assets/README.md) | The logo, the banner and the terminal screenshots, and how to regenerate them. |
+| [Documentation assets](assets/README.md) | The logo, the banner and the terminal screenshot. |
 
 ## Project
 

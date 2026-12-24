@@ -41,22 +41,22 @@ FILTERS: dict[str, re.Pattern[str]] = {
         r"|justfile$|scripts/check-[^/]+\.sh$)"
     ),
     # The files outside the crates that the Rust tests read: the copy-lint
-    # rules, the README's configuration examples, the JSON schemas of the
-    # machine interface, the files the tests keep in step with the code (the
-    # man page, the CLI and configuration references, the help capture and the
-    # residue tables), the docs whose headings the residue catalog links to,
-    # the VM tests and fixtures under nix/e2e-tests/ that they read, and the
-    # facts the distribution probes recorded, which the lsm-status tests
-    # judge, the kexec harness's attack table, which names the invariant ids
-    # nails-init's tests check against it, its cells, whose command line
-    # nails-fence's tests check against its own, and its configuration
-    # writer, whose optional dm-crypt words nails-fence's tests check against
-    # its own. A change to one runs the rust job, which runs every test of the
-    # workspace. A test that reads another file from outside the crates adds
-    # its path here.
+    # rules, the JSON schemas of the machine interface, the files the tests
+    # keep in step with the code (the man page, the CLI and configuration
+    # references, the help capture and the residue tables), the docs whose
+    # headings the residue catalog links to, the VM tests and fixtures under
+    # nix/e2e-tests/ that they read, and the facts the distribution probes
+    # recorded, which the lsm-status tests judge, the kexec harness's attack
+    # table, which names the invariant ids nails-init's tests check against
+    # it, its cells, whose command line nails-fence's tests check against its
+    # own, and its configuration writer, whose optional dm-crypt words nails-
+    # fence's tests check against its own. A change to one runs the rust job,
+    # which runs every test of the workspace. A test that reads another file
+    # from outside the crates adds its path here.
     "testdata": re.compile(
-        r"^(copy-lint\.toml|README\.md|nails\.1"
-        r"|docs/(cli|configuration|decoy-requirements|operator-guide|threat-model)\.md"
+        r"^(copy-lint\.toml|nails\.1"
+        r"|docs/(cli|configuration|decoy-requirements|operator-guide|residue-catalog"
+        r"|threat-model)\.md"
         r"|docs/assets/screenshots/help\.txt|nix/e2e-tests/fixtures/indicators\.json"
         r"|nix/distro-tests/probe/[^/]+\.json"
         r"|nix/kexec-tests/py/nails_kexec/(attacks|conf)\.py|nix/kexec-tests/cells\.json)$"

@@ -1,27 +1,30 @@
-# The kexec preview
+# How the entry works
 
-`nails-kexec` is an unreleased preview of an entry by kexec, built from the
-crates `nails-kexec`, `nails-enter`, `nails-fence` and `nails-init`. No release
-contains it, and it makes no safety claim: what NAILS claims is in the
-[threat model](threat-model.md), which describes the released tool only.
+This page describes in detail what `nails init`, `nails check`, `nails activate`
+and a hidden session do, and which tests cover it. It is for readers who want
+to check the design. To use NAILS, start with the
+[operator guide](operator-guide.md) and [kexec-install.md](kexec-install.md).
+What NAILS claims, and the findings that are still open, are in the
+[threat model](threat-model.md); what each refusal means is in
+[kexec-refusals.md](kexec-refusals.md).
 
-It is built with `nix build .#nails-kexec` (and `.#nails-init`, the program it
-boots). [docs/architecture.md](architecture.md) shows where the crates sit.
-
-The install steps per distribution are in [kexec-install.md](kexec-install.md),
-and what a stock install must change, with every identifier the program prints
-and what to do, in [kexec-refusals.md](kexec-refusals.md).
+`nails` enters a session by kexec: it loads the session's kernel from the
+running decoy and restarts into it without going through the firmware. The
+code is in the crates `nails-kexec`, `nails-enter`, `nails-fence` and
+`nails-init` ([architecture](architecture.md)). "`init`" and "`activate`" stand
+for `sudo <mount>/nails init` and `sudo <mount>/nails activate`, where
+`<mount>` is where the volume is mounted.
 
 ## Setting up a volume
 
-`nails-kexec init <flake directory>#<configuration>` installs the system of a
+`nails init <flake directory>#<configuration>` installs the system of a
 NixOS configuration onto the volume, once, before the first `activate`. Unlock
 the empty volume with `cryptsetup open --disable-keyring` (`init` refuses a LUKS2
-key kept in the kernel keyring, the default), mount it, copy `nails-kexec` and `nails-init` onto it with `sudo install -m0755`
-(the window runs `nails-kexec` only when root owns it and every directory above
+key kept in the kernel keyring, the default), mount it, copy `nails` and `nails-init` onto it with `sudo install -m0755`
+(the window runs `nails` only when root owns it and every directory above
 it, and nobody else can write them), and run
-`<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
-a flake's `nixosConfigurations.<name>`.
+`<mount>/nails init <mount>/nixos#<name>` as root. The configuration must be
+a flake's `nixosConfigurations.<name>`, kept on the volume.
 
 A LUKS volume keeps its header at the start of its partition, which
 `activate` refuses unless the volume's `etc/nails/kexec.conf` has the line
@@ -88,8 +91,8 @@ decoy's hooks and build machines. A flake's `nixConfig` is ignored.
 
 `init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
-installs both programs at `/usr/local/sbin` with a link `/nails` to
-`nails-kexec`. Every file and directory `init` itself writes (the wrapper
+installs both programs at `/usr/local/sbin`, with `/nails` as a link to
+`/usr/local/sbin/nails`. Every file and directory `init` itself writes (the wrapper
 flake, Nix's directories, both programs and the links) is resolved below the
 volume's top without following a link or leaving the mount: a link on the
 way, such as a planted `usr -> /`, refuses (`init-write` or `init-install`)
@@ -123,46 +126,19 @@ KDE's Kiosk locks on Plasma, where the desktop's widgets stay locked too), so
 a wallpaper change cannot remove it. If you do not see your colour, you are
 not in the volume's system. Other desktops get no marker yet.
 
-### Sharing a volume with the engine
+### The program's place on the volume
 
-`/nails` is the path where the [installation steps](using-nails.md#installation) put the
-NAILS engine, so the two programs cannot share it. `init` refuses
-(`init-link-taken`) before it writes or builds anything when `/nails` on the
-volume is anything but that link: a file (such as the engine), a directory, a
-FIFO or a link to somewhere else. It never replaces one: the link is made by
-symlink(2), which fails when the name exists.
+You copy `nails` and `nails-init` to the volume's top. `init` and `init --clone`
+put them into the volume's system, as `/usr/local/sbin/nails` and
+`/usr/local/sbin/nails-init`, and leave `/nails` as a link to the first. So
+`<mount>/nails` on the decoy and `/nails` in the session are the same program.
 
-On a volume that holds both, keep the engine and both kexec programs together
-in a folder of their own, such as `<mount>/engine/`, before you run `init`:
+`init` refuses (`init-link-taken`) before it writes or builds anything when
+`/nails` on the volume is something else: another program, such as the engine of
+a release before 0.4.0, a directory, a FIFO or a link to somewhere else. It never
+replaces it. For an older engine see the [migration guide](migration.md).
 
-1. Move the engine to `<mount>/engine/nails` and put `nails-kexec` and
-   `nails-init` beside it. The window's kexec entry runs the `nails-kexec`
-   beside the engine, and `nails-kexec` reads the `nails-init` beside itself.
-   The window's own folder `gui/` moves too, to `<mount>/engine/gui/`:
-   `nails gui` looks for it beside the engine.
-2. The engine reads its configuration beside its own file, so move
-   `<mount>/config/nails.toml` to `<mount>/engine/config/nails.toml` and set
-   `hidden_volume_root` to the mount point in it.
-   The engine's own `init` still writes `<mount>/config/nails.toml` and names
-   `<mount>/nails` in the steps it prints: use the moved file and
-   `<mount>/engine/nails` instead. `config set` from the folder writes
-   only once that file names the mount point as `hidden_volume_root`: until
-   then it refuses and says so. Set that one key by editing the file inside a
-   hidden session, and `config set` does the rest; it refuses an edit that
-   would move the key away.
-3. Change every command line, unit and shortcut that names `<mount>/nails` to
-   `<mount>/engine/nails`. The operator guide's
-   [panic unit](operator-guide.md#panic-switch) runs the RAM copy
-   `/run/overlay-runtime/control` and needs no change; an older one that names
-   `<mount>/nails` does.
-4. Run `<mount>/engine/nails-kexec init /etc/nixos#<name>`.
-
-After `init`, `<mount>/nails` runs `nails-kexec`, whose `activate`,
-`deactivate` and `emergency` are other commands under the engine's names. A
-command line left at `<mount>/nails` no longer reaches the engine: a panic
-unit of an older guide that still runs `<mount>/nails emergency --poweroff`
-would print a usage line and power nothing off,
-`deactivate` would be a plain power-off and `activate` the kexec entry.
+### How `init` runs Nix
 
 Nix runs with the volume as its working directory and with its store,
 evaluation store, state directory, caches and temporary files on the volume,
@@ -219,10 +195,8 @@ volume's system, and can have `init` read any file root can read into the
 volume's store (a `path:` input). Keep the flake where only root writes.
 
 The window's page "Install the Volume's System" runs the same `init` through
-its helper, for a source of the shape `init` takes. Like `init` itself
-(`init-link-taken`), it refuses when `<volume>/nails` is anything but the link
-`init` makes, and it does so before the build starts: keep the window's files
-in a folder of their own, as the steps above say (`<mount>/engine/`). Closing the
+its helper, for a source of the shape `init` takes, and refuses a taken
+`/nails` before the build starts, as `init` does. Closing the
 window stops the install and every build it started. A stopped install
 leaves a partly filled store and maybe a new profile generation; running it
 again repairs it, as every step of `init` can run again.
@@ -255,15 +229,10 @@ it installed.
 
 ## Cloning a Debian, Ubuntu, Fedora or Arch system
 
-What `activate` asks of a Fedora decoy (a volatile journal, no auditd, no
-plocate, sssd and core dumps) is listed under "Fedora" in
-`docs/decoy-requirements.md`; it also needs `intel_iommu=on` on an Intel
-machine.
-
-`nails-kexec init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
+`nails init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system, one that is not NixOS, onto the volume as its
 hidden system. Prepare the volume as above, with an empty ext4 file system, and
-run `<mount>/nails-kexec init --clone` as root.
+run `<mount>/nails init --clone` as root.
 
 Where the copy has GNOME or KDE Plasma, the clone marks it as the NixOS volume
 system is marked: a striped dark teal image on the desktop and the lock screen,
@@ -323,8 +292,10 @@ directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode
 and the homes of root and the normal accounts are empty but for `/etc/skel`.
 
 Every password hash of the copy's `shadow` and `gshadow` and of their backups
-(`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no password
-of the system opens the copy. A new password that opens any account of the
+(`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no local
+password of the system opens the copy. With `--with /var/lib/sss` the copy also
+gets sssd's cached password hashes, so a domain account's password can still open
+it. A new password that opens any account of the
 decoy's `/etc/shadow` is refused, as `init` refuses it on NixOS. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
 <method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
@@ -336,12 +307,11 @@ caller's own SELinux domain: no PAM runs, so even with the kernel's
 audit on no record of a password change reaches the system. The password is held
 in one fixed buffer of this program's locked memory and wiped after use. Root
 gets it even where the system's root account is locked; an account whose home is
-not under `/home` gets it and no home. It is asked after the copy, so a typo means
-a new file system and a new copy. Two refusals also come after the copy and
+not under `/home` gets it and no home. It is asked after the copy, three times
+at most. After three answers it did not take you need a new file system and a new copy. Two refusals also come after the copy and
 leave a written volume, which the next run refuses as not empty: a
 `login.defs` without a hash method it takes, and a copy whose SELinux
-configuration it cannot read for certain. A new password that equals the system's is not
-refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
+configuration it cannot read for certain. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
 The directories `init` makes there are mode 0755 whatever the umask. At every
@@ -402,9 +372,10 @@ tar reads it is copied as tar found it, but a file removed between `init`'s walk
 and tar's read (a program that writes through a temporary name, as snapd or
 NetworkManager do) fails the copy after it has begun: make a new file system on
 the volume and run `init --clone` again, best with such programs stopped.
+
 ### Checking before you try
 
-`nails-kexec check`, run as root from the volume like `activate`, makes every
+`nails check`, run as root from the volume like `activate`, makes every
 check `activate` makes before the close and enters nothing. It prints one line
 per check: `ready`, `warning`, `refused` or `skipped`, the check's identifier
 (the one `activate` would refuse with) and its text, and under each refusal a
@@ -424,8 +395,7 @@ between (a stick plugged in, a shutdown blocker) still refuses there.
 
 ## The Tor mode
 
-The Tor mode is part of this unreleased preview and makes no safety claim. It is
-a network mode of the hidden session, off unless you switch it on.
+The Tor mode is a network mode of the hidden session, off unless you switch it on.
 
 To switch it on, put this line in `etc/nails/kexec.conf` on the volume:
 
@@ -442,7 +412,7 @@ network tor
 > This is not Tails. Browse with Tor Browser inside the session. The local network still sees this
 > computer's MAC address and name, and devices on it stay reachable without Tor.
 
-Then run `nails-kexec init` again, as in [Setting up a volume](#setting-up-a-volume).
+Then run `nails init` again, as in [Setting up a volume](#setting-up-a-volume).
 `activate` refuses when the line is there and the system it would boot was built
 without the mode. The mode exists only for a NixOS system that `init`
 builds: with a cloned system, `activate` refuses the line. To switch the mode off, remove the line and run `init` again.
@@ -587,8 +557,8 @@ it runs changes them.
 The power-off has a price. Unsaved work in the running system is lost, and its
 file systems replay their journals at its next start, which dates an abrupt
 stop. Nothing records why the computer went off: no trace may go to the running
-system's disk, and the volume is closed. That is why everything that can be
-known refuses before the question or right after it. And on a computer where a
+system's disk, and the volume is closed. That is why
+`activate` makes its checks before the question or right after it. And on a computer where a
 network card needs more than the guard's ten seconds to let go, every attempt
 ends in a power-off.
 
@@ -799,7 +769,7 @@ does nothing.
 
 ### Ending the session at once
 
-In the session, `nails-kexec listen` runs from its start, as a unit of the
+In the session, `nails listen` runs from its start, as a unit of the
 session's system (the module `init` adds). It powers the computer off at once,
 after a sync of at most a second, on:
 
@@ -809,9 +779,10 @@ after a sync of at most a second, on:
   laptop on a dock) ends nothing until it opens and closes again.
 
 It reads the kernel's input devices, masked in the kernel to those five keys
-and the lid switch, so it sees no other key and works under any desktop. It
-fails closed: any error but a device that went away powers off, and so does
-any end of the unit, a failure, a `kill` or a `systemctl stop` alike. The unit
+and the lid switch, so it sees no other key and works under any desktop. Any
+end of the unit powers off, a `kill` or a `systemctl stop` alike. A keyboard or lid
+it cannot read is left out today, with a line in the journal, instead of powering
+off ([open finding](threat-model.md#open-findings)). The unit
 has no default dependencies, so an orderly shutdown never stops it: when logind
 powers off on the same lid's close, the listener's own power-off still goes on.
 It writes nothing.
@@ -941,7 +912,7 @@ program allows by number and denies the rest, so a disk plugged in or found
 later is denied from the moment the kernel adds it, and gets no node in `/dev`.
 As root in the session:
 
-- `nails-kexec media` lists every whole disk, one line each:
+- `nails media` lists every whole disk, one line each:
   `media <identity> <state> <bytes> <name>`. The identity is
   `<major>:<minor>:<diskseq>`: the kernel gives each disk it adds the next disk
   sequence number, never twice in one boot, and a new one when it sees that the
@@ -954,7 +925,7 @@ As root in the session:
   digits follow, a hash of that number, so two disks of one model and size
   can be told apart. While a disk is `fenced`, a last line says to open only
   a disk you plugged in during the session.
-- `nails-kexec unfence <identity>` opens that disk and its partitions to the
+- `nails unfence <identity>` opens that disk and its partitions to the
   session's programs, makes their nodes in `/dev` (the kernel's devtmpfs made
   none while the fence denied them) and asks udev to take them in again, and
   warns that files saved on it leave the session. It
@@ -1009,7 +980,7 @@ and the window's question show them.
 A disk that stays closed is denied by the device program alone. It does not
 get the read-only flag that nails-init sets on the disks present at the claim:
 setting it takes an open of the disk, which the program denies to every process
-of the session, `nails-kexec` included.
+of the session, `nails` included.
 
 The fence changes in one step: a new device program, for the session's
 policy plus the opened disks, takes the old one's place (`BPF_F_REPLACE`),
@@ -1032,7 +1003,7 @@ nails-init's posture writes, for every family, a udev rule into
 `/run/udev/rules.d` that asks systemd for an instance of
 `nails-refence@.service` per disk or partition, but not for a loop, RAM,
 zram, device-mapper, md, optical, nbd or ZFS device, and that unit into
-`/run`. The instance starts with no process. It runs `nails-kexec refence` as a
+`/run`. The instance starts with no process. It runs `nails refence` as a
 systemd service, outside udevd's seccomp filter, on three occasions: at every
 `change` event of its device, which systemd passes on as a reload of the unit;
 at its stop, when the device goes away; and after any stop (`ExecStopPost`),
@@ -1082,32 +1053,6 @@ session must stay up. E19 also
 plugs in a disk on an internal bus, which `unfence` must refuse. These cells
 run on NixOS only.
 
-## The window in the volume's system
-
-Inside a session the entry started, the window (`sudo /engine/nails gui` in a
-terminal of the session, or `<window> --engine /engine/nails` through pkexec,
-for an engine kept in `<mount>/engine/` as above) has four pages of that
-session's and none of the engine's. Both the window and its helper first read
-that `/` is ext4 on the device-mapper device `nails-root`, as `nails-init`
-mounts it; where either reads anything else, none of the pages runs.
-
-- **The session's page** shows `nails-kexec status`, each refusal with its
-  identifier, its text and its remedy.
-- **End Session** asks first, then runs `nails-kexec deactivate`. Where that
-  cannot start or ends with any code but 0, the helper runs `nails-kexec
-  emergency` and then powers off itself, and the window fires its Emergency
-  too. Where it began, the helper powers off at once if the session still runs
-  a minute later.
-- **Emergency** and the window's Emergency control run `nails-kexec emergency`
-  and power off at once; the helper powers off itself if that returns.
-- **Removable Media** lists the disks `nails-kexec media` prints and opens one
-  USB disk or SD card plugged in since the session started, after a question
-  that says what is written there leaves the session, with
-  `nails-kexec unfence`.
-
-The window does not yet install a menu entry or a polkit action of its own in
-the volume's system; open it from a terminal of the session.
-
 ## Its tests
 
 - The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter
@@ -1128,7 +1073,7 @@ the volume's system; open it from a terminal of the session.
   CI's `fence-kernel` job.
 - The kexec harness in [`nix/kexec-tests`](../nix/kexec-tests/README.md): the
   fence lane's cells, which boot the hidden kernel into `nails-init`, and the
-  flow cells, which run `nails-kexec activate` on a decoy NixOS, each under a
+  flow cells, which run `nails activate` on a decoy NixOS, each under a
   strict oracle on the host. `python3 -m ci.kexec run <cell>` runs one, and
   `.github/workflows/kexec.yml` runs the lane in CI. Every flow cell with an
   entry first runs `activate` straight from a service, where it must refuse up

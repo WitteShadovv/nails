@@ -1,12 +1,11 @@
-# Installing the kexec entry
+# Installing NAILS
 
-This guide installs the kexec entry (`nails-kexec`) on each distribution it
-supports, from an empty disk to the first session. The kexec entry is an
-unreleased **preview**: no release contains it, and it makes no safety claim.
-What NAILS claims is in the [threat model](threat-model.md), which describes
-the released tool only. How the entry works and what it does not cover is in
-[the kexec preview](kexec-preview.md). Every refusal you can meet on the way,
-with its fix, is in [kexec-refusals.md](kexec-refusals.md).
+This guide sets NAILS up on each distribution it supports, from an empty disk
+to the first session. NAILS is alpha software and 0.4.0, which this guide is
+written for, is not released yet: use a test computer. What it protects, and
+what is still open, is in the [threat model](threat-model.md). The day-to-day
+use is in the [operator guide](operator-guide.md), and every refusal you can
+meet, with its fix, in [kexec-refusals.md](kexec-refusals.md).
 
 | Decoy | How the volume's system is made | Section |
 |---|---|---|
@@ -26,13 +25,20 @@ history off (`set +o history` in bash).
 
 ## The steps in short
 
-1. Prepare the computer's firmware ([The computer](#the-computer)).
-2. Prepare the decoy as its section below says, and restart it.
-3. Make the volume, unlock it and mount it ([The volume](#the-volume)).
-4. Put both programs on it ([The programs](#the-programs)).
-5. Run `init` (NixOS) or `init --clone` (the others).
-6. Write the volume's settings file if your disk needs it
-   ([The settings file](#the-settings-file)).
+On another computer, or on this one started from a live system:
+
+1. Make the volume ([The volume](#the-volume)).
+2. Get both programs and put them on it ([The programs](#the-programs)).
+
+On the computer you will use:
+
+3. Prepare its firmware ([The computer](#the-computer)).
+4. Prepare the decoy as its section below says, and restart it.
+5. Unlock and mount the volume
+   ([Opening the volume on the decoy](#opening-the-volume-on-the-decoy)).
+6. Run `init` (NixOS) or `init --clone` (the others), and write the volume's
+   settings file if your disk needs it: before `init` on NixOS, after
+   `init --clone` on the others ([The settings file](#the-settings-file)).
 7. Run `check`, then `activate` ([The first entry](#the-first-entry)).
 
 ## Every distribution
@@ -46,7 +52,10 @@ it needs; the identifier is what it prints when one is missing.
   firmware, and add `intel_iommu=on` (Intel) or `amd_iommu=force_isolation`
   (AMD) to the decoy's kernel command line. Do not use `iommu=pt` or
   `iommu.passthrough=1`. Each distribution's section shows where the word
-  goes.
+  goes. A computer with AMD graphics also needs a decoy kernel older than
+  Linux 7.4, the long-term 6.18 or 6.12 for one: from 7.4 on the kernel
+  leaves those graphics out of the IOMMU whatever the word says
+  ([why](kexec-preview.md#how-the-entry-ends)).
 - **ACPI ERST off** (`crash-collector`), on firmware that has the table
   (`ls /sys/firmware/acpi/tables/ERST` finds it; servers and some desktops).
   The kernel writes the record of a fatal machine check into it, so add
@@ -78,21 +87,22 @@ it needs; the identifier is what it prints when one is missing.
 
 The volume is an empty ext4 file system on dm-crypt over a partition or a
 whole disk, with nothing else between (`stack-not-crypt`). Do not allow
-discards on it (`backend-detect`). With LUKS2:
+discards on it (`backend-detect`).
+
+**Once, on another computer** or a live system, never on the decoy, where making
+it leaves traces ([why](operator-guide.md#where-setup-happens)). With LUKS2:
 
 ```bash
 sudo cryptsetup luksFormat --type luks2 /dev/sdX2   # erases /dev/sdX2
-sudo cryptsetup open --disable-keyring /dev/sdX2 data
-sudo mkfs.ext4 /dev/mapper/data
+sudo cryptsetup open /dev/sdX2 data
+sudo mkfs.ext4 /dev/mapper/data                     # erases the volume
 sudo mkdir -p /mnt/data
 sudo mount /dev/mapper/data /mnt/data
 ```
 
-`--disable-keyring` keeps the key out of the kernel keyring, which `init`
-refuses (`crypt-keyring`). A volume opened later without it, as a desktop's
-disk tool opens it, needs no new `open`: `activate` runs the
-`cryptsetup refresh --disable-keyring` itself on your terminal and asks for the
-passphrase.
+Leave it mounted for the next step. Never run this block again: it erases the
+volume. To open the volume later, use the commands of
+[Opening the volume on the decoy](#opening-the-volume-on-the-decoy).
 
 A LUKS volume keeps its header at the start of its partition, where anyone who
 reads the disk sees it, and `activate` refuses it (`visible-header`) until the
@@ -104,45 +114,72 @@ layer (`crypt-cipher`, `crypt-feature`, `crypt-iv`). Other volume types are in
 
 ### The programs
 
-Build both programs on another machine or in a hidden session, not on the
-decoy:
+NAILS is two programs, `nails` and `nails-init`. Get them on another computer
+or a live system, never on the decoy: a deleted copy can be recovered. Until
+0.4.0 is released you have to build them, which needs an x86-64 Linux computer
+with `git` and [Nix](https://nixos.org/download/) (a release will hold both, and
+[verify-release.md](verify-release.md) says how to check it):
 
 ```bash
-nix build .#nails-kexec -o kexec
-nix build .#nails-init -o init
+git clone --branch next https://github.com/WitteShadovv/nails.git
+cd nails
+nix --extra-experimental-features 'nix-command flakes' build .#nails -o nails-out
+nix --extra-experimental-features 'nix-command flakes' build .#nails-init -o init-out
 ```
 
-Copy them onto the volume. They must come from one build (`init-version`), and
-`nails-init` must be beside `nails-kexec` (`init-missing`). Root must own
-them, and nobody else may be able to write them or a directory above them:
+If you made the volume on a different computer than the one that builds, carry
+the volume's disk or the two files over, but not by way of the decoy.
+
+Copy them onto the top of the mounted volume. They must come from one build (`init-version`),
+and `nails-init` must be beside `nails` (`init-missing`). Root must own them, and
+nobody else may be able to write them or a directory above them:
 
 ```bash
-sudo install -m0755 kexec/bin/nails-kexec init/bin/nails-init /mnt/data/
+sudo install -m0755 nails-out/bin/nails init-out/bin/nails-init /mnt/data/
 ```
 
-To check, install and enter from the window instead of a terminal, the engine
-and its window's folder `gui/` go on the volume too, in the folder that holds
-both programs ([Sharing a volume with the engine](#sharing-a-volume-with-the-engine)):
-[Installing the window](gui.md#installing-the-window) has the command, and
-`nails gui` finds the window beside the engine. The window runs the
-`nails-kexec` beside the engine.
+Then close the volume:
 
-Always run `nails-kexec` from its own file on the mounted volume, by its path,
+```bash
+sudo umount /mnt/data
+sudo cryptsetup close data
+```
+
+`init` later moves both into the volume's system and leaves `/mnt/data/nails` as a
+link, so the same path works before and after it.
+
+### Opening the volume on the decoy
+
+Each time, on the prepared and restarted decoy, with shell history off:
+
+```bash
+sudo mkdir -p /mnt/data
+sudo cryptsetup open --disable-keyring /dev/sdX2 data
+sudo mount /dev/mapper/data /mnt/data
+```
+
+`--disable-keyring` keeps the key out of the kernel keyring, which `init`
+refuses (`crypt-keyring`). If a desktop's disk tool opened the volume without
+it, `activate` runs `cryptsetup refresh --disable-keyring` itself on your
+terminal and asks for the passphrase.
+
+**Does this computer fit?** You can ask before you install a system:
+`sudo /mnt/data/nails check` looks at the IOMMU, the display, the disks and the
+decoy already now. It still refuses for the missing system.
+
+The window is optional. Its folder `gui/` goes beside `nails`:
+[Installing the window](gui.md#installing-the-window) has the command.
+
+Always run `nails` from its own file on the mounted volume, by its path,
 as root (`binary-location`, `volume-mount`). Run it from a terminal of a local
 login, a text console or ssh, not from a service or a container (`unit`,
 `pid-namespace`). Under `systemd-run -t`, and under `run0` where it opens no
 login session, the shell runs as a service and is refused; start it with
 `systemd-run --scope` instead.
 
-### Sharing a volume with the engine
-
-`init` makes the link `/mnt/data/nails` to the program. If the volume already
-holds the NAILS engine at `/mnt/data/nails`, `init` refuses
-(`init-link-taken`). Move the engine and both kexec programs into a folder of
-their own first, such as `/mnt/data/engine/`, and use
-`/mnt/data/engine/nails-kexec` in every command below. The engine's
-configuration and its window folder move too: follow
-[Sharing a volume with the engine](kexec-preview.md#sharing-a-volume-with-the-engine).
+If the volume still holds the engine of a release before 0.4.0, follow the
+[migration guide](migration.md) first: `init` refuses while another program is
+at `/mnt/data/nails` (`init-link-taken`).
 
 ## What the decoy needs
 
@@ -157,6 +194,11 @@ distribution sections below give the commands.
   log file (`decoy-persistence`). The journal, the syslog daemon and the audit
   daemon must be set so before you unlock the volume: change them, restart, and
   unlock only after that.
+- **No process accounting** (`acct`, `psacct`, `atop`'s accounting service): turn
+  it off. No check looks for it.
+- **No I/O logging in sudo** (`decoy-persistence`, a warning only): no
+  `log_input`, `log_output` or `LOG_OUTPUT` in `/etc/sudoers` or
+  `/etc/sudoers.d/`. With it sudo stores everything NAILS prints on the disk.
 - **No crash dump on a disk.** kdump off and no crash kernel loaded
   (`decoy-persistence`, `crash-kernel`). No apport running, no kerneloops while
   every user may read the kernel log, and no abrt that does not stop
@@ -172,8 +214,9 @@ distribution sections below give the commands.
   (`load-kexec`), no `kexec_load_disabled` and no load limit (`kexec-disabled`,
   `kexec-limit`), and systemd's `kexec.target` and `systemd-kexec.service` not
   masked (`kexec-target`).
-- **No smartd attribute log** (`smartd-log`): no `attrlog.*` files in
-  `/var/lib/smartmontools`, and no running smartd started with `-A`.
+- **No smartd log of the drive's counters** (`smartd-log`): no `attrlog.*` and
+  no `*.state` files in `/var/lib/smartmontools`, and a running smartd started
+  with `-A -` and `-s -`.
 - **No fapolicyd** (`fapolicyd`), off for good before you unlock the volume.
 - **Nothing that watches the volume's files** (`watch-mark`): close file manager
   windows on the volume and stop indexers that look into it.
@@ -185,11 +228,11 @@ distribution sections below give the commands.
 - **No program blocking shutdown** (`shutdown-blockers`): `systemd-inhibit --list`
   names it.
 - **A shell that writes no command as it starts it**
-  (`incremental-history-flush`): no `INC_APPEND_HISTORY` in zsh, no
+  (`incremental-history-flush`, a warning only): no `INC_APPEND_HISTORY` in zsh, no
   `history -a` or `history -w` in bash's `PROMPT_COMMAND`.
 - **The volume mounted once**, read-write, from its own crypt layer
-  (`hidden-volume`, `unreadable`), and no read-write outer volume of the same
-  device (`outer-volume`).
+  (`hidden-volume`, `unreadable`). An outer volume of the same device that is
+  open for writing only warns (`outer-volume`): close it.
 
 ## NixOS
 
@@ -217,8 +260,47 @@ running auditd off, set `security.auditd.enable = false`, run
 ### The volume's system
 
 The volume's system is a NixOS configuration of its own,
-`nixosConfigurations.<name>` in a flake. Keep the flake where only root can
-write: whoever writes it decides what runs as root in the volume's system.
+`nixosConfigurations.<name>` in a flake. **Keep the flake on the volume**, for
+example in `/mnt/data/nixos`: a configuration for another system on the decoy
+points at that system. Let only root write it, since whoever writes it decides
+what runs as root in the volume's system. A flake on the decoy serves only to
+reuse the decoy's own ordinary configuration, with nothing in it about NAILS or
+the volume.
+
+A small one to start from, `/mnt/data/nixos/flake.nix`:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  outputs = { nixpkgs, ... }: {
+    nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        {
+          networking.hostName = "laptop";
+          networking.networkmanager.enable = true;
+          users.users.alice = {
+            isNormalUser = true;
+            extraGroups = [ "wheel" "networkmanager" ];
+          };
+          # A desktop; leave these two lines out for a text console.
+          services.displayManager.gdm.enable = true;
+          services.desktopManager.gnome.enable = true;
+          system.stateVersion = "26.05";
+        }
+      ];
+    };
+  };
+}
+```
+
+`laptop` after `nixosConfigurations.` is the `<name>` below. The file systems and
+the boot loader are missing on purpose: `init` sets them.
+
+**The local network can see a second computer.** This system shows its own host
+name, DHCP identity and IPv6 address on the same network card as the decoy
+([open finding](threat-model.md#open-findings)). Giving it the decoy's host name
+makes the difference smaller and does not remove it.
 
 - `init` turns off the configuration's boot loader and initrd, and replaces its
   file systems and swap with the volume's root. It does not remove mount units,
@@ -236,12 +318,13 @@ write: whoever writes it decides what runs as root in the volume's system.
 
 ### Install it
 
-If the volume's disk is an NVMe drive with a persistent event log, write the
-`accept-drive-log` line first ([The settings file](#the-settings-file)):
-`init` makes the drive check before it writes anything. Then:
+Write [the settings file](#the-settings-file) first if your volume needs it:
+`accept-visible-header` for a LUKS volume, or `activate` refuses it, and
+`accept-drive-log` for an NVMe drive with a persistent event log, which `init`
+checks before it writes anything. Then:
 
 ```bash
-sudo /mnt/data/nails-kexec init /etc/nixos#<name>
+sudo /mnt/data/nails init /mnt/data/nixos#<name>
 ```
 
 `init` asks, before it builds, for a login password of the volume's system
@@ -289,12 +372,15 @@ python3-gi keeps unattended-upgrades' shutdown helper from writing two lines
 to its log each time it starts. Then turn off what your install has; the table
 in [kexec-refusals.md](kexec-refusals.md#debian-13) lists each case. Use the
 distribution's generic kernel: cloud kernels build the NVMe driver in
-(`kernel-storage`). Restart, unlock and mount the volume, put the programs on
-it, then:
+(`kernel-storage`). Restart,
+[open the volume](#opening-the-volume-on-the-decoy), then:
 
 ```bash
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
+
+For a LUKS volume, write [the settings file](#the-settings-file) now, or `activate`
+refuses its header.
 
 [About `init --clone`](#about-init---clone) says what it copies.
 
@@ -325,12 +411,16 @@ module the refusal names: install the distribution's extra modules package for
 that kernel. Ubuntu 26.04's kernel needs no extra package.
 
 The clone refuses while snapd runs (`clone-busy`). Restart after the steps
-above, then stop it for the copy:
+above, [open the volume](#opening-the-volume-on-the-decoy), then stop snapd for the
+copy:
 
 ```bash
 sudo systemctl stop snapd.socket snapd.service
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
+
+For a LUKS volume, write [the settings file](#the-settings-file) now, or `activate`
+refuses its header.
 
 ## Fedora 44 and 45
 
@@ -359,11 +449,15 @@ sudo systemctl disable --now sssd.service sssd-kcm.socket
 Remove plocate if installed (`sudo dnf remove plocate`). If tuned, firewalld
 or ABRT are installed, see
 [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt).
-Fedora's swap on zram is in RAM and fine. Restart, then:
+Fedora's swap on zram is in RAM and fine. Restart,
+[open the volume](#opening-the-volume-on-the-decoy), then:
 
 ```bash
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
+
+For a LUKS volume, write [the settings file](#the-settings-file) now, or `activate`
+refuses its header.
 
 SELinux stays enforcing: `init --clone` labels the copy with the copy's own
 policy, through the decoy's `setfiles` (from `policycoreutils`). A copy whose
@@ -393,11 +487,15 @@ Turn off any swap on a disk (`sudo swapoff -a` and its line in `/etc/fstab`),
 and any syslog daemon, auditd or plocate you added
 ([kexec-refusals.md](kexec-refusals.md#arch)). Do not upgrade the kernel
 between the restart and the clone: the copy needs the running kernel's
-modules. Restart, then:
+modules. Restart,
+[open the volume](#opening-the-volume-on-the-decoy), then:
 
 ```bash
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
+
+For a LUKS volume, write [the settings file](#the-settings-file) now, or `activate`
+refuses its header.
 
 The clone refuses while pacman's lock `/var/lib/pacman/db.lck` exists
 (`clone-busy`). If no pacman runs, the lock was left by one that stopped
@@ -415,8 +513,8 @@ kernel did not start the lockdown module.
   (`clone-source`). Updates on the decoy later do not reach the copy; update
   it inside a session.
 - It asks for one new password, twice, for root and every normal account. The
-  decoy's passwords do not open the copy, and a new one that opens an account
-  of the decoy is refused. It asks up to three times, after the copy, so three
+  decoy's passwords do not open the copy, except a domain account's when you copy
+  `/var/lib/sss`. A new one that opens an account of the decoy is refused. It asks up to three times, after the copy, so three
   refused answers (`clone-password`) mean a new file system and a new copy.
 - Home directories start empty but for `/etc/skel`. `/opt`, `/usr/local` and
   `/var/lib/sss` are copied only when you ask: `--with /opt`,
@@ -428,6 +526,9 @@ kernel did not start the lockdown module.
   decoy at a glance.
 - It boots locked down (`lockdown=integrity`), so modules from outside the
   kernel's package (DKMS, NVIDIA's) do not load in it.
+- It copies system-wide autostart entries and user units from `/etc` and does not
+  list them. Look through `/etc/xdg/autostart` and `/etc/systemd/user` in the copy
+  for programs that contact other computers.
 - When it fails after the copy began, make a new file system on the volume and
   run it again.
 
@@ -457,24 +558,24 @@ Run the readiness report first. It makes every check `activate` makes before
 the close and enters nothing; each refusal has a `fix:` line under it:
 
 ```bash
-sudo /mnt/data/nails-kexec check
+sudo /mnt/data/nails check
 ```
 
-Fix the first refusal and run it again until it ends with `Ready`. Then:
+Fix what it refuses and run it again until it says `Ready`. Then:
 
 ```bash
-sudo /mnt/data/nails-kexec activate
+sudo /mnt/data/nails activate
 ```
 
 `activate` checks again, lists the start settings it will not carry over and
 asks you to type `yes`. **The decoy then shuts down**: unsaved work in programs
 that do not close cleanly is lost. A refusal before the final kernel load leaves
 the decoy running, with the volume still open when it came before the close;
-from that load on, any failure powers the computer off.
+from that load on, any failure that NAILS sees powers the computer off.
 
 The first entry with a kernel and firmware is a trial: `activate` says so. If
-the screen stays dark, wait: the computer turns off by itself within about ten
-minutes. Do not hold the power button before that.
+the screen stays dark, wait about ten minutes, then hold the power button
+([why](operator-guide.md#the-first-entry)).
 
 Inside the session, `/nails` is the program:
 
@@ -485,13 +586,14 @@ sudo /nails emergency    # power off at once
 
 The session ends only in a power-off, and the next power-on starts the decoy.
 If an entry stopped halfway and `check` or `activate` reports a loaded kernel
-(`kexec-loaded`), this powers the computer off:
+(`kexec-loaded`), this powers the computer off at once, without asking.
+Unsaved work is lost:
 
 ```bash
-sudo /mnt/data/nails-kexec activate --cancel
+sudo /mnt/data/nails activate --cancel
 ```
 
-`sudo /mnt/data/nails-kexec status` shows the last entry and whether a kernel
+`sudo /mnt/data/nails status` shows the last entry and whether a kernel
 is loaded.
 
 ## After an update
@@ -502,7 +604,21 @@ is loaded.
   kernel. After a kernel update on the decoy, the copy has no modules for it
   and `activate` refuses (`kernel-modules`): install that kernel in the
   volume's system, or start the decoy on a kernel the copy has.
-- **A new `nails-kexec`** needs the `nails-init` of the same build beside it
-  (`init-version`). The volume's system holds copies of `nails-init` too, and
-  `activate` refuses until they match the one beside the program
-  (`kernel-hook`): on NixOS run `init` again.
+- **A new release of NAILS.** Copy the new `nails` and `nails-init` onto the
+  volume together (`init-version`). The volume's system holds copies of
+  `nails-init` too, and `activate` refuses until they match the one beside the
+  program (`kernel-hook`).
+  - On NixOS run `init` again.
+  - For a clone no command does it yet: `init --clone` takes only an empty
+    volume. Save the new files on the volume in a session, for example in
+    `/new`. Then, on the decoy with the volume mounted, put them in place
+    yourself:
+
+    ```bash
+    cd /mnt/data
+    sudo install -m0755 new/nails new/nails-init usr/local/sbin/
+    sudo install -m0755 new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
+    sudo ln -sfn usr/local/sbin/nails nails
+    ```
+
+    No VM test covers this. Run `check` afterwards.

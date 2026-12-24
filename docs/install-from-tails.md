@@ -11,21 +11,17 @@ hidden session instead (see [Updating NAILS](operator-guide.md#updating-nails)).
 
 - **A Tails USB stick.** [tails.net](https://tails.net/install/) explains how to make one.
 - **The hidden volume, made beforehand.** Tails can unlock VeraCrypt volumes but cannot create
-  them: make a VeraCrypt volume with VeraCrypt on another computer. Its filesystem must be ext4,
-  xfs, btrfs or f2fs (see [Requirements for the hidden root](backends.md#requirements-for-the-hidden-root)).
+  them: make a VeraCrypt volume with VeraCrypt on another computer. The hidden volume's file
+  system must be ext4 (see [What the entry takes](backends.md#what-the-entry-takes)).
 - **PBKDF2, not Argon2id.** When you make the outer and the hidden volume in VeraCrypt, keep its
   default KDF or choose any entry other than Argon2. Tails unlocks VeraCrypt volumes with the
   cryptsetup of Debian 13 (2.7.5), which cannot open a volume made with Argon2id, and neither can
-  any decoy NAILS supports. Tails would refuse your correct password with the same error as a
+  that of any decoy NAILS supports. Tails would refuse your correct password with the same error as a
   wrong one. [VeraCrypt volumes made with Argon2id](backends.md#veracrypt-volumes-made-with-argon2id)
   has the versions and says how to change a volume you already made.
-- **A drive or partition of its own** for the hidden volume, as
-  [Where setup happens](operator-guide.md#where-setup-happens) recommends, not a container file:
-  activation refuses a hidden volume in a file on any disk. On a partition of the decoy's own disk
-  the volume needs LUKS or VeraCrypt around it, as activation refuses a filesystem straight on a
-  decoy disk. Do not use Tails to reach anything on the decoy's own filesystems: Tails would have
-  to mount them, and mounting writes to the decoy disk (ext4, for one, records when and where it
-  was last mounted).
+- **A drive or partition of its own** for the volume, not a container file: the
+  entry takes no container files. Do not use Tails to mount the decoy's own file
+  systems: mounting writes to them.
 
 Before you choose the volume's passphrase, read
 [Passphrase strength](operator-guide.md#passphrase-strength).
@@ -45,7 +41,7 @@ application — as you do here, through the system's disk tools — gives no hid
 so a write to the outer volume could overwrite the hidden one; never unlock or write to the outer
 volume from Tails.
 The Tails guide to [VeraCrypt volumes](https://tails.net/doc/encryption_and_privacy/veracrypt/) has
-the steps for a partition (NAILS does not activate a file container): give the hidden volume's
+the steps for a partition: give the hidden volume's
 password and choose to unlock the hidden volume. A LUKS2 volume on an external drive unlocks from
 the dialog that appears when you plug the drive in.
 
@@ -54,18 +50,12 @@ its UUID when it has none. The commands below use `/media/amnesia/data`; put in 
 
 ## 3. Download the release
 
-This page and the rest of the NAILS documentation describe NAILS 0.4.0, which is not released yet,
-and no 0.4.0 release candidate is published. The newest pre-release on the
-[Releases page](https://github.com/WitteShadovv/nails/releases) is 0.3.0-rc.3, which lacks the
-changes [CHANGELOG.md](../CHANGELOG.md) lists for 0.4.0-rc.1 and under *Unreleased*: among them,
-it goes back to the decoy at `deactivate` instead of powering off, and it has no write fence. Until
-then the release marked *Latest* is 0.2.0, the current stable release (see
-[SECURITY.md](../SECURITY.md#supported-versions)). It is the earlier per-directory live-overlay
-design for NixOS, which this documentation does not describe. Its own documentation, including how
-to check its provenance, is at the [v0.2.0 tag](https://github.com/WitteShadovv/nails/tree/v0.2.0);
-the provenance check in step 4 does not apply to it.
+This page describes NAILS 0.4.0, which is not released yet. No published release
+has the design these documents describe, so until 0.4.0 is out there is nothing
+to download here: build the programs on another computer instead
+([The programs](kexec-install.md#the-programs)) and skip to step 5.
 
-Open Tor Browser and download `nails` and `checksums.txt` for the release you are installing from the
+Open Tor Browser and download the release archive and `checksums.txt` for the release you are installing from the
 Releases page into a folder in your Home folder. In Tails that folder is in memory and is gone at
 shutdown. Do not save the files in the Persistent Storage, if you have one: it would keep them on
 the Tails stick.
@@ -79,16 +69,17 @@ Open a terminal (Apps ▸ System Tools ▸ Console), change to that folder and f
 - **The provenance check** uses `cosign` (see [Verify a release](verify-release.md)). Tails does not
   include it, and the distribution packages Tails can install for the session are older than the
   version that guide requires, so run the provenance check for the same release on another computer
-  you trust before you run `nails` for the first time — `nails init` already runs it as root on the
-  decoy. Until then only the checksum has been checked, and it does not say who built the file.
+  you trust before you run `nails` for the first time on the decoy. Until then only the checksum has been checked, and it does not say who built the file.
 
 ## 5. Copy NAILS onto the hidden volume
 
 ```bash
-sudo install -m0755 nails /media/amnesia/data/nails
+sudo install -m0755 nails nails-init /media/amnesia/data/
 ```
 
-`install` run with `sudo` leaves the binary owned by root and writable by root alone.
+`install` run with `sudo` leaves the programs owned by root and writable by root
+alone. The volume's top directory must be root's too: if your account owns it,
+run `sudo chown root:root /media/amnesia/data`.
 
 ## 6. Close the volume and shut down
 
@@ -96,6 +87,6 @@ Eject the volume with the eject button next to it in the sidebar of Files, then 
 
 ## Next
 
-Start the decoy system, unlock and mount the hidden volume there as
-[Storage backends](backends.md#per-backend-summary) shows, and continue with step 2 of the
-[Quick start](using-nails.md#quick-start), `nails init`.
+Prepare the decoy as [its distribution's section](kexec-install.md#what-the-decoy-needs)
+says and restart it. Then unlock and mount the volume there
+([backends.md](backends.md#per-backend-summary)) and continue with `init`.

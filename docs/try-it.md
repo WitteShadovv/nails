@@ -1,204 +1,93 @@
 # Try NAILS in a virtual machine
 
-NAILS starts a hidden session on an ordinary-looking Linux system, the
-"decoy". The session runs on an overlay over the whole decoy root. What it
-writes through the decoy's filesystems lands on a volume you provide, the
-"hidden volume", and not on the decoy's disk. NAILS does not encrypt that
-volume itself: the encryption comes from the storage backend you choose, such
-as LUKS or VeraCrypt ([backends.md](backends.md)). What the overlay cannot
-cover is listed in the threat model's
-[residual channels](threat-model.md#residual-channels). Ending the session
-powers the machine off.
+There is no ready image to play with. What the repository has is its own VM
+tests, and this page shows how to run one. Everything happens inside a
+throwaway VM; your own system is not entered or powered off.
 
-Short version: install Nix, clone the repository, and run the command in
-[step 1](#1-watch-a-whole-session). If it ends without an error, the test
-passed.
-
-NAILS is alpha software (see the README's
-[Status](../README.md#status)). A session replaces the running
-system of the machine it runs on: `activate` soft-reboots into it, and
-`deactivate` and `emergency` power the machine off. Do not try it first on a
-computer whose data you care about.
-
-A virtual machine is a safe way to see it work. The repository does not ship
-a demo image. What it has is its own VM test suite, and that is what this
-page uses. Every command below is developer tooling from that suite: it builds
-NAILS from source and boots throwaway VMs. The NAILS sessions run only inside
-those VMs. On your own system the commands write to these places:
-
-- the Nix store, which receives the build, the VM images and, in section 4,
-  the downloaded cloud images;
-- Nix's own cache in `~/.cache/nix`;
-- for the interactive driver in section 3, a `vm-state-machine` folder with
-  the VM's disks, in `$XDG_RUNTIME_DIR` or your temporary folder.
-
-This needs a good deal of free disk space. This page gives no figure, because
-none was measured for it.
-
-Do not run any of this on a machine you use as a decoy, or plan to. The clone,
-the Nix store and the caches would put NAILS on its disk, and the README says
-never to build or download on the decoy
-([Installation](using-nails.md#installation)).
+Do not run this on a computer you use as a decoy, or plan to: the clone, the
+Nix store and the caches would put NAILS on its disk.
 
 ## What you need
 
-- An x86_64 Linux machine with KVM. The VM tests need it
-  ([CONTRIBUTING.md](../CONTRIBUTING.md)). `ls -l /dev/kvm` shows whether it
-  is there and whether your user may open it.
-- [Nix](https://nixos.org/download/) with flakes turned on. To turn them on,
-  add `experimental-features = nix-command flakes` to your `nix.conf`
-  (`~/.config/nix/nix.conf` or `/etc/nix/nix.conf`), or add
-  `--extra-experimental-features 'nix-command flakes'` to each `nix` command.
-- A clone of the repository:
+- An x86_64 Linux machine with KVM (`ls -l /dev/kvm` shows it).
+- [Nix](https://nixos.org/download/) with flakes turned on: add
+  `experimental-features = nix-command flakes` to your `nix.conf`.
+- A good deal of free disk space, and time: the first run builds NAILS and the
+  test systems.
+- The repository:
 
   ```bash
   git clone https://github.com/WitteShadovv/nails.git
   cd nails
   ```
 
-Each NixOS test VM gets 2 cores and 2 GB of memory, a graphical one 4 GB
-(VM test suite). The first run
-builds NAILS and the VM images, so it takes a while.
-
-## 1. Watch a whole session
+## 1. A whole entry on NixOS
 
 ```bash
-nix build .#e2e.session-lifecycle --no-link -L
+nix build -L .#legacyPackages.x86_64-linux.kexec.fence.kexec-flow-f1
 ```
 
-This boots a NixOS VM set up as a decoy, with a LUKS volume on a second
-virtual disk as the hidden volume. Then it runs the real `nails` commands and
-checks each step. `-L` prints the log as it runs. The main steps, in order:
+The test boots a NixOS decoy with a LUKS2 volume and does this:
 
-1. `nails init` and `nails check` on the decoy.
-2. `nails activate`: a soft-reboot into the hidden session.
-3. `nails verify --deep` inside the session reports nothing critical.
-4. A file written in the session lands on the hidden volume, and a writable
-   mount of the decoy's root device is refused in the session.
-5. `nails deactivate`: the VM powers off and boots again cold. The decoy does
-   not have the hidden file, and its journal does not have the session's line.
-6. A second session finds the hidden file again.
-7. `nails emergency` in the session powers the VM off, and the decoy boots
-   cold again.
-8. `nails recover` and `nails emergency` on the plain decoy report that there
-   is nothing to do.
+1. As a control, it closes the volume with stock tools and restarts the decoy
+   by kexec into its own kernel.
+2. It runs the volume's own `activate`. It answers `no` once, then `yes`. The
+   decoy shuts down, the volume's kernel starts, and the hidden system comes up
+   and powers off.
+3. It boots the decoy again from the same disks.
 
-This test looks for the file by its path and for the line in the journal. It
-does not search the raw decoy disk. Other tests of the suite read the
-powered-off decoy disk from the host; see
-The disk-image oracle.
+Meanwhile QEMU, outside the VM, records every block written to every disk. The
+test fails when the session writes anywhere but the volume, or when the entry
+writes more to the decoy's disk than the control did.
 
-When the build ends without an error, every step passed. There is no special
-success message: the command just returns. If a step fails, the build fails
-and the log shows where. A second run reuses the result and returns at once,
-with no log and no VM. `nix log .#e2e.session-lifecycle` prints the stored log.
-Add `--rebuild` to run the VM again, or use the interactive driver below. The
-test is
-`session-lifecycle.nix`.
+`-L` prints the log as it runs. There is no success message: the command
+returns without an error, and leaves a `result` link that you can delete. A
+second run reuses the result and returns at once; add `--rebuild` to run it
+again.
 
-## 2. See what NAILS prints
+## 2. The real `init`
 
 ```bash
-nix build .#e2e.session-readme-captures --no-link -L
+nix build -L .#legacyPackages.x86_64-linux.kexec.fence.kexec-init-n1
 ```
 
-This runs `nails init`, `nails check`, `nails activate` and
-`nails status --json` on a decoy set up as
-[decoy-requirements.md](decoy-requirements.md) recommends. The log shows the
-output of `check`, `activate` and `status --json`. The check, activate and
-status screenshots in the README come from a run of this test
-([how they are made](assets/README.md#terminal-screenshots)). The test fails if
-`check` or `activate` prints a warning.
+This one runs `nails init` on an empty volume, as you would on NixOS, and then
+enters the system it installed.
 
-## 3. Step through it yourself
+## 3. The write fence
 
 ```bash
-nix run .#e2e.session-lifecycle.driverInteractive
+nix build -L .#legacyPackages.x86_64-linux.kexec.fence.kexec-fence-f1
 ```
 
-This opens a Python prompt instead of running the test. At the prompt:
+The session tries to write to the decoy's partitions in many ways, as root, and
+every one has to fail. The [list of cells](../nix/kexec-tests/README.md) says
+what each one covers.
 
-- `start_all()` boots the VM.
-- `machine.shell_interact()` opens a shell in the guest, where you can look
-  around the decoy. It prints no prompt at first. Ctrl-D leaves it.
-- `test_script()` runs the whole test and returns to the prompt.
+## 4. Another distribution
 
-Right after `start_all()`, the hidden volume is not set up yet: the test
-script does that, so `nails init` has nothing to work on in that shell. Use it
-to look at the decoy as it is before a session.
-
-The NixOS test driver says that Ctrl-D also ends its session with the guest.
-So do not count on `test_script()` working after `shell_interact()` in the
-same run. Start the driver again and run `test_script()` on its own. The test
-script drives the two sessions itself, through both power-offs, and ends on
-the plain decoy after the last cold boot. For the sessions, watch its log.
-
-The same prompt opens with `./scripts/run-e2e-tests.sh -i session-lifecycle`
-inside `nix develop`. See the
-VM test suite for more.
-
-Two things in the test VM differ from a real setup:
-
-- The test VM has `nails` on its `PATH`. On a real machine the binary lives
-  only on the hidden volume and you run it by its full path
-  ([Using NAILS, Installation](using-nails.md#installation)).
-- The hidden volume's passphrase is a fixed test value in the harness. Never
-  reuse anything from the test setup for real use.
-
-## 4. Other distributions
-
-A smoke scenario runs two sessions on stock cloud images of Debian, Ubuntu and
-Fedora, on the same test driver: one ended with `emergency` and one with
-`deactivate`, each followed by a cold boot of the decoy. There the hidden root
-is backed by a file in RAM instead of a second disk, so it is gone after each
-power-off and the second session starts with a fresh one. For example:
+`ci/kexec_distro.py` boots a distribution's cloud image as the decoy, copies it
+with `init --clone` and enters the copy. It is written for CI's Ubuntu runners:
+it takes QEMU, `genisoimage` and Ubuntu's OVMF files (`/usr/share/OVMF`) from
+the host. On such a host, with Nix:
 
 ```bash
-nix build --no-link -L .#legacyPackages.x86_64-linux.e2e-distro.debian-13-smoke
-nix build --no-link -L '.#legacyPackages.x86_64-linux.e2e-distro."ubuntu-24.04-smoke"'
-nix build --no-link -L .#legacyPackages.x86_64-linux.e2e-distro.fedora-44-smoke
+nix build .#nails-kexec -o out-nails && nix build .#nails-init -o out-init
+mkdir -p bin && cp out-nails/bin/nails-kexec out-init/bin/nails-init bin/
+python3 -m ci.kexec_distro run kexec-clone-d13 --bin bin --work work
 ```
-
-The quotes in the second command keep the dot in `24.04` inside the name.
-These download the pinned cloud image first. Fedora 44 and 45, Cloud edition,
-are provisional until a run on real hardware has passed. Arch is refused: it
-has no validated backend yet. See
-[Requirements](using-nails.md#requirements) and the
-distribution tier.
 
 ## 5. By hand, in a VM of your own
 
-If you want to type the commands yourself, make a VM you can throw away. Give
-it a supported distribution from
-[Requirements](using-nails.md#requirements) and a second virtual disk for the
-hidden volume. Then follow [Installation](using-nails.md#installation) and the
-[Quick start](using-nails.md#quick-start) inside it. Take a snapshot before you
-start, so you can go back. If you only want to watch, the
-[short version](#1-watch-a-whole-session) above is quicker.
-
-Keep in mind that the decoy must meet the
-[decoy requirements](decoy-requirements.md) (a volatile journal, no disk swap,
-and more). `nails check` runs the same pre-flight checks as `activate` and
-prints a hint under each one that fails.
-
-## The kexec preview
-
-The kexec entry (`nails-kexec`) is an unreleased preview. No release contains
-it, and it makes no safety claim. Its own VM harness is for developers; see
-[the kexec preview](kexec-preview.md) and
-[its test harness](../nix/kexec-tests/README.md).
+Make a VM you can throw away, with a supported distribution and a second
+virtual disk for the volume, and follow [kexec-install.md](kexec-install.md)
+inside it. The VM needs a virtual IOMMU: with QEMU, the `q35` machine with
+`-device intel-iommu`, and `intel_iommu=on` on the guest's kernel command line.
+Take a snapshot before you start.
 
 ## What a VM does not tell you
 
-A VM run shows how a session works. It does not show that NAILS is safe on your
-hardware. Inside a VM, the host can see everything the guest does: it can read
-the guest's memory and disk images and keep them in its own swap, snapshots or
-logs. A VM is for trying NAILS, not for real hidden work.
-
-The session is validated in virtual machines, and some things are still open
-until they are measured on real hardware: GPU, Wi-Fi and Bluetooth after the
-switch, docks, a TPM-sealed decoy key, and more. The operator guide lists them
-under
-[What has not been validated on hardware](operator-guide.md#what-has-not-been-validated-on-hardware).
-What NAILS claims, and what it does not, is in the
-[threat model](threat-model.md).
+It shows how a session works, not that NAILS is safe on your computer. The host
+sees everything the VM does, so a VM is not a place for real hidden work.
+Graphics, Wi-Fi, lids and firmware behave differently on real hardware
+([what has not been validated](threat-model.md#what-has-not-been-validated)).

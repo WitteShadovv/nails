@@ -310,7 +310,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         preflight_blocks: false,
         verify: Probe::Check("platform-scanners"),
         mitigation: "Overlay /var; the drift test compares against a plain-reboot control.",
-        doc_anchor: "threat-model.md#known-residual-changes",
+        doc_anchor: "decoy-requirements.md#nixos",
         e2e: E2e::None(
             "the soft-reboot VM test `session-nixos-hidden-system` went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
@@ -330,7 +330,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         preflight_blocks: true,
         verify: Probe::None("verify cannot tell what a session wrote to another filesystem"),
         mitigation: "NAILS binds the ESP and boot filesystems read-only, overlays other mounted decoy filesystems with an upper on the hidden volume, keeps swap and unmounted disks off, a noauto line's disk whatever pulls it in (masked, or skipped where NAILS reads that a boot target requires it, so that the target is still reached), refuses the activation for an entry at or below the hidden root, which the hidden systemd would mount over the hidden volume or inside it (in the fstab the hidden /etc holds in place of the decoy's, an activation without a build keeps such an entry off with a warning instead, so the session entered to remove it starts), decides the units the boot targets link outside the fstab the same way (a zram swap without a backing device stays on), and masks systemd's GPT auto-generator (which would mount partitions the fstab does not list) and zram-generator before the switch.",
-        doc_anchor: "decoy-requirements.md#writes-that-bypass-the-overlays",
+        doc_anchor: "threat-model.md#the-write-fence",
         e2e: E2e::None(
             "the soft-reboot VM test `soft-reboot-mechanics` went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
@@ -350,7 +350,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         preflight_blocks: false,
         verify: Probe::None("verify cannot tell what a session wrote to another disk"),
         mitigation: "Every disk the decoy mounts at entry is read-only in the kernel and closed to every process for the whole session (the write fence): no process can open it, and none of its filesystems can be mounted read-write. For other disks, the session watcher alerts on every read-write disk mount that is not the session's own storage, which it tells by device (and by path below `<root>/root`, where NAILS keeps its layers), so a disk mounted elsewhere below the hidden root alerts too. `[session_mounts] read_only` makes every disk the session does not use read-only at the block layer for the session. The power-off that ends the session unmounts them.",
-        doc_anchor: "configuration.md#disks-mounted-during-the-session",
+        doc_anchor: "operator-guide.md#removable-media",
         e2e: E2e::None(
             "the soft-reboot VM test `session-disk-mounts` went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),

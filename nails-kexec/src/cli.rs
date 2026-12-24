@@ -104,7 +104,7 @@ const GONE: [&str; 7] =
 
 /// The guide that says what replaces the soft-reboot engine's commands and
 /// options.
-pub const MIGRATION: &str = "docs/switch/migration.md";
+pub const MIGRATION: &str = "docs/migration.md";
 
 /// What to say to a line that is no line of the entry but would have been
 /// one of the soft-reboot engine: a command it removed, or a verb of the
