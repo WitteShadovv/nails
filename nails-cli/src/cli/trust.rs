@@ -43,6 +43,8 @@ pub(crate) struct Trusted {
     pub(crate) path: PathBuf,
     /// The open file.
     fd: OwnedFd,
+    /// Its mode bits.
+    mode: u32,
 }
 
 impl Trusted {
@@ -67,7 +69,29 @@ impl Trusted {
         Ok(Self {
             path: path.to_path_buf(),
             fd,
+            mode: file.st_mode,
         })
+    }
+
+    /// Refuse a program that anyone but its owner can read. The kernel makes
+    /// a process not dumpable at the `exec` itself when the account that runs
+    /// it cannot read the program (`would_dump` in `fs/exec.c`), and then no
+    /// other process of that account can attach to it or take its
+    /// descriptors, from its first instruction on. Were the program readable,
+    /// the process would be dumpable until it said otherwise, and what
+    /// attached in between could stay in it unseen. The group bits are the
+    /// mask of an access control list too, so a list grants no read either.
+    pub(crate) fn unreadable_by_others(&self) -> Result<(), String> {
+        const READABLE: u32 = 0o044;
+        if self.mode & READABLE == 0 {
+            return Ok(());
+        }
+        let path = nails_core::next_step::shell_word(self.path.as_os_str());
+        Err(format!(
+            "your account can read {}, so another program of yours could attach to the \
+             window as it starts and use its root helper. Run: sudo chmod go-r {path}",
+            self.path.display()
+        ))
     }
 
     /// `path` opened as [`Trusted::open`] opens it, unjudged: a test's own.
@@ -78,6 +102,7 @@ impl Trusted {
         Self {
             path: path.to_path_buf(),
             fd,
+            mode: 0,
         }
     }
 

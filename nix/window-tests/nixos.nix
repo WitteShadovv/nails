@@ -127,6 +127,7 @@ let
           parts.engine
           parts.bundle
           parts.noatimeRun
+          parts.attach
           pkgs.python3
           pkgs.weston
         ];
@@ -189,6 +190,9 @@ let
 
         with subtest("what only the window phase has"):
             trace.analyse()
+
+        with subtest("no program of the operator attaches to the window as it starts"):
+            trace.attach("${parts.attach}/bin/attach")
 
         with subtest("the decoy disk image holds none of the window's or the launcher's text"):
             machine.succeed(f"echo {CONTROL_TOKEN} > /root/scan-control && sync")

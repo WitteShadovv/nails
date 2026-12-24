@@ -241,7 +241,10 @@ pub(crate) fn gui_line(engine: &Path) -> String {
 /// them. The helper runs as root, and the window holds its pipe, so a file
 /// the desktop session could swap would hand that session root. The helper
 /// runs from the engine's open file; the window drops to the operator before
-/// its exec and starts by its path. `waived` (a test build's hook alone)
+/// its exec and starts by its path. The operator may run the window's programs
+/// but not read them, so that no other program of theirs can attach to the
+/// window at any moment of its start
+/// ([`crate::cli::trust::Trusted::unreadable_by_others`]). `waived` (a test build's hook alone)
 /// skips both judgements, as the test files are no root's.
 fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, Refusal> {
     if waived {
@@ -259,11 +262,36 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, 
     let program = std::fs::canonicalize(program)
         .map_err(|e| untrusted(format!("{} cannot be read: {e}", program.display())))?;
     let helper = crate::cli::trust::Trusted::open(&engine, 0).map_err(untrusted)?;
-    crate::cli::trust::Trusted::open(&program, 0).map_err(untrusted)?;
+    let entry = crate::cli::trust::Trusted::open(&program, 0).map_err(untrusted)?;
+    entry.unreadable_by_others().map_err(untrusted)?;
     for file in bundle_files(&program).map_err(untrusted)? {
-        crate::cli::trust::Trusted::open(&file, 0).map_err(untrusted)?;
+        let judged = crate::cli::trust::Trusted::open(&file, 0).map_err(untrusted)?;
+        // The libraries are mapped, not run: only a program's own exec sets
+        // whether its process can be attached to.
+        if file.ends_with(BUNDLE_PROGRAM) {
+            judged.unreadable_by_others().map_err(untrusted)?;
+        }
     }
+    no_dumpable_execs(&std::fs::read_to_string(SUID_DUMPABLE)).map_err(untrusted)?;
     Ok(Helper::Judged(helper.into_command()))
+}
+
+/// What a process whose program its account cannot read gets as its dumpable
+/// setting, at the exec and at a change of account.
+const SUID_DUMPABLE: &str = "/proc/sys/fs/suid_dumpable";
+
+/// Refuse where the kernel leaves such a process open to its own account:
+/// `fs.suid_dumpable` 1, a debugging setting. 0, the kernel's default, and 2,
+/// which systemd sets, both close it; anything else is not known to.
+fn no_dumpable_execs(setting: &std::io::Result<String>) -> Result<(), String> {
+    match setting.as_deref().map(str::trim) {
+        Ok("0" | "2") => Ok(()),
+        Ok(other) => Err(format!(
+            "fs.suid_dumpable is {other}, so another program of yours could attach to the \
+             window as it starts and use its root helper. Run: sudo sysctl fs.suid_dumpable=2"
+        )),
+        Err(error) => Err(format!("{SUID_DUMPABLE} cannot be read: {error}")),
+    }
 }
 
 /// The other files of the window's bundle, given its entry `program`

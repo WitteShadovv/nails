@@ -18,8 +18,11 @@
 //!   soft and hard), not dumpable, which also keeps the operator's other
 //!   programs from attaching to it, and `no_new_privs`, so nothing it starts
 //!   afterwards gains privileges. The launcher sets the first and the last
-//!   before it starts the window, but `exec` makes every process dumpable
-//!   again, so the window sets all three itself. On a menu entry's start it
+//!   before it starts the window, and refuses a window whose programs the
+//!   operator can read: the kernel makes a process whose program its account
+//!   cannot read not dumpable at the `exec` itself, so there is no moment at
+//!   which another program can attach. The window sets all three itself all
+//!   the same. On a menu entry's start it
 //!   sets them only once it has started pkexec, which has to become root:
 //!   under `no_new_privs`, `execve` ignores a set-user-ID bit.
 //! - **Its environment**, on a menu entry's start

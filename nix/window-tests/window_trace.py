@@ -71,6 +71,10 @@ OPEN_SECONDS = 30
 PIECE = 24 * 1024
 #: How often the window's bus names are looked up while it is open.
 BUS_POLL_SECONDS = 3
+#: How often the window starts while a program tries to attach to it, and how
+#: many seconds that program tries.
+ATTACH_STARTS = 5
+ATTACH_SECONDS = 40
 #: How long the window's page may take to show on the screen.
 PAGE_SECONDS = 240
 #: What the decoy's page says and nothing else on the screen does.
@@ -384,9 +388,82 @@ class Trace:
         self.machine.succeed(
             f"install -m 0755 {engine} {self.engine} && "
             f"cp -R {window} {root}/gui && chown -R root:root {root}/gui && "
+            f"chmod 0711 {self._programs()} && "
             f"mkdir -p {os.path.dirname(self.config)} && "
             f"printf 'hidden_volume_root = \"%s\"\\n' {root} > {self.config}"
         )
+
+    def _programs(self) -> str:
+        """The window's two programs, which the archive installs 0711."""
+        gui = f"{os.path.dirname(self.engine)}/gui"
+        return f"{gui}/bin/session {gui}/libexec/session"
+
+    def attach(self, program: str) -> None:
+        """No program of the operator's account may attach to the window at any
+        moment of its start: it could take the root helper's pipe. ``program``
+        (attach.c) tries without a pause while the window starts, with Yama's
+        restriction off. The control starts the window with its programs
+        readable and the launcher's judgement waived, where the same tries must
+        succeed. It runs after the phases, which none of this touches."""
+        m = self.machine
+        m.succeed(
+            "scope=/proc/sys/kernel/yama/ptrace_scope; "
+            "if [ -e $scope ]; then echo 0 > $scope; fi"
+        )
+        programs = self._programs()
+        refused = self._attach_while_starting(program, "")
+        self.report["attach"] = {"window": refused}
+        self.keep()
+        assert refused["tried"] > 0, f"no try met the starting window: {refused}"
+        assert refused["attached"] == 0, f"attached to the window: {refused}"
+        # Either program made readable, as a copy out of a Nix store or a
+        # careless chmod leaves it, is refused by its name, with the fix.
+        for loosened in programs.split():
+            m.succeed(f"chmod 0555 {loosened}")
+            rc, out = m.execute(self._gui_command(""))
+            assert (
+                rc != 0 and "untrusted_file" in out and f"chmod go-r {loosened}" in out
+            ), out
+            m.succeed(f"chmod 0711 {loosened}")
+        m.succeed(f"chmod 0755 {programs}")
+        control = self._attach_while_starting(program, "NAILS_TEST_UNJUDGED_FILES=1 ")
+        m.succeed(f"chmod 0711 {programs}")
+        self.report["attach"]["control"] = control
+        self.keep()
+        print(f"attaching to the window as it starts: {self.report['attach']}")
+        assert control["attached"] > 0 and control["pipes"] > 0, (
+            f"the control attached to no readable window: {control}"
+        )
+
+    def _gui_command(self, hook: str) -> str:
+        """``sudo <engine> gui`` with ``hook``, and the gate's waiver until the
+        desktop is admitted."""
+        if not self.admitted:
+            hook += "NAILS_TEST_ADMIT_WINDOW=1 "
+        return self.operator(
+            f"sudo {hook}{self.engine} --config {self.config} --json gui"
+        )
+
+    def _attach_while_starting(self, program: str, hook: str) -> dict[str, int]:
+        """Start and close the window ATTACH_STARTS times while ``program``
+        tries to attach to it, and return what it counted."""
+        m = self.machine
+        out = f"{self.work}/attach.txt"
+        m.succeed(
+            f"rm -f {out}; setsid {self.as_user} {program} {ATTACH_SECONDS}"
+            f" > {out} 2>&1 < /dev/null &"
+        )
+        m.wait_until_succeeds(f"grep -q ready {out}", timeout=30)
+        for _ in range(ATTACH_STARTS):
+            answer = m.succeed(self._gui_command(hook))
+            window = json.loads(answer.strip().splitlines()[-1])["data"]["window_pid"]
+            m.succeed(f"kill {window}")
+            m.wait_until_fails(f"kill -0 {window}", timeout=60)
+        m.wait_until_succeeds(f"grep -q tried {out}", timeout=ATTACH_SECONDS + 60)
+        words = m.succeed(f"grep tried {out}").split()
+        return {
+            key: int(count) for key, count in zip(words[::2], words[1::2], strict=True)
+        }
 
     def gate(self) -> None:
         """The gate, with no hook, where the desktop is not admitted yet: a
@@ -605,10 +682,7 @@ class Trace:
 
     def _window(self, focused: bool) -> dict[str, Any]:
         m = self.machine
-        hook = "" if self.admitted else "NAILS_TEST_ADMIT_WINDOW=1 "
-        out = m.succeed(
-            self.operator(f"sudo {hook}{self.engine} --config {self.config} --json gui")
-        )
+        out = m.succeed(self._gui_command(""))
         opened = json.loads(out.strip().splitlines()[-1])
         assert opened["ok"] is True, opened
         window_pid = opened["data"]["window_pid"]

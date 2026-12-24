@@ -280,6 +280,10 @@ in
             exit 1
           }
         done
+        for file in bin/session libexec/session; do
+          mode=$(tar -tvzf ${nails-release}/nails-*.tar.gz "$dir/gui/$file" | cut -c1-10)
+          [ "$mode" = -rwx--x--x ] || { echo "gui/$file is $mode in the archive, not -rwx--x--x" >&2; exit 1; }
+        done
         [ -x "$dir/gui/bin/session" ] || { echo "the archive has no gui/bin/session" >&2; exit 1; }
 
         forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
