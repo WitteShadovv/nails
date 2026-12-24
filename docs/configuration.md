@@ -66,8 +66,10 @@ line that names the file and the place (exit 3).
 
 `config set` and `config unset` write only on the volume the running `nails`
 lies on, and refuse a file anywhere else, a link on the way to it, and a change
-that would leave the file invalid. Run them in a session: on the decoy the
-command line would reach the decoy's journal.
+that would leave the file invalid. They also refuse where the volume has no such
+file yet, and in a session, where the volume is the running system itself: edit
+`/config/nails.toml` there with an editor. That is the better way, since on the
+decoy the command line would reach the decoy's journal.
 
 ### Path rules
 
