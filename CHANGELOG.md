@@ -90,13 +90,11 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
   saw on the network are outside NAILS
   ([residue catalog](docs/residue-catalog.md)).
 - The write fence stops programs, not a root user of the session who sets out to undo it.
-- On a cloned system the Ctrl+Alt+Backspace chord and the lid end nothing, and with KDE Plasma the
-  lid can end nothing: use `emergency`.
 - `unfence` can open a decoy disk that the session's kernel found late, a slow USB disk for one:
   check the name in `media` before you open a disk.
 - In Tor mode (NixOS), the desktop user may reach the network past the packet filter through
   NetworkManager.
-- `init --clone` replaces whatever is at `<volume>/nails`.
+- `init --clone` refuses when something else is at `<volume>/nails` (`init-link-taken`).
 - The window opens in a session. On the decoy no desktop has passed its trace test, so it opens
   on none.
 - The other open findings of the last review are listed in the

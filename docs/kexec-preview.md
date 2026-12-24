@@ -169,9 +169,10 @@ mkdir -p /run/data/etc/nails && tee -a /run/data/etc/nails/kexec.conf
 closes the volume again, and you can run it with `activate`. Another fix
 that is one command goes in the same place, with `/run/data` as the mount point.
 
-The programs of this line (`sudo`, `unshare`, `sh`, `cryptsetup`, `mount`) start
-before NAILS does. On a root file system that records access times they get a new
-one, which dates the entry: mount the decoy's root `noatime`.
+The programs of this line run outside NAILS: `sudo`, `unshare`, `sh`, `mkdir`,
+`cryptsetup` and `mount` before it, and `mountpoint` after `activate` has handed
+over. On a root file system that records access times they get a new one, which
+dates the entry: mount the decoy's root `noatime`.
 
 Turn the desktop's automount of encrypted and removable disks off long before
 the first unlock. If the desktop mounts the mapping all the same, it does so in
@@ -1074,7 +1075,9 @@ and the session adds one:
   says so and, without `--kernel` and outside lockdown, offers once the newest
   other kernel that arrived (`[Y/n]`, Enter takes it), but only when that
   kernel can boot from the volume. A Nix profile boots its one kernel, and a
-  removed kernel cannot boot, so there is no offer then. Otherwise it says when
+  removed kernel cannot boot, so there is no offer then. An `activate` that
+  stopped after it had unmounted the volume leaves such an entry too, though
+  nothing is wrong with its kernel. Answer `n` then. Otherwise it says when
   the last entry did not arrive. On a key with no entry at all it announces a
   trial: wait, the computer turns off by itself within about ten minutes; do
   not hold the power button before that. With an update waiting it gives the two
