@@ -163,12 +163,17 @@ What the trace test does not cover, and what follows from how the window runs:
   the installer adds. Software you installed yourself is not covered: a
   clipboard manager, a program that logs or records windows, a shell extension
   or an indexer may keep a trace of the window that the test never saw.
-- When you close the terminal that started the window, systemd may log how much
-  memory and CPU time that terminal's scope used, the window's share included.
-  The line names no program, and the journal has to be in RAM for the window to
-  open at all.
+- When the terminal's scope that started the window ends, systemd may log how
+  much memory and CPU time it used, the window's share included. The line names
+  no program, and the test compares it with the line an ordinary command of the
+  same use leaves.
 - systemd's timers and cron are masked on Debian and Fedora while the test runs,
-  as each would fall into one phase alone.
+  and the software centre's daily refresh runs before it, as each would fall
+  into one phase alone. On your desktop such a job can run while the window is
+  open. One that records which programs run (process accounting, `atop`, a
+  monitoring agent) then records the window as `session` and its helper with the
+  path of `nails`, as it would record any `nails` command. Turn such a recorder
+  off before you open the window.
 - Nothing is walked after the desktop session ends: what the desktop writes
   only at logout is not compared. On the distributions other than NixOS the
   files are searched, after the logout, for the text the test typed, and for
