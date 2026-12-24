@@ -119,20 +119,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "cryptsetup_version"
-path = "fuzz_targets/cryptsetup_version.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "kernel_config_gzip"
-path = "fuzz_targets/kernel_config_gzip.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "autologin"
 path = "fuzz_targets/autologin.rs"
 test = false
