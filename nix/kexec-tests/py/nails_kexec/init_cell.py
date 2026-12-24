@@ -21,6 +21,8 @@ Two boots of the decoy, each under a window over every writable drive:
    not the card's own). QEMU's record of the network then says the same from
    outside: every frame of the session comes from the decoy's card and IPv6
    addresses, and its DHCP messages are the decoy's, option by option. The
+   decoy gives its address back at the entry as it did at the power-off of
+   the first boot. The
    strict phase (from the decoy's last userspace instant) is judged by the
    strict verdict, with the canary scan. The flow
    cells judge ``activate``'s own ``decoy-down`` phase against a control;
@@ -388,10 +390,11 @@ def setup(
     init: Init,
     work: Path,
     log: Callable[[str], None],
-) -> tuple[flow.Boot, list[str]]:
+) -> tuple[flow.Boot, list[str], int]:
     """The setup boot; its drives, and its failures."""
     layout = load_layout(Path(inputs.layout))
-    boot = flow._boot(create_machine, inputs, work, "setup", log)
+    dump = work / "setup.pcap"
+    boot = flow._boot(create_machine, inputs, work, "setup", log, dump=dump)
     machine = boot.machine
     failures: list[str] = []
     _prepare(machine, layout, init)
@@ -471,6 +474,7 @@ def setup(
         nixos=False,
         timeout=INIT_WAIT,
     )
+    running = len(list(wire.read_pcap(dump)))
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
     boot.window.wait_for_power_off(boot.qmp, timeout=flow.POWER_OFF)
     reads = boot.window.finish(boot.qmp)
@@ -488,7 +492,9 @@ def setup(
     log(f"{said} setup items: {sorted(setup_items)}")
     log(f"{said} idle items: {sorted(idle_items)}")
     failures += beyond_idle(setup_items, idle_items)
-    return boot, failures
+    ordinary = wire.releases(list(wire.read_pcap(dump))[running:])
+    log(f"{said} DHCP releases at an ordinary power-off: {ordinary}")
+    return boot, failures, ordinary
 
 
 def session(
@@ -498,8 +504,10 @@ def session(
     work: Path,
     log: Callable[[str], None],
     after: flow.Boot,
+    ordinary: int,
 ) -> tuple[list[str], verdict.Verdict]:
-    """The session boot from the setup's drives."""
+    """The session boot from the setup's drives. ``ordinary`` is how many DHCP
+    releases the decoy sent at its own power-off."""
     layout = load_layout(Path(inputs.layout))
     failures: list[str] = []
     token = f"kexec-canary-{secrets.token_hex(16)}"
@@ -537,6 +545,7 @@ def session(
         if status != 0:
             failures.append(f"check ended {status} on a decoy activate enters from")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+        running = len(list(wire.read_pcap(dump)))
         machine.execute(
             f"(printf 'yes\\n' | {flow._scoped(f'{PROGRAM} activate')}) "
             "</dev/null >/dev/ttyS0 2>&1 &"
@@ -544,6 +553,9 @@ def session(
         flow._at_hold(boot, verdict.STRICT_PHASE)
         # The decoy sends nothing more: its card is let go before the hold.
         before = len(list(wire.read_pcap(dump)))
+        entry = wire.releases(list(wire.read_pcap(dump))[running:])
+        log(f"{bitmaps.MARK}: init: DHCP releases at the entry: {entry}")
+        failures += wire.releases_apart(ordinary, entry)
         machine.connected = False
         machine.connect()
         machine.wait_for_unit("multi-user.target")
@@ -643,12 +655,12 @@ def run(
     init = Init.load(path)
     work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-init"
     work.mkdir()
-    after, failures = setup(create_machine, inputs, init, work, log)
+    after, failures, ordinary = setup(create_machine, inputs, init, work, log)
     if failures:
         for failure in failures:
             log(f"kexec init: {failure}")
         raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
-    more, judged = session(create_machine, inputs, init, work, log, after)
+    more, judged = session(create_machine, inputs, init, work, log, after, ordinary)
     failures += more
     for failure in failures:
         log(f"kexec init: {failure}")

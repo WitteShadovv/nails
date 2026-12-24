@@ -302,6 +302,24 @@ def dhcp_message(raw: bytes) -> dict[str, str] | None:
     return found
 
 
+def releases(raws: Iterable[bytes]) -> int:
+    """How many DHCP releases ``raws`` hold: the word by which a client that
+    ends gives its address back."""
+    return sum((dhcp_message(raw) or {}).get("type") == "7" for raw in raws)
+
+
+def releases_apart(ordinary: int, entry: int) -> list[str]:
+    """How a DHCP server could tell an entry from an ordinary power-off of the
+    same decoy, by the releases each sent. The cell's decoy runs networkd,
+    which sends one when it stops: an ordinary power-off without one is a
+    record that shows nothing."""
+    if not ordinary:
+        return ["wire: the decoy's ordinary power-off sent no DHCP release"]
+    if (ordinary > 0) != (entry > 0):
+        return ["wire: the entry sent no DHCP release, an ordinary power-off does"]
+    return []
+
+
 @dataclass(frozen=True)
 class Seen:
     """What the network saw of one system: the card addresses its frames
