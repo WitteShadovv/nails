@@ -78,7 +78,7 @@ toml_edit = { version = "0.25.17", default-features = false, features = ["parse"
 # 0.2.30 in jiff's printing code among them, and Dependabot would move the
 # lock to the newest release anyway, unless an exact pin held back every
 # later fix too.
-jiff = { version = "0.2.42", default-features = false, features = ["alloc"] }
+jiff = { version = "1.1.1", default-features = false, features = ["alloc"] }
 
 # Atomic file operations (NFR13)
 tempfile = "3.10"
@@ -107,7 +107,7 @@ insta-cmd = "0.7.0"
 # fixtures the E2E suite uses are enforced here against real command output.
 # `default-features = false` drops the HTTP/file `$ref` resolvers and the format
 # assertions the fixtures do not rely on.
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }
 
 # Compile-time code policy shared by every crate and target. `unsafe_code` is
 # denied: each production unsafe site opts in with a scoped
