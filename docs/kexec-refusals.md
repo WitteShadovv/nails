@@ -197,6 +197,8 @@ same.
 | Identifier | When | What to do |
 |---|---|---|
 | `backend-detect` | Discards are allowed on the volume, or a trim could reach it. | Open the volume without `--allow-discards` and with no stored `allow-discards` flag. |
+| `backend-entries` | A line of the decoy's `/etc/fstab` or `/etc/crypttab` opens or mounts the volume (`noauto` too), or may: its path cannot be told, or it is not written plainly. | Remove the line, or write it plainly as the text says. Earlier copies of the file can remain on the disk. |
+| `backend-partition-type` | The volume's partition is on a disk the decoy boots from and has a GPT type systemd mounts or uses as swap (`/home`, `/srv`, `/var`, `/var/tmp`, swap). Other types systemd knows warn. | Give the partition the generic Linux type with the command the text names, from where setup happens. |
 | `crash-collector` | A crash store would keep a record on this system. | Restart to clear the kernel's crash state, and turn off the store the text names. For ERST, add `erst_disable` to the kernel command line ([how, by distribution](kexec-install.md)). |
 | `crash-kernel` | A crash kernel is loaded. | Turn kdump off (unload its kernel, disable its service), then restart. |
 | `crash-reporter` | apport runs; kerneloops runs while every user may read the kernel log; abrt did not stop. | Stop and disable the reporter the text names. |

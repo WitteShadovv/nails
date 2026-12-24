@@ -255,6 +255,24 @@ fn the_registry_runs_the_kept_checks_in_their_pinned_order() {
     assert!(!KEPT.contains(&"pending-offline-update"));
 }
 
+/// `activate` shows the refusals of the decoy's lines and of the partition's
+/// type with their text: no word of them is one [`plain`] withholds.
+#[test]
+fn the_refusals_of_the_volumes_traces_are_shown() {
+    for text in [
+        "backend-entries: refused: The decoy's configuration names the volume at /mnt/data: \
+         /etc/crypttab: 'data /dev/sdb' (it opens the volume at /mnt/data or a device it is \
+         stored on). Such an entry is stored on the decoy, where an examination reads it, and \
+         can open or mount the volume at boot.",
+        nails_core::preflight::backend_entries::REMEDIATION,
+        nails_core::preflight::backend_entries::STORAGE_OF_ITS_OWN,
+        nails_core::preflight::backend_entries::REMOVE_AND_MOVE,
+        nails_core::preflight::backend_entries::UNTOLD,
+    ] {
+        assert!(!plain(text).contains("details not shown"), "{text}");
+    }
+}
+
 #[test]
 fn a_failed_check_refuses_and_a_warning_does_not() {
     let results = [
