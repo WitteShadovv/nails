@@ -6,7 +6,7 @@
 //! that enter a verb return early as root, where the verb would go on.
 
 use super::*;
-use nails_teardown::test_support::write_executable;
+use nails_sys::test_support::write_executable;
 
 fn is_root() -> bool {
     rustix::process::geteuid().is_root()
