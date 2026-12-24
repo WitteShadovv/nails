@@ -1494,8 +1494,9 @@ fn with_the_flag_a_key_file_or_header_in_the_roots_folder_or_on_its_device_fails
         assert_eq!(
             result.message(),
             may_name_the_volume(&format!(
-                "/etc/crypttab: 'vault /dev/vdc' (NAILS reads only plain lines, and it gives \
-                 {option}, an option whose effect NAILS does not read)"
+                "/etc/crypttab: 'vault /dev/vdc' (NAILS reads only plain lines, and {} and it \
+                 gives {option}, an option whose effect NAILS does not read)",
+                Unplain::MoreFields.reason()
             )),
             "{crypttab}"
         );
