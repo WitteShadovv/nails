@@ -754,7 +754,7 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
     let ready = tools::find(None, "busctl")
         .ok_or_else(|| Refusal::new("tools", "no busctl"))
         .and_then(|busctl| activate::ready(&busctl, tools::find(None, "systemctl").as_deref()));
-    report.step("shutdown-blockers", "logind would take the reboot", ready);
+    report.step("shutdown-blockers", "logind would take the power-off", ready);
     report
 }
 

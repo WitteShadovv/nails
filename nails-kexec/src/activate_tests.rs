@@ -291,7 +291,7 @@ fn the_login_is_asked_of_logind_for_a_logins_scope_only() {
 }
 
 /// The questions to logind before the keys are formed: each thing it
-/// would refuse the reboot for refuses here, and so does no answer.
+/// would refuse the power-off for refuses here, and so does no answer.
 #[test]
 fn what_logind_would_refuse_the_reboot_for_refuses_before_the_keys() {
     let quiet = || Some(Vec::<String>::new());

@@ -40,7 +40,7 @@
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
 //!      listed, the operator confirms, and logind is asked once more whether
-//!      anything stands in the way of the reboot, the attached disks and
+//!      anything stands in the way of the power-off, the attached disks and
 //!      the marks on the volume's file system are judged again; then the
 //!      host name, the machine-id and the network settings are put on the
 //!      volume;

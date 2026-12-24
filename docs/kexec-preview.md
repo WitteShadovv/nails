@@ -1687,7 +1687,7 @@ refuse. These cells run on NixOS only.
 - Every flow cell with an entry first runs `activate` straight from a service, where it
   must refuse up front. It also runs `activate` with signals at its question. There the interrupt
   key must cancel, and the quit key and the terminal's hangup and stop keys must do
-  nothing. The guard must leave within 15 s of the reboot call, at the shutdown's
+  nothing. The guard must leave within 15 s of the power-off call, at the shutdown's
   SIGTERM.
 - The cell `kexec-flow-p1` ends boots in the decoy's own power-off. In one, `activate` is
   killed right after the final load and the guard powers off. In another, logind denies
@@ -1812,7 +1812,7 @@ refuse. These cells run on NixOS only.
   fire (real root, CI's `privileged-mounts` job).
 - Two endings stay with the unit tests of `nails-kexec`, since the harness
   cannot place them without a hook in the binary or a race:
-  - A signal during the close or between the load and the reboot call. The close takes
+  - A signal during the close or between the load and the power-off call. The close takes
     under a tenth of a second, that stretch tens of milliseconds. The tests of `finish`
     pin all three of its cancel checks.
   - The guard killed before `activate`'s last look at it. One killed after that look lets
