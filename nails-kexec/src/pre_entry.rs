@@ -494,14 +494,22 @@ pub fn smartd_defaults(program: &[u8]) -> Vec<&'static str> {
     SMARTD_KINDS.into_iter().filter(shown).collect()
 }
 
+/// The largest program file read as a smartd's: every build is far below it.
+/// Any account can run a file of any size under that name.
+const SMARTD_MAX: u64 = 64 << 20;
+
 /// [`smartd_defaults`] of the program file `exe` (`/proc/<pid>/exe`), read
-/// with `O_NOATIME`; [`SMARTD_UNREAD`] when it does not read.
+/// with `O_NOATIME`; [`SMARTD_UNREAD`] when it does not read or is larger
+/// than [`SMARTD_MAX`].
 fn defaults_of(exe: &Path) -> Vec<&'static str> {
     let read = || -> io::Result<Vec<u8>> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
         let fd = with_noatime(|more| rustix::fs::open(exe, flags | more, Mode::empty()))?;
         let mut bytes = Vec::new();
-        std::fs::File::from(fd).read_to_end(&mut bytes)?;
+        std::fs::File::from(fd).take(SMARTD_MAX + 1).read_to_end(&mut bytes)?;
+        if !u64::try_from(bytes.len()).is_ok_and(|read| read <= SMARTD_MAX) {
+            return Err(io::Error::other("larger than a smartd"));
+        }
         Ok(bytes)
     };
     read().map_or_else(|_| SMARTD_UNREAD.to_vec(), |bytes| smartd_defaults(&bytes))

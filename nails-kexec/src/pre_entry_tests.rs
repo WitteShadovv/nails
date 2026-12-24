@@ -296,6 +296,21 @@ fn a_running_smartd_refuses_by_its_builds_defaults_unless_both_are_off() {
     assert_eq!(defaults_of(&dir.path().join("none")), SMARTD_UNREAD, "unread counts as both");
 }
 
+/// Any account can run a file of any size under smartd's name. One larger
+/// than a smartd is not read to its end into this program's locked memory:
+/// it counts as unread, whatever its start holds.
+#[test]
+fn a_program_larger_than_a_smartd_counts_as_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("exe");
+    std::fs::write(&exe, ARCH).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&exe).unwrap();
+    file.set_len(SMARTD_MAX).unwrap();
+    assert!(defaults_of(&exe).is_empty(), "the largest file still read");
+    file.set_len(SMARTD_MAX + 1).unwrap();
+    assert_eq!(defaults_of(&exe), SMARTD_UNREAD);
+}
+
 /// The help lines of a smartd after 7.5: built with a default place for its
 /// JSON state, and without one.
 const JSON_DEFAULT: &[u8] =
