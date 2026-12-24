@@ -253,7 +253,7 @@ same.
 | `clock` | The hardware clock is held open, does not read, stands, runs slow or was set back. | End the program that holds `/dev/rtc0`; after a switch between UTC and local time, restart once. |
 | `close-align` | The volume's range does not lie on whole blocks. | Check the partition table; recreate the volume aligned. |
 | `crypt-cipher` | A crypt layer uses a mode the entry refuses (LRW). | Use a volume with another mode, such as `aes-xts-plain64`. |
-| `crypt-feature` | A crypt layer uses a feature this version does not map (an integrity layer, for one). | Open it without that feature. |
+| `crypt-feature` | A crypt layer uses an option this version does not map. | Open it without that feature. |
 | `crypt-iv` | A crypt layer uses an IV mode the entry cannot carry. | Use a volume with another mode. |
 | `crypt-keyring` | A crypt layer's key is in the kernel keyring. | Open with `--disable-keyring`, or run on a terminal so `activate` can refresh it. |
 | `disk-driver` | The volume's disk needs a driver the entry cannot load. | Use a disk on another controller. |
@@ -266,8 +266,8 @@ same.
 | `management-log` | The computer has a management controller (IPMI), whose log the settings do not accept. | `accept-controller-log <uuid>` in the settings file, or another computer. |
 | `iommu-off` | No working IOMMU guards the disk. | Turn it on in the firmware and on the kernel command line. |
 | `nvme-other` | Another NVMe controller cannot be kept from its driver (behind VMD, not a PCI function, two on one function). | Unplug it, or put the volume on the only one. |
-| `stack-disk` | The volume's disk could not be told. | Read the text. |
-| `stack-not-crypt` | The volume is not dm-crypt over a partition or a whole disk. | Use such a volume, with nothing else between. |
+| `stack-disk` | The crypt layers do not lie on a partition or a whole disk of a physical disk: the volume is in an encrypted container file or on Linux software RAID (md), or its range does not fit its partition. | Use a volume on a partition or a whole disk. With a container file, starting the program from it can already have changed the file's access time ([why](backends.md#container-files)). |
+| `stack-not-crypt` | The volume is not dm-crypt alone: it has no crypt layer, or there is LVM, multipath, dm-integrity (LUKS2 with its integrity option too) or another device-mapper layer above or below it. | Use dm-crypt over a partition or a whole disk, with nothing else between. |
 | `stack-unreadable` | The volume's crypt stack could not be read. | Read the text. |
 | `storage-attached` | A disk that can be unplugged holds media. | Unplug it, or eject the disc. |
 | `storage-unreadable` | The attached disks could not be read. | Read the text. |

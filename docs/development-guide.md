@@ -44,10 +44,9 @@ Most of the suite is unprivileged and runs with a plain `cargo test
 --workspace`: it drives file system logic through `MockFilesystem` and temporary
 directories, so it needs no root.
 
-A second tier exercises the real mount path — a live overlayfs with bind and
-tmpfs submounts, a lazy unmount of a busy overlay and reverse-order teardown,
-and `RealFilesystem`'s mount queries against the kernel's own table — without
-root: each test re-runs itself as root of an unprivileged user + mount
+A second tier runs against the real kernel without root: how mounts behave and
+read back from the kernel's own table, `RealFilesystem`'s mount queries, and how
+the entry reads the decoy's `/boot`: each test re-runs itself as root of an unprivileged user + mount
 namespace (`nails_core::test_support::Rerun`). The mount-query contract
 (`nails-core/tests/filesystem_contract.rs`), `privileged_mounts.rs`,
 `kernel_semantics.rs`, `nails-kexec/tests/boot_mounts.rs` and the `kernel_tests` modules run this way in the normal
@@ -89,9 +88,8 @@ let env = RuntimeEnv::empty()
     .with_sudo_uid("1000");
 let user = TargetUser::resolve_with(&env)?;
 
-// Managers carry their own snapshot.
-let manager = NailsManager::new(fs, config, state_path)
-    .with_runtime_env(env.clone());
+// The verifier takes the snapshot too.
+let verifier = Verifier::new(fs).with_runtime_env(&env);
 ```
 
 The test-only knobs (`NAILS_TEST_RUNTIME` and `NAILS_TEST_ENFORCE_ROOT`) live
@@ -101,8 +99,7 @@ test that exercises a leaf helper scopes a snapshot to its own thread with
 child's variables on the `Command` and the child reads them once with
 `RuntimeEnv::from_process_env` and installs them, exactly as `main` does. Never
 call `std::env::set_var` or `remove_var`, and never change the working directory
-in a test; the relative-flake tests, for example, spell their refs relative to
-the shared working directory.
+in a test.
 
 A shuffled run catches a test that depends on another test's leftovers. The
 shuffle flag is unstable in libtest, so it needs `RUSTC_BOOTSTRAP` on the pinned

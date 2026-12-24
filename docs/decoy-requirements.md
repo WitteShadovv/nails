@@ -50,6 +50,9 @@ computer afterwards.
 | On NixOS, an `/etc/nixos` that names the volume or NAILS | `suspicious-nails-reference` | The same. |
 | The volume on a disk the decoy boots from, in a partition typed as swap, `/home`, `/srv`, `/var` or `/var/tmp` | `backend-partition-type` | systemd can mount or use it at the decoy's next boot. |
 | The volume mounted a second time | `hidden-volume` | The decoy's desktop and indexers can read it there. |
+| The volume in an encrypted container file | `stack-disk` | Its blocks lie in a file of the decoy. Starting `nails` from it can already have changed that file's access time on the decoy's disk ([backends.md](backends.md#container-files)). |
+| The volume on Linux software RAID (md) | `stack-disk` | The entry opens a volume on one physical disk only. |
+| LVM, multipath or dm-integrity above or below the volume's crypt layer | `stack-not-crypt` | The entry carries crypt layers only. |
 | Discards allowed on the volume | `backend-detect` | They can show or destroy hidden data ([backends.md](backends.md#discards-trim)). |
 
 What could stop the restart is refused too: a program that blocks the shutdown

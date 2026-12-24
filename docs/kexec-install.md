@@ -91,8 +91,9 @@ it needs; the identifier is what it prints when one is missing.
 ### The volume
 
 The volume is an empty ext4 file system on dm-crypt over a partition or a
-whole disk, with nothing else between (`stack-not-crypt`). Do not allow
-discards on it (`backend-detect`).
+whole disk, with nothing else between (`stack-not-crypt`), and not in a
+container file or on software RAID (`stack-disk`). Do not allow discards on it
+(`backend-detect`).
 
 **Once, on another computer** or a live system, never on the decoy, where making
 it leaves traces ([why](operator-guide.md#where-setup-happens)). With LUKS2:
@@ -114,7 +115,7 @@ reads the disk sees it, and `activate` refuses it (`visible-header`) until the
 settings file accepts it. A VeraCrypt volume, plain dm-crypt and a LUKS volume
 with its header kept apart have no such header. The cipher must be one the
 entry carries, such as LUKS2's default `aes-xts-plain64`, with no integrity
-layer (`crypt-cipher`, `crypt-feature`, `crypt-iv`). Other volume types are in
+layer (`crypt-cipher`, `crypt-iv`, `stack-not-crypt`). Other volume types are in
 [backends.md](backends.md).
 
 ### The programs

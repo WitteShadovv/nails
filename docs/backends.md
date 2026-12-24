@@ -27,7 +27,9 @@ and nothing else between them.
 | VeraCrypt volume opened by VeraCrypt itself with the kernel's dm-crypt, Argon2id included | yes | `kexec-fence-v2`, `kexec-flow-v2` |
 | Plain dm-crypt | yes | `kexec-fence-f2` |
 | LUKS with a detached header | yes, by its design | nothing |
-| A container file; LVM or md under or over the crypt layer; an integrity layer; LRW mode | no (`stack-not-crypt`, `crypt-feature`, `crypt-cipher`) | |
+| An encrypted container file, or crypt layers on Linux software RAID (md) | no (`stack-disk`) | |
+| LVM, multipath or dm-integrity above or below the crypt layer, LUKS2 with its integrity option included; md above it | no (`stack-not-crypt`) | |
+| LRW mode | no (`crypt-cipher`) | |
 | xfs, btrfs, f2fs, ZFS, FUSE and network file systems | no | |
 | A disk behind Thunderbolt or USB4 | no (`disk-tunnel`) | |
 
@@ -171,7 +173,12 @@ that space changed which should have been unused. That is
 
 ### Container files
 
-NAILS takes none. A container file on the decoy also shows by its size and its
+NAILS takes none (`stack-disk`), and the refusal comes too late to leave no
+trace. Mounting the volume writes to the file. Starting `nails` from it reads
+the file, which on most systems already changes the file's access time on the
+decoy's disk, before the program can refuse. So do not try it out on the decoy.
+
+A container file also shows by its size and its
 timestamps, and a copy-on-write file system keeps old versions of it.
 VeraCrypt 1.26.6 to 1.26.28 could write plain zero sectors into a new container
 file that holds a hidden volume
