@@ -474,7 +474,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         mitigation: "Mount the decoy root noatime, which leaves the links' access times alone too, run check as root, start NAILS from a shell that is root already, and run nails recover after an interrupted activation.",
         doc_anchor: "operator-guide.md#what-check-touches",
         e2e: E2e::None(
-            "asserted by the access-time scenario under nix/distro-tests (a Debian 13 decoy mounted relatime, and Fedora 44 and 45 ones with SELinux enforcing), run on a KVM host outside the NixOS e2e suite: it lists these links and fails on any other read of the decoy disk by check and activation, for an operator account named as sudo names it, that a plain soft-reboot does not make, though it may not see a read of /etc/selinux/config, which it does not age",
+            "the access-time scenario of nix/distro-tests, which asserted this on Debian 13, Fedora 44 and Fedora 45, went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
         residual: true,
         conclusion: None,
@@ -516,7 +516,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         mitigation: "Every session ends in a power-off. Leave the machine off for a few minutes before you hand it over.",
         doc_anchor: "threat-model.md#residual-channels",
         e2e: E2e::None(
-            "asserted against a power cycle past five minutes of uptime by the cross-distro login- and boot-record test under nix/distro-tests (Debian 13, Ubuntu 24.04, Fedora 44 and Fedora 45), run on a KVM host outside the NixOS e2e suite",
+            "the cross-distro login- and boot-record test of nix/distro-tests, which asserted this on Debian 13, Ubuntu 24.04, Fedora 44 and Fedora 45, went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
         residual: true,
         conclusion: None,
@@ -685,7 +685,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         mitigation: "Session writes land in the upper; on a persistent decoy, use the decoy normally after a session so its own clock activity follows the stamp.",
         doc_anchor: "decoy-requirements.md#session-time-records",
         e2e: E2e::None(
-            "no test asserts it on its own; the Fedora admission gate holds what a session and the power-off that ends it change on the decoy disk, /var/lib/chrony among it, against what a plain soft-reboot and a power cycle change",
+            "no test asserts it on its own; Fedora's admission gate of nix/distro-tests, which held /var/lib/chrony among what a session changes on the decoy disk, went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
         residual: true,
         conclusion: None,
@@ -750,7 +750,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         mitigation: "Keep the overlay upper on the hidden volume, which NAILS enforces, so a decoy snapshot never captures a session's writes; disable the snapper timeline timer on the decoy if you want no snapshot dating the machine's activity.",
         doc_anchor: "decoy-requirements.md#session-time-records",
         e2e: E2e::None(
-            "asserted on a btrfs decoy with snapper by the cross-distro forensic probe once those images boot",
+            "no test asserts it yet; the cross-distro forensic probe is to, on a btrfs decoy with snapper, once those images boot",
         ),
         residual: true,
         conclusion: None,
@@ -774,7 +774,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         mitigation: "Full-disk encryption on the decoy keeps old extents as ciphertext; power off after the session. A rehearsal on a compressed or copy-on-write decoy is inconclusive by design, and `nails rehearse` says so rather than reporting it clean.",
         doc_anchor: "threat-model.md#residual-channels",
         e2e: E2e::None(
-            "the compressed-storage verdict is unit-tested, and the rehearsal of the Fedora admission gate under nix/distro-tests, a suite run by hand, gives it after a clean session on the compressing btrfs roots of Fedora 44 and 45; a live rehearsal on an f2fs decoy is a follow-up on hardware with that filesystem",
+            "the compressed-storage verdict is unit-tested; the rehearsal of Fedora's admission gate of nix/distro-tests, which gave it on Fedora 44 and 45, went with the soft-reboot engine; no kexec cell asserts this row yet",
         ),
         residual: true,
         conclusion: None,

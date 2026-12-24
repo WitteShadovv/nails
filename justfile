@@ -474,15 +474,12 @@ stress iterations="10":
 # excludes them, with their reasons, from every cargo-mutants run, the in-diff
 # lane's too.
 mutants_dirs := "nails-base/src/state " + \
-    "nails-teardown/src/whole_root " + \
-    "nails-session/src/session"
+    "nails-teardown/src/whole_root"
 # Files of the sweep that left those directories with the leaf modules
 # (nails-sys), swept as before the move.
 mutants_files := "nails-sys/src/session_end.rs " + \
     "nails-sys/src/unit_name.rs"
-mutants_skipped := "nails-teardown/src/whole_root/carry.rs " + \
-    "nails-teardown/src/whole_root/decoy_mounts.rs " + \
-    "nails-teardown/src/whole_root/disk_guard.rs " + \
+mutants_skipped := "nails-teardown/src/whole_root/disk_guard.rs " + \
     "nails-teardown/src/whole_root/kernel_helpers.rs " + \
     "nails-teardown/src/whole_root/kill.rs " + \
     "nails-teardown/src/whole_root/network.rs " + \
@@ -491,16 +488,7 @@ mutants_skipped := "nails-teardown/src/whole_root/carry.rs " + \
     "nails-teardown/src/whole_root/run_scrub.rs " + \
     "nails-teardown/src/whole_root/runtime_units.rs " + \
     "nails-teardown/src/whole_root/switch_refusal.rs " + \
-    "nails-teardown/src/whole_root/transition.rs " + \
-    "nails-session/src/session/checks.rs " + \
-    "nails-session/src/session/layout.rs " + \
-    "nails-session/src/session/leave.rs " + \
-    "nails-session/src/session/network_state.rs " + \
-    "nails-session/src/session/nixos.rs " + \
-    "nails-session/src/session/persona.rs " + \
-    "nails-session/src/session/store.rs " + \
-    "nails-session/src/session/systemd.rs " + \
-    "nails-session/src/session/units.rs"
+    "nails-teardown/src/whole_root/transition.rs"
 
 # Mutate the state machine and the teardown/session decision cores and check
 # the tests catch each mutation. Heavy, so it runs weekly in scheduled.yml
@@ -519,7 +507,7 @@ mutants shard="" shards="":
     # cargo-mutants creates the --output directory but not its parents, and a
     # fresh checkout has no target/ yet.
     mkdir -p target/mutants
-    scope=(--package nails-base --package nails-sys --package nails-teardown --package nails-session)
+    scope=(--package nails-base --package nails-sys --package nails-teardown)
     for dir in {{ mutants_dirs }}; do
         scope+=(-f "$dir/**/*.rs")
     done

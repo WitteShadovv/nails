@@ -1,0 +1,11 @@
+UUID=AB /boot vfat umask=0077 0 2
+/dev/vda3 /home ext4 defaults 0 2
+/dev/vda4 /srv ext4 ro 0 2
+/dev/vda5 /opt ext4 defaults 0 2
+/dev/vda6 /var/cache ext4 noauto 0 0
+/dev/mapper/data /mnt/data ext4 defaults 0 2
+LABEL=ллллллллллллkллл20 0
+sub ext4 defaults 0 2
+store /nix/.ro-store 9p trans=virt\\ 0 0
+/dev/vda7 none swap sw 0 0
+UUID=0a-1b none swap sw 0 0
