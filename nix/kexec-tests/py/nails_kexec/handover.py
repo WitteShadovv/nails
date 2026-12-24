@@ -8,12 +8,22 @@ owns. The entry lets every network function go before the kexec, so no such
 write may happen. QEMU's e1000e model traces each step, and this module
 counts, per kexec, the receive writes in that window:
 
-- the next kernel's enumeration writes 0x403 to the card's PCI command
-  register (``pci_cfg_write e1000e ... @0x4 <- 0x403``, its last such write
-  in the trace marks the next kernel);
-- its driver then sets bus mastering (``@0x4 <- 0x7``): the window opens;
+- the next kernel's enumeration tests the card's PCI command register
+  (``pci_cfg_write e1000e ... @0x4 <- ...``): with bus mastering off, it
+  flips the interrupt disable bit of the value it found and writes that
+  value back (:func:`_probes`);
+- its driver then sets the bus master bit: the window opens;
 - its first MAC reset (``e1000e_core_ctrl_sw_reset``) closes it;
 - each ``e1000e_rx_written_to_guest`` in between is one stale receive write.
+
+Only those two bits are read. The rest of the register depends on the
+firmware: the decoy's kernel found 0x7 there with edk2 202608 and 0x0 with
+202611. With 202611 the decoy's own start reads like the next kernel's, so
+:func:`count` takes the point in the trace where the decoy was still up. The
+first start after it is the next kernel's. A point taken before the decoy's
+own start would count that one, so :func:`running` must hold for the lines
+before it. The cell has one e1000e: a second card's lines would be read as
+the same card's.
 
 The cell runs with ``-trace`` for those events and inbound traffic during
 the kexec, and fails unless the count is 0 and the window was seen; the
@@ -46,9 +56,6 @@ EVENTS = (
     "e1000e_core_ctrl_sw_reset",
 )
 
-ENUMERATE = "@0x4 <- 0x403"
-BUS_MASTER = "@0x4 <- 0x7"
-
 
 @dataclass(frozen=True)
 class Handover:
@@ -69,37 +76,65 @@ def _card(line: str) -> bool:
     return "pci_cfg_write e1000e" in line
 
 
-#: The command register write of the card, and its bus master bit.
+#: The command register write of the card, its bus master bit and its
+#: interrupt disable bit.
 _COMMAND = re.compile(r"@0x4 <- (0x[0-9a-f]+)\b")
 _MASTER = 0x4
+_INTX_DISABLE = 0x400
+
+
+def _writes(lines: list[str]) -> list[tuple[int, int]]:
+    """The writes of the card's command register: line index and value."""
+    found = ((i, _COMMAND.search(line)) for i, line in enumerate(lines) if _card(line))
+    return [(i, int(m.group(1), 16) & 0xFFFF) for i, m in found if m is not None]
+
+
+def _probes(writes: list[tuple[int, int]]) -> list[int]:
+    """The line of each kernel's test of the register in ``writes``: a write
+    that flips the interrupt disable bit alone of the value the register
+    held, and the next write puts that value back, with bus mastering off
+    all along. The register starts at 0. A driver that masks or unmasks the
+    interrupt flips the same bit but does not flip it back at once."""
+    held = [0, *(value for _, value in writes)]
+    return [
+        line
+        for k, (line, value) in enumerate(writes[:-1])
+        if value == held[k] ^ _INTX_DISABLE
+        and writes[k + 1][1] == held[k]
+        and not value & _MASTER
+    ]
 
 
 def mastering(lines: list[str]) -> bool | None:
     """Whether the card's last command register write in ``lines`` set bus
     mastering, or ``None`` when no line writes it."""
-    state = None
-    for line in lines:
-        m = _COMMAND.search(line) if _card(line) else None
-        if m is not None:
-            state = bool(int(m.group(1), 16) & _MASTER)
-    return state
+    writes = _writes(lines)
+    return bool(writes[-1][1] & _MASTER) if writes else None
 
 
-def count(lines: list[str]) -> Handover:
-    """The handover of the last kernel the trace ``lines`` show starting the
-    card."""
-    enumerations = [
-        i for i, line in enumerate(lines) if _card(line) and ENUMERATE in line
-    ]
-    if not enumerations:
+def running(lines: list[str]) -> bool:
+    """Whether ``lines`` show a kernel's driver at work on the card: it reset
+    the card, and bus mastering is on."""
+    reset = any("e1000e_core_ctrl_sw_reset" in line for line in lines)
+    return reset and mastering(lines) is True
+
+
+def commands(lines: list[str]) -> str:
+    """The values written to the card's command register, in order, for the
+    log: the start of a kernel shows in them, and firmware and kernels differ
+    in the bits they leave set."""
+    return " ".join(f"{value:#x}" for _, value in _writes(lines))
+
+
+def count(lines: list[str], decoy: int) -> Handover:
+    """The handover of the first kernel the trace ``lines`` show starting the
+    card after their first ``decoy`` lines, which the decoy wrote."""
+    writes = _writes(lines)
+    probes = [line for line in _probes(writes) if line >= decoy]
+    if not probes:
         return Handover(False, False, False, 0)
-    last = enumerations[-1]
     start = next(
-        (
-            i
-            for i in range(last, len(lines))
-            if _card(lines[i]) and BUS_MASTER in lines[i]
-        ),
+        (i for i, value in writes if i > probes[0] and value & _MASTER),
         None,
     )
     if start is None:
