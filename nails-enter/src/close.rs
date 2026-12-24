@@ -47,16 +47,32 @@ pub fn aligned(buf: &mut [u8]) -> Option<&mut [u8]> {
 /// Flush, unmount the volume at `root`, and remove the device-mapper
 /// devices `names`, top first.
 pub fn close(ctl: &impl Control, root: &Path, names: &[String]) -> Result<(), Refusal> {
-    let refused = |what: &str, e: &dyn std::fmt::Display| {
-        Refusal::new("close", format!("could not {what}: {e}; the volume may still be open"))
-    };
     rustix::fs::sync();
     rustix::mount::unmount(root, UnmountFlags::empty())
-        .map_err(|e| refused("unmount the volume", &e))?;
+        .map_err(|e| Refusal::new("close", still_mounted(root, &e)))?;
     for name in names {
-        dm::remove(ctl, name).map_err(|e| refused("close a crypt layer", &e))?;
+        dm::remove(ctl, name).map_err(|e| Refusal::new("close", still_unlocked(name, &e)))?;
     }
     Ok(())
+}
+
+/// What a volume that did not unmount from `root` is told as: open as before.
+/// The close comes after the entry's attempt was noted on it.
+fn still_mounted(root: &Path, error: &dyn std::fmt::Display) -> String {
+    let root = root.display();
+    format!(
+        "could not unmount the volume: {error}; it is still open at {root}, and this attempt is \
+         noted on it"
+    )
+}
+
+/// What a crypt layer `name` that did not close is told as: the volume is
+/// unmounted, and the kernel still holds the layer's keys.
+fn still_unlocked(name: &str, error: &dyn std::fmt::Display) -> String {
+    format!(
+        "could not close the crypt layer {name}: {error}; the volume is unmounted but still \
+         unlocked, and this attempt is noted on it"
+    )
 }
 
 /// The first [`MATCH`] bytes at sector `start` of the disk whose node is

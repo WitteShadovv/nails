@@ -24,7 +24,7 @@ pub(super) fn nails_process_matches() -> Result<Vec<ProcessMatch>> {
     // The inode of the running binary. A process whose `/proc/<pid>/exe`
     // resolves to the same inode is unambiguously the NAILS binary, regardless
     // of how it was invoked, so that is the strongest signal we can get.
-    let own_exe_inode = exe_inode(Path::new("/proc/self/exe"));
+    let own_exe_inode = exe_inode(&crate::own_program::link());
 
     let Ok(entries) = std::fs::read_dir(proc_path) else {
         return Ok(matches);

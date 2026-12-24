@@ -580,3 +580,40 @@ fn the_window_starts_by_its_name_alone() {
     // Its end closed with it: the helper ends too.
     wait_until_ended(helper);
 }
+
+/// The engine copied to memory as the decoy's helper is, run under the name
+/// `named`: whether it passed, and what it printed.
+fn from_ram(engine: &Path, named: &Path) -> (bool, String) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let copy = nails_kexec::memfd::copy(&mut std::fs::File::open(engine).unwrap()).unwrap();
+    let output = Command::new(format!("/proc/self/fd/{}", copy.as_raw_fd()))
+        .arg0(named)
+        .args(["config", "path"])
+        .env_clear()
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    (output.status.success(), said)
+}
+
+/// A copy in RAM lies nowhere, so it finds its configuration beside the file
+/// it is a copy of, and believes a name only where the file holds its bytes.
+#[test]
+fn a_copy_in_ram_takes_the_place_of_its_own_file_alone() {
+    let bundle = Bundle::new(None);
+    let engine = bundle.dir.path().join("nails");
+    let (passed, said) = from_ram(&engine, &engine);
+    let config = bundle.dir.path().join("config/nails.toml");
+    assert!(passed, "{said}");
+    assert!(said.contains(&*config.to_string_lossy()), "{said}");
+
+    let other = bundle.dir.path().join("other");
+    std::fs::write(&other, b"another program").unwrap();
+    for named in [other.as_path(), Path::new("nails"), Path::new("/absent")] {
+        let (passed, said) = from_ram(&engine, named);
+        assert!(!passed, "{} was believed: {said}", named.display());
+        assert!(said.contains("nails does not run"), "{said}");
+    }
+}

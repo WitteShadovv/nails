@@ -146,7 +146,7 @@ pub fn enforce_root(
         return None;
     }
 
-    let argv0 = std::env::current_exe().ok();
+    let argv0 = nails_core::own_program::path().ok();
     let subcommand = subcommand_name(command);
     let message = needs_root_message(argv0.as_deref(), subcommand, &invocation_args());
     emit_needs_root(settings, subcommand, &message);

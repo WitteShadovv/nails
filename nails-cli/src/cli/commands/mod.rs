@@ -61,7 +61,7 @@ pub(crate) fn sudo_line_for(error: &NailsError, command: &str) -> Option<String>
         error,
         command,
         crate::cli::main_guard::effective_user_is_root(),
-        std::env::current_exe().ok().as_deref(),
+        nails_core::own_program::path().ok().as_deref(),
         &crate::cli::main_guard::invocation_args(),
     )
 }

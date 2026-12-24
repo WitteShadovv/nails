@@ -85,7 +85,7 @@ fn usage(message: String, json: bool) -> Printed {
 /// The error body of a refused or failed edit by `command`, with the `sudo`
 /// line when a read or a write was refused for lack of permission.
 pub(crate) fn failure_body(failure: &Failure, command: &str) -> ErrorBody {
-    let exe = std::env::current_exe().ok();
+    let exe = nails_core::own_program::path().ok();
     let body = failure.body(exe.as_deref());
     match failure
         .error()

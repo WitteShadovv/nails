@@ -136,7 +136,7 @@ pub fn execute(
 }
 
 fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal> {
-    let engine = std::env::current_exe().map_err(|error| {
+    let engine = nails_core::own_program::path().map_err(|error| {
         Refusal::new(
             ExitStatus::Failed,
             "launch_failed",
@@ -162,7 +162,22 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
     // The copy holds every mount, the volume's too.
     drop(quiet);
     let program = window_program(&engine)?;
-    let helper = trusted_files(&engine, &program, trust_waived(env))?;
+    let files = trusted_files(&engine, &program, trust_waived(env))?;
+    let (helper, home) = match (place, files) {
+        // The entry closes the volume while both still run, so neither may
+        // hold any of it.
+        (gate::Place::Decoy, Files::Judged { engine, window }) => apart(engine, &program, &window)?,
+        (gate::Place::Decoy, Files::Waived(command)) => (Helper::Path(command), spawn::Home::Quiet),
+        // The volume is this system's own disk and stays open, and a private
+        // copy of the mounts would keep a stick or a card mounted that the
+        // operator takes away.
+        (gate::Place::HiddenSession, Files::Judged { engine, .. }) => {
+            (Helper::Judged(engine.into_command()), spawn::Home::Shared)
+        }
+        (gate::Place::HiddenSession, Files::Waived(command)) => {
+            (Helper::Path(command), spawn::Home::Shared)
+        }
+    };
     let runtime = runtime_dir::find(env, &operator)?;
     let own_dir = runtime_dir::make_own_dir(&runtime, &operator)?;
     let window = spawn::Window {
@@ -184,6 +199,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
             &runtime,
             &own_dir,
         ),
+        home,
     };
     let (helper_pid, mut window) =
         spawn::start(helper, &helper_args(options), window).map_err(|error| {
@@ -268,7 +284,48 @@ pub(crate) fn gui_line(engine: &Path) -> String {
     )
 }
 
-/// The command that starts the helper from `engine`, once `engine` and the
+/// What starts on the decoy, holding nothing of the volume: the helper from a
+/// copy of the judged `engine` in RAM, and the window from a copy of its
+/// `files` (the entry `program` first), which takes the volume's place in the
+/// window's own mount namespace. Swap on a disk is refused by the gate
+/// before, so neither copy can reach one.
+fn apart(
+    engine: crate::cli::trust::Trusted,
+    program: &Path,
+    files: &[crate::cli::trust::Trusted],
+) -> Result<(Helper, spawn::Home), Refusal> {
+    use nails_sys::ram_tree::{RamTree, held};
+    let failed = |why: String| {
+        Refusal::new(
+            ExitStatus::Failed,
+            "launch_failed",
+            format!("The window does not open: {why}."),
+        )
+    };
+    let uncopied = |e: std::io::Error| failed(format!("its files cannot be copied to memory: {e}"));
+    let helper = Helper::Judged(engine.into_ram_command().map_err(failed)?);
+    let mounts = nails_sys::mountinfo::read_mountinfo()
+        .map_err(|e| failed(format!("the mount table cannot be read: {e}")))?;
+    let program = std::fs::canonicalize(program).map_err(uncopied)?;
+    // On this system's own disk there is no volume to close.
+    let Some(held) = held(&mounts, &program) else {
+        return Ok((helper, spawn::Home::Quiet));
+    };
+    let mut tree = RamTree::new().map_err(uncopied)?;
+    for file in files {
+        let at = file.path.strip_prefix(&held.at).map_err(|_| {
+            failed(format!(
+                "{} is not on the volume the window is on",
+                file.path.display()
+            ))
+        })?;
+        tree.add(at, file.file(), file.permissions())
+            .map_err(uncopied)?;
+    }
+    Ok((helper, spawn::Home::InRam(held, tree)))
+}
+
+/// The files that start, once `engine` and the
 /// window's `program` are judged ([`crate::cli::trust`]): root owns each of
 /// them and every directory above them, and nobody else can write any of
 /// them. The helper runs as root, and the window holds its pipe, so a file
@@ -279,9 +336,9 @@ pub(crate) fn gui_line(engine: &Path) -> String {
 /// window at any moment of its start
 /// ([`crate::cli::trust::Trusted::unreadable_by_others`]). `waived` (a test build's hook alone)
 /// skips both judgements, as the test files are no root's.
-fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, Refusal> {
+fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Files, Refusal> {
     if waived {
-        return Ok(Helper::Path(std::process::Command::new(engine)));
+        return Ok(Files::Waived(std::process::Command::new(engine)));
     }
     let untrusted = |why: String| {
         Refusal::new(
@@ -294,9 +351,10 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, 
         .map_err(|e| untrusted(format!("{} cannot be read: {e}", engine.display())))?;
     let program = std::fs::canonicalize(program)
         .map_err(|e| untrusted(format!("{} cannot be read: {e}", program.display())))?;
-    let helper = crate::cli::trust::Trusted::open(&engine, 0).map_err(untrusted)?;
+    let engine = crate::cli::trust::Trusted::open(&engine, 0).map_err(untrusted)?;
     let entry = crate::cli::trust::Trusted::open(&program, 0).map_err(untrusted)?;
     entry.unreadable_by_others().map_err(untrusted)?;
+    let mut window = vec![entry];
     for file in bundle_files(&program).map_err(untrusted)? {
         let judged = crate::cli::trust::Trusted::open(&file, 0).map_err(untrusted)?;
         // The libraries are mapped, not run: only a program's own exec sets
@@ -304,9 +362,23 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, 
         if file.ends_with(BUNDLE_PROGRAM) {
             judged.unreadable_by_others().map_err(untrusted)?;
         }
+        window.push(judged);
     }
     no_dumpable_execs(&std::fs::read_to_string(SUID_DUMPABLE)).map_err(untrusted)?;
-    Ok(Helper::Judged(helper.into_command()))
+    Ok(Files::Judged { engine, window })
+}
+
+/// The files the launcher starts: judged and open, or by path in a test
+/// build that waived the judgement.
+#[derive(Debug)]
+enum Files {
+    Judged {
+        /// The engine, which runs as the helper.
+        engine: crate::cli::trust::Trusted,
+        /// The window's files, its entry first.
+        window: Vec<crate::cli::trust::Trusted>,
+    },
+    Waived(std::process::Command),
 }
 
 /// What a process whose program its account cannot read gets as its dumpable
@@ -358,7 +430,7 @@ fn bundle_files(program: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// How the helper starts: from the engine's judged open file, which the
+/// How the helper starts: from the engine's judged open file or its copy, which the
 /// [`crate::cli::trust::Launch`] keeps open until it started, or by path
 /// in a test build that waived the judgement.
 #[derive(Debug)]

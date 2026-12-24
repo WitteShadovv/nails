@@ -149,6 +149,8 @@ pub mod words;
 mod tests_child;
 
 pub use nails_enter::Refusal;
+/// The copies in RAM, which the window's launcher starts the helper from too.
+pub use nails_enter::memfd;
 
 use std::io;
 use std::sync::Arc;

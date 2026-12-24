@@ -67,7 +67,7 @@ pub fn discover_config_path(config_override: Option<&Path>) -> PathBuf {
 
     let relative = Path::new(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME);
 
-    if let Ok(exe_path) = std::env::current_exe()
+    if let Ok(exe_path) = crate::own_program::path()
         && let Ok(resolved_path) = exe_path.canonicalize()
         && let Some(path) = config_path_of_program(&resolved_path)
     {
