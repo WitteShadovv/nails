@@ -27,8 +27,8 @@
 //! And the session must arrive: a user must have logged in within
 //! [`ARRIVAL`] seconds of the tripwire's start ([`arrived`]). A user who
 //! waits at the login screen past it is powered off too: a greeter's session
-//! is no login. A start into an offline update, where nobody can log in, has
-//! [`UPDATE`] seconds instead ([`limit`]).
+//! is no login. A start into an offline update or an SELinux relabel, where
+//! nobody can log in, has [`UPDATE`] seconds instead ([`limit`]).
 
 use crate::{Alarm, Baseline, Watch};
 use nails_fence::devices;
@@ -42,7 +42,7 @@ use std::sync::mpsc;
 /// The seconds a session has to arrive.
 pub const ARRIVAL: u64 = 600;
 
-/// The seconds an offline update has, from the tripwire's start to its own
+/// The seconds an offline update or an SELinux relabel has, from the tripwire's start to its own
 /// restart, which ends the session as a power-off. A power-off in the middle
 /// leaves the system half updated, so this is well above what a release
 /// upgrade usually takes; it is still an end that no update can put off.
@@ -174,19 +174,24 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 }
 
 /// The seconds this start has until a user must have logged in: [`UPDATE`]
-/// when systemd boots into an offline update, [`ARRIVAL`] otherwise.
+/// when systemd boots into an offline update or an SELinux relabel,
+/// [`ARRIVAL`] otherwise. Nobody can log in during either, and both end in a
+/// restart of their own. A relabel takes its `/.autorelabel` away only when
+/// it is done, so one that is cut off would start again at every start.
 ///
-/// systemd's generator, which runs before any unit, shows such a start by
-/// its link of `default.target` to `system-update.target`. Asked once, at
+/// A generator, which runs before any unit, shows such a start by its link
+/// of `default.target` to `system-update.target` (systemd's) or
+/// `selinux-autorelabel.target` (Fedora's policycoreutils). Asked once, at
 /// the tripwire's start: the update takes `/system-update` away first, so
 /// the next `daemon-reload`, which packages ask for, makes no link again.
 /// Asking once also means that nothing in the session renews the limit; the
 /// next start needs the volume's passphrase again. The journal gets
-/// `update`, so the next entry does not take an update, where nobody logs
-/// in, for a start that failed.
+/// `update` for both, so the next entry does not take a start where nobody
+/// logs in for one that failed.
 pub fn limit(w: &impl Watch) -> u64 {
     let link = std::fs::read_link(at(w, "/run/systemd/generator.early/default.target"));
-    if !matches!(link, Ok(to) if to.ends_with("system-update.target")) {
+    let long = ["system-update.target", "selinux-autorelabel.target"];
+    if !matches!(link, Ok(to) if long.iter().any(|unit| to.ends_with(unit))) {
         return ARRIVAL;
     }
     drop(record(w, "update"));

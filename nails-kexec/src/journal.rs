@@ -5,8 +5,8 @@
 //! volume. `activate` writes `attempted` with the entry's key before it
 //! closes the volume; the session's tripwire writes `arrived` (with whether
 //! a display and a Wi-Fi driver bound) or `no-arrival`, and before either
-//! `update` when the volume's system started into an offline update, where
-//! nobody logs in. A line `attempted`
+//! `update` when the volume's system started into an offline update or an
+//! SELinux relabel, where nobody logs in. A line `attempted`
 //! with nothing after it is an entry that never reached the session, or
 //! one whose session could not write (a hang, a crash, a reset).
 //!
@@ -80,8 +80,8 @@ pub enum Last {
     Arrived(String),
     /// The session said it did not arrive.
     NoArrival,
-    /// It started into an offline update and nothing came after: the
-    /// update's own restart, a held power button or a crash.
+    /// It started into an offline update or an SELinux relabel and nothing
+    /// came after: their own restart, a held power button or a crash.
     Update,
     /// Nothing after `attempted`.
     Unknown,
@@ -155,9 +155,10 @@ pub fn known(text: &str, key: &Key) -> bool {
     entries(text).iter().any(|(k, last)| *k == words && matches!(last, Last::Arrived(_)))
 }
 
-/// The sentence after a start into an offline update: the journal cannot
-/// tell whether the update finished.
-pub const UPDATED: &str = "The last start was for an update of this volume's system.";
+/// The sentence after a start into an offline update or an SELinux relabel:
+/// the journal cannot tell which, nor whether it finished.
+pub const UPDATED: &str =
+    "The last start was for an update or an SELinux relabel of this volume's system.";
 
 /// The sentence for the last entry, if it needs one.
 pub fn about_last(text: &str) -> Option<String> {

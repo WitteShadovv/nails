@@ -233,7 +233,7 @@ Every end of a session is meant to be a power-off:
   A user of a domain or of systemd-homed counts too. A login as root does not
   count, so root alone is powered off as well. A start that installs a waiting
   offline update, where nobody can log in, ends after two hours at the latest,
-  finished or not. Until then the volume is open with nobody logged in.
+  finished or not, and so does one that relabels the system for SELinux. Until then the volume is open with nobody logged in.
 - `nails-init` powers off when the loaded kernel is more than 15 minutes old by
   the hardware clock, so that a kernel left loaded is not entered later.
 

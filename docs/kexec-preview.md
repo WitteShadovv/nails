@@ -1093,7 +1093,7 @@ to `system-update.target`, which the tripwire reads once, when it starts:
   minutes. Nothing in the session renews the two hours, and an ordinary start
   has ten minutes again.
 - The update's own restart powers the computer off. The next `activate` says
-  that the last start was for an update, not that it failed, and starts the
+  that the last start was for an update or a relabel, not that it failed, and starts the
   updated system.
 - An update that hangs, or needs more than two hours, is cut off by a
   power-off, which can leave the system half updated. The journal then says
@@ -1103,6 +1103,15 @@ to `system-update.target`, which the tripwire reads once, when it starts:
   update again.
 - For up to two hours the volume is open with nobody logged in, so stay with
   the computer.
+
+An SELinux relabel has the same two hours by the same rule. On Fedora
+`fixfiles onboot` or a file `/.autorelabel` makes the next start relabel every
+file, before anyone can log in, and then restart, which a session turns into a
+power-off. The start after that is an ordinary one. The file goes away only when
+the relabel is done, so one that is cut off starts again at the next start,
+until you delete the file on the opened volume (`<volume>/.autorelabel`).
+`activate` does not say beforehand that a relabel is waiting. `init --clone`
+labels the copy itself and causes none.
 
 ## Firmware-setting drivers and services that reach other machines
 

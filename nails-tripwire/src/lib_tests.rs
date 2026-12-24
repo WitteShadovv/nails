@@ -560,6 +560,19 @@ fn an_offline_update_gets_a_longer_limit_that_still_ends() {
 }
 
 #[test]
+fn a_selinux_relabel_has_the_updates_limit() {
+    use crate::effects::{ARRIVAL, UPDATE};
+    // Fedora 44's selinux-autorelabel-generator.sh makes this link.
+    let to = "/usr/lib/systemd/system/selinux-autorelabel.target";
+    let (w, journal) = update_world(ARRIVAL + 1, to);
+    assert_eq!(watch(&w), Ok(()));
+    assert!(settled(&journal, "update").ends_with("\nupdate\n"));
+    let (w, _) = update_world(u64::MAX, to);
+    assert_eq!(watch(&w), Err(Alarm::NoArrival));
+    assert_eq!(w.waits.get(), UPDATE);
+}
+
+#[test]
 fn only_the_start_into_the_update_target_gets_the_longer_limit() {
     use crate::effects::ARRIVAL;
     // Another target, one whose name only ends so, and a waiting update's
@@ -567,6 +580,7 @@ fn only_the_start_into_the_update_target_gets_the_longer_limit() {
     for to in [
         "/usr/lib/systemd/system/graphical.target",
         "/usr/lib/systemd/system/my-system-update.target",
+        "/usr/lib/systemd/system/selinux-autorelabel.service",
         "/usr/lib/systemd/system/system-update.target/x",
     ] {
         let (w, _) = update_world(u64::MAX, to);
