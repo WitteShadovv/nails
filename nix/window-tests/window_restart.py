@@ -83,7 +83,8 @@ def place(
     """The middle of the lowest line that reads ``label`` and nothing else, or
     else of the lowest run of words that does; with ``beside`` only where that
     word stands at the same height. A button stands below the text that names
-    it, and a sentence may name a button above it."""
+    it, and a sentence may name a button above it. A question's heading, which
+    ends in "?", is no button."""
     wanted = [_plain(word) for word in label.split()]
     heights = [
         word[2] + word[4] // 2
@@ -99,7 +100,8 @@ def place(
                 first, last = line[at], line[at + len(wanted) - 1]
                 x, y = (first[1] + last[1] + last[3]) // 2, first[2] + first[4] // 2
                 if not beside or any(abs(y - height) <= 8 for height in heights):
-                    found.append((len(words) == len(wanted), y, x))
+                    alone = len(words) == len(wanted) and last[0][-1] != "?"
+                    found.append((alone, y, x))
     if not found:
         return None
     _, y, x = max(found)

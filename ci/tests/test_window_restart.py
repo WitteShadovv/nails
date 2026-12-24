@@ -69,6 +69,17 @@ class ScreenTest(unittest.TestCase):
         )
         self.assertEqual(window_restart.place(lines, "Verify"), (110, 205))
 
+    def test_a_questions_heading_is_not_its_button(self) -> None:
+        # Its two buttons read as one line.
+        lines = window_restart.lines_of(
+            tsv(
+                (1, 300, 600, "Enter?"),
+                (2, 300, 900, "Cancel"),
+                (2, 600, 900, "Enter"),
+            )
+        )
+        self.assertEqual(window_restart.place(lines, "Enter"), (210, 305))
+
     def test_beside_is_the_same_height_not_the_same_line(self) -> None:
         # The two buttons are read from two pictures.
         lines = window_restart.lines_of(
