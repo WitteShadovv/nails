@@ -37,12 +37,16 @@ const WALK_SKIP: &[&str] = &[
 ];
 
 /// Read at most `limit` bytes of a file without following a final symlink or
-/// touching its access time.
-fn read_text(path: &Path, limit: u64) -> Option<String> {
+/// touching its access time, and whether the file holds more.
+fn read_text(path: &Path, limit: u64) -> Option<(String, bool)> {
     let file = File::from(open_noatime(path, OpenKind::FileNoFollow).ok()?);
     let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    let more = bytes.len() as u64 > limit;
+    if more {
+        bytes.pop();
+    }
+    Some((String::from_utf8_lossy(&bytes).into_owned(), more))
 }
 
 /// The text of the decoy's file `rel`, read inside the root ([`in_root`])
@@ -51,7 +55,8 @@ fn read_text(path: &Path, limit: u64) -> Option<String> {
 /// `not_checked`, with what it is read `for` and, for a link, where it leads.
 /// A link to `/dev/null`, as a history kept from being written is, holds
 /// nothing by design and is passed over. A file that does not resolve inside
-/// the root is not read at all.
+/// the root is not read at all. One longer than [`TEXT_LIMIT`] is read up to
+/// there and goes to `not_checked` for the rest.
 fn read_decoy(
     root: &Path,
     rel: &str,
@@ -62,7 +67,13 @@ fn read_decoy(
         not_checked.push(format!("{rel}, read for {purpose} ({NOT_RESOLVED})"));
         return None;
     };
-    if let Some(text) = read_text(&place, TEXT_LIMIT) {
+    if let Some((text, more)) = read_text(&place, TEXT_LIMIT) {
+        if more {
+            not_checked.push(format!(
+                "{rel} beyond its first {} MiB, read for {purpose}",
+                TEXT_LIMIT >> 20
+            ));
+        }
         return Some(text);
     }
     if place == root.join("dev/null") {
@@ -228,7 +239,7 @@ pub(super) fn lvm_metadata(root: &Path) -> Vec<ExaminerFinding> {
         names.sort();
         for name in names {
             let file = path.join(&name);
-            let Some(text) = read_text(&file, TEXT_LIMIT) else {
+            let Some((text, _)) = read_text(&file, TEXT_LIMIT) else {
                 continue;
             };
             let vg = lvm_vg_name(&text).unwrap_or("?");

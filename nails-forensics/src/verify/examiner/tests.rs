@@ -525,6 +525,28 @@ fn a_history_linked_to_dev_null_holds_nothing_and_is_passed_over() {
     }
 }
 
+/// The newest lines of a history are its last. One too long to be read whole
+/// is not passed off as read.
+#[test]
+fn a_history_longer_than_the_audit_reads_is_said_so() {
+    let root = clean_root();
+    let area = "/home/alice/.bash_history beyond its first 4 MiB, read for history naming a \
+                container or unlock";
+    let mut history = vec![b'\n'; 4 << 20];
+    write(root.path(), "/home/alice/.bash_history", &history);
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert!(!report.not_checked.iter().any(|a| a == area));
+
+    history.extend(b"cryptsetup open /dev/sdb1 x\n");
+    write(root.path(), "/home/alice/.bash_history", &history);
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert!(
+        report.not_checked.iter().any(|a| a == area),
+        "{:#?}",
+        report.not_checked
+    );
+}
+
 #[test]
 fn a_store_with_nothing_to_read_is_said_so() {
     // A NixOS decoy whose /nix is a filesystem of its own that is not
