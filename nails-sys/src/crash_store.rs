@@ -58,8 +58,8 @@
 //!   host, which logs it (`drivers/hv/hv_common.c`, `hv_common_init`): the
 //!   kernel log through the kmsg dumper (`hv_kmsg_dump`) where the
 //!   `kernel.hyperv_record_panic_msg` sysctl reads 1, else the panic code,
-//!   the guest ID and three registers (`hyperv_report_panic`,
-//!   `arch/x86/hyperv/hv_init.c`). The sysctl only chooses between the two:
+//!   the guest ID and the registers `ip`, `ax` and `sp`
+//!   (`hyperv_report_panic`, `arch/x86/hyperv/hv_init.c`). The sysctl only chooses between the two:
 //!   no setting turns the report off. The sysctl is registered in that same
 //!   branch, so it shows such a guest; `/sys/bus/vmbus`, which
 //!   `hv_acpi_init` registers only on Hyper-V (`vmbus_drv.c`), shows one
