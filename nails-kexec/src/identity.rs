@@ -376,11 +376,19 @@ fn addresses(now: &Now<'_>, nm: &[String]) -> Result<Vec<(String, String)>, Refu
         let shown = (now.link)(&name).ok_or_else(|| {
             Refusal::new("identity", format!("ip does not tell the address of the card {name}"))
         })?;
-        // ip shows the permanent address only where it is not the current one.
-        let permanent = shown.split_whitespace().skip_while(|word| *word != "permaddr").nth(1);
+        // ip shows the permanent address only where it is not the current one,
+        // and `-o` ends each of its lines with a backslash.
+        let mut words = shown.split(|c: char| c.is_whitespace() || c == '\\');
+        let permanent = words.by_ref().find(|word| *word == "permaddr").and_then(|_| words.next());
         let Some(permanent) = permanent.map(str::to_ascii_lowercase) else { continue };
-        if !mac(&permanent) || !mac(&current) || permanent == current {
+        // Another kind of card's address (InfiniBand's is longer) is not one
+        // to set.
+        if current.len() != 17 || permanent == current {
             continue;
+        }
+        if !mac(&permanent) || !mac(&current) {
+            let why = format!("the permanent address of the card {name} does not read");
+            return Err(Refusal::new("identity", why));
         }
         let device = now.devices.join(get("ifindex")?.trim());
         let device = if_there(std::fs::read_to_string(device)).map_err(&what)?.unwrap_or_default();

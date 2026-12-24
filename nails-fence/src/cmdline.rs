@@ -73,7 +73,12 @@
 //! with a value grammar, so a quote or any other word is dropped. A built-in
 //! driver reads them from the command line, a module modprobe loads later
 //! from `/proc/cmdline`, and one nails-init loads gets them as its load
-//! parameters ([`params`]). No input driver's word is carried
+//! parameters ([`params`]). So are the words that choose how udev names the
+//! network cards: systemd-networkd makes a stable link-local address, and
+//! NetworkManager the number in its DHCPv6 requests, from the card's name,
+//! so a session that names it otherwise looks like another computer on the
+//! network. The kernel itself reads none of them. No input driver's word is
+//! carried
 //! (`i8042.debug` and `i8042.unmask_kbd_data` would log keystrokes).
 
 use crate::{invalid, refuse};
@@ -123,16 +128,19 @@ pub fn is_output(word: &str) -> bool {
     plain(digits) && digits.chars().all(|c| c.is_ascii_digit()) && options.is_none_or(plain)
 }
 
-/// The carried words: a storage driver's parameter, by its name as the
-/// kernel reads it (dashes are underscores), the bytes its value may hold
+/// The carried words: a storage driver's parameter or how udev names the
+/// network cards, by its name as the kernel reads it (dashes are underscores), the bytes its value may hold
 /// (no quote, no backslash, no space) and their most: 9 digits keep a
 /// number inside the driver's range, so it never fails after the kexec.
-pub const CARRIED: [(&str, &[u8], usize); 5] = [
+pub const CARRIED: [(&str, &[u8], usize); 8] = [
     ("usb_storage.quirks", LIST, 64),
     ("usbcore.quirks", LIST, 64),
     ("libata.force", LIST, 64),
     ("nvme_core.default_ps_max_latency_us", DIGITS, 9),
     ("nvme_core.io_timeout", DIGITS, 9),
+    ("net.ifnames", b"01", 1),
+    ("net.naming_scheme", b"abcdefghijklmnopqrstuvwxyz0123456789.-", 32),
+    ("biosdevname", b"01", 1),
 ];
 const DIGITS: &[u8] = b"0123456789";
 /// Quirk and force lists: `046d:c52b:u,...`, `1.00:noncq,3gbps`.

@@ -506,6 +506,9 @@ echo "id-client=$({ networkctl status --no-pager "$nic"
 #: on the link itself. Detached, since the link carries this very login.
 MOVED_NAME = "moved-decoy"
 MOVED_MAC = "02:5a:17:c4:09:3e"
+#: QEMU's DHCP server gives a new MAC address the next address, which the
+#: port forward to the guest must follow (:func:`follow`).
+MOVED_ADDRESS = "10.0.2.16"
 MOVE = f"""hostnamectl set-hostname {MOVED_NAME}
 nic=$(ip -o route show default | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -n 1)
 if systemctl is-active -q NetworkManager; then
@@ -513,10 +516,19 @@ if systemctl is-active -q NetworkManager; then
   nmcli connection modify "$uuid" 802-3-ethernet.cloned-mac-address {MOVED_MAC}
   nmcli connection up "$uuid"
 else
+  # cloud-init's settings may name the card by the address it has now.
+  for file in /etc/systemd/network/*.network; do
+    [ ! -f "$file" ] || sed -i 's/^MACAddress=/PermanentMACAddress=/' "$file"
+  done
   ip link set dev "$nic" down
   ip link set dev "$nic" address {MOVED_MAC}
   ip link set dev "$nic" up
+  if systemctl is-active -q systemd-networkd; then
+    systemctl restart systemd-networkd
+  fi
 fi
+sleep 10
+ip -o addr show dev "$nic" > /dev/ttyS0
 """
 
 #: What the session of an images run writes, in shapes bulk_extractor reads.
@@ -1176,6 +1188,18 @@ def eject_seed(vm: VM, qmp: Qmp) -> None:
     qmp.call("eject", id="seed", force=True)
     qmp.call("blockdev-close-tray", id="seed")
     vm.must(NO_DISC)
+
+
+def follow(qmp: Qmp, port: int) -> None:
+    """Point the port forward at the address a moved decoy gets."""
+
+    def monitor(line: str) -> str:
+        said = qmp.call("human-monitor-command", **{"command-line": line})
+        return str(said).strip()
+
+    monitor(f"hostfwd_remove n0 tcp:127.0.0.1:{port}")
+    if said := monitor(f"hostfwd_add n0 tcp:127.0.0.1:{port}-{MOVED_ADDRESS}:22"):
+        raise CellFailed(f"the port forward did not follow the decoy: {said}")
 
 
 #: The decoy drive's dirty bitmap: what the guest wrote to the decoy disk
@@ -2418,6 +2442,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     if spec.get("moved"):
         vm.must("cat > /run/cell-move", stdin=MOVE)
         vm.ssh("systemd-run --unit=cell-move sh -e /run/cell-move", timeout=60)
+        follow(qmp, vm.port)
         time.sleep(20)
         vm.wait_ssh(300)
         vm.must("! systemctl is-failed -q cell-move")

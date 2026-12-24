@@ -4,7 +4,8 @@
 //! What the entry does not carry over from the running system's start
 //! settings, listed before the operator confirms: every word of its kernel
 //! command line but those that only select output or are carried (a
-//! storage driver's parameter, `nails_fence::cmdline::CARRIED`), and every `options`
+//! storage driver's parameter or how the network cards are named,
+//! `nails_fence::cmdline::CARRIED`), and every `options`
 //! line of its modprobe settings for a module the RAM disk loads. The next
 //! kernel boots with its own constant command line and the modules'
 //! defaults, so a setting the disk or its drivers need there would be

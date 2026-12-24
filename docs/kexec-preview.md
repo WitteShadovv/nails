@@ -530,8 +530,12 @@ at that moment:
 DHCP requests can also hold a number for the card (the IAID). systemd-networkd
 makes it from the card's place in the computer, so it is the same in both
 systems. NetworkManager makes it from the card's name and sends it over IPv6:
-it is the same as long as both systems give the card the same name, which two
-distributions may not.
+it is the same as long as both systems give the card the same name.
+systemd-networkd's `stable-privacy` link-local address depends on that name too.
+The decoy's `net.ifnames`, `net.naming_scheme` and `biosdevname` words come into
+the session, so a decoy with the old names (`eth0`) keeps them. Two distributions
+with different systemd versions, or a naming rule of only one of them, can still
+name a card differently.
 
 A profile the decoy no longer has goes from the volume too; one you made in a
 session stays, but a file of the same name takes the decoy's version. The
@@ -903,7 +907,9 @@ three take 1 to 64 digits, lowercase letters, `:`, `.` and `,`, the NVMe numbers
 1 to 9 digits; any other value (a quoted one too) is dropped. A built-in driver reads them from the command line, `nails-init`
 passes them to the modules it loads, and modprobe reads them for a later load.
 `activate` lists every other word it drops before it asks, the keyboard
-driver's (`i8042.debug`, `i8042.unmask_kbd_data`) among them.
+driver's (`i8042.debug`, `i8042.unmask_kbd_data`) among them. It also keeps the
+words that choose how udev names the network cards: `net.ifnames` and
+`biosdevname` (`0` or `1`) and `net.naming_scheme`.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI

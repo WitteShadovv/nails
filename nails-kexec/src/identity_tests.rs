@@ -30,6 +30,16 @@ fn get(root: &Path, path: &str) -> Option<String> {
     std::fs::read_to_string(root.join(path)).ok()
 }
 
+/// The card's line as `ip -o link show` prints it, with `end` after the
+/// permanent address.
+fn shown(permanent: &str, end: &str) -> String {
+    format!(
+        "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP mode \
+         DEFAULT group default qlen 1000\\    link/ether {CURRENT} brd ff:ff:ff:ff:ff:ff \
+         permaddr {permanent}{end}"
+    )
+}
+
 impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -57,7 +67,7 @@ impl World {
     /// The card with an address that is not its own.
     fn moved(&mut self) {
         self.card(CURRENT, "up");
-        self.shown = Some(format!("2: eth0: <UP> link/ether {CURRENT} brd x permaddr {PERMANENT}"));
+        self.shown = Some(shown(PERMANENT, "\\    altname enp0s2\\    altname enx525400123456\n"));
     }
 
     fn plan(&self, start: &str) -> Result<Plan, Refusal> {
@@ -179,6 +189,14 @@ fn an_address_set_by_hand_is_carried_and_a_cards_own_is_not() {
              RUN+=\"/usr/bin/ip link set dev $name address {CURRENT}\"\n"
         )
     );
+    // Without other names, the address ends the line.
+    let before = world.got(&rule);
+    world.shown = Some(shown(PERMANENT, "\n"));
+    world.enter(COPY);
+    assert_eq!(world.got(&rule), before);
+    // One that does not read refuses, never taken as the card's own.
+    world.shown = Some(shown("52:54:00:12:34:5x", "\n"));
+    assert_eq!(world.plan(COPY).unwrap_err().id, "identity");
     // Back to its own: the rule goes.
     world.card(PERMANENT, "up");
     world.shown = Some(String::new());
