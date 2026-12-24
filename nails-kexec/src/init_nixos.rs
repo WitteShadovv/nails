@@ -568,12 +568,15 @@ pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
 ///
 /// The link says that the volume is set up
 /// ([`crate::installed::check_finished`]), so `label` runs on it, under the
-/// name it is given, before it takes its own.
+/// name it is given, before it takes its own. And everything written so far is
+/// on the disk before the link is made: the file system could otherwise keep
+/// the link through a power cut and lose the files.
 pub(crate) fn put_nails_link(
     volume: &Top,
     program: FileId,
     label: impl FnOnce(&str) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
+    volume.sync().map_err(install_failed)?;
     let slot = link_slot(volume, program)?;
     if slot != Slot::Ours {
         let new = volume.new_link("", LINK, LINK_TARGET).map_err(install_failed)?;

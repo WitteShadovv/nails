@@ -125,6 +125,14 @@ impl Top {
         self.0.as_fd()
     }
 
+    /// Write everything the volume's file system still holds in memory to the
+    /// disk, whoever wrote it, and report a write that failed.
+    pub fn sync(&self) -> io::Result<()> {
+        // syncfs(2) refuses the top's own descriptor, which is O_PATH.
+        let top = beneath(self.fd(), ".", OFlags::RDONLY | OFlags::DIRECTORY)?;
+        Ok(rustix::fs::syncfs(top)?)
+    }
+
     /// The directory `rel` below the top, made with mode 0755 where it is
     /// missing, and held open.
     pub fn dir(&self, rel: &str) -> io::Result<OwnedFd> {

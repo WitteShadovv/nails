@@ -1553,6 +1553,22 @@ fn a_link_that_gets_no_label_never_takes_its_name() {
     assert_eq!(hidden, 0, "the unlabelled link is gone");
 }
 
+/// A power cut must not keep the link and lose the files it vouches for.
+#[test]
+fn what_was_written_reaches_the_disk_before_the_link_is_made() {
+    let volume = copied_system();
+    let top = crate::volume_files::Top::open(volume.path()).expect("the top");
+    top.sync().expect("a descriptor syncfs takes");
+    let source = include_str!("init_nixos.rs");
+    let (_, body) = source.split_once("fn put_nails_link(").expect("the function");
+    let (body, _) = body.split_once("\n}\n").expect("its end");
+    let at = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text}"));
+    let synced = at("    volume.sync().map_err(install_failed)?;\n");
+    for step in ["new_link(", "label(&new)", "take_free_name(", "swap_in(", "tidy("] {
+        assert!(synced < at(step), "{step}");
+    }
+}
+
 #[test]
 fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let source = include_str!("clone.rs");
