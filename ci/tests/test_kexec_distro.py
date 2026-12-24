@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import socket
@@ -11,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci import kexec_distro
 
@@ -567,6 +569,39 @@ class BtrfsTimesTest(unittest.TestCase):
         for entry in ("- 10.0 ./root/etc/x", "1.0 x ./root/etc/x", "1.0 ./root/etc/x"):
             with self.assertRaisesRegex(kexec_distro.CellFailed, "/root/etc/x"):
                 kexec_distro.stamped_since(f"{entry}\0", 100)
+
+
+class AccessTimesTest(unittest.TestCase):
+    def ask(self, cell: str, images: Path | None) -> tuple[bool, str]:
+        """Whether ``cell`` compares access times, and what it printed."""
+        out = io.StringIO()
+        with (
+            mock.patch.object(kexec_distro, "Times") as times,
+            contextlib.redirect_stdout(out),
+        ):
+            vm = mock.Mock(spec=kexec_distro.VM)
+            got = kexec_distro.access_times(vm, kexec_distro.DISTROS[cell], images)
+        self.assertEqual(vm.mock_calls, [], "nothing runs on the decoy")
+        self.assertEqual(got is not None, times.called)
+        return got is not None, out.getvalue()
+
+    def test_a_run_for_the_oracle_compares_none_and_says_so(self) -> None:
+        marked = [
+            name for name, spec in kexec_distro.DISTROS.items() if "atimes" in spec
+        ]
+        self.assertIn("kexec-clone-d13", marked)
+        self.assertIn("kexec-clone-f44", marked)
+        for cell in marked:
+            self.assertEqual(self.ask(cell, None), (True, ""), cell)
+            compared, said = self.ask(cell, Path("images"))
+            self.assertFalse(compared, cell)
+            self.assertIn("NOT compared", said, cell)
+            self.assertIn("oracle", said, cell)
+
+    def test_the_cell_asks_here_and_nowhere_else(self) -> None:
+        source = Path(kexec_distro.__file__).read_text()
+        self.assertEqual(source.count("aged = "), 1)
+        self.assertIn("aged = access_times(vm, spec, images)\n", source)
 
 
 class Mirror(kexec_distro.VM):

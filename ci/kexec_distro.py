@@ -65,7 +65,8 @@ where ``<file>`` is the release archive (``nix build .#nails-release``): the
 cell sets the volume up from it as docs/kexec-install.md tells a user to.
 With ``--images <dir>`` the cell also keeps the decoy disk for the forensic
 oracle (:func:`take_images`): ``before.raw``, ``control.raw`` after a plain
-restart, and ``after.raw`` once the session has powered off.
+restart, and ``after.raw`` once the session has powered off. Such a run does
+not compare access times (:func:`access_times`).
 """
 
 from __future__ import annotations
@@ -1243,6 +1244,23 @@ class Times:
         self.wrong += self.at.judge(name, [own], control)
 
 
+def access_times(
+    vm: VM, spec: Mapping[str, object], images: Path | None
+) -> Times | None:
+    """The access-time comparison of a cell marked ``atimes``, unless it keeps
+    images for the oracle: the comparison stamps every file of the decoy and
+    starts it once more, which the scan would find in the last image alone."""
+    if not spec.get("atimes"):
+        return None
+    if images:
+        log(
+            "access times: NOT compared, because this run keeps images for the "
+            "oracle; it proves nothing about them"
+        )
+        return None
+    return Times(vm)
+
+
 def wait_shutdown(qmp: Qmp, seconds: int) -> None:
     """Wait until QEMU paused at the guest's power-off."""
     end = time.time() + seconds
@@ -1945,7 +1963,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     vm.must(still_active_command())
     added = f" --with {spec['with']}" if spec.get("with") else ""
     clone = f"{MNT}/nails init --clone{added}"
-    aged = Times(vm) if spec.get("atimes") else None
+    aged = access_times(vm, spec, images)
 
     def snapshot(name: str) -> str:
         """The snapshot, which reads every directory, without access times
