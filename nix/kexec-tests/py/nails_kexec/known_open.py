@@ -16,7 +16,7 @@ LABEL = "KNOWN OPEN, blocks the release"
 #: Exact paths by cell. On Fedora three programs read them at the entry: the
 #: login prompt (the issue files), systemd at the restart (the two units), and
 #: what NetworkManager starts when the network card goes (nm-dispatcher, its
-#: libraries and their settings).
+#: libraries and their settings). On NixOS only the login prompt does.
 KNOWN_OPEN: dict[str, tuple[str, ...]] = {
     "kexec-clone-f44": (
         "/etc/crypto-policies/back-ends/gnutls.config",
@@ -58,6 +58,7 @@ KNOWN_OPEN: dict[str, tuple[str, ...]] = {
         "/usr/share/crypto-policies/DEFAULT/gnutls.txt",
         "/usr/share/crypto-policies/back-ends/DEFAULT/gnutls.config",
     ),
+    "kexec-flow-p1": ("/etc/issue",),
 }
 
 

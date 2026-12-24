@@ -18,3 +18,9 @@ class KnownOpenTest(unittest.TestCase):
     def test_a_cell_without_a_list_knows_nothing(self) -> None:
         paths = {path for own in known_open.KNOWN_OPEN.values() for path in own}
         self.assertEqual(known_open.split("kexec-clone-d13", paths), ([], paths))
+
+    def test_nixos_knows_the_login_prompts_read_alone(self) -> None:
+        seen = {"/etc/issue", "/etc/issue.d", "/usr/lib/systemd/system/kexec.target"}
+        known, rest = known_open.split("kexec-flow-p1", seen)
+        self.assertEqual(known, ["/etc/issue"])
+        self.assertEqual(rest, seen - {"/etc/issue"})
