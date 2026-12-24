@@ -313,6 +313,9 @@ let
         with subtest("no program of the operator takes the window's input as it ends"):
             trace.exit_race("${parts.exitRace}/bin/exit-race")
 
+        with subtest("a crash of the window or its helper"):
+            crashed = trace.crash()
+
         with subtest("a logout with the window open"):
             kept = trace.kept_at_logout()
 
@@ -338,6 +341,7 @@ let
         with subtest("the verdict: no unexplained trace"):
             trace.verdict(
                 {
+                    "what a crash left": crashed,
                     "what the logout kept of the window": kept,
                     "decoy image text": sorted(hits - {CONTROL_TOKEN}),
                 }

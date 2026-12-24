@@ -93,7 +93,11 @@ STANDS_OUT = 2.0
 PAGE_SECONDS = 240
 #: How long a phase watches the desktop at least after the window closed.
 REST_SECONDS = 20
-#: A file as old as the logout.
+#: Where the crash test's ordinary window runs, and how long the handlers of a
+#: crash get.
+CRASH_DIR = "/var/tmp/window-trace-crash"
+CRASH_SECONDS = 20
+#: A file as old as the first logout.
 LOGOUT_MARK = "/run/window-trace-logout"
 #: What the decoy's page says and nothing else on the screen does.
 PAGE_TEXT = re.compile(r"(?i)hidden session")
@@ -1291,20 +1295,105 @@ class Trace:
         )
         self.keep()
 
-    def end_session(self) -> None:
+    def _crash_left(self, since: str, cursor: str) -> dict[str, list[str]]:
+        """What a crash left since the file ``since``: core files and the crash
+        handlers' reports, and the journal's lines of them."""
+        m = self.machine
+        dirs = "/var/lib/systemd/coredump /var/spool/abrt /var/crash /var/lib/apport"
+        files = m.succeed(
+            self.quiet(
+                f"find {dirs} {CRASH_DIR} -type f -newer {since} 2>/dev/null; "
+                f"find / /home /root /var/tmp -xdev -type f -newer {since} "
+                r"\( -name 'core' -o -name 'core.*' -o -ipath '*drkonqi*' "
+                r"-o -ipath '*apport*' -o -ipath '*abrt*' \) 2>/dev/null; true"
+            )
+        )
+        lines = m.succeed(
+            self.quiet(
+                f"journalctl --after-cursor={shlex.quote(cursor)} -o short-monotonic"
+                " | grep -iE 'core.?dump|dumped core|terminated abnormally|segfault"
+                "|drkonqi|abrt|apport' || true"
+            )
+        )
+        return {
+            "files": sorted(set(files.splitlines())),
+            "journal": lines.splitlines(),
+        }
+
+    def crash(self) -> list[Any]:
+        """Crash the window, then its helper, then an ordinary window of the
+        operator's, and return what the first two left. The ordinary one, the
+        control, must leave something wherever a crash handler runs."""
+        m = self.machine
+        pattern = m.succeed("cat /proc/sys/kernel/core_pattern").strip()
+        self.report["crash"] = {"core_pattern": pattern}
+        m.succeed(f"install -d -o {self.user} {CRASH_DIR}")
+        for who in ("window", "helper", "control"):
+            cursor = m.succeed(
+                self.quiet("journalctl -n 1 -o export | sed -n 's/^__CURSOR=//p'")
+            ).strip()
+            since = f"/run/window-trace-crash-{who}"
+            m.succeed(f"touch {since}")
+            others: list[int] = []
+            if who == "control":
+                program = os.path.basename(self.neutral.split()[0])
+                m.succeed(
+                    self.operator(
+                        f"cd {CRASH_DIR} && ulimit -c unlimited && "
+                        f"setsid {self.neutral} < /dev/null > /dev/null 2>&1 &"
+                    )
+                )
+                pid = int(
+                    m.wait_until_succeeds(
+                        f"pgrep -u {self.user} -x {program[:15]}", timeout=60
+                    ).split()[0]
+                )
+            else:
+                out = m.succeed(self._gui_command(""))
+                opened = json.loads(out.strip().splitlines()[-1])["data"]
+                self._wait_for_page()
+                pid = opened[f"{who}_pid"]
+                others = [opened["window_pid"], opened["helper_pid"]]
+            m.succeed(f"kill -SEGV {pid}")
+            m.wait_until_fails(f"kill -0 {pid}", timeout=120)
+            # The handlers take the core and tell each other.
+            time.sleep(CRASH_SECONDS)
+            for other in others:
+                m.execute(f"kill {other}")
+                m.wait_until_fails(f"kill -0 {other}", timeout=60)
+            self.report["crash"][who] = self._crash_left(since, cursor)
+        self.keep()
+        crashed = self.report["crash"]
+        print(f"FINDING: what a crash leaves: {json.dumps(crashed)}")
+        assert crashed["control"]["files"] or crashed["control"]["journal"], (
+            f"the control's crash left nothing, so the test shows nothing: {crashed}"
+        )
+        return [
+            f"{who}: {line}"
+            for who in ("window", "helper")
+            for line in crashed[who]["files"] + crashed[who]["journal"]
+        ]
+
+    def end_session(self, konsole: bool = True) -> None:
         """Log out of the desktop as its menu does, with the window open: a
         clipboard manager that saves its history only when it quits (Klipper,
         in plasmashell or on its own; a GNOME Shell extension) has then saved
         it, and the desktop has saved what it keeps of the open windows. On
-        KDE a Konsole is open beside it, which Plasma must have saved."""
+        KDE a Konsole is open beside it, which Plasma must have saved, or with
+        ``konsole`` false none is."""
         m = self.machine
         if self.focus == "kde":
+            m.execute(f"pkill -u {self.user} -f '[k]onsole'")
+            m.wait_until_fails(f"pgrep -u {self.user} -f '[k]onsole'", timeout=60)
+        if self.focus == "kde" and konsole:
             m.succeed(self.operator("setsid konsole >/dev/null 2>&1 &"))
             m.wait_until_succeeds(f"pgrep -u {self.user} -f '[k]onsole'", timeout=60)
         opened = json.loads(m.succeed(self._gui_command("")).strip().splitlines()[-1])
         self._wait_for_page()
         pid = opened["data"]["window_pid"]
-        m.succeed(f"kill -0 {pid} && touch {LOGOUT_MARK}")
+        m.succeed(
+            f"kill -0 {pid} && {{ test -e {LOGOUT_MARK} || touch {LOGOUT_MARK}; }}"
+        )
         logout = (
             "gnome-session-quit --logout --no-prompt"
             if self.focus == "gnome"
@@ -1323,19 +1412,17 @@ class Trace:
         """The lines the desktop wrote to the decoy's disk since the logout
         that name the window (see :meth:`end_session`). On KDE the saved
         windows must hold the Konsole, so that an empty answer means
-        something."""
+        something. There it logs in and out a second time, with the window
+        open and no Konsole, and records what Plasma saved then."""
         self.end_session()
-        saved = self.machine.succeed(
-            self.quiet(
-                f"cat /home/{self.user}/.local/state/plasmasessionrestorestaterc"
-                " 2>/dev/null || true"
-            )
-        )
-        print(f"FINDING: the windows Plasma saved at the logout: {saved.split()}")
-        self.report["saved_windows"] = saved.split()
-        self.keep()
+        saved = self._saved_windows("with a Konsole open")
         if self.focus == "kde":
             assert "org.kde.konsole" in saved, f"Plasma saved no Konsole: {saved!r}"
+            self.machine.succeed("systemctl restart display-manager.service")
+            self.login()
+            time.sleep(SETTLE_SECONDS)
+            self.end_session(konsole=False)
+            self._saved_windows("with no Konsole open")
         names = "|".join(
             [r"(app_?id|wm_?class|resource_?class)[^a-z]{1,6}session\b"]
             + [
@@ -1352,6 +1439,19 @@ class Trace:
             )
         )
         return sorted(set(out.splitlines()))
+
+    def _saved_windows(self, when: str) -> str:
+        """The file in which Plasma keeps the windows of the last session."""
+        saved = self.machine.succeed(
+            self.quiet(
+                f"cat /home/{self.user}/.local/state/plasmasessionrestorestaterc"
+                " 2>/dev/null || true"
+            )
+        )
+        print(f"FINDING: the windows Plasma saved {when}: {saved.split()}")
+        self.report.setdefault("saved_windows", {})[when] = saved.split()
+        self.keep()
+        return saved
 
     def files_holding_the_clip_canary(self) -> list[str]:
         """The files of the decoy disk's home, state and configuration that
