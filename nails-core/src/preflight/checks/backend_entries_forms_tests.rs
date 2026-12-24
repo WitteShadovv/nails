@@ -1343,6 +1343,63 @@ fn a_keyscript_line_for_another_drive_passes_only_where_it_names_nothing() {
     }
 }
 
+/// The program gets a key field `none` or `-` as it stands: the name of a
+/// volume opened under it.
+#[test]
+fn a_volume_named_as_the_empty_key_is_no_keyscripts_key() {
+    let run = |name: &str| {
+        Decoy::new(&format!(
+            "1 0 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n\
+             5 1 254:9 / /mnt rw - ext4 /dev/mapper/{name} rw\n"
+        ))
+        .device(NVME, "nvme0n1", "259:0", &[])
+        .partition(P3, "nvme0n1p3", "259:3")
+        .device(SDB, "sdb", "8:16", &[])
+        .device(SDC, "sdc", "8:32", &[])
+        .mapping("dm-9", "254:9", name, ("sdb", SDB))
+        .file("/etc/fstab", "/dev/nvme0n1p3 / ext4 defaults 0 1\n")
+        .file(
+            "/etc/crypttab",
+            &format!(
+                "vault /dev/sdc {} luks,keyscript=decrypt_derived\n",
+                if name == "-" { "-" } else { "none" }
+            ),
+        )
+        .encrypted()
+        .run()
+    };
+    assert!(run("data").is_pass(), "{:?}", run("data"));
+    for name in ["none", "-"] {
+        let result = run(name);
+        assert!(result.is_fail(), "{name}: {result:?}");
+        assert_eq!(result.remediation(), Some(UNPLAIN_CRYPTTAB), "{name}");
+    }
+}
+
+/// Text after the options is refused on every line: Debian's boot scripts
+/// read it as options, a `keyscript=` too.
+#[test]
+fn a_crypttab_line_with_text_after_its_options_is_refused() {
+    for line in [
+        "vault /dev/sdc none luks x,keyscript=/mnt/open.sh",
+        "vault /dev/sdc none luks # a comment",
+    ] {
+        let decoy = decoy()
+            .encrypted()
+            .file("/etc/crypttab", &format!("{line}\n"));
+        let result = decoy.run();
+        assert_eq!(
+            result.message(),
+            may_name_the_volume(&crypttab_not_plain(
+                "vault /dev/sdc",
+                &Unplain::MoreFields.reason()
+            )),
+            "{line}"
+        );
+        assert_eq!(result.remediation(), Some(UNPLAIN_CRYPTTAB), "{line}");
+    }
+}
+
 /// The line Debian's installer leaves for its USB stick names the volume's
 /// drive once that drive has the stick's kernel name: the fix says what the
 /// line is. Any other line's fix does not.

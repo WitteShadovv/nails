@@ -85,7 +85,11 @@
 //! ([`Unplain::DevOtherwise`]), whose key file or header on a device the boot
 //! mounts holds a `..`, that gives `keyscript=` (see the `reads` module), or
 //! that gives an option NAILS does not read as the line gives it (see the
-//! `known` module). Of a plain line, the judge resolves a source that is a tag
+//! `known` module), or that holds more than four fields: systemd drops the
+//! rest, and Debian's boot scripts read it as part of the options
+//! (`/lib/cryptsetup/functions` of cryptsetup 2.7.5-2 splits a line with
+//! `read` into four variables, the last of which gets it), a `keyscript=`
+//! among them. Of a plain line, the judge resolves a source that is a tag
 //! or a device's path in `/dev` as a device's name, and reads any other source,
 //! which `systemd-cryptsetup` opens through the links in it, as the path of a
 //! file, with no link followed (see the `paths` module), and so what the line
@@ -229,6 +233,9 @@ pub enum Unplain {
     /// (`header`) on the device the boot mounts for it holds a `..`, which can
     /// lead out of that mount.
     UpOutOfDevice(&'static str),
+    /// A crypttab line holds more than four fields, whose rest systemd drops
+    /// and Debian's boot scripts read as options.
+    MoreFields,
 }
 
 /// The tags NAILS resolves, as a tail completing "nor a".
@@ -300,6 +307,9 @@ impl Unplain {
                 "the path of its {what} on the device it mounts for it holds a .., which can lead \
                  out of that mount"
             ),
+            Unplain::MoreFields => "it holds text after its options, which some boot scripts read \
+                                    as options too"
+                .to_string(),
         }
     }
 }
@@ -631,8 +641,12 @@ pub fn unplain_crypttab(entry: &CrypttabEntry, line: &str) -> Vec<Unplain> {
     if let Some(c) = line.chars().find(|c| is_unplain_character(*c)) {
         return vec![Unplain::Character(c)];
     }
-    let fields: Vec<&str> = line.split_whitespace().take(4).collect();
+    let mut rest = line.split_whitespace();
+    let fields: Vec<&str> = rest.by_ref().take(4).collect();
     let mut why = Vec::new();
+    if rest.next().is_some() {
+        why.push(Unplain::MoreFields);
+    }
     if fields.iter().any(|field| field.contains(['\'', '"'])) {
         why.push(Unplain::Quote);
     }

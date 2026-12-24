@@ -97,7 +97,7 @@ id = "tm-override-not-suspicious-nails-reference"
 doc = "docs/threat-model.md"
 anchor = "Nor does it cover `suspicious-nails-reference` on NixOS"
 kind = "rust-test"
-proof = ["nails-platform/src/preflight/suspicious_nails_reference_placed_tests.rs::a_stock_btrfs_install_with_the_root_in_a_subvolume_refuses_and_says_why", "nails-platform/src/preflight/suspicious_nails_reference_placed_tests.rs::the_fix_for_a_placed_root_names_the_flag_only_for_a_device"]
+proof = ["nails-platform/src/preflight/suspicious_nails_reference_placed_tests.rs::a_stock_btrfs_install_with_the_root_in_a_subvolume_refuses_and_says_why", "nails-platform/src/preflight/suspicious_nails_reference_placed_tests.rs::the_fix_for_a_placed_root_says_why_only_for_a_device"]
 note = "The VM test preflight-decoy-filesystem shows the same refusal with the flag."
 
 [[claim]]

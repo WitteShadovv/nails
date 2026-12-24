@@ -202,11 +202,6 @@ const UNREACHED: &[(&str, &str, &str)] = &[
         "no caller accepts it",
     ),
     (
-        "nails-platform/src/nixos/config/verify/mod.rs",
-        "--allow-decoy-storage",
-        "no caller accepts it",
-    ),
-    (
         "nails-core/src/preflight/checks/backend_entries.rs",
         "--allow-decoy-storage",
         "no caller accepts it",

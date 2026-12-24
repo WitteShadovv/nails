@@ -202,7 +202,8 @@ const KEY_SCRIPTS: &[&str] = &["/lib/cryptsetup/scripts/", "/usr/lib/cryptsetup/
 /// cryptsetup package's own, by its name or its path, and the key field is
 /// empty or one word that is none of those mappings. A key field with a `/`,
 /// a `:` or a `=` may name a path or a device (`passdev`), and
-/// `decrypt_derived` takes the name of a mapping.
+/// `decrypt_derived` takes the name of a mapping. The program gets a key field
+/// `none` or `-` as the line writes it, so these are words too.
 pub(super) fn keyscript_names_nothing(
     entry: &CrypttabEntry,
     why: &[Unplain],
@@ -230,10 +231,10 @@ pub(super) fn keyscript_names_nothing(
     why == [Unplain::Keyscript]
         && given == 1
         && entry.option_value("keyscript").is_some_and(own_script)
-        && entry
-            .key
-            .as_deref()
-            .is_none_or(|key| word(key) && !names.contains(&key))
+        && match entry.key.as_deref() {
+            Some(key) => word(key) && !names.contains(&key),
+            None => !names.iter().any(|name| ["none", "-"].contains(name)),
+        }
 }
 
 /// The hidden drive, against which what a line reads is judged.

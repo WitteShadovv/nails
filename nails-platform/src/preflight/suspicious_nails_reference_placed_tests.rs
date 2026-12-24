@@ -391,14 +391,15 @@ fn a_stock_ext4_install_with_the_root_in_a_folder_of_slash_refuses_and_says_why(
 
 /// The fix for a placed root says why only for a name of a device; for a
 /// root on storage of its own the fix is the one for any root. For a name
-/// of the root's own subvolume it says how to keep the root, and that the
-/// flag never lets such a line be.
+/// of the root's own subvolume it says how to keep the root. Neither names
+/// an option, since none lets such a line be.
 #[test]
-fn the_fix_for_a_placed_root_names_the_flag_only_for_a_device() {
+fn the_fix_for_a_placed_root_says_why_only_for_a_device() {
     let machine = btrfs_install(&[]);
     let result = machine.check();
     let fix = result.remediation().unwrap_or_default();
-    assert!(fix.contains("--allow-decoy-storage does not make this check pass such a line"));
+    assert!(fix.contains("so it refuses every such line"), "{fix}");
+    assert!(!fix.contains("--allow"), "{fix}");
     assert!(fix.contains("keep the hidden root on storage of its own"));
     machine.nixos(&[(
         "/etc/nixos/configuration.nix",
@@ -420,10 +421,7 @@ fn the_fix_for_a_placed_root_names_the_flag_only_for_a_device() {
         fix.contains("whose name appears nowhere in /etc/nixos"),
         "{fix}"
     );
-    assert!(
-        fix.contains("--allow-decoy-storage never lets it be"),
-        "{fix}"
-    );
+    assert!(!fix.contains("--allow"), "{fix}");
 }
 
 /// Each name of the install's device, as the device or label of an entry

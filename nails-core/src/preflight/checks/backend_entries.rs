@@ -126,7 +126,7 @@
 //! of a line of any other type that begins with `fuse` fails too, and so does a
 //! FUSE program named by a path with a `/` that is not absolute. The check
 //! reads only plain crypttab lines as well: a line that holds such a character,
-//! a quote or a backslash in one of its four fields, a source that is neither
+//! a quote or a backslash in one of its four fields, text after them, a source that is neither
 //! an absolute path nor such a tag, a source, key file or header that leads
 //! into `/dev` so, a key file or header on a device the boot mounts whose path
 //! holds a `..`, which can lead out of that mount, a `keyscript=` (but
@@ -208,14 +208,13 @@ pub const UNPLAIN: &str = "Write such a line plainly long before the next use, o
 /// reads only plain lines, so the line has to be written plainly, and once it
 /// is, the check tells what it opens.
 pub const UNPLAIN_CRYPTTAB: &str = "Write such a crypttab line plainly long before the next use, \
-     or remove it: its fields apart by spaces or tabs, with no quote and no backslash in them, and \
-     as its source a UUID=, LABEL=, PARTUUID= or PARTLABEL= tag, a device by its path that starts \
+     or remove it: its four fields apart by spaces or tabs, with nothing after them, not even a \
+     comment, and no quote and no backslash in them, and as its source a UUID=, LABEL=, PARTUUID= or PARTLABEL= tag, a device by its path that starts \
      with /dev/ and holds no .., or another absolute path, such as a container file's. Its key \
      file and its header= name a device or a file in the same way, the path of a file on a device \
-     (path:device) holds no .., and the line gives no keyscript=, but \
-     one of the cryptsetup package's own on a line for another drive that is attached, with none \
-     or one word as its key field. Its options are ones NAILS \
-     reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
+     (path:device) holds no .., and the line gives no keyscript=, but one of the \
+     cryptsetup package's own on a line for an attached device that is not the volume's, with \
+     none or one word as its key field. Its options are ones NAILS reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
      an absolute path. Then run the command again.";
 
 /// What the operator does about the options, by their names, that make lines
