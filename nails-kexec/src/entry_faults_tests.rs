@@ -29,6 +29,7 @@ const FAULTS: &[Row] = &[
     ("Cancel::install()?", "signal handlers", "order only", "-", None),
     ("set_current_dir(\"/\")", "the root directory", "order only", "unreadable", None),
     ("Refusal::new(\"memory\"", "mlockall", "order only", "memory", None),
+    ("let quiet = quiet()?", "a copy of the mounts", "order only", "unreadable", None),
     ("volume::of_program(origin)?", "the mount table", "order only", "-", None),
     ("volume::init_beside(origin)?", "the init file", "order only", "init-missing", None),
     ("initrd::check_init(&init)?", "the init bytes", "order only", "-", None),
@@ -268,7 +269,13 @@ const FAULTS: &[Row] = &[
         "unreadable",
         Some("an_update_link_that_does_not_read_refuses"),
     ),
-    ("confirm(&decoy, &listed, update)?", "standard input", "no answer", "not-confirmed", None),
+    (
+        "confirm(&decoy, &listed, &MODPROBE_DIRS, update)?",
+        "standard input",
+        "no answer",
+        "not-confirmed",
+        None,
+    ),
     (
         "ready(&busctl, systemctl.as_deref())?",
         "busctl for logind",

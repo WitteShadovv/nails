@@ -161,11 +161,9 @@ pub fn hash(password: &Secret) -> Result<String, Refusal> {
 /// The decoy's `/etc/shadow` at `path`, read without dating its access: a
 /// read of the decoy's files must write nothing on its disk.
 pub fn read_shadow(path: &Path) -> Result<String, Refusal> {
-    use rustix::fs::{Mode, OFlags};
-    let fail = |e: io::Error| refused(format!("cannot read {}: {e}", path.display()));
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOATIME;
-    let fd = rustix::fs::open(path, flags, Mode::empty()).map_err(|e| fail(e.into()))?;
-    io::read_to_string(std::fs::File::from(fd)).map_err(fail)
+    let bytes = nails_sys::decoy::read(path);
+    let text = bytes.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other));
+    text.map_err(|e| refused(format!("cannot read {}: {e}", path.display())))
 }
 
 /// How a password is read after a prompt.

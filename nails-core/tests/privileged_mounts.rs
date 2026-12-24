@@ -1331,6 +1331,50 @@ fn fuse_mounts_and_what_is_inside_them_stay_out_of_the_window(disk: &Path) {
     std::fs::remove_dir(&source).expect("remove the bound directory");
 }
 
+/// The reader of the decoy's files (`nails_sys::decoy`) reads `file`, which
+/// another user owns, and follows `link` to it without changing either's
+/// access time, with the guard the entry keeps and without; with the guard
+/// `RealFilesystem` and the looks of `nomount` do too. `age` sets both access
+/// times back and gives them, `now` reads them.
+fn the_decoys_reader_changes_no_access_time(
+    file: &Path,
+    link: &Path,
+    age: &dyn Fn() -> ((i64, i64), (i64, i64)),
+    now: &dyn Fn() -> ((i64, i64), (i64, i64)),
+) {
+    use nails_core::{Filesystem, RealFilesystem};
+    use nails_teardown::{decoy, nomount};
+
+    std::os::unix::fs::chown(file, Some(1000), Some(1000)).expect("give the file away");
+    let aged = age();
+    assert_eq!(decoy::read(link).expect("read"), b"decoy");
+    assert_eq!(decoy::read_link(link).expect("link"), Path::new("file"));
+    assert_eq!(now(), aged, "a read with no guard");
+
+    let quiet = decoy::quiet().expect("a copy of the mounts");
+    let real = RealFilesystem;
+    assert_eq!(decoy::read(link).expect("read"), b"decoy");
+    assert_eq!(real.read_file_content(link).expect("read"), "decoy");
+    assert_eq!(real.canonicalize(link).expect("canonicalize"), file);
+    assert_eq!(real.read_link(link).expect("link"), Path::new("file"));
+    assert!(real.is_regular_file(link).expect("look"));
+    assert!(nomount::is_file(link));
+    let listed = real.list_directory(file.parent().expect("a parent"));
+    assert!(listed.expect("list").iter().any(|path| path == file));
+    assert_eq!(now(), aged, "the reads under the guard");
+    // A second guard keeps the copy, and the last one lets it go.
+    drop(decoy::quiet().expect("the same copy"));
+    assert!(decoy::open_kept(file, rustix::fs::OFlags::PATH).is_some());
+    drop(quiet);
+    assert!(decoy::open_kept(file, rustix::fs::OFlags::PATH).is_none());
+    assert!(nomount::is_file(link));
+    assert_ne!(
+        now().1,
+        aged.1,
+        "a plain look updates the link's access time"
+    );
+}
+
 /// What NAILS reads on the decoy leaves its access times alone: a program it
 /// starts runs with every mount of a namespace of its own `noatime`, and while
 /// it asks PID 1 for something that makes PID 1 read the decoy, the mounts
@@ -1514,6 +1558,10 @@ fn quiet_children_mounts_and_trees_change_no_access_time() {
         aged,
         "a plain lookup updates the link's access time"
     );
+
+    the_decoys_reader_changes_no_access_time(&file, &link, &|| (age(), age_link()), &|| {
+        (atime(), link_atime())
+    });
 
     Mounts
         .unmount(&disk, false)

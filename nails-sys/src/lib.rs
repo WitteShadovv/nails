@@ -21,6 +21,7 @@
 
 pub mod cgroup;
 pub mod crash_store;
+pub mod decoy;
 pub mod mountinfo;
 pub mod noatime;
 pub mod nomount;

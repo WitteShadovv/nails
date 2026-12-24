@@ -29,6 +29,7 @@
 //! made because an earlier one refused, both mean "not ready".
 
 use crate::activate::{self, read_opt, unreadable};
+use crate::words::MODPROBE_DIRS;
 use crate::{Cancel, Refusal, checks, firmware, header, iommu, journal, platform, volume};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
@@ -382,8 +383,8 @@ fn volume_checks(
         report.warn("update", activate::UPDATE_NOTE);
     }
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
-    let dropped =
-        crate::words::dropped(&decoy, &listed).map_err(unreadable("the modprobe settings"))?;
+    let dropped = crate::words::dropped(&decoy, &listed, &MODPROBE_DIRS)
+        .map_err(unreadable("the modprobe settings"))?;
     if dropped.is_empty() {
         report.ready("start-settings", "every start setting carries over");
     } else {

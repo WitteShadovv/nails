@@ -28,9 +28,7 @@ const SYS_BLOCK: &str = "/sys/block";
 /// records canonical kernel paths, so comparing a canonical target against the
 /// raw entries is correct.
 fn canonical_target(target: &Path) -> PathBuf {
-    target
-        .canonicalize()
-        .unwrap_or_else(|_| target.to_path_buf())
+    super::file_ops::canonicalize(target).unwrap_or_else(|_| target.to_path_buf())
 }
 
 /// The mount table of this process's mount namespace.

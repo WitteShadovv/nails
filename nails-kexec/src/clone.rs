@@ -352,13 +352,7 @@ pub struct Look {
 
 /// [`Look`] at `path`, its last link followed where `follow`.
 pub fn look(path: &Path, follow: bool) -> io::Result<Look> {
-    use rustix::fs::{AtFlags, StatxFlags};
-    let mut flags = AtFlags::NO_AUTOMOUNT;
-    if !follow {
-        flags |= AtFlags::SYMLINK_NOFOLLOW;
-    }
-    let want = StatxFlags::TYPE | StatxFlags::MODE;
-    let stat = rustix::fs::statx(rustix::fs::CWD, path, flags, want)?;
+    let stat = nails_sys::nomount::look(path, follow)?;
     let kind = u32::from(stat.stx_mode) & libc::S_IFMT;
     Ok(Look {
         dir: kind == libc::S_IFDIR,
@@ -372,12 +366,10 @@ pub fn look(path: &Path, follow: bool) -> io::Result<Look> {
 /// The entries of the directory at `path` and what [`look`] says of each,
 /// the directory read with `O_NOATIME`.
 fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, Look)>> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::OFlags;
     use std::os::unix::ffi::OsStrExt;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = nails_sys::noatime::with_noatime(|extra| {
-        rustix::fs::open(path, flags | extra, Mode::empty())
-    })?;
+    let dir = nails_sys::decoy::open(Path::new(path), flags)?;
     let mut out = Vec::new();
     for entry in rustix::fs::Dir::read_from(&dir)? {
         let entry = entry?;
@@ -445,14 +437,12 @@ fn refused(id: &'static str) -> impl Fn(io::Error) -> Refusal {
 /// The entries of the decoy's directory `path`, read without changing its
 /// access time (`O_NOATIME`, root's), and each one's kind by `lstat`.
 fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::OFlags;
     if automount(Path::new(path))? {
         return Err(io::Error::other(format!("{path} is an automount point")));
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let dir = nails_sys::noatime::with_noatime(|extra| {
-        rustix::fs::open(path, flags | extra, Mode::empty())
-    })?;
+    let dir = nails_sys::decoy::open(Path::new(path), flags)?;
     let mut out = Vec::new();
     for entry in rustix::fs::Dir::read_from(&dir)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
@@ -477,9 +467,9 @@ fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
 /// Whether `path` of the decoy is an automount point, looked at without
 /// mounting it (`O_PATH|O_NOFOLLOW`, no `O_DIRECTORY`).
 fn automount(path: &Path) -> io::Result<bool> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::OFlags;
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::open(path, flags, Mode::empty())?;
+    let fd = nails_sys::decoy::open(path, flags)?;
     #[allow(clippy::useless_conversion)]
     let f_type = i64::from(rustix::fs::fstatfs(&fd)?.f_type);
     Ok(kernel::is_automount(f_type))

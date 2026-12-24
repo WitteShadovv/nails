@@ -452,7 +452,8 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
         Ok(bytes[start..end].to_vec())
     }
 
-    /// Find files matching a pattern in a directory (recursive).
+    /// Find files matching a pattern in a directory (recursive), links
+    /// followed within the bounds of [`bounded_walk`](super::bounded_walk).
     fn find_files_with_pattern(&self, dir: &Path, pattern: &str) -> Result<Vec<PathBuf>>;
 
     /// Recursively find files matching a pattern, tolerating directories that
