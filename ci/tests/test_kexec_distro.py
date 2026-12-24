@@ -222,6 +222,35 @@ class ProbeTest(unittest.TestCase):
             uncleared = wrong(lines, screen, 100.0, 104.0)
             self.assertTrue(any("wake alarm" in w for w in uncleared), uncleared)
 
+    def test_the_clocks_alarm_must_be_on_before_and_off_after(self) -> None:
+        wrong = kexec_distro.clock_wrong
+        self.assertEqual(wrong([True, False], True), [])
+        self.assertEqual(wrong([False], False), [])
+        for alarm, ending in (
+            ([True, True], True),
+            ([False, False], True),
+            ([False], True),
+            ([True], False),
+        ):
+            self.assertTrue(wrong(alarm, ending), (alarm, ending))
+
+    def test_the_clocks_alarm_is_bit_5_of_register_b(self) -> None:
+        class Monitor:
+            def __init__(self, said: str) -> None:
+                self.said = said
+                self.sent: list[object] = []
+
+            def call(self, command: str, **arguments: object) -> object:
+                self.sent.append(arguments["command-line"])
+                return self.said if str(self.sent[-1]).startswith("i ") else ""
+
+        for said, on in (("0x22", True), ("0x02", False)):
+            monitor = Monitor(f"portb[0x0071] = {said}\r\n")
+            self.assertEqual(kexec_distro.alarm_on(monitor), on)  # type: ignore[arg-type]
+            self.assertEqual(monitor.sent, ["o /b 0x70 0x0b", "i /b 0x71"])
+        with self.assertRaises(kexec_distro.CellFailed):
+            kexec_distro.alarm_on(Monitor("unknown command"))  # type: ignore[arg-type]
+
     def test_the_checks_cell_takes_the_programs_from_the_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp, "nails-1.tar.gz")

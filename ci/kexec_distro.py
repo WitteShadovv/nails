@@ -600,6 +600,8 @@ if [ -e /etc/cell-ending ]; then
   sync
   if [ "$go" = yes ]; then
     out ready-ending
+    # The host reads the clock's alarm first.
+    sleep 1
     touch /run/cell-lid-close
   fi
   sleep 120
@@ -954,6 +956,22 @@ class VM:
             return self.proc.wait(seconds)
         except subprocess.TimeoutExpired:
             return None
+
+
+def alarm_on(qmp: Qmp) -> bool:
+    """Whether the clock's wake alarm is on, read in the chip itself from
+    outside the guest: AIE, bit 5 of its register B, through the index port
+    0x70 and the data port 0x71. The guest must stand still."""
+
+    def port(command: str) -> str:
+        return str(qmp.call("human-monitor-command", **{"command-line": command}))
+
+    port("o /b 0x70 0x0b")
+    said = port("i /b 0x71")
+    value = re.search(r"= 0x([0-9a-f]+)", said)
+    if not value:
+        raise CellFailed(f"the clock's register B was not read: {said!r}")
+    return bool(int(value[1], 16) & 0x20)
 
 
 class Qmp:
@@ -1516,6 +1534,18 @@ def alarm_wrong(screen: set[str]) -> list[str]:
     return ["the wake alarm the session set was not cleared at the power-off"]
 
 
+def clock_wrong(alarm: list[bool], ending: bool) -> list[str]:
+    """What the clock's own wake alarm (:func:`alarm_on`) fails on: it must be
+    off at the power-off, the last of ``alarm``, and in an ``ending`` cell on
+    at the ending's start, the first."""
+    wrong = []
+    if alarm[-1]:
+        wrong.append("the clock's wake alarm is still on after the power-off")
+    if ending and (len(alarm) != 2 or not alarm[0]):
+        wrong.append("the clock's wake alarm was not on at the ending's start")
+    return wrong
+
+
 def store_verdict(before: bytes, after: bytes) -> list[str]:
     """The firmware's variable store across the entry and the session: the
     same bytes, or how many differ."""
@@ -2019,6 +2049,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     # The ending: the host's time of the probe's ready line, and for the
     # chord the keys, twice 0.5 s apart.
     times: dict[str, float] = {}
+    # Whether the clock's alarm is on, at the ending's start and the power-off.
+    alarm: list[bool] = []
 
     def press() -> None:
         time.sleep(1)
@@ -2030,6 +2062,11 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
 
     def at_ending(line: str) -> None:
         if "ready" not in times and line.rstrip().endswith("PROBE ready-ending"):
+            # The alarm the probe set is on: what is read at the power-off
+            # counts for nothing without that.
+            qmp.call("stop")
+            alarm.append(alarm_on(qmp))
+            qmp.call("cont")
             times["ready"] = time.time()
             if spec.get("ending") == "chord":
                 threading.Thread(target=press, daemon=True).start()
@@ -2071,6 +2108,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     screen: set[str] = set()
     if spec.get("posture") or spec.get("ending"):
+        alarm.append(alarm_on(qmp))
+        log("the clock's wake alarm", str(alarm))
         memory = work / "memory.elf"
         dump = {"paging": False, "protocol": f"file:{memory}"}
         qmp.call("dump-guest-memory", **dump)
@@ -2095,6 +2134,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         + session_verdict(session, opened[0] if opened else None)
         + store_verdict(store, vm.vars.read_bytes())
         + (alarm_wrong(screen) if spec.get("posture") else [])
+        + (clock_wrong(alarm, bool(spec.get("ending"))) if alarm else [])
         + (
             ending_wrong(vm.lines[started:], screen, times.get("ready"), qmp.off)
             if spec.get("ending")
