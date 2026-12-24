@@ -549,11 +549,11 @@ class CloneControlTest(unittest.TestCase):
         self.assertIn("nsenter", vm.ran[event[0]], "without access times")
 
     def test_the_clones_device_events_are_told(self) -> None:
-        banner = "monitor will print\n"
-        marker = f"KERNEL[1.1] change {kexec_distro.MARKER} (mem)\n"
-        event = "KERNEL[1.5] change /devices/x (block)\n"
+        banner = "monitor will print\n\n"
+        marker = f"KERNEL[1.1] change {kexec_distro.MARKER} (mem)\nSEQNUM=1\n\n"
+        event = "KERNEL[1.5] change /devices/x (block)\nSEQNUM=2\nSYNTH_UUID=0\n\n"
         for listed, told in (
-            (marker + event, "['KERNEL[1.5] change /devices/x (block)']"),
+            (marker + event, "['KERNEL[1.5] change /devices/x (block) SYNTH_UUID=0']"),
             (marker, "[]"),
             (event, "the list is blind"),
             ("", "the list is blind"),

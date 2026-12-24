@@ -1254,15 +1254,25 @@ class Times:
         back: a list without it saw nothing."""
         self.vm.must(
             "systemd-run --quiet --unit=cell-uevents "
-            f"/bin/sh -c 'exec udevadm monitor --kernel > {UEVENTS}'"
+            f"/bin/sh -c 'exec udevadm monitor --kernel --property > {UEVENTS}'"
         )
         self.vm.must(self.at.quiet(DEVICE_EVENT))
 
     def tell_devices(self) -> None:
-        """Log the events since :func:`watch_devices`."""
+        """Log the events since :func:`watch_devices`. A `SYNTH_UUID` is one a
+        program asked for: udevd itself does when a disk opened for writing is
+        closed. One without it is the kernel's own, a module's or a device's."""
         said = self.vm.must(f"systemctl stop cell-uevents; cat {UEVENTS}")
-        events = [line for line in said.splitlines() if line.startswith("KERNEL[")]
-        own = [line for line in events if MARKER not in line]
+        events = [
+            " ".join(
+                line
+                for line in event.splitlines()
+                if line.startswith(("KERNEL[", "SYNTH_UUID="))
+            )
+            for event in said.split("\n\n")
+            if "KERNEL[" in event
+        ]
+        own = [event for event in events if MARKER not in event]
         told = own if len(own) < len(events) else "not known, the list is blind"
         log(f"access times: device events during init --clone: {told}")
 
