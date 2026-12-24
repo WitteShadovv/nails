@@ -59,7 +59,7 @@ use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
 use crate::settings::{self, Identity, Network};
-use crate::volume_files::{Found, Top, store_etc};
+use crate::volume_files::{Found, Lock, Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
@@ -434,6 +434,15 @@ impl Nix {
 
 fn write_failed(e: io::Error) -> Refusal {
     Refusal::new("init-write", format!("cannot write to the volume: {e}"))
+}
+
+/// Take the volume for this run ([`Top::lock`]), or refuse: a second run would
+/// change the files the first one builds or copies from.
+pub(crate) fn only_run(volume: &Top) -> Result<Lock, Refusal> {
+    volume.lock().map_err(write_failed)?.ok_or_else(|| {
+        let text = "another `init` is at work on this volume: wait until it is done, or stop it";
+        Refusal::new("init-write", text)
+    })
 }
 
 fn install_failed(e: io::Error) -> Refusal {
@@ -966,6 +975,7 @@ fn init_on(
         Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
     })?;
     nix.hold(&volume).map_err(write_failed)?;
+    let _only = only_run(&volume)?;
     // Before anything is written or built: init never replaces another program.
     link_slot(&volume, program_id(origin)?)?;
     let unread = |e: io::Error| {

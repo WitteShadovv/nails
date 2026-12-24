@@ -1010,6 +1010,33 @@ fn an_init_that_does_not_finish_leaves_the_passwords_that_are_there() {
     }
 }
 
+/// A second `init` writes the wrapper anew, with no account and no job turned
+/// off: one that starts while the first waits must not reach it.
+#[test]
+fn a_second_init_on_the_volume_is_refused_until_the_first_ends() {
+    let f = std::rc::Rc::new(fake("end\\n", true));
+    let mut sys = f.system();
+    let second = f.clone();
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = seen.clone();
+    sys.ask = Box::new(move |_| {
+        let jobs = second.root.join(WRAPPER).join("jobs-list.nix");
+        let before = std::fs::read(&jobs).unwrap();
+        let mut other = second.system();
+        other.ask = Box::new(|_| Err(io::Error::from(io::ErrorKind::Interrupted)));
+        let refused = second.run_on(&other).unwrap_err();
+        assert_eq!(refused.id, "init-write", "{refused}");
+        assert!(refused.text.contains("another `init`"), "{refused}");
+        assert_eq!(std::fs::read(&jobs).unwrap(), before);
+        count.set(count.get() + 1);
+        Ok(crate::password::Secret::new(b"hidden".to_vec()))
+    });
+    f.run_on(&sys).unwrap();
+    assert_eq!(seen.get(), 4);
+    // The first run is over, and the next one starts from what it installed.
+    init_with(&f.system(), &f.root.join(LINK_TARGET), "/etc/nixos#laptop").unwrap();
+}
+
 #[test]
 fn init_refuses_without_the_decoys_shadow() {
     let f = fake("end\\n", true);

@@ -1588,6 +1588,8 @@ fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
     let slot = at("crate::init_nixos::link_slot(&top, program)?;");
     assert!(at("check_empty(&root)?;") < slot);
+    // One run at a time, from before the look until the end.
+    assert!(at("let _only = crate::init_nixos::only_run(&top)?;") < at("check_empty(&root)?;"));
     assert!(slot < at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)"));
     assert!(slot < at("new_password(&shadow, ask)?;"));
     assert!(!source.contains("unlinkat(&self.root"), "no link is made by removing a name");

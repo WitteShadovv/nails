@@ -35,6 +35,18 @@ pub struct Attributes {
 /// The volume's top, held open.
 pub struct Top(OwnedFd);
 
+/// One `init`'s hold on the volume ([`Top::lock`]), until it is dropped.
+pub struct Lock(OwnedFd);
+
+impl Drop for Lock {
+    /// Closing is not enough: a child that another thread has just forked
+    /// holds a copy of the descriptor until it runs its program, and the lock
+    /// belongs to all copies.
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
 /// Open `path` below `dir` without following anything or leaving the mount.
 fn beneath(dir: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
     let resolve = ResolveFlags::BENEATH
@@ -148,6 +160,18 @@ impl Top {
         // syncfs(2) refuses the top's own descriptor, which is O_PATH.
         let top = beneath(self.fd(), ".", OFlags::RDONLY | OFlags::DIRECTORY)?;
         Ok(rustix::fs::syncfs(top)?)
+    }
+
+    /// Take the volume for one `init` until what this returns is dropped, or
+    /// the process ends in any way: `None` while another run holds it.
+    pub fn lock(&self) -> io::Result<Option<Lock>> {
+        // flock(2) refuses the top's own descriptor, which is O_PATH.
+        let top = beneath(self.fd(), ".", OFlags::RDONLY | OFlags::DIRECTORY)?;
+        match rustix::fs::flock(&top, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(Lock(top))),
+            Err(Errno::WOULDBLOCK) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// The directory `rel` below the top, made with mode 0755 where it is
