@@ -997,6 +997,30 @@ fn a_line_whose_options_hold_an_escape_is_listed_whatever_they_say() {
     assert!(unmounted(&result.areas_not_checked)[0].contains("/dev/nails-none1"));
 }
 
+/// A backslash before the comma, an escape that leaves one there and a comma
+/// in quotes: whether `bind` is an option of its own depends on the reader.
+#[test]
+fn a_line_whose_options_may_split_elsewhere_is_listed_whatever_they_say() {
+    let root = decoy(
+        &["home/alice", "srv/a", "srv/b", "srv/c", "srv/bob"],
+        &[
+            (
+                "etc/fstab",
+                "/dev/nails-none1 /srv/a ext4 x-a=b\\,bind 0 0\n\
+                 /dev/nails-none2 /srv/b ext4 b\\134,bind 0 0\n\
+                 /dev/nails-none3 /srv/c ext4 x-a=\"b,bind,c\" 0 0\n",
+            ),
+            ("home/alice/.profile", ""),
+            ("srv/bob/.profile", ""),
+        ],
+    );
+    let result = scan(root.path(), false, false).unwrap();
+    assert_eq!(
+        places(&result.areas_not_checked),
+        ["/srv/a", "/srv/b", "/srv/c"]
+    );
+}
+
 #[test]
 fn a_subvolume_that_a_shell_would_read_is_quoted_in_the_mount_command() {
     let root = decoy(
