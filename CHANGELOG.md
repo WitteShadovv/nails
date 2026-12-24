@@ -48,6 +48,9 @@ you have a volume from an earlier release, read the
 - **Your hidden files do not move by themselves.** A soft-reboot session kept them in the
   overlay's upper layer on the volume, and the new system does not read that layer. Back them up
   from a session of your old release first. There is no migration from 0.2.x: set up a new volume.
+- **Check your decoy's `/etc/nixos`.** If you followed an old example and kept the hidden system's
+  configuration there, it is on the decoy's disk. Keep it on the volume instead
+  (`<volume>/nixos`). Deleting the old files may not erase them from the disk.
 
 ### Upgrade notes
 
@@ -105,6 +108,10 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
   to every process of the session, and the decoy's disks are read-only in the kernel.
 - `activate` refuses, while the decoy still runs, what it knows would leave a record on the decoy
   or stop the restart. From the final kernel load on, every failure powers off.
+- `activate` and `check` refuse process accounting (`log-accounting`), a persistent event log on
+  any NVMe drive of the computer (`drive-log`), a management controller (`management-log`) and a
+  terminal that sudo or another program records (`terminal-recorded`). Each refusal names its fix,
+  and the two hardware ones the line that accepts them. On battery, `activate` warns first.
 - `init --clone` refuses a new password that opens an account of the decoy.
 - `init` runs Nix with NAILS' own settings, so the decoy's `nix.conf`, `NIX_CONFIG`, build hooks,
   caches and remote builders do not apply to the hidden system's build.
