@@ -17,13 +17,13 @@ link to the repository. The README banner and the docs logo stay in
 The mark is the drawing from [`docs/assets/logo.svg`](../../assets/logo.svg): a
 nail through a snowflake whose lower part fades out. These files only give it
 fixed colours, so it does not change with the viewer's colour scheme. The PNGs
-are rendered from the SVGs; edit the SVG and render again.
+are rendered from the SVGs. Edit the SVG and render again.
 
 ## Colours
 
 The table gives the main colours only. The wordmarks and the preview also use
 a few lighter and darker shades of the same teal for text and for the faded
-end of the mark; the SVGs hold the exact values.
+end of the mark. The SVGs hold the exact values.
 
 | Colour | Hex | Where it comes from |
 |---|---|---|

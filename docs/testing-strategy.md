@@ -2,11 +2,11 @@
 
 This document says which test tier covers which kind of behaviour, and when a
 mock is still the right tool. How to run each tier locally is in the
-[development guide](development-guide.md#test-tiers); the CI jobs are in
+[development guide](development-guide.md#test-tiers). The CI jobs are in
 [ci.md](ci.md).
 
 The tiers grew out of bugs that passed every unit test and failed only in a VM,
-found on earlier designs; the next section names some of them.
+found on earlier designs. The next section names some of them.
 
 ## Why mocks are not enough
 
@@ -37,10 +37,10 @@ these need a real kernel or a booted system:
 
 `nails_base::test_support::Rerun` re-executes the calling test binary, filtered
 to that one test. Before `exec`, while the child is still single-threaded, it
-unshares `CLONE_NEWUSER | CLONE_NEWNS` and maps the caller to uid 0; the child
+unshares `CLONE_NEWUSER | CLONE_NEWNS` and maps the caller to uid 0. The child
 makes `/` recursively private and runs the body, and every mount dies with it,
 even after a panic. `ScratchTmpfs` gives the body a tmpfs. On a host without user
-namespaces the test prints why and passes vacuously; `NAILS_REQUIRE_USERNS=1`
+namespaces the test prints why and passes vacuously. `NAILS_REQUIRE_USERNS=1`
 turns that skip into a failure. A test that also needs something no CI runner
 has (a delegated cgroup, a NixOS `/bin/sh`) ends with `skip_host` instead, which
 stays a skip. Re-executing rather than forking avoids
@@ -62,7 +62,7 @@ What runs in this tier:
 
 The limits are the kernel's: loop devices and some mounts need
 root of the initial namespace. Those tests are `#[ignore]`d and run in CI's
-`privileged-mounts` job; the [development guide](development-guide.md#running-the-root-only-mount-tests)
+`privileged-mounts` job. The [development guide](development-guide.md#running-the-root-only-mount-tests)
 says how to run them.
 
 ### (b) Recorded real-world fixtures
@@ -72,7 +72,7 @@ scene, a hidden-root scene (a mapper-named tmpfs at a root with a space, an
 overlay with its upper on it), a `setsid` child's `stat` and `status`, and
 `/proc/swaps`. `... vm` captures the same from inside a live session. The files
 live in `nails-base/tests/fixtures/kernel/` and `nails_base::kernel_fixtures`
-reads them; the [fixture README](../nails-base/tests/fixtures/kernel/README.md)
+reads them. The [fixture README](../nails-base/tests/fixtures/kernel/README.md)
 says where each came from and which tests read it.
 
 Fixtures catch format drift (escaping, extra columns, a missing field) at unit-test
@@ -85,9 +85,9 @@ Whatever needs a booted system runs as a *cell* under
 [nix/kexec-tests](../nix/kexec-tests/README.md) or `ci/kexec_distro.py`:
 
 - the **fence cells** boot the session's kernel into `nails-init` with the cell's
-  drives, attack the write fence, and end the session in every way there is;
+  drives, attack the write fence, and end the session in every way there is
 - the **flow cells** run `nails init` or `nails activate` on a NixOS decoy, most of
-  them beside a control that restarts by kexec with stock tools;
+  them beside a control that restarts by kexec with stock tools
 - the **clone cells** boot a distribution's cloud image as the decoy, copy it with
   `init --clone` and enter the copy.
 
@@ -116,11 +116,11 @@ their scripted output is captured output, not invented output.
 A mock or fake is **allowed** for:
 
 - orchestration branches, ordering and rollback, where the decision logic is the
-  subject and the effect is covered elsewhere;
+  subject and the effect is covered elsewhere
 - **error injection** the kernel cannot produce on demand: fail operation N,
-  `ENOSPC` mid-copy, a save that fails;
+  `ENOSPC` mid-copy, a save that fails
 - effects that are destructive or host-global in a test process: a restart,
-  a power-off, swapoff, killing processes outside a PID namespace;
+  a power-off, swapoff, killing processes outside a PID namespace
 - pure seams: environment, passwd, clock.
 
 A mock is **not enough on its own** when:
@@ -173,7 +173,7 @@ owes one.
   skipping where user namespaces are missing. Plain `just test` runs the same
   tests and skips them there.
 - **CI:** the `rust` job clears `kernel.apparmor_restrict_unprivileged_userns` on
-  the Ubuntu runner and sets `NAILS_REQUIRE_USERNS=1`; the `privileged-mounts`
+  the Ubuntu runner and sets `NAILS_REQUIRE_USERNS=1`. The `privileged-mounts`
   job runs the tests that need root.
 - **VM:** the cells in `nix/kexec-tests`, as its README describes. When a captured
   format changes, refresh the fixture as the fixture README says.
@@ -191,7 +191,7 @@ documented step on real hardware) and its name. A sentence that states a
 limit is registered as `residual`, one that nothing proves yet as `unproven`,
 and the number of those is pinned in `ci/claims.py`. `just claims-check`
 fails when a claim sentence has no row, a row's text is gone from its doc, or
-a row names a proof that does not exist; the `docs-check` job and the
+a row names a proof that does not exist. The `docs-check` job and the
 `ci/tests` suite run it. `python3 -m ci.claims --sentences` lists the claim
 sentences it finds. A new claim brings its row, and a renamed test its
 updated row.
@@ -205,19 +205,19 @@ on the lines a pull request into `next` changes ([ci.md](ci.md#important-gate-be
 says how; `just mutants` and `just mutants-in-diff` run the same locally). Both
 run only the tests of the crate that holds the mutant, as cargo-mutants does by
 default, so a mutant that only another crate's tests kill is reported as
-surviving there; `--test-workspace=true` runs the whole workspace's tests.
+surviving there. `--test-workspace=true` runs the whole workspace's tests.
 
 A surviving mutant is killed with a test that asserts what a caller relies on,
 never with a value picked only to differ from the mutant. The few that no test
 can kill, not even with `--test-workspace=true`, are recorded in
 `.cargo/mutants.toml`, each as an `exclude_re` entry with the reason above it.
 An equivalent mutant behaves like the code on every input (a `^` in place of a
-`|` between flags that share no bit); a near-equivalent one differs only where
+`|` between flags that share no bit). A near-equivalent one differs only where
 no test can reach (an `O_CLOEXEC` dropped from a descriptor that lives for a
 single read). Every cargo-mutants run reads that file, the weekly sweep and the
 in-diff lane as well as a local one, so such a mutant is not reported again and
 its reason is in one place. An entry names the file, the mutation and the
-function, so it excludes its own mutant and no other;
+function, so it excludes its own mutant and no other.
 `cargo mutants --list --no-config` against `cargo mutants --list` shows what
 the file excludes. A mutant that is not equivalent is never recorded there,
 even when only a VM test kills it, so the runs go on reporting it. When the
@@ -243,7 +243,7 @@ marks then goes unchecked.
 - **The range check of the entry**, in
   `nails-fence/src/range_proofs.rs`. For any range, partition, disk size and
   partition flag, a range the check accepts is the one given, holds at least
-  one sector, and lies inside its partition, which lies inside the disk; with
+  one sector, and lies inside its partition, which lies inside the disk. With
   no partition, it lies inside a disk that has no partition. Two covers show
   that both kinds of range can be accepted.
 - **The translation of a crypt layer onto the disk**, in the same file. For any
@@ -283,7 +283,7 @@ just kani
 The parsers that read what NAILS does not control are also fuzzed, with
 [cargo-fuzz](https://rust-fuzz.github.io/book/) and libFuzzer, in the crate
 `fuzz/`. It is a workspace of its own, so `just check` checks only its
-formatting, and clippy, cargo-deny and the release build never see it; like the
+formatting, and clippy, cargo-deny and the release build never see it. Like the
 workspace, it denies unsafe code. Its `fuzz/Cargo.lock` takes the versions of
 the crates it shares with NAILS from `Cargo.lock`: `just fuzz-lock` rewrites it
 from there, and CI fails on one that no longer matches the manifests, as after a
@@ -317,7 +317,7 @@ Each target starts from its seed corpus in `fuzz/seeds/<target>/`, inputs
 taken from the fixtures and tests, and all but `systemd_conf_decode`, whose
 input is raw bytes, with a dictionary in `fuzz/dicts/`. The
 proptests in `nails-core/src/fuzz/` (`just fuzz`) cover some of the same
-parsers with generated inputs on every `cargo test`; the fuzz targets search
+parsers with generated inputs on every `cargo test`. The fuzz targets search
 with coverage feedback, for much longer, in CI ([ci.md](ci.md#fuzzing)).
 
 To run a target in the development shell, which provides cargo-fuzz:
@@ -332,7 +332,7 @@ overflow checks and the address sanitizer) with the pinned toolchain, starts
 from the seeds and the dictionary, and keeps what it finds in
 `fuzz/corpus/<target>/`. A crash, or an input that runs longer than 25 seconds
 (a hang, here and in CI), stops it and leaves the input in
-`fuzz/artifacts/<target>/`; replay it with
+`fuzz/artifacts/<target>/`. Replay it with
 `RUSTC_BOOTSTRAP=1 cargo fuzz run --release --debug-assertions <target> <input>`.
 For the exact build CI runs, use OSS-Fuzz's helper on a checkout named `nails`:
 `python3 infra/helper.py build_image --external --no-pull <checkout>`, then
@@ -349,16 +349,21 @@ corrected instead.
 **A new parser of bytes NAILS does not control is not admitted without a fuzz
 target and a seed corpus.** Coverage-guided fuzzing has already caught real
 parser bugs on hostile input, the kind that table tests with hand-written
-strings miss, so this is a rule, not a preference: a change that adds code
-reading bytes from the host or the decoy — a login record, a package database,
-a unit drop-in, a label xattr — adds, in the same change, a target that drives
-that parser and a seed corpus taken from its fixtures. `just new-fuzz-target
-<name>` scaffolds the stub, an empty starter seed and the `[[bin]]` entry;
-implement the stub, replace the starter seed with real inputs and run
+strings miss. Such a parser reads bytes from the host or the decoy, for example
+a login record, a package database, a unit drop-in or a label xattr. The change
+that adds it also adds a target that drives it and a seed corpus taken from its
+fixtures. `just new-fuzz-target
+<name>` scaffolds the stub, an empty starter seed and the `[[bin]]` entry.
+Implement the stub, replace the starter seed with real inputs and run
 `just fuzz-lock`. `scripts/check-fuzz-targets.sh`, which the pre-commit hook,
-`just check` and CI's `lint` job run, enforces the mechanical half — every
-target is wired into `fuzz/Cargo.toml`, is no longer the scaffold's stub (its
-TODO markers, or a body that only discards the input), and has a seed corpus in
-`fuzz/seeds/<target>/` with at least one input that is not empty, and no seed
-corpus is orphaned — and the review keeps the other half, that a new parser has
-a target at all and that the target checks it.
+`just check` and CI's `lint` job run, checks that:
+
+- every target is wired into `fuzz/Cargo.toml`
+- no target is still the scaffold's stub (its TODO markers, or a body that only
+  discards the input)
+- every target has a seed corpus in `fuzz/seeds/<target>/` with at least one input
+  that is not empty
+- no seed corpus is orphaned
+
+The review checks that a new parser has a target at all and that the target checks
+the parser.

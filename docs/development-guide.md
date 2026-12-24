@@ -3,8 +3,8 @@
 This guide covers the local workflows that are not obvious from `cargo` alone.
 The development shell (`nix develop`) provides the pinned toolchain and every
 tool the checks below need. For the per-tier test commands, runtimes and
-prerequisites, see the [Testing section of CONTRIBUTING.md](../CONTRIBUTING.md#testing);
-for the CI layout, [docs/ci.md](ci.md).
+prerequisites, see the [Testing section of CONTRIBUTING.md](../CONTRIBUTING.md#testing).
+The CI layout is in [docs/ci.md](ci.md).
 
 ## Crates
 
@@ -18,13 +18,13 @@ read-only. Code outside the library crates uses the `nails_core::` paths:
 When you add a crate:
 
 - list it in the workspace `members`, in `crate_graph.rs` and in the crate list
-  and graph of [docs/architecture.md](architecture.md#crates);
+  and graph of [docs/architecture.md](architecture.md#crates)
 - give it `[lints] workspace = true`, the `#![cfg_attr(test, allow(unsafe_code))]`
   line and `nails_base::unit_test_mode!();` in its `lib.rs`, `test-hooks` and
   `test-support` features that forward to the crates below, and a self
-  dev-dependency that turns both on, as the other library crates do;
+  dev-dependency that turns both on, as the other library crates do
 - name its directory `nails-<name>/`: the `rust` filter in `ci/changes.py`,
-  the orphan module check and the file size check cover every such directory;
+  the orphan module check and the file size check cover every such directory
 - add its directory wherever the crate directories are listed: `sourceFiles` in
   `flake.nix`, the `nails-source` check in `nix/checks.nix` and the `relevant`
   filters in `.github/workflows/kexec.yml`. A `ci/tests` case fails when a member
@@ -50,11 +50,11 @@ the entry reads the decoy's `/boot`: each test re-runs itself as root of an unpr
 namespace (`nails_core::test_support::Rerun`). The mount-query contract
 (`nails-core/tests/filesystem_contract.rs`), `privileged_mounts.rs`,
 `kernel_semantics.rs`, `nails-kexec/tests/boot_mounts.rs` and the `kernel_tests` modules run this way in the normal
-`cargo test`; `just kernel-tests` runs only them and fails, instead of
+`cargo test`. `just kernel-tests` runs only them and fails, instead of
 skipping, on a host without user namespaces (see
 [testing-strategy.md](testing-strategy.md)). The `init` command's
 `kernel_tests` also need a host that runs systemd as PID 1 and is not
-image-based, since the platform gate they pass reads both from the host; on
+image-based, since the platform gate they pass reads both from the host. On
 any other host they skip with a message, under `just kernel-tests` too.
 
 Two tests in `privileged_mounts.rs` need real root. Both bind loop devices, which only root of the initial namespace may.
@@ -101,7 +101,7 @@ in a test.
 
 A shuffled run catches a test that depends on another test's leftovers. The
 shuffle flag is unstable in libtest, so it needs `RUSTC_BOOTSTRAP` on the pinned
-stable toolchain; the seed it prints reproduces a failing order with
+stable toolchain. The seed it prints reproduces a failing order with
 `--shuffle-seed`:
 
 ```sh
@@ -115,7 +115,7 @@ The two root-only tests of `privileged_mounts.rs` mount real filesystems and nee
 devices and need `mkfs.btrfs` on `PATH` and `/dev/fuse` (see
 [Test tiers](#test-tiers)). They run inside a
 private mount namespace, which keeps every mount invisible to
-the host and discards all of them when the process exits — a failing test cannot
+the host and discards all of them when the process exits. A failing test cannot
 leave a mount behind on your machine.
 
 Build the test binary unprivileged, then run it elevated. On the ubuntu-26.04
@@ -149,8 +149,8 @@ for line in sys.stdin:
 sudo unshare --mount --propagation private "$bin" --ignored --test-threads=1
 ```
 
-`--ignored` selects exactly the root-only tests; the other tests of the binary
+`--ignored` selects exactly the root-only tests. The other tests of the binary
 run rootless in the normal test run.
 
-This is the same command the CI `privileged-mounts` job runs; it is part of the
+This is the same command the CI `privileged-mounts` job runs. It is part of the
 required `gate` check, so the tests must pass before a PR can merge.
