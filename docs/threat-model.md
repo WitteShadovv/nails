@@ -329,7 +329,8 @@ means that a fix is a pull request, not that it is in the code.
   no published record of runs on real computers. What this page says about
   graphics, lids, Wi-Fi, docks and firmware logs rests on documentation and unit
   tests.
-- **Desktops.** The distribution cells use cloud images without a desktop.
+- **Desktops.** One distribution cell runs a desktop, Fedora KDE Plasma, to test
+  the lid. The others use cloud images without one.
 - **An unbound NVIDIA GPU** may not stay quiet through a session. Nobody has
   measured it.
 - **A forensic scan of the decoy's disk image** after a session covers two test

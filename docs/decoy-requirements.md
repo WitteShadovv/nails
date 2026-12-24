@@ -107,7 +107,7 @@ The volume's own rules are in [backends.md](backends.md).
 
 [kexec-install.md](kexec-install.md) has the commands. The tests named here are
 VM cells (`nix/kexec-tests` and `ci/kexec_distro.py`). They run under QEMU, the
-distributions as cloud images without a desktop.
+distributions as cloud images without a desktop, but for one Fedora KDE Plasma cell.
 
 ### NixOS
 
