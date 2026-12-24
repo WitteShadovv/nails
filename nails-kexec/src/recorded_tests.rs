@@ -74,6 +74,32 @@ fn a_parent_that_ended_is_no_recorder_and_one_that_does_not_read_refuses() {
     assert_eq!(judge_above(proc.path(), 40).expect_err("unreadable").id, ID);
 }
 
+/// Only an open file that is gone says nothing: any other error refuses.
+#[test]
+fn an_open_file_of_sudo_that_does_not_read_refuses() {
+    let sudo: (u32, u32, &str, &str, &[&str]) = (30, 20, "/usr/bin/sudo", "sudo", &["/dev/ptmx"]);
+    let proc = proc(&[INIT, SHELL, sudo, (40, 30, "/x", "x", &[])]);
+    assert!(judge_above(proc.path(), 40).is_ok());
+    // No link, so its target cannot be read.
+    std::fs::write(proc.path().join("30/fd/1"), "").expect("write");
+    let refused = judge_above(proc.path(), 40).expect_err("unreadable");
+    assert!(refused.text.starts_with("cannot tell"), "{}", refused.text);
+}
+
+#[test]
+fn sudos_variables_say_whom_it_ran_this_for() {
+    let set = |name: &str| match name {
+        "SUDO_USER" => Some("alice".to_string()),
+        "SUDO_COMMAND" => Some("/mnt/data/tool check --all".to_string()),
+        _ => None,
+    };
+    let all = Who { user: Some("alice".into()), command: Some("/mnt/data/tool".into()) };
+    assert_eq!(who(set), all);
+    let none = Who { user: None, command: None };
+    assert_eq!(who(|_| Some(String::new())), none, "an empty one says nothing");
+    assert_eq!(who(|_| None), none);
+}
+
 fn settings(files: &[(&str, &str)], user: &str) -> Result<(), Refusal> {
     let fs = MockFilesystem::new();
     fs.mock_set_mount_table("20 1 8:2 / / rw - ext4 /dev/sda2 rw\n");

@@ -138,7 +138,8 @@ fn a_link_replaces_only_a_link_of_ours() {
         let name = what.replace(' ', "-");
         let path = root.join("etc").join(&name);
         make(&path);
-        assert!(top.put_link("etc", &name, "/nix/store/c-x/etc", OURS).is_err(), "{what}");
+        let refused = top.put_link("etc", &name, "/nix/store/c-x/etc", OURS).expect_err(what);
+        assert!(refused.to_string().contains("no link init made"), "{what}: {refused}");
         assert!(intact(&path), "{what} was changed");
     }
     // A file at a name like a new one's is never removed.
@@ -400,4 +401,31 @@ fn a_foreign_file_is_parked_where_no_clean_up_looks() {
     crate::installed::tidy(&top).unwrap();
     assert_eq!(std::fs::read(dir.path().join(&kept)).unwrap(), b"program");
     assert_eq!(park(top.fd(), "absent", "nails"), "absent", "the name it still has");
+}
+
+/// Another program puts its own link at the name between the swap and the
+/// look at what came out: the swap back leaves that link at the new name,
+/// and it is not removed.
+#[test]
+fn a_link_that_took_the_name_after_the_swap_is_not_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = Top::open(dir.path()).unwrap();
+    let at = dir.path().join("p");
+    std::fs::write(&at, b"one").unwrap();
+    let looks = std::cell::Cell::new(0);
+    let once = |_: &Found| {
+        looks.set(looks.get() + 1);
+        if looks.get() == 2 {
+            std::fs::remove_file(&at).unwrap();
+            symlink("theirs", &at).unwrap();
+        }
+        looks.get() == 1
+    };
+    assert!(top.swap_link("", "p", "target", &once).is_err());
+    assert_eq!(std::fs::read(&at).unwrap(), b"one");
+    let links: Vec<PathBuf> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.unwrap().path()).ok())
+        .collect();
+    assert_eq!(links, [Path::new("theirs")]);
 }

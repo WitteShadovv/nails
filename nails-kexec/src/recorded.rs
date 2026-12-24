@@ -163,10 +163,15 @@ pub fn by_a_program() -> Result<(), Refusal> {
 /// Refuse when sudo's settings have it record this terminal; asked as root,
 /// who alone reads them.
 pub fn by_settings() -> Result<(), Refusal> {
-    let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    judge_settings(&RealFilesystem, &who(|name| std::env::var(name).ok()))
+}
+
+/// Whom sudo ran this program for, by the variables `var` it set: an empty
+/// one says nothing.
+fn who(var: impl Fn(&str) -> Option<String>) -> Who {
+    let var = |name: &str| var(name).filter(|value| !value.is_empty());
     let first = |line: String| line.split(' ').next().map(str::to_string);
-    let who = Who { user: var("SUDO_USER"), command: var("SUDO_COMMAND").and_then(first) };
-    judge_settings(&RealFilesystem, &who)
+    Who { user: var("SUDO_USER"), command: var("SUDO_COMMAND").and_then(first) }
 }
 
 #[cfg(test)]

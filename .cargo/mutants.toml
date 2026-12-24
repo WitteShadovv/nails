@@ -273,6 +273,9 @@ exclude_re = [
     # place of `a - b'0'` adds 96 * 64, a multiple of 256, so nothing.
     'nails-base/src/fstab\.rs:\d+:31: replace - with \+ in unmangle$',
 
+    # node looks with NO_AUTOMOUNT and SYMLINK_NOFOLLOW, two distinct bits.
+    'nails-kexec/src/endings\.rs:\d+:\d+: replace \| with \^ in node$',
+
     # saved_in opens a home with PATH and NOFOLLOW, two distinct bits, and a
     # keyring with RDONLY, which is none, and NONBLOCK.
     'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in saved_in$',
@@ -422,4 +425,21 @@ exclude_re = [
     # defaults_of's `RDONLY & CLOEXEC` loses CLOEXEC on a descriptor that
     # closes before the function returns, as in read_in_root above.
     'nails-kexec/src/pre_entry\.rs:\d+:36: replace \| with & in defaults_of$',
+
+    # open_lock's root is a directory, opened to look names up below it:
+    # `PATH & DIRECTORY` opens the same one for reading, `DIRECTORY & CLOEXEC`
+    # drops the check that it is one and closes on return as in read_in_root
+    # above.
+    'nails-kexec/src/clone_busy\.rs:\d+:(28|48): replace \| with & in open_lock$',
+
+    # tidy opens `.`, which is always a directory.
+    'nails-kexec/src/installed\.rs:\d+:56: replace \| with & in tidy$',
+
+    # regular looks at the name right before it opens it: NOFOLLOW and
+    # NONBLOCK count only for what took the name in between, and remove_file
+    # removes the name only while it still is the open file.
+    'nails-kexec/src/installed\.rs:\d+:(32|51): replace \| with & in regular$',
+
+    # Distinct bits: `^` sets the same ones as `|`.
+    'nails-kexec/src/(installed|clone_busy)\.rs:\d+:\d+: replace \| with \^ in (tidy|regular|open_lock)$',
 ]

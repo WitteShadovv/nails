@@ -77,6 +77,16 @@ const CHECKED: &[&str] = &[
     "tools",
     "shutdown-blockers",
     "shutdown-under-way",
+    "fapolicyd",
+    "kernel-lockdown-lsm",
+    "signals",
+    "cancelled",
+    "log-audit",
+    "log-journal",
+    "log-syslog",
+    "secret-store",
+    "smartd-log",
+    "watch-mark",
 ];
 
 #[test]
@@ -322,4 +332,21 @@ mod kernel_tests {
             assert_eq!(files(volume.path()), before);
         });
     }
+}
+
+#[test]
+fn the_settings_line_is_ready_only_with_nothing_left_to_accept() {
+    let mut report = Report::default();
+    assert!(report.accepts(&Accepts::default(), Path::new("/mnt/data")));
+    assert!(report.is_ready());
+    let refused = vec![Refusal::new("drive-log", "a drive keeps a log")];
+    let accepts = Accepts { refused, lines: vec!["accept-drive-log x".into()] };
+    assert!(!report.accepts(&accepts, Path::new("/mnt/data")));
+    assert!(!report.is_ready());
+}
+
+/// A text of the terminal's leaves only through a printer, so not here.
+#[test]
+fn a_fix_does_not_show_its_words_when_debugged() {
+    assert_eq!(format!("{:?}", Fix::Own(remedy("clock"))), "Fix");
 }
