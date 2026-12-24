@@ -135,11 +135,24 @@ let
     )
   '';
 
+  # The desktop's part of the hidden system: the same desktop, logged in as
+  # the hidden system's one user, who may use sudo.
+  hiddenDesktop = desktop: {
+    imports = [ desktop.module ];
+    services.displayManager.autoLogin = {
+      enable = true;
+      user = "kexec";
+    };
+    users.users.kexec.extraGroups = [ "wheel" ];
+    security.sudo.wheelNeedsPassword = false;
+    fonts.packages = [ pkgs.dejavu_fonts ];
+  };
+
   # Enter by Restart from the window (window_restart.py): the same desktop,
   # booted by UEFI firmware on a computer with an IOMMU, as `activate` needs,
   # with the entry harness's hidden system on a second disk.
   restart =
-    name: desktop:
+    name: desktop: end:
     pkgs.testers.runNixOSTest {
       name = "window-restart-${name}";
       globalTimeout = 3300;
@@ -156,11 +169,13 @@ let
             options = [
               "-machine q35"
               "-device intel-iommu,intremap=off"
+              # The power-off that ends the session stays readable.
+              "-action shutdown=pause"
             ];
             drives = [
               {
                 name = "volume";
-                file = "${volume}/disk.qcow2";
+                file = "${volume (hiddenDesktop desktop)}/disk.qcow2";
                 driveExtraOpts = {
                   format = "qcow2";
                   snapshot = "on";
@@ -208,7 +223,25 @@ let
                 hold="${parts.hold}/bin/hold",
                 volume="/dev/disk/by-id/virtio-volume",
                 shot="restart-on-${name}",
-            ).run()
+            ).run(
+                hidden=window_trace.Trace(
+                    machine=machine,
+                    desktop="${(cellOf name).xdg}",
+                    distribution="nixos",
+                    release="${(cellOf name).release}",
+                    shell="${desktop.shell}",
+                    focus="${desktop.focus}",
+                    admitted=True,
+                    quiet_bin="env",
+                    walk="",
+                    load="",
+                    engine="/usr/local/sbin/nails",
+                    config="",
+                    user="kexec",
+                    shot="session-on-${name}",
+                ),
+                end="${end}",
+            )
       '';
     };
 
@@ -360,5 +393,7 @@ let
 in
 lib.mapAttrs (name: desktop: hostDriver (test name desktop)) desktops
 // {
-  nixos-26-11-gnome-restart = hostDriver (restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome);
+  nixos-26-11-gnome-restart = hostDriver (
+    restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome "end"
+  );
 }

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import queue
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[2] / "nix/window-tests/window_restart.py"
 SPEC = importlib.util.spec_from_file_location("window_restart", SOURCE)
@@ -66,6 +69,73 @@ class HoldsTest(unittest.TestCase):
 
     def test_another_file_system_does_not(self) -> None:
         self.assertEqual(window_restart.holds("253:1", self.MAPS, self.MOUNTS), [])
+
+
+class Qemu:
+    """QEMU's answers for a decoy and a volume drive, paused at a power-off."""
+
+    def __init__(self, counts: dict[str, int]) -> None:
+        self.counts = counts
+        self.recorded: list[str] = []
+        self.pending_events: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.pending_events.put({"event": "RTC_CHANGE", "data": {}})
+        self.pending_events.put(
+            {"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}}
+        )
+
+    def _drive(self, node: str, image: dict[str, Any]) -> dict[str, Any]:
+        bitmaps = [{"name": window_restart.WRITES, "count": self.counts[node]}]
+        return {
+            "inserted": {
+                "ro": False,
+                "node-name": node,
+                "image": image,
+                "dirty-bitmaps": bitmaps if node in self.recorded else [],
+            }
+        }
+
+    def send(self, command: str, args: dict[str, Any]) -> dict[str, Any]:
+        if command == "query-status":
+            return {"return": {"status": "shutdown"}}
+        if command == "block-dirty-bitmap-add":
+            self.recorded.append(args["node"])
+            return {"return": {}}
+        below = {"filename": "/nix/store/x-kexec-disk-whole-luks2-lts/disk.qcow2"}
+        return {
+            "return": [
+                {"device": "cd"},
+                self._drive("#root", {"filename": "/tmp/vm-state/machine.qcow2"}),
+                self._drive(
+                    "#volume", {"filename": "/var/tmp/vl.x", "backing-image": below}
+                ),
+            ]
+        }
+
+
+class SessionEndTest(unittest.TestCase):
+    def restart(self, counts: dict[str, int]) -> Any:
+        machine = mock.Mock(qmp_client=Qemu(counts))
+        return window_restart.Restart(
+            mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
+        )
+
+    def test_the_writes_of_the_session_are_counted_for_each_drive(self) -> None:
+        restart = self.restart({"#root": 512, "#volume": 4096})
+        restart._record_writes()
+        self.assertEqual(restart._written(), {"decoy": 512, "volume": 4096})
+
+    def test_the_reason_of_the_power_off_is_qemus(self) -> None:
+        restart = self.restart({"#root": 0, "#volume": 0})
+        self.assertEqual(restart._wait_for_power_off(1), "guest-shutdown")
+        self.assertEqual(restart._wait_for_power_off(1), "no SHUTDOWN event")
+
+    def test_what_a_failed_status_reads_like_is_an_error(self) -> None:
+        for text in ("The session's status could not be read", "nails: Error: x"):
+            self.assertRegex(text, window_restart.ERRORS)
+        self.assertNotRegex(
+            "This session started from the volume by restart. End Session",
+            window_restart.ERRORS,
+        )
 
 
 if __name__ == "__main__":
