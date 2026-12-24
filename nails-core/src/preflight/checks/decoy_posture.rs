@@ -940,8 +940,7 @@ impl DecoyPersistenceCheck {
                     sentences(&found)
                 ),
                 format!(
-                    "{}, or pass --allow-persistent-decoy to allow the risk for this run. See \
-                     docs/decoy-requirements.md.",
+                    "{}. See docs/decoy-requirements.md.",
                     blockers.remediation(self.is_nixos)
                 ),
             )
@@ -1034,7 +1033,7 @@ impl Blockers {
     fn allowed(&self, warnings: &[String]) -> String {
         use install_on_shutdown::AtTheSwitch;
         let mut msg = format!(
-            "persistent decoy posture allowed via --allow-persistent-decoy: {}.",
+            "persistent decoy posture allowed: {}.",
             sentences(&self.findings())
         );
         let before_mount = matches!(self.auditd, Some(Auditd::Active | Auditd::MayRun(_)));

@@ -538,17 +538,17 @@ fn derivative_warning(family: Family) -> String {
     format!(
         "this system is a derivative of the {} family, which NAILS has not tested. It runs, \
          but a change the derivative makes can break the session or leave a trace NAILS does \
-         not know about. Use a tested release, or run `{}` on this computer before you rely \
-         on it.",
+         not know about. Use a tested release, or scan this computer's disk after a trial \
+         session (`{}`) before you rely on it.",
         family.label(),
-        rehearse_line(),
+        scan_line(),
     )
 }
 
-/// The `rehearse` line an untested host is pointed at, with the real binary
+/// The offline scan an untested host is pointed at, with the real binary
 /// path.
-fn rehearse_line() -> String {
-    nails_base::next_step::sudo_line(nails_base::next_step::NextStep::Rehearse)
+fn scan_line() -> String {
+    nails_base::next_step::sudo_line(nails_base::next_step::NextStep::VerifyOffline)
 }
 
 /// The refusal for a derivative whose base family NAILS has not admitted.

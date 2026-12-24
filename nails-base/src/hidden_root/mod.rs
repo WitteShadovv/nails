@@ -390,9 +390,9 @@ impl HiddenRoot {
             return Ok(AttachState::Unattached(format!(
                 "hidden root {} is mounted but holds no NAILS marker \
                  ({MARKER_STATE_FILE} or {MARKER_CONFIG_DIR}/{MARKER_CONFIG_FILE}); \
-                 run `{}` on the hidden volume first",
+                 write the configuration first, `{}` prints one to start from",
                 root.display(),
-                crate::next_step::sudo_line(crate::next_step::NextStep::Init)
+                crate::next_step::sudo_line(crate::next_step::NextStep::ConfigExample)
             )));
         }
 
