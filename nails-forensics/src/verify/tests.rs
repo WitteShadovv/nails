@@ -965,6 +965,25 @@ fn test_deep_scan_reads_a_history_and_a_passwd_that_are_not_utf8() {
     );
 }
 
+/// The deep scan reads fish's history as it reads bash's and zsh's.
+#[test]
+fn test_deep_scan_reads_the_fish_history() {
+    let fs = MockFilesystem::new();
+    let history = "/root/.local/share/fish/fish_history";
+    fs.mock_set_path_exists(history, true);
+    fs.mock_set_file_content(history, "- cmd: nails activate\n  when: 1\n");
+
+    let result = Verifier::new(fs).run(true).unwrap();
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|f| f.severity == Severity::Warn && f.message.contains(history)),
+        "{:?}",
+        result.findings
+    );
+}
+
 #[test]
 fn test_deep_scan_all_temp_directories() {
     // Test that deep scan checks all temp directories
