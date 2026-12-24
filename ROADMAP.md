@@ -14,10 +14,12 @@ Work for 0.4.0, the first release that enters a session by kexec.
 
 ## Next
 
-- Test with desktop images. All distribution tests but one, on Fedora KDE Plasma, use cloud images without a desktop.
 - Add a rehearsal for your own setup. You write a marker in a session and then search the decoy's raw disk for it.
 - Update a cloned system's copies of NAILS with one command instead of by hand.
-- Build, test and release for 64-bit ARM.
+- Make the first setup shorter, with fewer steps you have to do by hand.
+- Bring the Tor mode to every supported distribution. The local network stays reachable.
+- Test with desktop images. All distribution tests but one, on Fedora KDE Plasma, use cloud images without a desktop.
+- Build and test for 64-bit ARM. There is no ARM download planned yet.
 
 ## Later
 
