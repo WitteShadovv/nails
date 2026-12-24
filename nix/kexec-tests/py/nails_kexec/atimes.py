@@ -245,8 +245,9 @@ def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
 
 #: The kernel's own record of who looked a name up, in a trace buffer of the
 #: harness's: every absolute name below ``/etc``, the link ``static`` when it is
-#: looked up from its directory, and every program started. It only explains a
-#: failure, so a kernel without the probe is no error.
+#: looked up from its directory, every device event the kernel sends (for a
+#: program that asks for one, that program's) and every program started. It
+#: only explains a failure, so a kernel without the probe is no error.
 TRACING = "/sys/kernel/tracing"
 TRACE = f"{TRACING}/instances/kexec-atimes"
 WATCH = (
@@ -254,9 +255,11 @@ WATCH = (
     f"mkdir -p {TRACE} && "
     "echo 'r:kexec_atimes/name getname_flags name=+0(+0($retval)):string' "
     f">> {TRACING}/kprobe_events && "
+    "echo 'p:kexec_atimes/event kobject_uevent_env device=+0(+0($arg1)):string' "
+    f">> {TRACING}/kprobe_events && "
     """echo 'name ~ "/etc/*" || name == "static"' """
     f"> {TRACE}/events/kexec_atimes/name/filter && "
-    f"echo 1 > {TRACE}/events/kexec_atimes/name/enable && "
+    f"echo 1 > {TRACE}/events/kexec_atimes/enable && "
     f"echo 1 > {TRACE}/events/sched/sched_process_exec/enable; }} 2>&1 || true"
 )
 #: Empty the record, and print it without the harness's own tools.
@@ -294,13 +297,17 @@ def judge(name: str, runs: list[set[str]], control: set[str]) -> list[str]:
 #: Succeeds once the boot is over and the network at rest: systemd has no job
 #: left, a login prompt waits, the network has an address and none is still
 #: being checked, and for five seconds no link and no address changed. A
-#: prompt reads ``/etc/issue`` at each such change.
+#: prompt reads ``/etc/issue`` at each such change. Nor did the kernel send a
+#: device event for five seconds: without a wireless regulatory database it
+#: asks for one every 3.3 seconds, some ten times after the module loads, and
+#: systemd-udevd lists its rules' directories at an event.
 AT_REST = (
     '[ -z "$(systemctl list-jobs --no-legend)" ] && '
     "grep -qsx -e agetty -e .agetty-wrapped /proc/[0-9]*/comm && "
     '[ -n "$(ip -o -4 addr show scope global)" ] && '
     '[ -z "$(ip -o addr show tentative)" ] && '
-    '[ -z "$(timeout 5 ip -o monitor link address)" ]'
+    '[ -z "$(timeout 5 ip -o monitor link address)" ] && '
+    """[ -z "$(timeout 5 udevadm monitor --kernel | grep '^KERNEL\\[')" ]"""
 )
 #: One device event, more than three seconds after the last. systemd-udevd
 #: looks at an event, at most once in three seconds, whether its settings

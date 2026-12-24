@@ -72,16 +72,26 @@ class AtimesTest(unittest.TestCase):
         self.assertEqual(order, sorted(order))
 
     def test_a_decoy_is_at_rest_only_when_nothing_is_under_way(self) -> None:
-        rest = {"jobs": "", "comm": "agetty", "global": "4", "tentative": "", "mon": ""}
+        rest = {
+            "jobs": "",
+            "comm": "agetty",
+            "global": "4",
+            "tentative": "",
+            "mon": "",
+            "events": "KERNEL - the kernel uevent",
+        }
         busy = {
             "jobs": "1",
             "comm": "login",
             "global": "",
             "tentative": "6",
             "mon": "x",
+            "events": "KERNEL[22.536318] change /devices/platform/regulatory.0",
         }
         script = (
-            'systemctl() { printf %s "$jobs"; }; timeout() { printf %s "$mon"; }; '
+            'set -euo pipefail; systemctl() { printf %s "$jobs"; }; '
+            'timeout() { case "$2" in ip) printf %s "$mon";; '
+            '*) printf %s "$events"; return 124;; esac; }; '
             'ip() { case "$*" in *global) printf %s "$global";; '
             '*tentative) printf %s "$tentative";; esac; }; '
         )
@@ -93,7 +103,7 @@ class AtimesTest(unittest.TestCase):
                 Path(tmp, "1", "comm").write_text(now["comm"] + "\n")
                 with self.subTest(change=change):
                     env = {"PATH": os.environ["PATH"], **now}
-                    done = subprocess.run(["sh", "-c", script], env=env, check=False)
+                    done = subprocess.run(["bash", "-c", script], env=env, check=False)
                     self.assertEqual(done.returncode == 0, not change)
 
     def test_a_path_stamped_every_time_fails(self) -> None:
