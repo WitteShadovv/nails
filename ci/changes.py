@@ -93,10 +93,12 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # docs' security claims that the docs-check job holds them to.
     "docs": re.compile(r"\.md$|^scripts/docs-check\.sh$|^docs/claims\.toml$"),
     # What the release SBOM is made from and what makes it: the manifests and
-    # the lock of the binary's crates, the toolchain, the flake that pins
-    # musl, ci/release.py and the two workflows that run it.
+    # the lock of the binary's crates and of the window's, the toolchain, the
+    # flake that pins musl and the window bundle's libraries (and its list of
+    # them), ci/release.py and the two workflows that run it.
     "sbom": re.compile(
         r"^(Cargo\.lock|(nails-[^/]+/)?Cargo\.toml|rust-toolchain\.toml|flake\.(nix|lock)"
+        r"|gui/(Cargo\.(toml|lock)|nails-gui/Cargo\.toml)|nix/gui-bundle/default\.nix"
         r"|ci/release\.py|\.github/workflows/(release|sbom)\.yml)$"
     ),
 }

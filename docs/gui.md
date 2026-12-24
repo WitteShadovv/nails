@@ -1,8 +1,9 @@
 # The window
 
-NAILS has a window, a graphical front end in `gui/nails-gui`. It is not part of
-a release yet: `nails gui` is built only with the `gui` cargo feature and is
-hidden from `nails --help`. This page says how it opens, what its main page on
+NAILS has a window, a graphical front end in `gui/nails-gui`. The release
+carries it: the archive's `gui/` folder goes beside the engine on the hidden
+volume ([Installing the window](#installing-the-window)), and `nails gui`,
+hidden from `nails --help`, opens it. This page says how it opens, what its main page on
 the decoy shows, and what its kexec pages do, as the code on `next` does it. The
 engine's own pages (Verify, Rehearsal, Discard Hidden Changes, Set Up Hidden
 Volume, Activation Options) and its pages in the engine's hidden session are
@@ -13,6 +14,46 @@ claim.
 The window does nothing on its own. Every action goes to the engine's root
 helper (`nails helper --stdio`), which runs the same code the command line runs.
 The window only shows what the helper answers.
+
+## Installing the window
+
+The release archive, `nails-<version>-x86_64-unknown-linux-musl.tar.gz`, holds
+the engine `nails` and the window's folder `gui/`. Verify the archive as
+[verify-release.md](verify-release.md) says, then unpack `gui/` straight onto
+the mounted hidden volume, into the folder that holds the engine, as root, so
+that nothing of it touches the decoy disk:
+
+```bash
+sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz \
+  -C /mnt/data --strip-components=1 nails-<version>-x86_64-unknown-linux-musl/gui
+```
+
+`nails gui` looks for the window at `<root>/gui/bin/session`, beside the
+engine. Root must own every file of `gui/` and every folder above it, and
+nobody else may be able to write one: the launcher judges each file before it
+starts the window, which holds the root helper's pipe, and refuses with
+`untrusted_file` otherwise. The engine and the window come from one release:
+at the start they compare versions, and a window of another release is
+refused. Built from source, `nix build .#nails-release` makes the same
+archive, and `nix build .#nails-gui-bundle` the folder alone.
+
+The folder is a bundle: the window carries its own glibc loader and every
+library it loads (fonts, keyboard, Wayland and X11), so the same files run on
+every distribution and no library of the computer is ever loaded, NixOS
+included:
+
+| Path | What it is |
+|---|---|
+| `gui/bin/session` | The entry, a static program. It opens the bundle's loader and runs the window with its arguments and environment unchanged, so the process list shows `session` and its command line, not the loader's. |
+| `gui/libexec/session` | The window. |
+| `gui/lib/` | The loader (`ld-linux-x86-64.so.2`), glibc, the GCC runtime and the toolkit's libraries. |
+| `gui/share/doc/libraries.json` | Each bundled project with its version, licence, source and files. |
+| `gui/share/licenses/` | The licence text of each of them. |
+
+What the window still reads from the computer is data, not code: the
+fontconfig setup in `/etc/fonts` and the fonts it names, and a locale archive.
+The bundle carries no keyboard Compose tables, so dead keys and Compose
+sequences may not work in the window's text fields.
 
 ## Opening the window
 

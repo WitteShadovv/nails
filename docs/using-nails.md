@@ -201,6 +201,10 @@ supported; [distribution.md](distribution.md) explains why.
    sudo install -m0755 /path/to/verified/nails /mnt/data/nails
    ```
 
+   For the window (`sudo /mnt/data/nails gui`), unpack its folder `gui/` from
+   the release archive beside the engine, as
+   [gui.md](gui.md#installing-the-window) says.
+
    The unreleased kexec preview's `nails-kexec init` makes `/mnt/data/nails`
    a link to itself and refuses a volume where that path holds the engine.
    To try it on the same volume, move the engine into a folder of its own

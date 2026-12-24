@@ -598,6 +598,7 @@ jobs:
           test -f "$dir/LICENSE"
           test -f "$dir/README.md"
           "$dir/nails" --version
+          env -i "$dir/gui/bin/session" --version
           cd result && sha256sum --check --strict checksums.txt
 
       # The kexec preview's PID 1, built as the release binary is. Started as
@@ -613,9 +614,11 @@ jobs:
           result-init/bin/nails-init < /dev/null > /dev/null 2>&1 || status=$?
           test "$status" = 2
 
-      # The flake checks whose input is Rust code: no test hook or window
-      # command in the shipped binary, the binary's exact crate list, and no
-      # cargo feature in the kexec crates. lint-misc runs every flake check,
+      # The flake checks whose input is Rust code: no test hook in the
+      # shipped archive, its window bundle beside the engine and the gate on
+      # an untested decoy desktop, the bundle self-contained on X11 and
+      # Wayland, the binary's exact crate list, and no cargo feature in the
+      # kexec crates. lint-misc runs every flake check,
       # but only for the nix and workflows filters, so a Rust-only change
       # would pass the gate and turn next red after the merge. The binary is
       # built above already.
@@ -623,6 +626,7 @@ jobs:
         run: |
           nix build -L --no-link --option accept-flake-config false \
             .#checks.x86_64-linux.nails-release-hygiene \
+            .#checks.x86_64-linux.gui-bundle \
             .#checks.x86_64-linux.nails-source \
             .#checks.x86_64-linux.kexec-hygiene
 

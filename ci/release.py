@@ -3,7 +3,7 @@
 
 release.yml runs ``check`` from a checkout of the tag. sbom.yml, which
 release.yml and ci.yml call, runs the SBOM subcommands from a checkout of the
-commit it writes the SBOM of. Five subcommands:
+commit it writes the SBOM of. Six subcommands:
 
 check
     Fails unless the tag is ``v`` plus the workspace version, that version is
@@ -36,6 +36,15 @@ sbom-check
     of at most 16 MiB with a non-empty ``bomFormat``, ``serialNumber`` and
     ``specVersion``, the rules of the release that ``ATTEST_VERSION`` names.
     The attest job would otherwise fail only after the E2E suite.
+sbom-window
+    Adds the window to the completed SBOM: the release archive carries it in
+    ``gui/`` beside the binary. Its crates come from cargo-cyclonedx's SBOM
+    of the window's program (``--window-sbom``, for the glibc target), merged
+    by ``bom-ref`` with the binary's, and the C libraries its bundle carries
+    from ``--libraries``, the list nix/gui-bundle records
+    (``nix eval --json .#nails-gui-bundle.passthru.libraries``): each one a
+    component with its version, its SPDX licence expression and its source,
+    and a dependency of the window.
 musl-vex
     Writes an OpenVEX document that marks each ``--musl-cve`` as fixed in the
     linked musl. Scanners ignore the SBOM's pedigree, so without this
@@ -383,6 +392,126 @@ def add_musl(
     dependencies.append({"ref": ref, "dependsOn": []})
 
 
+# cargo-cyclonedx names an SBOM of binaries after the binary: the window's
+# program is called `session`, its neutral app id.
+WINDOW = "session"
+WINDOW_TRIPLE = "x86_64-unknown-linux-gnu"
+_LIBRARY_KEYS = {"name", "version", "license", "homepage", "source"}
+
+
+def library_purl(name: str, version: str) -> str:
+    return f"pkg:generic/{name}@{version}"
+
+
+def _triples(sbom: dict[str, Any]) -> set[Any]:
+    return {
+        prop.get("value")
+        for prop in sbom.get("metadata", {}).get("properties", [])
+        if prop.get("name") == _TRIPLE_PROPERTY
+    }
+
+
+def add_window(
+    sbom: dict[str, Any],
+    version: str,
+    window_sbom: dict[str, Any],
+    libraries: Sequence[dict[str, Any]],
+) -> None:
+    """Record the window, its crates and its bundle's C libraries.
+
+    ``window_sbom`` is cargo-cyclonedx's SBOM of the window's program, for
+    the glibc target. The window has a version of its own (gui/Cargo.toml);
+    the hello handshake ties it to the engine's release.
+    ``libraries`` are the bundle's projects as nix/gui-bundle lists them.
+    """
+    root = sbom.get("metadata", {}).get("component", {})
+    if root.get("name") != BINARY or root.get("version") != version:
+        raise ReleaseError(
+            f"the SBOM describes {root.get('name')} {root.get('version')}, "
+            f"not {BINARY} {version}"
+        )
+    window = dict(window_sbom.get("metadata", {}).get("component", {}))
+    if window.get("name") != WINDOW or not window.get("version"):
+        raise ReleaseError(
+            f"the window's SBOM describes {window.get('name')} "
+            f"{window.get('version')}, not the window's program {WINDOW}"
+        )
+    if _triples(window_sbom) != {WINDOW_TRIPLE}:
+        raise ReleaseError(
+            f"the window's SBOM was generated for "
+            f"{sorted(map(str, _triples(window_sbom)))}, not {WINDOW_TRIPLE}"
+        )
+    components = sbom.setdefault("components", [])
+    refs = {component.get("bom-ref") for component in components}
+    if window.get("bom-ref") in refs:
+        raise ReleaseError("the SBOM already lists the window")
+    window["description"] = (
+        f"The window of {BINARY}, in the release archive's gui/ with its own "
+        "loader and libraries"
+    )
+    components.append(window)
+    refs.add(window.get("bom-ref"))
+    for crate in window_sbom.get("components", []):
+        if crate.get("bom-ref") not in refs:
+            components.append(crate)
+            refs.add(crate.get("bom-ref"))
+
+    dependencies = sbom.setdefault("dependencies", [])
+    by_ref = {entry.get("ref"): entry for entry in dependencies}
+
+    def depend(ref: str, on: Sequence[str]) -> None:
+        entry = by_ref.get(ref)
+        if entry is None:
+            entry = {"ref": ref, "dependsOn": []}
+            dependencies.append(entry)
+            by_ref[ref] = entry
+        known = entry.setdefault("dependsOn", [])
+        known.extend(dep for dep in on if dep not in known)
+
+    for entry in window_sbom.get("dependencies", []):
+        depend(entry["ref"], entry.get("dependsOn", []))
+
+    bundled = []
+    for library in libraries:
+        missing = {"name", "version", "license"} - library.keys()
+        unknown = library.keys() - _LIBRARY_KEYS
+        if missing or unknown:
+            raise ReleaseError(
+                f"bundled library {library.get('name')!r}: "
+                f"missing {sorted(missing)}, unknown {sorted(unknown)}"
+            )
+        name, lib_version = str(library["name"]), str(library["version"])
+        if not name or not lib_version or not library["license"]:
+            raise ReleaseError(f"bundled library {name!r} has an empty field")
+        ref = library_purl(name, lib_version)
+        if ref in refs:
+            raise ReleaseError(f"the SBOM already lists {name} {lib_version}")
+        component: dict[str, Any] = {
+            "type": "library",
+            "bom-ref": ref,
+            "name": name,
+            "version": lib_version,
+            "description": (
+                "C library bundled with the window in gui/lib, loaded by its program"
+            ),
+            "scope": "required",
+            "licenses": [{"expression": str(library["license"])}],
+            "purl": ref,
+        }
+        external = []
+        if library.get("homepage"):
+            external.append({"type": "website", "url": str(library["homepage"])})
+        if library.get("source"):
+            external.append({"type": "distribution", "url": str(library["source"])})
+        if external:
+            component["externalReferences"] = external
+        components.append(component)
+        refs.add(ref)
+        bundled.append(ref)
+        depend(ref, [])
+    depend(window["bom-ref"], bundled)
+
+
 def asset_url(repo: str, tag: str, asset: str) -> str:
     """Where ``asset`` of the release ``tag`` is downloaded once published."""
     return f"https://github.com/{repo}/releases/download/{tag}/{asset}"
@@ -529,6 +658,29 @@ def _sbom_libc(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        raise OSError(f"cannot read {path}: {err}") from err
+
+
+def _sbom_window(args: argparse.Namespace) -> int:
+    sbom = _read_json(args.sbom)
+    window_sbom = _read_json(args.window_sbom)
+    libraries = _read_json(args.libraries)
+    if not isinstance(libraries, list) or not libraries:
+        raise ReleaseError(f"{args.libraries} lists no bundled library")
+    add_window(sbom, args.version, window_sbom, libraries)
+    args.output.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"{args.output}: added {WINDOW} {args.version} and "
+        f"{len(libraries)} bundled libraries",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def _sbom_check(args: argparse.Namespace) -> int:
     try:
         size = args.sbom.stat().st_size
@@ -597,6 +749,26 @@ def main(argv: list[str] | None = None) -> int:
     libc.add_argument("--tag", required=True, help="the release tag, v<version>")
     libc.add_argument("--output", type=Path, required=True, help="completed SBOM")
     libc.set_defaults(run=_sbom_libc)
+
+    win = sub.add_parser(
+        "sbom-window", help="add the window, its crates and its libraries"
+    )
+    win.add_argument("--sbom", type=Path, required=True, help="the completed SBOM")
+    win.add_argument("--version", required=True, help="the nails version")
+    win.add_argument(
+        "--window-sbom",
+        type=Path,
+        required=True,
+        help="cargo-cyclonedx output for the window's program",
+    )
+    win.add_argument(
+        "--libraries",
+        type=Path,
+        required=True,
+        help="the bundle's libraries, as nix/gui-bundle lists them",
+    )
+    win.add_argument("--output", type=Path, required=True, help="completed SBOM")
+    win.set_defaults(run=_sbom_window)
 
     attest = sub.add_parser(
         "sbom-check", help="check that actions/attest accepts the SBOM"

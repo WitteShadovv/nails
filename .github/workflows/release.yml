@@ -178,6 +178,7 @@ jobs:
           test -f "$smoke/$name/README.md"
           cmp result/nails "$smoke/$name/nails"
           test "$(result/nails --version)" = "nails $VERSION"
+          env -i "$smoke/$name/gui/bin/session" --version | grep -qF "for NAILS $VERSION "
           (cd result && sha256sum --check --strict checksums.txt)
 
       - name: Collect the release bundle
