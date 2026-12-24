@@ -809,9 +809,17 @@ fn process(
     let defaults = if name == "smartd" { defaults_of(&dir.join("exe")) } else { Vec::new() };
     let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new(), defaults };
     if wanted(&process) {
-        match table(&dir, mountinfo::read_mountinfo_at)? {
+        let read_table = mountinfo::read_mountinfo_at;
+        match table(&dir, read_table)? {
             None => return Ok(None),
             Some(entries) => process.mounts = mounts(&entries),
+        }
+        // systemd opens a service's standard files before the service gets
+        // mounts of its own, so `/dev/null` can lie on a mount of systemd's
+        // that is not in the service's table. Mount ids are the kernel's, one
+        // for every mount of every namespace.
+        for (id, mount) in mounts(&table(&proc.join("1"), read_table)?.unwrap_or_default()) {
+            process.mounts.entry(id).or_insert(mount);
         }
     }
     Ok(Some(process))

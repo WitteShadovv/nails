@@ -320,6 +320,15 @@ fn an_fhs_volume_without_a_kernel_is_refused() {
     assert_eq!(volume_kernel_of(bad.path(), None).err().map(|r| r.id), Some("kernel-header"));
     let empty = tempfile::tempdir().expect("a directory");
     let refused = volume_kernel_of(empty.path(), None).err().expect("refused");
+    assert_eq!(refused.id, "kernel-none");
+    assert!(refused.text.contains("holds no system yet"), "{}", refused.text);
+    // Under lockdown the volume is asked for the running kernel's modules.
+    let refused = volume_fits(root_of(empty.path()).as_fd(), RUNNING).expect_err("refused");
+    assert_eq!(refused.id, "kernel-none");
+    assert!(refused.text.contains("holds no system yet"), "{}", refused.text);
+    std::fs::create_dir_all(empty.path().join("usr/lib")).expect("a directory");
+    std::fs::write(empty.path().join("usr/lib/modules"), "no directory").expect("write");
+    let refused = volume_kernel_of(empty.path(), None).err().expect("refused");
     assert_eq!(refused.id, "kernel-unreadable");
 }
 

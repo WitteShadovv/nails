@@ -442,7 +442,7 @@ fn system_remedy(id: &str) -> Option<Text> {
             "run `init` again, or accept a computer of its own on the network with the line `identity own` in etc/nails/kexec.conf on the volume"
         )),
         "kernel-none" | "kernel-init" => Some(terminal!(
-            "if the volume holds no system yet, install one with `init`; otherwise install a kernel with its modules in the volume's system"
+            "if the volume holds no system yet, make one: `init --clone` copies this system, and on NixOS `init` with a configuration builds one; otherwise install a kernel with its modules in the volume's system"
         )),
         "kernel-lockdown" => Some(terminal!(
             "if the text names securityfs, mount it at /sys/kernel/security; otherwise run this as root outside a container, or start this computer on its distribution's own kernel; then check again"

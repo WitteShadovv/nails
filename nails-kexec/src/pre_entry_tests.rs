@@ -603,6 +603,33 @@ fn the_processes_are_read_from_proc_with_mounts_only_where_judged() {
     assert_eq!(ids(&judge_marks(&found, TARGET)), ["watch-mark"]);
 }
 
+/// Fedora's rsyslog has mounts of its own, and systemd opened its `/dev/null`
+/// on a mount of the first namespace, which its own table lacks.
+#[test]
+fn a_file_on_a_mount_of_systemds_is_judged_by_systemds_table() {
+    let null = "pos:\t0\nflags:\t0100002\nmnt_id:\t25\n";
+    let journal = "pos:\t0\nflags:\t0100000\nmnt_id:\t91\n";
+    let messages = "pos:\t0\nflags:\t0102001\nmnt_id:\t90\n";
+    let own = "90 1 8:2 / / rw - ext4 /dev/sda2 rw\n91 90 0:24 / /run rw - tmpfs tmpfs rw\n";
+    let first = "25 1 0:6 / /dev rw - devtmpfs devtmpfs rw\n";
+    let held = [
+        (1, "/dev/null", null),
+        (3, "/run/log/journal/ab/system.journal", journal),
+        (4, "/var/log/messages", messages),
+    ];
+    let judged = |fds: &[(u32, &str, &str)], first: &str| {
+        let proc = tempfile::tempdir().unwrap();
+        fake_process(proc.path(), 1, "systemd", &[], first);
+        fake_process(proc.path(), 40, "rsyslogd", fds, own);
+        judge_logs(&processes(proc.path(), &Inputs::default()).unwrap(), &Inputs::default())
+    };
+    assert!(judged(&held[..2], first).is_empty(), "/dev/null keeps nothing");
+    let refused = judged(&held, first);
+    assert_eq!(ids(&refused), ["log-syslog"]);
+    assert!(refused[0].text.contains("(/var/log/messages)"), "{}", refused[0].text);
+    assert_eq!(ids(&judged(&held[..2], "")), ["log-syslog"], "a mount in neither table counts");
+}
+
 #[test]
 fn a_process_that_ended_while_read_is_left_out_and_an_unreadable_one_refuses() {
     let proc = tempfile::tempdir().unwrap();
