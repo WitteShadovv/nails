@@ -672,6 +672,70 @@ class GateTest(unittest.TestCase):
         self.assertIn(self.NO_FILTERS, result.stdout)
 
 
+class IgnoredTestsTest(unittest.TestCase):
+    """The jobs that run ``--ignored`` tests fail when a binary has none.
+
+    libtest passes when it runs no test, so a job whose tests lost their
+    ``#[ignore]`` or moved would stay green and prove nothing.
+    """
+
+    def build(self, script: str, empty: str) -> subprocess.CompletedProcess[str]:
+        """The build step's ``script``, with test binaries that list one
+        ignored test each, but for the one named ``empty``."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cargo = tmp / "cargo"
+        cargo.write_text(
+            '#!/bin/sh\nwhile [ "$1" != --test ]; do shift; done\n'
+            'printf \'{"reason": "compiler-artifact", "target": {"name": "%s"}, \'\\\n'
+            f'\'"executable": "{tmp}/bin-%s"}}\' "$2" "$2"\n'
+        )
+        for name in re.findall(r"--test (\w+)", script):
+            listed = "" if name == empty else "refuses: test\\n"
+            tests = tmp / f"bin-{name}"
+            tests.write_text(
+                '#!/bin/sh\n[ "$*" = "--ignored --list" ] || exit 9\n'
+                f"printf '{listed}\\n%s tests, 0 benchmarks\\n' {int(bool(listed))}\n"
+            )
+            tests.chmod(0o755)
+        cargo.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{tmp}:{os.environ['PATH']}",
+            "GITHUB_OUTPUT": str(tmp / "output"),
+        }
+        return subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    def test_a_binary_without_an_ignored_test_fails_the_job(self) -> None:
+        jobs = [job for job in ci_jobs() if '"$BIN" --ignored' in ci_job(job)]
+        self.assertTrue(jobs)
+        for job in jobs:
+            step = ci_step(ci_job(job), "build")
+            script = textwrap.dedent(step.partition("run: |\n")[2])
+            names = re.findall(r"--test (\w+)", script)
+            self.assertEqual(len(names), ci_job(job).count('"$BIN" --ignored'))
+            with self.subTest(job=job):
+                result = self.build(script, "")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for name in names:
+                with self.subTest(job=job, empty=name):
+                    result = self.build(script, name)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"bin-{name} has no ignored test\n", result.stdout)
+
+    def test_no_other_workflow_runs_ignored_tests(self) -> None:
+        for workflow in CI_WORKFLOW.parent.glob("*.yml"):
+            if workflow != CI_WORKFLOW:
+                with self.subTest(workflow=workflow.name):
+                    self.assertNotIn(" --ignored", workflow.read_text(encoding="utf-8"))
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
         [

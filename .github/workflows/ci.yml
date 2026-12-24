@@ -501,6 +501,11 @@ jobs:
             jq -r 'select(.reason == "compiler-artifact" and .target.name == "boot_mounts") | .executable // empty')
           test -n "$boot" || { echo "::error::No boot_mounts test binary was built"; exit 1; }
           echo "boot=$boot" >> "$GITHUB_OUTPUT"
+          # A run of no test passes, so a binary without an ignored test
+          # fails here.
+          for tests in "$bin" "$boot"; do
+            "$tests" --ignored --list | grep ': test$' || { echo "::error::$tests has no ignored test"; exit 1; }
+          done
 
       # The private mount namespace keeps every mount invisible to the host and
       # discards them all when the process exits.
@@ -554,6 +559,9 @@ jobs:
             jq -r 'select(.reason == "compiler-artifact" and .target.name == "kernel_facts") | .executable // empty')
           test -n "$bin" || { echo "::error::No kernel_facts test binary was built"; exit 1; }
           echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          # A run of no test passes, so a binary without an ignored test
+          # fails here.
+          "$bin" --ignored --list | grep ': test$' || { echo "::error::$bin has no ignored test"; exit 1; }
 
       # The facts hold for this kernel; the log names it.
       - name: Name the kernel
