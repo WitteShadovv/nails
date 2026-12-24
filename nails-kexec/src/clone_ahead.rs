@@ -77,8 +77,10 @@ pub fn header_question(
     if !terminal {
         return Ok(false);
     }
-    say(&format!("Accept the visible header? Type yes to put `{ACCEPT}` into the settings:"));
-    let refused = |text: String| Refusal::new("visible-header", text);
+    say(&format!(
+        "Accept the visible header? Type yes to put `{ACCEPT}` into the settings; any other answer stops here:"
+    ));
+    let refused = |text: String| Refusal::new("not-confirmed", text);
     let answer = answer().map_err(|e| refused(format!("no answer: {e}; nothing was copied")))?;
     if answer.trim() == "yes" {
         return Ok(true);

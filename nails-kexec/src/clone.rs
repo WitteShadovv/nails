@@ -837,6 +837,7 @@ fn init_by(
     // the busy check looks at its own paths' directories the same way.
     check_idle(Path::new("/"))?;
     let need = ahead::fits(&root, &found)?;
+    drop(found);
     let kind = ahead::header_of(volume.dev)?;
     let person = io::IsTerminal::is_terminal(&io::stdin());
     let accept = ahead::header_question(kind, person, say, crate::activate::answer)?;
@@ -852,6 +853,7 @@ fn init_by(
     ));
     // Looked at again: the questions may have waited for long.
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    stopped(&cancel, "nothing was copied")?;
     check_idle(Path::new("/"))?;
     let copied = ahead::with_progress(&root, crate::init_nixos::EVERY, || {
         copy(tar, &list, Path::new("/"), &root, &cancel)
@@ -904,8 +906,9 @@ fn check_empty(root: &Path) -> Result<(), Refusal> {
 pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-"];
 
 /// What a stopped copy leaves, and the way on.
-const PARTIAL: &str =
-    "the copy is not complete: make a new file system on the volume, then run this again";
+const PARTIAL: &str = "the copy is not complete: make a new file system on the volume, which \
+                       erases everything on it, put this program and its start program back, then \
+                       run this again";
 
 /// Refuse once a signal came, saying what the run `left`.
 fn stopped(cancel: &crate::Cancel, left: &str) -> Result<(), Refusal> {

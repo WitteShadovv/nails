@@ -41,10 +41,10 @@ fn only_yes_accepts_a_visible_header_and_the_question_says_what_it_shows() {
     assert!(shown.contains("sees that an encrypted volume is there"), "{shown}");
     assert!(shown.contains("LUKS") && shown.contains(ACCEPT), "{shown}");
     for answer in ["", "\n", "y\n", "no\n", "YES\n"] {
-        assert_eq!(ask(answer), Err("visible-header"), "{answer:?}");
+        assert_eq!(ask(answer), Err("not-confirmed"), "{answer:?}");
     }
     let gone = header_question(Some("LUKS"), true, |_| {}, || Err(io::Error::other("gone")));
-    assert_eq!(gone.map_err(|refusal| refusal.id), Err("visible-header"));
+    assert_eq!(gone.map_err(|refusal| refusal.id), Err("not-confirmed"));
 }
 
 #[test]
