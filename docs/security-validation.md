@@ -1,6 +1,6 @@
 # Security validation
 
-This guide documents the security validation mechanisms that are actually in use in this public repository: SBOM generation, dependency policy checks, static analysis with CodeQL, deterministic release verification and GitHub artifact attestations.
+This page describes the security checks this repository runs: SBOMs, dependency policy, static analysis with CodeQL, reproducible release builds and GitHub artifact attestations.
 
 ## Validation surfaces
 
@@ -8,11 +8,11 @@ This guide documents the security validation mechanisms that are actually in use
 
 The primary CI workflow performs:
 
-- the dependency policy over the shipped dependency graph (`just deny`), and over the graph of the `gui/` workspace against its own `gui/deny.toml`: bans, licenses and sources on every run; RustSec advisories, yanks and the ignore expiry check of both policies on a pull request that changes a `Cargo.lock` or a `deny.toml` of either workspace
+- the dependency policy over the shipped dependency graph (`just deny`), and over the graph of the `gui/` workspace against its own `gui/deny.toml`. Bans, licenses and sources are checked on every run. RustSec advisories, yanks and the ignore expiry check of both policies run on a pull request that changes a `Cargo.lock` or a `deny.toml` of either workspace
 - the cargo-vet audit gate over the `gui/` workspace (`just vet gui`): every third-party crate of its graph needs an audit or a recorded exemption
-- the test suite with an enforced line-coverage threshold, the doctests and the root-only tests on real mounts, which support security-sensitive change control
+- the test suite with an enforced line-coverage threshold, the doctests and the root-only tests on real mounts
 - the canonical Nix build of `.#nails-release` with an archive smoke test
-- the release SBOM and the VEX document, written and checked by `sbom.yml` as a release writes and checks them, on every push to `main` and on pull requests that change what they are made from; nothing is attested there
+- the release SBOM and the VEX document, written and checked by `sbom.yml` as a release writes and checks them, on every push to `main` and on pull requests that change what they are made from. Nothing is attested there
 
 ### Weekly (`.github/workflows/scheduled.yml`)
 
@@ -24,7 +24,7 @@ The scheduled workflow never gates a merge. It runs:
 
 ### Weekly and on every push to main (`.github/workflows/scorecard.yml`)
 
-OpenSSF Scorecard grades the repository's supply-chain practices and never gates a merge; the README badge and code scanning show the results ([ci.md](ci.md#openssf-scorecard)).
+OpenSSF Scorecard grades the repository's supply-chain practices and never gates a merge. The README badge and code scanning show the results ([ci.md](ci.md#openssf-scorecard)).
 
 ### On pull requests, on pushes to main and next, and weekly (`.github/workflows/codeql.yml`)
 
@@ -56,7 +56,7 @@ cargo cyclonedx --manifest-path nails-cli/Cargo.toml --format json --spec-versio
 
 It writes `nails-cli/nails_bin.cdx.json`. The release workflow then adds musl, which the binary links statically and cargo cannot see, with `python3 -m ci.release sbom-libc`. The version is that of `.#nails.libc`, the musl of the pinned nixpkgs, which the release build links instead of the copy that ships with the Rust toolchain. The CVEs that nixpkgs patches that musl against, read from the names of its patches, are recorded as backported fixes in the component's `pedigree`. The component also carries musl's CPE, so scanners check it against vulnerability data. Scanners such as grype ignore `pedigree`, so the release also publishes `musl.openvex.json`, an OpenVEX document that marks the same CVEs as fixed in musl, written by `python3 -m ci.release musl-vex`. Without it, a scan reports the patched CVEs as open.
 
-The release workflow runs `cargo cyclonedx` with `SOURCE_DATE_EPOCH` set to the commit time, so the SBOM is the same on every run for a tag. cargo-cyclonedx then leaves out its random serial number, which `actions/attest` requires of a CycloneDX SBOM; `sbom-libc` sets a UUIDv5 of the file's download URL on the release instead.
+The release workflow runs `cargo cyclonedx` with `SOURCE_DATE_EPOCH` set to the commit time, so the SBOM is the same on every run for a tag. cargo-cyclonedx then leaves out its random serial number, which `actions/attest` requires of a CycloneDX SBOM. `sbom-libc` sets a UUIDv5 of the file's download URL on the release instead.
 
 ### Validate format locally
 
@@ -71,7 +71,7 @@ Without `--fail-on-errors`, `cyclonedx validate` reports problems but still exit
 | Source | Asset | Notes |
 |---|---|---|
 | Published GitHub releases and prereleases | `sbom.cdx.json`, `musl.openvex.json` | Produced and attested by `release.yml` |
-| `ci.yml` runs with an `sbom` job | `sbom.cdx.json`, `musl.openvex.json` in the `release-sbom` artifact | Written for `v` plus the workspace version and checked as a release checks them; never attested or published |
+| `ci.yml` runs with an `sbom` job | `sbom.cdx.json`, `musl.openvex.json` in the `release-sbom` artifact | Written for `v` plus the workspace version and checked as a release checks them. Never attested or published |
 
 ### Example downstream use
 
@@ -85,14 +85,14 @@ grype sbom:sbom.cdx.json --vex musl.openvex.json
 
 | Recipe | Scope | Where it runs |
 |---|---|---|
-| `just deny` | The shipped graph: the x86_64 Linux release targets without dev-dependencies | Merge gate in `ci.yml`; run locally with `just deny` |
-| `just deny-full` | Every target and every dev-dependency | Weekly in `scheduled.yml`; never blocks a merge |
+| `just deny` | The shipped graph: the x86_64 Linux release targets without dev-dependencies | Merge gate in `ci.yml` |
+| `just deny-full` | Every target and every dev-dependency | Weekly in `scheduled.yml`. Never blocks a merge |
 
 Both recipes take the checks to run, for example `just deny advisories`.
 
-The `gui/` workspace, where the graphical interface will be built, is a Cargo workspace of its own with a policy of its own, `gui/deny.toml`: the rules of `deny.toml` applied to its graph. Both recipes check it after `deny.toml`, at the same scope. The workspace has no third-party crate yet, so the policy allows no licence and ignores no advisory; a licence, an exception or an ignore that a crate of the interface needs goes into `gui/deny.toml`, with its reason, in the change that brings the crate in.
+The `gui/` workspace holds the window. It is a Cargo workspace of its own with its own policy, `gui/deny.toml`, which applies the rules of `deny.toml` to its graph. Both recipes check it after `deny.toml` at the same scope. A licence, an exception or an ignore that a crate of the window needs goes into `gui/deny.toml` with its reason, in the change that brings the crate in.
 
-In CI, bans, licenses and sources are checked on every run. Advisories and yanks are checked on a pull request that changes `Cargo.lock`, `gui/Cargo.lock`, `deny.toml` or `gui/deny.toml`, and never on a push. Advisory results follow the RustSec database and the registry rather than the change under review, so a newly published advisory or an upstream yank does not turn unrelated pull requests, `main` or `next` red; the weekly full-graph scan reports it instead. Crates that never ship, such as wasm-only crates or benchmark dependencies, are outside the merge gate and covered only by that scan.
+In CI, bans, licenses and sources are checked on every run. Advisories and yanks are checked on a pull request that changes `Cargo.lock`, `gui/Cargo.lock`, `deny.toml` or `gui/deny.toml`, and never on a push. Advisory results follow the RustSec database and the registry rather than the change under review, so a newly published advisory or an upstream yank does not turn unrelated pull requests, `main` or `next` red. The weekly full-graph scan reports it instead. Crates that never ship, such as wasm-only crates or benchmark dependencies, are outside the merge gate and covered only by that scan.
 
 ### Ignoring an advisory
 
@@ -110,11 +110,11 @@ ignore = [
 
 ### Audits
 
-cargo-vet records, under `supply-chain/`, why each third-party crate in the main workspace is trusted: an audit imported from a public audit set (the Bytecode Alliance, Mozilla, Google, Embark, ISRG and Zcash sets named in `supply-chain/config.toml`) or an exemption for a version that nobody has audited yet. `just vet` runs `cargo vet --locked`, which checks against the committed `supply-chain/imports.lock` and so never changes with an upstream audit update. The `vet` job of `ci.yml` runs it as a gate, on pull requests that change the dependency graph, the Rust sources or the flake.
+cargo-vet records, under `supply-chain/`, why each third-party crate in the main workspace is trusted. That is an audit imported from a public audit set (the Bytecode Alliance, Mozilla, Google, Embark, ISRG and Zcash sets named in `supply-chain/config.toml`) or an exemption for a version that nobody has audited yet. `just vet` runs `cargo vet --locked`, which checks against the committed `supply-chain/imports.lock` and so never changes with an upstream audit update. The `vet` job of `ci.yml` runs it as a gate, on pull requests that change the dependency graph, the Rust sources or the flake.
 
 A new or updated dependency that no audit covers fails that job. Run `cargo vet` to see what is missing, then either review the crate and record it with `cargo vet certify`, or record an exemption with `cargo vet add-exemption`.
 
-The `gui/` workspace keeps a store of its own, `gui/supply-chain/`, which imports the same public audit sets, and `just vet gui` checks its graph against it. The same `vet` job fails a pull request that brings in a crate that no audit or exemption covers, so the dependency graph of the window's toolkit cannot land unvetted. One crate of it is a copy, vetted as the published version plus a checked patch: `gui/patches/i-slint-backend-winit` is Slint's winit backend 1.18.1 with the project's patch (see `gui/Cargo.toml`). cargo-vet audits it as 1.18.1, which only says what it is called, so `just vet gui` also builds the `gui-patches` flake check: it fetches the crate crates.io publishes by the checksum in `gui/patches/i-slint-backend-winit.sha256`, applies `gui/patches/i-slint-backend-winit.patch` and fails unless the result is the copy byte for byte. Most of that graph, the Slint toolkit and the crates it brings, is covered by no imported audit; each such crate has an exemption, at its locked version or at the version an imported delta audit starts from, with a note that says it is not audited and where a build of the window compiles it: in the window, at build time only, or in the tests only, through which of the window's dependencies, or for no Linux build at all (a crate built only for another system, or one in the lock only as an optional dependency that no feature the window uses turns on). cargo-vet checks the graph of every target, so those need an exemption too. A new version of one needs an audit or a new exemption. Record what a new crate needs as above, with `--manifest-path gui/Cargo.toml`. The `setup/` workspace is not vetted yet.
+The `gui/` workspace keeps a store of its own, `gui/supply-chain/`, which imports the same public audit sets, and `just vet gui` checks its graph against it. The same `vet` job fails a pull request that brings in a crate that no audit or exemption covers, so the dependency graph of the window's toolkit cannot land unvetted. One crate of it is a copy, vetted as the published version plus a checked patch: `gui/patches/i-slint-backend-winit` is Slint's winit backend 1.18.1 with the project's patch (see `gui/Cargo.toml`). cargo-vet audits it as 1.18.1, which only says what it is called. So `just vet gui` also builds the `gui-patches` flake check. It fetches the crate crates.io publishes by the checksum in `gui/patches/i-slint-backend-winit.sha256`, applies `gui/patches/i-slint-backend-winit.patch` and fails unless the result is the copy byte for byte. Most of that graph, the Slint toolkit and the crates it brings, is covered by no imported audit. Each such crate has an exemption at its locked version or at the version an imported delta audit starts from. A note says that it is not audited, through which of the window's dependencies it comes and where a build of the window compiles it. That is in the window, at build time only, in the tests only or for no Linux build at all (a crate built only for another system, or one in the lock only as an optional dependency that no feature the window uses turns on). cargo-vet checks the graph of every target, so those need an exemption too. A new version of one needs an audit or a new exemption. Record what a new crate needs as above, with `--manifest-path gui/Cargo.toml`. The `setup/` workspace is not vetted yet.
 
 Importing another audit set, a new `[imports]` entry in `supply-chain/config.toml` or `gui/supply-chain/config.toml`, also needs that repository's license and copyright holder added to the `imports.lock` annotation in `REUSE.toml`, which covers both stores. cargo-vet copies audit records from the set into `imports.lock`, and they stay under the license of the repository that publishes them.
 
@@ -132,8 +132,6 @@ python3 ci/deny_ignores.py
 
 ## Deterministic release verification
 
-The release path is intentionally stricter than standard CI.
-
 ### Canonical build
 
 ```bash
@@ -146,15 +144,15 @@ nix build -L .#nails-release -o result --option accept-flake-config false
 - the archive contains `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, and the `nails` binary
 - the binary runs with `--version` and reports the tagged version
 - `checksums.txt` matches the archive and the binary
-- an independent rebuild on a fresh runner matches the binary, the archive and `checksums.txt` byte for byte; this cross-runner comparison is the reproducibility evidence
+- an independent rebuild on a fresh runner matches the binary, the archive and `checksums.txt` byte for byte
 
 For PRs and pushes, the `nix-build` job of `ci.yml` validates the same release derivation used by the release workflow.
 
 ## Provenance and verification
 
-The release workflow creates GitHub artifact attestations: Sigstore-signed SLSA build provenance for the archive and the binary, an SBOM attestation that binds `sbom.cdx.json` to them, and an OpenVEX attestation for `musl.openvex.json`. They meet SLSA v1.0 Build Level 2, signed provenance from a hosted build platform; the build does not run in an isolated reusable workflow, so the project does not claim Build Level 3. Each release carries them as Sigstore bundles (`provenance.sigstore.json`, `sbom.sigstore.json`, `vex.sigstore.json`), so cosign can check a download without a GitHub account.
+The release workflow creates three GitHub artifact attestations. One is Sigstore-signed SLSA build provenance for the archive and the binary. One binds `sbom.cdx.json` to them, and one is an OpenVEX attestation for `musl.openvex.json`. They meet SLSA v1.0 Build Level 2 (signed provenance from a hosted build platform). They do not meet Build Level 3, because the build does not run in an isolated reusable workflow. Each release carries them as Sigstore bundles (`provenance.sigstore.json`, `sbom.sigstore.json`, `vex.sigstore.json`), so cosign can check a download without a GitHub account.
 
-[verify-release.md](verify-release.md) is the one description of how to check a release: the checksum, the attestation, and where to do it without leaving a trace on the decoy system.
+[verify-release.md](verify-release.md) says how to check a release and where to do it without leaving a trace on the decoy system.
 
 ## Pre-merge and local validation
 
@@ -169,7 +167,7 @@ cargo llvm-cov --all-features --workspace --all-targets --cobertura --output-pat
 ```
 
 CI enforces a line-coverage floor over production code, defined once in
-`.config/coverage.toml` and read by `just coverage`; the `gui/` workspace has a
+`.config/coverage.toml` and read by `just coverage`. The `gui/` workspace has a
 floor of its own in `gui/.config/coverage.toml`, read by `just coverage gui`.
 Every test file is excluded, and in the main workspace the in-memory filesystem
 mock and the shared test fixtures too, so the figure measures only code that
@@ -177,15 +175,14 @@ ships.
 
 ## Public release behavior
 
-- An annotated `v<version>` tag on `main` starts the release workflow, which drafts the GitHub release; a maintainer publishes the draft ([RELEASING.md](../RELEASING.md)).
-- `X.Y.Z-rc.N` versions are drafted as prereleases; a `-dev` version is never released.
-- Release artifacts are intended to be independently verifiable by public users.
+- An annotated `v<version>` tag on `main` starts the release workflow, which drafts the GitHub release. A maintainer publishes the draft ([RELEASING.md](../RELEASING.md)).
+- `X.Y.Z-rc.N` versions are drafted as prereleases. A `-dev` version is never released.
 
 ## Caveats
 
 - GitHub artifact attestations depend on GitHub platform support to be signed. Checking one needs cosign (or the GitHub CLI), not a GitHub account, and a network connection unless cosign gets a saved copy of Sigstore's public keys.
-- Workflow artifacts are temporary; published release assets are the public release channel.
-- Provenance proves build origin and integrity, not that the software is free of design or implementation flaws.
+- Workflow artifacts are temporary. Get releases from the Releases page.
+- Provenance proves where a build comes from and that it is unchanged. It says nothing about flaws in the design or the code.
 
 ## Related documents
 

@@ -1,8 +1,7 @@
 # Shell history forensics
 
-Where a shell can record what you type on the decoy, why deleting it later is
-not enough, and what NAILS does about it. The rules for everyday use are in the
-[operator guide](operator-guide.md#history-off-on-the-decoy).
+This page says where a shell can record what you type on the decoy and what NAILS
+does about it. The rules for everyday use are in the [operator guide](operator-guide.md#history-off-on-the-decoy).
 
 The hidden session has a system and home directories of its own on the volume,
 so what you type there is saved there. The risk is the **decoy** shell in which
@@ -29,8 +28,8 @@ you unlock the volume and run `nails`.
    (`incremental-history-flush`): zsh with `INC_APPEND_HISTORY`,
    `SHARE_HISTORY` or `INC_APPEND_HISTORY_TIME`, bash with `history -a` or
    `history -w` in `PROMPT_COMMAND`, fish outside private mode. No kill takes
-   back what such a shell has written. This is a warning, not a refusal, and
-   for zsh it always comes, since NAILS does not read zsh's startup files.
+   back what such a shell has written. This is only a warning. For zsh it always
+   comes, because NAILS does not read zsh's startup files.
 3. **It refuses a journal, syslog or audit log on a disk**
    (`log-journal`, `log-syslog`, `log-audit`).
 4. **It never touches a history file on the decoy.** Reading or changing one
@@ -62,7 +61,7 @@ So type every command that names the volume with history off from the start:
 - Freed blocks keep their contents until something overwrites them.
 - An SSD can keep old copies out of the operating system's reach.
 
-That is why the only good fix is that the line was never written.
+So make sure the line is never written.
 
 ## Checking the decoy
 

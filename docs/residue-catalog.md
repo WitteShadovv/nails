@@ -1,56 +1,60 @@
 # Residue catalog
 
-What a hidden session, or its setup, can leave on the decoy or in other
-records. Each row says what bounds the trace, what proves the bound, and
+This page lists what a hidden session or its setup can leave on the decoy or in
+other records. Each row says what bounds the trace, what proves the bound and
 whether anything can find the trace afterwards. The
-[threat model](threat-model.md) says what NAILS keeps off the decoy; this page
-is the rest.
+[threat model](threat-model.md) says what NAILS keeps off the decoy.
+This page is about the rest.
 
-"Proved by" names a unit test, or a VM cell of
+"Proved by" names a unit test or a VM test of
 [nix/kexec-tests](../nix/kexec-tests/README.md) or `ci/kexec_distro.py`.
 "nothing" means that no test shows it.
 
 The session mounts no decoy disk, and its writes go to the volume. What is left
-falls into four groups: what the decoy records up to the entry, records that
-date the hours the computer ran, records outside the disk image (the drive, the
-firmware, the network), and RAM.
+falls into four groups:
+
+- what the decoy records up to the entry
+- records that date the hours the computer ran
+- records outside the disk image (the drive, the firmware, the network)
+- RAM
 
 ## Session residue
 
 | Channel | What it leaves | Bounded by | Proved by | Found by |
 |---|---|---|---|---|
-| The decoy's journal and shell up to the entry | `sudo` logs the `activate` line with the volume's path, and the shutdown follows. A journal on a disk keeps both. A shell that writes each command as it runs puts the line into its history file. | `activate` refuses a journal, syslog or audit log on a disk, and process accounting. It only warns about the shell: type the command with history off. | `nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_one_in_ram_does_not`; for the shell, nothing | nothing: a journal in RAM is gone after the entry |
-| The decoy's shutdown at the entry | The file systems are unmounted cleanly, and their superblocks and the decoy's own shutdown records carry the time of the entry. | The entry writes no more to the decoy's disk than a stock `systemctl kexec`, and nothing from the decoy's last userspace instant on. | cells `kexec-flow-f1`, `kexec-flow-m1`, `kexec-flow-u1`, `kexec-flow-a1`, `kexec-flow-n1` | nothing: it is the decoy's own shutdown |
-| The decoy's next boot | An ordinary cold boot. Persistent timers that came due meanwhile run then, and their stamps date that boot. | Every session ends in a power-off. | cell `kexec-flow-f1` (the cold boot after an entry) | nothing: the records are the decoy's own |
-| Hours without records | The decoy's last records date the entry and its next boot dates the power-on. The hours between are missing. | Use the decoy normally, so that gaps are ordinary. | nothing | nothing: a gap looks like time switched off, unless it is compared with the drive's counters |
-| The drive's power-on hours and power cycles | The drive counts them during a session as well. | No software can stop it. `activate` refuses smartd's attribute log and saved state, which would write the counters to the decoy with a date. | `nails-kexec/src/pre_entry_tests.rs::a_running_smartd_refuses_by_its_builds_defaults_unless_both_are_off`, `::an_attribute_log_refuses_unless_smartd_turns_it_off`, `::a_saved_state_refuses_unless_smartd_turns_it_off` | whoever reads the drive's SMART data; a disk image does not hold it |
-| Unsafe-shutdown counts | A drive that loses power without a stop command counts it. | The kernel stops SATA disks at the power-off, and USB disks from Linux 6.6 on. An older kernel sends a USB disk no stop. | cells `kexec-flow-a1`, `kexec-flow-u1`, `kexec-flow-u2` | whoever reads the SMART data |
-| The drive's persistent event log | Some NVMe drives log their resets and power cycles. | `activate` refuses a computer with such a drive, the volume's or another, unless you accept it by its serial. | `nails-kexec/src/drives_tests.rs::only_a_logging_drive_not_accepted_by_its_serial_refuses` | whoever reads the drive's log |
-| Firmware records | Some firmware logs every boot and power-off. Holding the power button leaves its own record. | `activate` refuses coreboot's event log and GSMI, and a management controller unless you accept it, and prints a note on Chrome EC, Dell, HP and Lenovo machines. | `nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere` | whoever reads the firmware's log |
-| A failed entry | A failure after the final kernel load powers off with no orderly shutdown. The decoy's file systems replay their journals at the next start. | What can be known before is refused before. | cell `kexec-flow-p1` (it does not judge what the decoy writes before its own power-off) | nothing: an abrupt stop has many causes |
-| A crash of the decoy during the entry | The kernel could write its log into a crash store, for one an EFI variable. | `activate` mutes the crash stores it knows, and refuses those it cannot mute. | cell `kexec-flow-p1` (a crash after the mute writes nothing into the EFI variables) | nothing |
-| Access times on the decoy | `check` and `activate` read settings files, links and directories of the decoy and start its `busctl` and `systemctl`, and a question about a unit can have systemd read its files, which on a root mounted `relatime` could date the entry. | They read and start them through a copy of the mounts that keeps no access time, and they ask systemd only for the units it holds in memory; `systemctl` reads the unit files itself. The restart is an ordinary power-off whose last step two units in memory change, so systemd reads the files it reads at every power-off, and the network cards go only once the services, the login prompts and systemd-udevd have ended. `init` and `init --clone` read the system the same way. On a network or FUSE mount (NFS, 9p) the server keeps its own access times, which NAILS cannot hold back. An encrypted drive that was open for more than a day leaves new access times on systemd-udevd's rules directories when it closes, with or without NAILS. | cell `kexec-flow-p1` compares every access time around `check` and an `activate` answered no, and after a whole session with those after the volume was closed and the decoy powered off as usual, in both directions, with the login records; `kexec-clone-d13` and `kexec-clone-f44` around `init --clone` and after a session on Debian 13 and Fedora 44, `kexec-init-n1` around `init` | nothing |
+| The decoy's journal and shell up to the entry | `sudo` logs the `activate` line with the volume's path, and the shutdown follows. A journal on a disk keeps both. A shell that writes each command as it runs puts the line into its history file. | `activate` refuses a journal, syslog or audit log on a disk, and process accounting. It only warns about the shell. Type the command with history off. | `nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_one_in_ram_does_not`. Nothing proves it for the shell. | nothing, because a journal in RAM is gone after the entry |
+| The decoy's shutdown at the entry | The file systems are unmounted cleanly. Their superblocks and the decoy's own shutdown records carry the time of the entry. | The entry writes no more to the decoy's disk than a stock `systemctl kexec`. From the decoy's last userspace instant on it writes nothing. | VM tests `kexec-flow-f1`, `kexec-flow-m1`, `kexec-flow-u1`, `kexec-flow-a1`, `kexec-flow-n1` | nothing, because it is the decoy's own shutdown |
+| The decoy's next boot | This is an ordinary cold boot. Persistent timers that came due meanwhile run then, and their stamps date that boot. | Every session ends in a power-off. | VM test `kexec-flow-f1` (the cold boot after an entry) | nothing, because the records are the decoy's own |
+| Hours without records | The decoy's last records date the entry and its next boot dates the power-on. The hours between are missing. | Use the decoy normally so that gaps are ordinary. | nothing | nothing, because a gap looks like time switched off unless it is compared with the drive's counters |
+| The drive's power-on hours and power cycles | The drive counts them during a session as well. | No software can stop it. `activate` refuses smartd's attribute log and saved state, which would write the counters to the decoy with a date. | `nails-kexec/src/pre_entry_tests.rs::a_running_smartd_refuses_by_its_builds_defaults_unless_both_are_off`, `::an_attribute_log_refuses_unless_smartd_turns_it_off`, `::a_saved_state_refuses_unless_smartd_turns_it_off` | whoever reads the drive's SMART data. A disk image does not hold it |
+| Unsafe-shutdown counts | A drive that loses power without a stop command counts it. | The kernel stops SATA disks at the power-off, and USB disks from Linux 6.6 on. An older kernel sends a USB disk no stop. | VM tests `kexec-flow-a1`, `kexec-flow-u1`, `kexec-flow-u2` | whoever reads the SMART data |
+| The drive's persistent event log | Some NVMe drives log their resets and power cycles. | `activate` refuses a computer with such a drive unless you accept it by its serial. This goes for the volume's drive and any other. | `nails-kexec/src/drives_tests.rs::only_a_logging_drive_not_accepted_by_its_serial_refuses` | whoever reads the drive's log |
+| Firmware records | Some firmware logs every boot and power-off. Holding the power button leaves its own record. | `activate` refuses coreboot's event log and GSMI. It refuses a management controller unless you accept it. It prints a note on Chrome EC, Dell, HP and Lenovo machines. | `nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere` | whoever reads the firmware's log |
+| A failed entry | A failure after the final kernel load powers off with no orderly shutdown. The decoy's file systems replay their journals at the next start. | What can be known before is refused before. | VM test `kexec-flow-p1` (it does not judge what the decoy writes before its own power-off) | nothing, because an abrupt stop has many causes |
+| A crash of the decoy during the entry | The kernel could write its log into a crash store such as an EFI variable. | `activate` mutes the crash stores it knows and refuses those it cannot mute. | VM test `kexec-flow-p1` (a crash after the mute writes nothing into the EFI variables) | nothing |
+| Access times on the decoy | `check` and `activate` read settings files, links and directories of the decoy and start its `busctl` and `systemctl`. A question about a unit can have systemd read its files. On a root mounted `relatime` this could date the entry. | They read and start them through a copy of the mounts that keeps no access time. They ask systemd only for the units it holds in memory. `systemctl` reads the unit files itself. `init` and `init --clone` read the system the same way. On a network or FUSE mount (NFS, 9p) the server keeps its own access times, which NAILS cannot hold back. An encrypted drive that was open for more than a day leaves new access times on systemd-udevd's rules directories when it closes. That happens with or without NAILS. | VM test `kexec-flow-p1` compares every access time around `check` and an `activate` answered no. It also compares those after a whole session with those after the volume was closed and the decoy powered off as usual. `kexec-clone-d13` and `kexec-clone-f44` compare them around `init --clone` and after a session on Debian 13 and Fedora 44. `kexec-init-n1` compares them around `init`. | nothing |
 | The battery's charge | UPower on the decoy writes the charge with the time to `/var/lib/upower`. A session on battery leaves a charge that fell while the computer seems to have been off. | `activate` warns when the battery is discharging. Keep the charger plugged in from the entry to the power-off. | `nails-kexec/src/battery_tests.rs::only_a_discharging_battery_of_the_computer_gets_the_note` | nothing |
-| Wake alarms | An alarm the session set could start the computer later, and on x86 the entry clears one the decoy set ([open finding](threat-model.md#open-findings)). | Every power-off that NAILS makes clears the session's alarm; the power button does not. | cell `kexec-clone-d13-posture`; `nails-kexec/src/power_tests.rs::the_power_off_clears_the_wake_alarm_first` | nothing |
-| A disk opened with `unfence` | Whatever the session writes to it leaves the session with it. | Every disk is closed until root opens it, and only a USB disk or an SD card that came after the start can be opened. | cells `kexec-fence-e19`, `kexec-fence-e20`, `kexec-fence-e21`, `kexec-fence-e22` (NixOS only) | whoever reads that disk |
-| Network records | DHCP leases, the MAC address, the host name and every connection. The session shows the decoy's host name and addresses. A NixOS system has SSH host keys of its own, and other network programs than the decoy's show in the DHCP requests ([the network identity](kexec-preview.md#the-network-identity)). | None. The Tor mode hides where the session connects, not that it uses Tor. | nothing | whoever runs the network or the servers |
-| Memory | RAM holds what the decoy and the session held until the power has been off for a while. | Every end is a power-off; leave the computer off for a few minutes. | cells `kexec-fence-e1` to `kexec-fence-e9` | a memory dump |
+| Wake alarms | An alarm the session set could start the computer later. On x86 the entry clears one the decoy set ([open finding](threat-model.md#open-findings)). | Every power-off that NAILS makes clears the session's alarm. The power button does not. | VM test `kexec-clone-d13-posture` and `nails-kexec/src/power_tests.rs::the_power_off_clears_the_wake_alarm_first` | nothing |
+| A disk opened with `unfence` | Whatever the session writes to it leaves the session with it. | Every disk is closed until root opens it. Only a USB disk or an SD card that came after the start can be opened. | VM tests `kexec-fence-e19`, `kexec-fence-e20`, `kexec-fence-e21`, `kexec-fence-e22` (NixOS only) | whoever reads that disk |
+| Network records | The network sees DHCP leases, the MAC address, the host name and every connection. A clone shows the decoy's names and SSH host keys as of the day it was copied. A NixOS system shows its own on the same network card. | None. The Tor mode hides where the session connects. It does not hide that the session uses Tor. | nothing | whoever runs the network or the servers |
+| Memory | RAM holds what the decoy and the session held until the power has been off for a while. | Every end is a power-off. Leave the computer off for a few minutes. | VM tests `kexec-fence-e1` to `kexec-fence-e9` | a memory dump |
 
 ## Setup traces
 
 | Channel | What it leaves | Bounded by | Proved by | Found by |
 |---|---|---|---|---|
-| `init` and `init --clone` on the decoy | Their command lines in the journal and the shell's history. Neither checks the journal first. A flake input over `git+ssh` can add to root's `known_hosts`. | Prepare the decoy before setup, and type with history off. | cell `kexec-init-n1` and the clone cells (what they write on the decoy) | `verify --offline --examiner` (history) |
+| `init` and `init --clone` on the decoy | Their command lines are in the journal and the shell's history. Neither checks the journal first. A flake input over `git+ssh` can add to root's `known_hosts`. | Prepare the decoy before setup and type with history off. | VM test `kexec-init-n1` and the clone tests (what they write on the decoy) | `verify --offline --examiner` (history) |
 | A visible volume header | It shows anyone who reads the disk that an encrypted volume is there. | `activate` refuses a LUKS or BitLocker header at the start of the volume until you accept it. | `nails-kexec/src/header_tests.rs::a_luks_header_on_the_partition_refuses_and_is_read_at_its_start` | `verify --offline --examiner --disk` |
-| The volume's own records | The entry journal, the system's logs, and Tor's state in the Tor mode show when and how the volume was used. | Keep its passphrase apart from the decoy's. | nothing: these records are meant to be there | whoever opens the volume |
+| The volume's own records | The entry journal, the system's logs and (in the Tor mode) Tor's state show when and how the volume was used. | Keep its passphrase apart from the decoy's. | nothing, because these records are meant to be there | whoever opens the volume |
 
 ## What the checks and `verify` look for
 
-The tables below are generated from `nails-forensics/src/residue_catalog/rows/`, the
-list that `nails check` and `nails verify` work from. A unit test fails when they
-drift; regenerate them with
-`REGENERATE_CATALOG_DOCS=1 cargo test -p nails-forensics residue_catalog`. A cell
-that starts with "none" says why nothing looks for that trace at that point.
+The tables below are generated from `nails-forensics/src/residue_catalog/rows/`.
+`nails check` and `nails verify` work from the same list. A unit test fails when
+they drift. Regenerate them with
+`REGENERATE_CATALOG_DOCS=1 cargo test -p nails-forensics residue_catalog`. A
+table cell that starts with "none" says why nothing looks for that trace at that
+point.
 
 ### Records that stop the entry
 
