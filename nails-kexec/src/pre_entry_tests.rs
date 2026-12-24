@@ -328,7 +328,11 @@ fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
     let tool = dir.path().join("systemctl");
     // Written once: a program written again could be busy as it starts.
     let act = dir.path().join("act");
-    std::fs::write(&tool, format!("#!/bin/sh\n. {}\nexit 3\n", act.display())).unwrap();
+    std::fs::write(
+        &tool,
+        format!("#!/bin/sh\necho a.mount loaded active x A\n. {}\n", act.display()),
+    )
+    .unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
     let script = |text: &str| {
         std::fs::write(&act, text).unwrap();
@@ -340,7 +344,7 @@ fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
     assert_eq!(script(&append), (Vec::new(), vec![written.clone()]));
     let create = format!("echo x > {}", new.display());
     assert_eq!(script(&create), (Vec::new(), vec![new.clone()]));
-    let unit = "[ \"$3\" = psacct.service ] && exit 0";
+    let unit = "echo psacct.service loaded active exited P";
     assert_eq!(script(unit).0, ["psacct.service"]);
     assert_eq!(accounting(None, &files).unwrap(), (Vec::new(), Vec::new()));
 }

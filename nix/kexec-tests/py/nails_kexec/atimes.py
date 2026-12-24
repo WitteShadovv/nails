@@ -279,8 +279,9 @@ def offline(raw: Path, tools: dict[str, str], begun: int) -> set[str]:
 
 
 #: What an ordinary power-off must not read, or taking it off would hide the
-#: entry's own read: the tools it calls after the question.
-AFTER_YES = ("/bin/busctl",)
+#: entry's own read: the tool it calls after the question, and the units the
+#: restart has systemd load.
+AFTER_YES = ("/bin/busctl", "/kexec.target", "/systemd-kexec.service")
 
 
 def judge_off(control: set[str]) -> list[str]:

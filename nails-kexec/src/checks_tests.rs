@@ -366,14 +366,6 @@ fn a_program_that_blocks_a_shutdown_fails_the_check() {
     assert!(unanswered.expect("the check ran").is_fail(), "no busctl");
 }
 
-#[test]
-fn a_unit_is_active_unless_systemctl_says_it_is_not() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let systemctl = tool(dir.path(), "systemctl", "[ \"$3\" = running.service ]");
-    assert!(active(&systemctl, "running.service"));
-    assert!(!active(&systemctl, "stopped.service"));
-}
-
 fn dog(state: Option<&str>) -> Watchdog {
     Watchdog {
         name: "watchdog0".into(),

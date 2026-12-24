@@ -28,7 +28,6 @@ const FOREIGN: &[(&str, &[&str])] = &[
             "--no-ask-password",
             "--now",
             "--plain",
-            "--property",
             "--scope",
             "--timeout",
             "--user",
