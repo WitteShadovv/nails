@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -142,6 +143,34 @@ class AtimesTest(unittest.TestCase):
         for command in (atimes.quiet("true"), atimes.watched("true")):
             self.assertNotIn("$(<", command)
             self.assertIn(f"read -r at < {atimes.PID} && nsenter -t ", command)
+
+    def _bash_only(self, line: str) -> list[str]:
+        """What a POSIX ``sh`` does not know in ``line`` (shellcheck's SC3xxx)."""
+        out = subprocess.run(
+            ["shellcheck", "--shell=sh", "--format=json", "-"],
+            input=line,
+            capture_output=True,
+            text=True,
+        ).stdout
+        return [n["message"] for n in json.loads(out) if 3000 <= n["code"] < 4000]
+
+    def test_every_line_is_one_a_posix_sh_runs(self) -> None:
+        # Debian's sh is dash. shellcheck reads no script inside quotes, so
+        # the inner ones are asked for on their own too.
+        lines = [
+            atimes.AGE,
+            atimes.CHANGED,
+            atimes.SINCE,
+            atimes.HOLD.replace("{volume}", "/v"),
+            atimes.hold("/v"),
+            atimes.quiet("true"),
+            atimes.watched("true"),
+            *atimes.plant(),
+        ]
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(self._bash_only(line), [])
+        self.assertTrue(self._bash_only("nsenter -t $(< /run/pid) -m true"))
 
 
 if __name__ == "__main__":
