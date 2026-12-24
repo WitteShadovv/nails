@@ -230,9 +230,22 @@ pub fn volume_fits(root: BorrowedFd<'_>, release: &str) -> Result<String, Refusa
         };
     }
     if !matches!(regular(root, &format!("{MODULE_TREES}/{release}/modules.dep")), Ok(true)) {
+        module_trees(root)?;
         return Err(missing());
     }
     volume_init(root)
+}
+
+/// The names in [`MODULE_TREES`] of the volume. Without that directory no
+/// system was installed on the volume yet.
+fn module_trees(root: BorrowedFd<'_>) -> Result<Vec<String>, Refusal> {
+    names_in(root, MODULE_TREES).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => {
+            let text = format!("the volume holds no system yet: it has no {MODULE_TREES}");
+            Refusal::new("kernel-none", text)
+        }
+        _ => unreadable(MODULE_TREES, &e),
+    })
 }
 
 fn unreadable(what: &str, error: &io::Error) -> Refusal {
@@ -311,7 +324,7 @@ pub fn volume_kernel(
             .into_iter()
             .find(|path| file(path))
     };
-    let releases = names_in(root, MODULE_TREES).map_err(|e| unreadable(MODULE_TREES, &e))?;
+    let releases = module_trees(root)?;
     let mut found: Vec<(String, String)> = releases
         .into_iter()
         .filter(|release| file(&format!("{MODULE_TREES}/{release}/modules.dep")))

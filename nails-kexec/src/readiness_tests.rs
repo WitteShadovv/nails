@@ -191,7 +191,7 @@ fn the_remedies_name_the_step_that_helps() {
     assert!(remedy("kexec-target").shown().contains("unmask"));
     assert!(remedy("vmd").shown().contains("firmware"));
     assert!(remedy("display-nvidia-only").shown().contains("hybrid"));
-    assert!(remedy("kernel-none").shown().contains("`init`"));
+    assert!(remedy("kernel-none").shown().contains("`init --clone`"));
     assert!(remedy("kernel-hook").shown().contains("Do not empty the volume"));
     assert!(remedy("init-unfinished").shown().contains("do not empty the volume"));
     for id in ["drive-log", "settings-line", "visible-header"] {
