@@ -154,11 +154,9 @@ fn carried(word: &str) -> Option<(String, &str)> {
     // Alone, this word means yes.
     let word = if word == "net.ifnames" { "net.ifnames=1" } else { word };
     let (name, value) = word.split_once('=').map(|(n, v)| (n.replace('-', "_"), v))?;
-    let fits = |set: &[u8], most| {
-        (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b))
-    };
-    let ok = CARRIED.iter().any(|&(carried, set, most)| carried == name && fits(set, most));
-    ok.then_some((name, value))
+    let &(_, set, most) = CARRIED.iter().find(|(carried, ..)| *carried == name)?;
+    let fits = (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b));
+    fits.then_some((name, value))
 }
 
 /// Whether the entry carries the decoy's `word` into the hidden command line:
