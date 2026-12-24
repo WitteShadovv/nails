@@ -41,7 +41,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import bitmaps, flow, verdict
+from . import atimes, bitmaps, flow, verdict
 from .layout import load as load_layout
 
 #: The phases of the setup boot after the decoy's own.
@@ -361,6 +361,17 @@ def setup(
         "| sort | head -50"
     )
     log(f"{said} changed on the decoy's root since the setup began: {changed!r}")
+    # In the phase no one judges: init once more on the aged decoy.
+    lines = shlex.quote(answers(HIDDEN_PASSWORD))
+    again = f"printf %s {lines} | {atimes.watched(f'{PROGRAM} init {SOURCE}')}"
+    failures += atimes.scan(
+        machine,
+        flow._detached,
+        {"init": (again, "Done.")},
+        flow.MNT,
+        nixos=False,
+        timeout=INIT_WAIT,
+    )
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
     boot.window.wait_for_power_off(boot.qmp, timeout=flow.POWER_OFF)
     reads = boot.window.finish(boot.qmp)

@@ -41,6 +41,10 @@ power off within seconds through ``nails listen`` (no
 systemd-shutdown), clearing the wake alarm the probe set. Every cell asks
 that the listener runs.
 
+The Debian 13 cell also sets every access time of the decoy back three days
+and compares them around ``init --clone`` and, on the drive, after the session
+with those an ordinary power-off leaves ([`Times`]).
+
 The Ubuntu cells also make the clone refuse a running snapd first, and
 judge AppArmor, the network netplan configures and the decoy's SSH host
 key in the copy. The Secure Boot cell boots OVMF with Microsoft's keys, so
@@ -68,10 +72,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import mmap
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -141,6 +147,8 @@ DISTROS: dict[str, dict[str, object]] = {
         # hidden one neither (its panic would reach the host).
         "pvpanic": True,
         "account_local": True,
+        # The decoy's access times around the clone and after the session.
+        "atimes": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
@@ -347,6 +355,7 @@ SPEC_KEYS = {
     "with",
     # Only the checks of ci/kexec_decoy.py run.
     "checks",
+    "atimes",
 }
 
 #: Where the project's desktop test images are published
@@ -1004,6 +1013,15 @@ def clear(qmp: Qmp) -> None:
     qmp.call("block-dirty-bitmap-clear", node="d0", name=BITMAP)
 
 
+def atimes() -> Any:
+    """The kexec harness's access-time comparison (nix/kexec-tests)."""
+    root = Path(__file__).resolve().parents[1]
+    for tree in ("nix/kexec-tests/py", "nix/e2e-tests/py"):
+        if str(root / tree) not in sys.path:
+            sys.path.insert(0, str(root / tree))
+    return importlib.import_module("nails_kexec.atimes")
+
+
 #: Lists every entry of the decoy's root file system with its change and
 #: modification times, sorted, into /run (a RAM file system, not listed).
 SNAPSHOT = (
@@ -1067,6 +1085,96 @@ def setup_verdict(paths: set[str]) -> list[str]:
     if left:
         return [f"init --clone changed on the decoy: {', '.join(left[:20])}"]
     return []
+
+
+class Times:
+    """The decoy's access times in a cell marked ``atimes``: around ``init
+    --clone``, and after a whole session against an ordinary power-off
+    (nix/kexec-tests/py/nails_kexec/atimes.py)."""
+
+    def __init__(self, vm: VM) -> None:
+        self.vm = vm
+        self.at = atimes()
+        self.wrong: list[str] = []
+
+    def hold(self) -> None:
+        """The plants and the namespace without access times, made again after
+        each start of the decoy."""
+        at, vm = self.at, self.vm
+        vm.must("findmnt -no OPTIONS / | tr , '\\n' | grep -qx relatime")
+        vm.must("; ".join(["set -e", *at.plant(nixos=False)]))
+        script = shlex.quote(at.hold(MNT))
+        vm.must(
+            "systemd-run --quiet --unit=kexec-atimes "
+            "--property=DefaultDependencies=no --expand-environment=no "
+            f"/bin/sh -c {script}"
+        )
+        vm.must(f"for i in $(seq 60); do [ -s {at.PID} ] && exit; sleep 1; done; false")
+
+    def drop(self) -> None:
+        """End the namespace: it holds every mount but the volume's."""
+        self.vm.must(f"systemctl stop kexec-atimes; rm -f {self.at.PID}")
+
+    def age(self) -> int:
+        """Age every access time; the decoy's clock just before."""
+        return int(self.at.since(self.vm.must))
+
+    def stamped(self) -> set[str]:
+        """What was stamped since [`age`], listed on the running decoy."""
+        at = self.at
+        out = self.vm.must(at.quiet(at.CHANGED))
+        return set(out.splitlines())
+
+    def on_the_drive(self, begun: int) -> set[str]:
+        """The same, read from the drive once QEMU ended."""
+        raw = self.vm.work / "atimes.raw"
+        run(["qemu-img", "convert", "-O", "raw", str(self.vm.disk0), str(raw)])
+        tools = {"debugfs": "/usr/sbin/debugfs", "sfdisk": "/usr/sbin/sfdisk"}
+        try:
+            return set(self.at.offline(raw, tools, begun))
+        finally:
+            raw.unlink()
+
+    def judge(self, name: str, own: set[str], control: set[str]) -> None:
+        log(f"access times: {name} changed {sorted(own - control)}")
+        self.wrong += self.at.judge(name, [own], control)
+
+
+def wait_shutdown(qmp: Qmp, seconds: int) -> None:
+    """Wait until QEMU paused at the guest's power-off."""
+    end = time.time() + seconds
+    while True:
+        status = qmp.call("query-status")
+        if isinstance(status, dict) and status.get("status") == "shutdown":
+            return
+        if time.time() > end:
+            raise CellFailed(f"the decoy did not power off within {seconds} s")
+        time.sleep(1)
+
+
+def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
+    """Power the aged decoy off as usual and start it again: the new QMP
+    connection, and what that power-off stamped."""
+    vm.must(f"umount {MNT} && cryptsetup close data")
+    times.hold()
+    begun = times.age()
+    # What the wait for the entry runs, too.
+    vm.ssh("cat /run/activate.log", timeout=20)
+    down = times.at.quiet("sleep 1; systemctl poweroff")
+    vm.ssh(f"{down} > /dev/null 2>&1 < /dev/null &", timeout=60)
+    wait_shutdown(qmp, 300)
+    qmp.call("quit")
+    vm.wait_exit(60)
+    stamped = times.on_the_drive(begun)
+    log(f"access times: an ordinary power-off changed {sorted(stamped)}")
+    times.wrong += times.at.judge_off(stamped)
+    vm.start(clock=ZONE)
+    fresh = Qmp(vm.work / "qmp.sock")
+    fresh.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
+    vm.wait_ssh(900)
+    vm.must(quiet_command())
+    vm.must(OPEN)
+    return fresh, stamped
 
 
 def session_verdict(written: int | None, opened: str | None = "") -> list[str]:
@@ -1667,16 +1775,36 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     # No periodic job of the decoy's own may write inside the setup window.
     vm.must(quiet_command())
     vm.must(still_active_command())
+    added = f" --with {spec['with']}" if spec.get("with") else ""
+    clone = f"{MNT}/nails init --clone{added}"
+    aged = Times(vm) if spec.get("atimes") else None
+
+    def snapshot(name: str) -> str:
+        """The snapshot, which reads every directory, without access times
+        where the cell compares those."""
+        script = SNAPSHOT.format(name=name)
+        return str(aged.at.quiet(script)) if aged else script
+
+    if aged:
+        aged.hold()
+        clone = aged.at.watched(clone)
+        aged.age()
+        vm.must("true", stdin="")
+        vm.must(aged.at.watched("true"))
+        idle = aged.stamped()
+        begun = aged.age()
     # The setup window: every file of the decoy's root file system, with
     # its change and modification times, before and after init --clone.
-    vm.must("sync; " + SNAPSHOT.format(name="before"))
-    added = f" --with {spec['with']}" if spec.get("with") else ""
+    vm.must("sync; " + snapshot("before"))
     vm.must(
-        f"cd / && {MNT}/nails init --clone{added}",
+        f"cd / && {clone}",
         1800,
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
-    vm.must("sync; " + SNAPSHOT.format(name="after"))
+    vm.must("sync; " + snapshot("after"))
+    if aged:
+        aged.judge("init --clone", aged.stamped(), idle)
+        aged.drop()
     vm.must(LAYOUT)
     moved = changed(vm.must("cat /run/cell-before"), vm.must("cat /run/cell-after"))
     (work / "setup-window.txt").write_text("\n".join(sorted(moved)) + "\n")
@@ -1737,6 +1865,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             "sha256sum < /etc/ssh/ssh_host_ed25519_key.pub | cut -c1-16"
         ).strip(),
     }
+    if aged:
+        qmp, ordinary = ordinary_power_off(vm, qmp, aged)
     eject_seed(vm, qmp)
     # The session window starts at the kernel's kexec line, a notice, which
     # Arch's default console level hides.
@@ -1763,6 +1893,16 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             clear(qmp)
             opened.append(f"{time.time():.3f} {line.strip()}")
 
+    activate = f"systemd-run --scope --quiet {MNT}/nails activate"
+    if aged:
+        aged.hold()
+        activate = aged.at.watched(f"{MNT}/nails activate")
+        begun = aged.age()
+    enter = (
+        f"nohup sh -c {shlex.quote(f'echo yes | {activate}; echo activate-ended=$?')}"
+    )
+    if aged:
+        enter = aged.at.quiet(enter)
     vm.on_line.append(at_kexec)
     # The ending: the host's time of the probe's ready line, and for the
     # chord the keys, twice 0.5 s apart.
@@ -1786,12 +1926,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         vm.on_line.append(at_ending)
     store = vm.vars.read_bytes()
     started = len(vm.lines)
-    vm.ssh(
-        "nohup sh -c 'echo yes | systemd-run --scope --quiet "
-        f"{MNT}/nails activate; echo activate-ended=$?' "
-        "> /run/activate.log 2>&1 < /dev/null &",
-        timeout=60,
-    )
+    vm.ssh(f"{enter} > /run/activate.log 2>&1 < /dev/null &", timeout=60)
     end = time.time() + 1800
     while True:
         status = qmp.call("query-status")
@@ -1830,6 +1965,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         screen = screen_words(memory)
         memory.unlink()
     quit_qemu(vm, qmp)
+    if aged:
+        aged.judge("a whole session", aged.on_the_drive(begun), ordinary)
     if images:
         keep_image(vm, images, "after", whole)
     found = probe_results(vm.lines[started:])
@@ -1852,6 +1989,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             else []
         )
         + (["no session data"] if images and "session-data" not in found else [])
+        + (aged.wrong if aged else [])
     )
     if wrong:
         raise CellFailed("; ".join(wrong))

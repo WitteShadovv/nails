@@ -659,6 +659,26 @@ fn a_watch_on_the_mount_point_alone_passes_and_one_inside_or_a_fanotify_one_refu
     assert_eq!(ids(&judge_marks(&[root("fanotify", 2)], TARGET)), ["watch-mark"]);
 }
 
+/// A home below an automount nothing is mounted on: the refusal names the
+/// automount and the way out. Once its file system is mounted, it is read.
+#[test]
+fn a_home_on_an_idle_automount_names_it_and_the_way_out() {
+    let root = "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n";
+    let point = "30 1 0:50 / /home rw,relatime - autofs systemd-1 rw,direct\n";
+    let disk = "31 30 8:2 / /home rw,relatime - ext4 /dev/sda2 rw\n";
+    let idle = mountinfo::parse_mountinfo(&format!("{root}{point}"));
+    let mounted = mountinfo::parse_mountinfo(&format!("{root}{point}{disk}"));
+    let home = Path::new("/home/op");
+    assert_eq!(idle_automount(&idle, home), Some(Path::new("/home")));
+    assert_eq!(idle_automount(&idle, Path::new("/root")), None);
+    assert_eq!(idle_automount(&mounted, home), None);
+    let refused = saved_in(home, &idle).unwrap_err();
+    assert_eq!(refused.id, "secret-store");
+    for part in ["the automount /home,", "open the folder /home/op once"] {
+        assert!(refused.text.contains(part), "{}", refused.text);
+    }
+}
+
 #[test]
 fn only_root_and_the_users_homes_are_looked_into() {
     let dir = tempfile::tempdir().unwrap();

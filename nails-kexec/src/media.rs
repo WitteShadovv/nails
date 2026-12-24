@@ -487,7 +487,7 @@ pub const ADVICE_SAID: &str = "Open only a disk you plugged in during this sessi
 /// The disks and what each is to the session.
 pub fn listed(places: &Places) -> Result<Vec<(Disk, State)>, Refusal> {
     let entry = session(places)?;
-    let opened = match nails_sys::nomount::file_type(&places.list, false) {
+    let opened = match nails_sys::nomount::runtime_file_type(&places.list) {
         Ok(None) => Vec::new(),
         Err(e) => return Err(unreadable(LIST, e)),
         Ok(Some(_)) => Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?.held,
@@ -606,7 +606,7 @@ fn revocation(places: &Places) -> Result<(), Refusal> {
         Refusal::new("media-revoke", format!("the revocation is not in place: /run/{path} {what}"))
     };
     for path in REVOCATION {
-        let file = nails_sys::nomount::file_type(&places.run.join(path), false);
+        let file = nails_sys::nomount::runtime_file_type(&places.run.join(path));
         if !matches!(file, Ok(Some(rustix::fs::FileType::RegularFile))) {
             return Err(missing(path, "is missing"));
         }
@@ -761,7 +761,7 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
 /// opened needs nothing. An error here must power off (`entry.rs`).
 pub fn refence(places: &Places, fence: &impl Fence) -> Result<(), Refusal> {
     let entry = session(places)?;
-    match nails_sys::nomount::file_type(&places.list, false) {
+    match nails_sys::nomount::runtime_file_type(&places.list) {
         Ok(None) => return Ok(()),
         Err(e) => return Err(unreadable(LIST, e)),
         Ok(Some(_)) => {}

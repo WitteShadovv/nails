@@ -122,8 +122,23 @@ fn without_the_right_to_change_mounts_no_copy_is_kept() {
         return;
     }
     let quiet = quiet().unwrap();
-    assert!(!quiet.0);
     assert!(open_kept(Path::new("/etc"), OFlags::PATH).is_none());
     assert!(read_link_kept(Path::new("/etc")).is_none());
     assert!(canonicalize_kept(Path::new("/etc")).is_none());
+}
+
+/// Under a guard the mounts are copied, or the right to is asked, once.
+#[test]
+fn a_guard_makes_one_copy_for_every_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a");
+    std::fs::write(&file, "text").unwrap();
+    let _quiet = quiet().unwrap();
+    let before = copies();
+    for _ in 0..3 {
+        assert_eq!(read(&file).unwrap(), b"text");
+        assert!(crate::nomount::is_file(&file));
+        drop(quiet().unwrap());
+    }
+    assert_eq!(copies(), before);
 }
