@@ -8,7 +8,11 @@
 //! which would map a device before `/init` runs, never boots a session.
 //!
 //! The constant turns off EFI runtime services and the ERST store (both
-//! survive a power-off), zeroes freed memory, forbids a second kexec and
+//! survive a power-off), zeroes freed memory, leaves Ctrl+Alt+Del to PID 1
+//! from before `/init` starts (a kernel boots with the keys as an immediate
+//! restart of its own, which would hand the keys in memory to the decoy's
+//! boot while nails-init runs; nails-init takes no signal for them, and
+//! systemd makes them a power-off), forbids a second kexec and
 //! hibernation, keeps a built-in md from scanning the disks, keeps systemd
 //! from opening a crypttab, reading an fstab or mounting a GPT partition of
 //! its own, and from writing saved backlight and radio states back into
@@ -85,7 +89,7 @@ use crate::{invalid, refuse};
 use std::io;
 
 /// The words every hidden kernel boots with, in this order.
-pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
+pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 sysctl.kernel.ctrl-alt-del=0 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none ipmi_msghandler.panic_op=none \
     panic=0 oops=panic intel_iommu=on amd_iommu=force_isolation iommu.passthrough=0 iommu.strict=1 \
