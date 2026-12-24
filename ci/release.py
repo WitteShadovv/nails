@@ -8,9 +8,11 @@ commit it writes the SBOM of. Six subcommands:
 check
     Fails unless the tag is ``v`` plus the workspace version, that version is
     not a ``-dev`` version, every workspace package in Cargo.lock carries it,
-    and CHANGELOG.md has a non-empty section for it, short enough for a
-    release page (``NOTES_LIMIT``). Writes the release notes
-    (that section and a pointer to docs/verify-release.md) to ``--notes`` and
+    and CHANGELOG.md has a section for it with at least one entry, short
+    enough for a release page (``NOTES_LIMIT``), nothing left under
+    [Unreleased], and no link to a file the tree does not hold. Writes the
+    release notes (that section, its relative links made links into the tag,
+    the alpha status and a pointer to docs/verify-release.md) to ``--notes`` and
     prints ``version=`` and ``prerelease=`` lines, the format of
     ``$GITHUB_OUTPUT``.
 sbom-release
@@ -90,6 +92,10 @@ _SECTION = re.compile(r"##\s+\[(?P<version>[^\]]+)\](?:\s+-\s+\S.*)?\s*")
 # The next section, or the link reference definitions that end the file.
 _SECTION_END = re.compile(r"(##\s|\[[^\]]+\]:\s)")
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s")
+# A Markdown link target that is a path of the tree: not a URL, not an anchor.
+_RELATIVE_LINK = re.compile(
+    r"\]\((?![a-z][a-z0-9+.-]*:|#)(?P<path>[^)#\s]+)(?P<anchor>#[^)\s]*)?\)"
+)
 _MUSL_VERSION = re.compile(r"\d+\.\d+\.\d+")
 _CVE = re.compile(r"CVE-\d{4}-\d{4,}")
 
@@ -202,9 +208,46 @@ def changelog_section(changelog: str, version: str) -> str:
         len(lines),
     )
     body = "\n".join(lines[start + 1 : end]).strip()
-    if not body:
+    if not _has_entries(body):
         raise ReleaseError(f"the CHANGELOG.md section for {version} is empty")
     return body
+
+
+def _has_entries(body: str) -> bool:
+    """Whether a section holds anything but blank lines and headings."""
+    return any(line.strip() and not line.startswith("#") for line in body.splitlines())
+
+
+def check_nothing_unreleased(changelog: str) -> None:
+    """Fail when [Unreleased] holds entries: the notes would leave them out."""
+    lines = changelog.splitlines()
+    if "## [Unreleased]" not in lines:
+        return
+    rest = lines[lines.index("## [Unreleased]") + 1 :]
+    end = next(
+        (i for i, line in enumerate(rest) if _SECTION_END.match(line)), len(rest)
+    )
+    if _has_entries("\n".join(rest[:end])):
+        raise ReleaseError(
+            "CHANGELOG.md still has entries under [Unreleased], which the release "
+            "notes would leave out; move them into the version's section"
+        )
+
+
+def check_links(section: str, source: Path) -> None:
+    """Fail when a relative link of the section names a file the tree lacks."""
+    missing = sorted(
+        {
+            match["path"]
+            for match in _RELATIVE_LINK.finditer(section)
+            if not (source / match["path"]).is_file()
+        }
+    )
+    if missing:
+        raise ReleaseError(
+            f"the CHANGELOG.md section links to {', '.join(missing)}, which the "
+            "tree does not hold"
+        )
 
 
 def unwrap(markdown: str) -> str:
@@ -242,14 +285,23 @@ NOTES_LIMIT = 100_000
 
 
 def release_notes(section: str, tag: str, repo: str) -> str:
-    """Append the verification pointer to a CHANGELOG section.
+    """Turn a CHANGELOG section into release notes.
 
-    Fails when the notes reach ``NOTES_LIMIT`` characters.
+    A release page has no tree, so relative links become links into the tag.
+    Appends the alpha status and the verification pointer. Fails when the
+    notes reach ``NOTES_LIMIT`` characters.
     """
-    guide = f"https://github.com/{repo}/blob/{tag}/docs/verify-release.md"
+    tree = f"https://github.com/{repo}/blob/{tag}"
+    guide = f"{tree}/docs/verify-release.md"
+    body = _RELATIVE_LINK.sub(
+        lambda match: f"]({tree}/{match['path']}{match['anchor'] or ''})",
+        unwrap(section),
+    )
+    kind = ", and this is a prerelease" if "-" in tag else ""
     notes = (
-        f"{unwrap(section)}\n\n"
+        f"{body}\n\n"
         "---\n\n"
+        f"NAILS is alpha software{kind}.\n\n"
         "Verify what you download before you run it, and not on the decoy "
         f"system: see [docs/verify-release.md]({guide}).\n"
     )
@@ -276,7 +328,10 @@ def check_release(source: Path, tag: str) -> tuple[Release, str]:
             f"Cargo.lock still records {', '.join(stale)}; run 'cargo update "
             f"--workspace' and commit Cargo.lock with the {release.version} bump"
         )
-    return release, changelog_section(changelog, release.version)
+    section = changelog_section(changelog, release.version)
+    check_nothing_unreleased(changelog)
+    check_links(section, source)
+    return release, section
 
 
 def sbom_release(cargo_toml: str, tag: str | None = None) -> tuple[str, str]:

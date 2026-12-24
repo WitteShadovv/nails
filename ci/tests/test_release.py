@@ -68,6 +68,9 @@ CHANGELOG = """\
 See CONTRIBUTING.md.
 """
 
+# The tree a release is tagged on: nothing is left under [Unreleased].
+RELEASED = CHANGELOG.replace("\n### Added\n- Something not yet released.\n", "")
+
 # serialNumber as the CycloneDX 1.5 JSON schema defines it: a UUID URN.
 CYCLONEDX_SERIAL = re.compile(
     r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
@@ -228,6 +231,29 @@ class ChangelogTest(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError, "section for 1.0.0 is empty"):
             release.changelog_section(text, "1.0.0")
 
+    def test_section_of_headings_alone_is_empty(self) -> None:
+        text = "## [1.0.0] - 2027-01-01\n\n### Added\n\n### Fixed\n"
+        with self.assertRaisesRegex(ReleaseError, "section for 1.0.0 is empty"):
+            release.changelog_section(text, "1.0.0")
+
+    def test_notes_say_alpha_and_prerelease(self) -> None:
+        final = release.release_notes("- Done.", "v1.0.0", "owner/nails")
+        self.assertIn("NAILS is alpha software.\n", final)
+        candidate = release.release_notes("- Done.", "v1.0.0-rc.1", "owner/nails")
+        self.assertIn("NAILS is alpha software, and this is a prerelease.", candidate)
+
+    def test_relative_links_point_into_the_tag(self) -> None:
+        notes = release.release_notes(
+            "- [a](docs/a.md#b), [c](https://example.invalid/c), [d](#d)",
+            "v1.0.0",
+            "owner/nails",
+        )
+        self.assertIn(
+            "- [a](https://github.com/owner/nails/blob/v1.0.0/docs/a.md#b), "
+            "[c](https://example.invalid/c), [d](#d)",
+            notes,
+        )
+
     def test_notes_end_with_the_verification_guide_of_the_tag(self) -> None:
         notes = release.release_notes("- Done.", "v1.0.0", "owner/nails")
         self.assertTrue(notes.startswith("- Done.\n\n---\n\n"))
@@ -286,7 +312,7 @@ class CheckCommandTest(unittest.TestCase):
         locked = lock_version or version
         (root / "Cargo.toml").write_text(CARGO_TOML.format(version=version))
         (root / "Cargo.lock").write_text(CARGO_LOCK.format(cli=locked, core=locked))
-        (root / "CHANGELOG.md").write_text(CHANGELOG)
+        (root / "CHANGELOG.md").write_text(RELEASED)
         return root
 
     def run_check(self, root: Path, tag: str) -> tuple[int, str, str, Path]:
@@ -329,6 +355,22 @@ class CheckCommandTest(unittest.TestCase):
         code, _, err, _ = self.run_check(self.tree("0.4.0"), "v0.4.0")
         self.assertEqual(code, 1)
         self.assertIn("no '## [0.4.0]", err)
+
+    def test_unreleased_entries_fail_the_release(self) -> None:
+        root = self.tree("0.3.0")
+        (root / "CHANGELOG.md").write_text(CHANGELOG)
+        code, _, err, notes = self.run_check(root, "v0.3.0")
+        self.assertEqual(code, 1)
+        self.assertIn("still has entries under [Unreleased]", err)
+        self.assertFalse(notes.exists())
+
+    def test_link_to_a_missing_file_fails(self) -> None:
+        root = self.tree("0.3.0")
+        text = RELEASED.replace("- The archive name.", "- [It](docs/gone.md#x).")
+        (root / "CHANGELOG.md").write_text(text)
+        code, _, err, _ = self.run_check(root, "v0.3.0")
+        self.assertEqual(code, 1)
+        self.assertIn("links to docs/gone.md, which", err)
 
     def test_missing_input_is_exit_2(self) -> None:
         root = self.tree("0.3.0")
