@@ -53,7 +53,8 @@ computer afterwards.
 | Discards allowed on the volume | `backend-detect` | They can show or destroy hidden data ([backends.md](backends.md#discards-trim)). |
 
 What could stop the restart is refused too: a program that blocks the shutdown
-(`shutdown-blockers`), a masked `kexec.target` (`kexec-target`), a kernel load
+(`shutdown-blockers`), a masked `kexec.target` (`kexec-target`), a systemd older than 254
+(`systemd-version`), a kernel load
 that is not allowed (`kexec-disabled`, `kexec-limit`), a kexec-tools that loads
 its own kernel (`load-kexec`), a watchdog (`watchdog`, `hardware-watchdog`) and
 a hardware clock that something else holds (`clock`). Start `activate` from a
@@ -99,7 +100,7 @@ These are printed as warnings and do not stop the entry. Fix them all the same.
   Thunderbolt or USB4.
 - **A hardware clock kept in one convention** (UTC or local time) since the
   last restart.
-- **systemd 254 or newer.**
+- **systemd 254 or newer** (`systemd-version`).
 
 The volume's own rules are in [backends.md](backends.md).
 

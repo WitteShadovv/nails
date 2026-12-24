@@ -258,6 +258,9 @@ pub fn remedy(id: &str) -> Text {
                 "unmask both units: systemctl unmask kexec.target systemd-kexec.service; if one is missing, install the systemd package that holds it"
             )
         }
+        "systemd-version" => {
+            terminal!("use a release of this system that comes with systemd 254 or newer")
+        }
         "watchdog" => terminal!("remove the systemd watchdog setting the text names and restart"),
         "hardware-watchdog" => {
             terminal!(

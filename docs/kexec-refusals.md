@@ -242,6 +242,7 @@ same.
 | `kexec-target` | `kexec.target` or `systemd-kexec.service` is masked or missing. | Unmask both. |
 | `kexec-unload` | A loaded kernel did not unload. | Switch the computer off by hand. |
 | `load-kexec` | kexec-tools loads a kernel of its own at shutdown (`LOAD_KEXEC`). | Turn it off in `/etc/default/kexec` and its service. |
+| `systemd-version` | The decoy runs a systemd older than 254, or systemd did not tell its version. `init` refuses it too. | Use a release with systemd 254 or newer. |
 | `watchdog` | A watchdog stays armed across the restart. | Remove the setting the text names and restart. |
 | `hardware-watchdog` | A hardware watchdog runs, or does not show whether it runs. | `RuntimeWatchdogSec=off`, stop its program, or disable it in the firmware. |
 

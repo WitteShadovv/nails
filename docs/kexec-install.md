@@ -224,6 +224,7 @@ distribution sections below give the commands.
   (`load-kexec`), no `kexec_load_disabled` and no load limit (`kexec-disabled`,
   `kexec-limit`), and systemd's `kexec.target` and `systemd-kexec.service` not
   masked (`kexec-target`).
+- **systemd 254 or newer** (`systemd-version`). `init` refuses an older one too.
 - **No record of smartd's** (`smartd-log`): no attribute log or saved
   state in `/var/lib/smartmontools`, and no running smartd that writes one.
   Debian's and Ubuntu's smartd writes both by default: start it with `-A -` and

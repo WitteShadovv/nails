@@ -440,6 +440,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "fapolicyd runs or starts at boot. Turn it off for good, restart, and unlock the volume only after that.",
     ),
     (
+        "systemd-version",
+        "This system's systemd is too old or did not tell its version. Use a release with systemd 254 or newer.",
+    ),
+    (
         "terminal-recorded",
         "Something records what this terminal shows, by sudo's settings or a recording program. Turn it off, delete its records, and start again in a new terminal.",
     ),

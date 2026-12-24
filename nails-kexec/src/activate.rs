@@ -325,7 +325,7 @@ pub(crate) fn judged() -> Result<Vec<Refusal>, Refusal> {
         kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
         watchdogs: checks::watchdogs(Path::new(checks::WATCHDOG_CLASS)).ok(),
     };
-    let mut refused = checks::judge(&facts);
+    let mut refused = checks::judge_here(&facts);
     let cgroup = read("/proc/self/cgroup")?;
     let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
     refused.extend(checks::judge_unit(&cgroup, login.as_ref()));

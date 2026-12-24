@@ -62,9 +62,10 @@ ASKED: dict[str, tuple[int, str]] = {
     ),
     "nails-kexec/src/battery.rs": (1, WORD),
     "nails-kexec/src/checks.rs": (
-        5,
+        7,
         "list-units asks for what systemd holds; list-unit-files reads the "
-        "files itself, without access times",
+        "files itself, without access times; the version is a constant of "
+        "systemd's program",
     ),
     "nails-kexec/src/cli.rs": (2, WORD),
     "nails-kexec/src/clone.rs": (1, WORD),

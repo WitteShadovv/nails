@@ -497,3 +497,41 @@ fn a_refused_kept_check_is_named_by_its_documented_identifier() {
     assert_eq!(refusal.id, "kept-check");
     assert_eq!(refusal.text, "refused by hidden-volume");
 }
+
+/// Only a systemd that says it is new enough passes: an older one, no
+/// `busctl`, one that fails and an answer that is no version refuse.
+#[test]
+fn a_systemd_older_than_the_minimum_or_unknown_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = |answer: &str| tool(dir.path(), "busctl", answer);
+    for new in ["254", "254.26-1", "257.9-1~deb13u1", "261~rc1"] {
+        let new = busctl(&format!("echo 's \"{new}\"'"));
+        assert_eq!(systemd_version(Some(&new)), Ok(()));
+    }
+    for (answer, says) in [
+        ("echo 's \"253.9\"'", "runs systemd 253,"),
+        ("echo 's \"252.39-1~deb12u1\"'", "runs systemd 252,"),
+        ("echo 's \"\"'", "did not tell"),
+        ("echo 257", "did not tell"),
+        ("echo 's \"257\"'; exit 1", "did not tell"),
+    ] {
+        let refusal = systemd_version(Some(&busctl(answer))).expect_err(answer);
+        assert_eq!(refusal.id, "systemd-version");
+        assert!(refusal.text.contains(says), "{}", refusal.text);
+        assert!(!WITHHELD.iter().any(|word| refusal.text.contains(word)), "{}", refusal.text);
+    }
+    assert_eq!(systemd_version(None).expect_err("no busctl").id, "systemd-version");
+}
+
+/// `busctl` is asked for the one property, never for all of them.
+#[test]
+fn the_systemd_version_is_asked_for_alone() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = tool(
+        dir.path(),
+        "busctl",
+        "[ \"$2 $5 $6 $#\" = 'get-property org.freedesktop.systemd1.Manager Version 6' ] \
+         && echo 's \"257\"'",
+    );
+    assert_eq!(systemd_version(Some(&busctl)), Ok(()));
+}

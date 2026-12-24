@@ -834,9 +834,11 @@ pub(crate) fn crypt_only(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
 }
 
 /// The volume's drives and header at setup, once it is known to be none of
-/// this system's own file systems: [`warn_to_accept`].
+/// this system's own file systems and systemd is recent enough:
+/// [`warn_to_accept`].
 fn drive(disk: (DevNum, u32), root: &Path) -> Result<(), Refusal> {
     crate::checks::not_this_systems(&nails_core::RealFilesystem, root)?;
+    crate::checks::systemd_here()?;
     warn_to_accept(disk, root, |all| all)
 }
 

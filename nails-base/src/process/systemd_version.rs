@@ -35,7 +35,7 @@ pub fn running_version(runner: &dyn ProcessRunner) -> Option<u32> {
         ])
         .deadline(crate::process::run::SYSTEMCTL_PROBE_BUDGET);
     if let Ok((true, out, _)) = runner.run_text(&get)
-        && let Some(version) = busctl_string(&out).and_then(parse_version)
+        && let Some(version) = property_version(&out)
     {
         return Some(version);
     }
@@ -47,6 +47,12 @@ pub fn running_version(runner: &dyn ProcessRunner) -> Option<u32> {
         .ok()
         .and_then(|(ok, out, _)| ok.then(|| parse_version(out.lines().next().unwrap_or(""))))
         .flatten()
+}
+
+/// The major version in what `busctl get-property` prints for PID 1's
+/// `Version`; `None` when it is no version.
+pub fn property_version(text: &str) -> Option<u32> {
+    busctl_string(text).and_then(parse_version)
 }
 
 /// The value `busctl get-property` prints for a property of type `s`, its
@@ -64,7 +70,7 @@ mod tests {
 
     #[test]
     fn the_version_property_parses_as_busctl_prints_it() {
-        let parsed = |text: &str| busctl_string(text).and_then(parse_version);
+        let parsed = property_version;
         assert_eq!(parsed("s \"257.9-1~deb13u1\"\n"), Some(257));
         assert_eq!(parsed("s \"259\""), Some(259));
         assert_eq!(parsed("s \"\""), None);

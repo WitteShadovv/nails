@@ -524,6 +524,7 @@ const REFUSAL_IDS: &[&str] = &[
     "stack-unreadable",
     "storage-attached",
     "storage-unreadable",
+    "systemd-version",
     "terminal-recorded",
     "tools",
     "unit",

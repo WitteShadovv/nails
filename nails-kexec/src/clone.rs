@@ -816,6 +816,7 @@ fn init_by(
     let root = volume.root.clone();
     // An encrypted file system of this system's own is no volume.
     crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
+    crate::checks::systemd_here()?;
     check_empty(&root)?;
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).

@@ -20,6 +20,7 @@ const CHECKED: &[&str] = &[
     "kexec-limit",
     "load-kexec",
     "kexec-target",
+    "systemd-version",
     "watchdog",
     "hardware-watchdog",
     "pid-namespace",

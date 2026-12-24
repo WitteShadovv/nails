@@ -65,7 +65,8 @@
 //! its state refuses too), no crash reporter that would keep a report of an
 //! oops on the disk, systemd's two units of a kexec restart loaded
 //! (`kexec.target` and `systemd-kexec.service`: logind refuses the reboot
-//! when the target is masked or missing), and the program running in the
+//! when the target is masked or missing), a systemd that is recent enough
+//! ([`systemd_version`]), and the program running in the
 //! computer's first process namespace. In a child namespace (a container,
 //! or `unshare`) its kills would not reach the shells outside, and a
 //! power-off would end only that namespace and leave the machine running,
@@ -110,6 +111,7 @@ use nails_core::preflight::{
     InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
     ResidueCatalogCheck, SuspiciousNailsReferenceCheck, SwapCheck, UpgradeRunCheck,
 };
+use nails_core::process::systemd_version::property_version;
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
 use nails_sys::tools::{self, TOOL_BUDGET};
@@ -411,6 +413,50 @@ fn hardware_watchdog(dogs: Option<&[Watchdog]>) -> Option<Refusal> {
 /// The link of the computer's first process namespace: the kernel gives it
 /// this inode number on every machine (`PROC_PID_INIT_INO`).
 pub const FIRST_PID_NS: &str = "pid:[4026531836]";
+
+/// The oldest systemd NAILS supports on this system
+/// (`docs/decoy-requirements.md`).
+pub const MIN_SYSTEMD: u32 = 254;
+
+/// The arguments of `busctl` for the version of the running systemd. It is a
+/// constant of the program, so systemd reads no file for the answer, and it
+/// is asked for alone: every property at once has it read files.
+const VERSION: [&str; 6] = [
+    "--timeout=2",
+    "get-property",
+    "org.freedesktop.systemd1",
+    "/org/freedesktop/systemd1",
+    "org.freedesktop.systemd1.Manager",
+    "Version",
+];
+
+/// Refuse unless the running systemd is [`MIN_SYSTEMD`] or newer, asked
+/// through `busctl`: with no `busctl` or no answer, the version is not known.
+pub fn systemd_version(busctl: Option<&Path>) -> Result<(), Refusal> {
+    let version = busctl
+        .and_then(|busctl| tools::run_output(busctl, &VERSION, TOOL_BUDGET))
+        .and_then(|text| property_version(&text));
+    let found = match version {
+        Some(version) if version >= MIN_SYSTEMD => return Ok(()),
+        Some(version) => format!("this system runs systemd {version}"),
+        None => "systemd did not tell its version".to_owned(),
+    };
+    let text = format!("{found}, and systemd {MIN_SYSTEMD} or newer is needed");
+    Err(Refusal::new("systemd-version", text))
+}
+
+/// [`systemd_version`] with this system's `busctl`: `activate` and `check`
+/// make it with the kexec facts, `init` before it writes or asks.
+pub fn systemd_here() -> Result<(), Refusal> {
+    systemd_version(tools::find(None, "busctl").as_deref())
+}
+
+/// Every refusal of [`judge`] for `facts`, and [`systemd_here`]'s.
+pub fn judge_here(facts: &Facts) -> Vec<Refusal> {
+    let mut refused = judge(facts);
+    refused.extend(systemd_here().err());
+    refused
+}
 
 /// The two units of a kexec restart.
 pub const KEXEC_UNITS: [&str; 2] = ["kexec.target", "systemd-kexec.service"];
