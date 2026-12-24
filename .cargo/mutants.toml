@@ -442,4 +442,10 @@ exclude_re = [
 
     # Distinct bits: `^` sets the same ones as `|`.
     'nails-kexec/src/(installed|clone_busy)\.rs:\d+:\d+: replace \| with \^ in (tidy|regular|open_lock)$',
+
+    # needed's mask only tells statx(2) what to fill at the least: Linux
+    # fills all of the basic fields these name on every local file system. The
+    # other mutants set the same distinct bits.
+    'nails-kexec/src/clone_ahead\.rs:\d+:(35|53): replace \| with [&^] in needed$',
+    'nails-kexec/src/clone_ahead\.rs:\d+:39: replace \| with \^ in needed$',
 ]

@@ -18,6 +18,8 @@ fn a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all() {
     assert!(one >= 1 << 20, "{one}");
     std::fs::hard_link(dir.path().join("a"), dir.path().join("b")).expect("link");
     assert_eq!(needed(dir.path(), b"a\0b\0gone\0").expect("read"), one);
+    std::fs::hard_link(dir.path().join("a"), dir.path().join("d")).expect("link");
+    assert_eq!(needed(dir.path(), b"a\0b\0d\0").expect("read"), one, "three names");
     settled("c");
     assert!(needed(dir.path(), b"a\0b\0c\0").expect("read") >= one + (1 << 20));
 }
@@ -75,4 +77,20 @@ fn the_accepted_header_is_one_line_of_the_copys_settings() {
     let text = std::fs::read_to_string(&file).expect("read");
     assert_eq!(text, format!("network tor\n{ACCEPT}\n"));
     crate::settings::read(&text).expect("settings this program reads");
+}
+
+#[test]
+fn what_a_copy_needs_is_counted_from_the_root() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("a");
+    std::fs::write(&file, vec![7_u8; 1 << 20]).expect("write");
+    let list = [file.as_os_str().as_encoded_bytes(), b"\0"].concat();
+    // Paths of the walk are below `/`, without it.
+    let need = fits(dir.path(), &list[1..]).expect("room for a MiB");
+    assert!(need >= 1 << 20, "{need}");
+}
+
+#[test]
+fn a_device_that_is_no_volume_has_no_header_to_tell() {
+    assert!(header_of(nails_fence::sysfs::DevNum { major: 0, minor: 0 }).is_err());
 }
