@@ -356,7 +356,9 @@ pub fn is_emergency_line(args: &[std::ffi::OsString]) -> bool {
         .ignore_errors(true)
         .try_get_matches_from(line())
     else {
-        return args.iter().any(|arg| arg == "emergency");
+        // With its errors ignored, clap ends the reading only for the help
+        // or the version (`-c --json help emergency`): no emergency.
+        return false;
     };
     if let Some(name) = read.subcommand_name() {
         return name == "emergency";

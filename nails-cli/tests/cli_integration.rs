@@ -895,6 +895,10 @@ fn test_emergency_accepts_global_quiet_in_both_forms() {
         &["--help", "emergency"],
         &["help", "emergency"],
         &["--version", "emergency"],
+        // clap refuses these (`-c` has no value) and, with its errors
+        // ignored, still ends at the help or the version.
+        &["-c", "--json", "help", "emergency"],
+        &["-c", "--json", "--version", "emergency"],
         &["status", "emergency"],
         &["-c", "emergency"],
         &["-c", "emergency", "status", "--details"],
