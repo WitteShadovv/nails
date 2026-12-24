@@ -345,6 +345,8 @@ fn one_entry_is_labelled_by_the_copys_policy_too() {
     );
     let none = tempfile::tempdir().expect("a temporary directory");
     assert_eq!(relabel_one(none.path(), "nails"), Ok(()), "no SELinux, nothing to label");
+    let gone = none.path().join("gone");
+    assert_eq!(relabel_one(&gone, "nails").expect_err("no copy").id, "selinux");
 }
 
 #[test]

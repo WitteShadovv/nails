@@ -83,6 +83,23 @@ fn a_set_cancel_stops_at_the_next_checkpoint() {
     assert_eq!(cancel.checkpoint().expect_err("cancelled").id, "cancelled");
 }
 
+/// A run that holds a password ends by itself on each of these, and wipes
+/// it: none may end the process.
+#[test]
+fn a_run_that_holds_a_secret_notes_every_signal_that_would_end_it() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let test =
+        nails_core::test_path!(a_run_that_holds_a_secret_notes_every_signal_that_would_end_it);
+    let _ = nails_core::test_support::Rerun::new(test).run(|| {
+        for signal in [SIGHUP, SIGINT, SIGQUIT, SIGTERM] {
+            let cancel = Cancel::install_for_a_secret().expect("installed");
+            assert!(!cancel.is_set());
+            signal_hook::low_level::raise(signal).expect("raised");
+            assert!(cancel.is_set(), "signal {signal}");
+        }
+    });
+}
+
 #[test]
 fn sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not() {
     for name in ["child_cancels_on_sigint", "child_cancels_on_sigterm"] {

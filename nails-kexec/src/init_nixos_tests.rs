@@ -5,6 +5,13 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
+#[test]
+fn a_volume_that_does_not_read_is_never_said_to_be_accepted() {
+    let none = (DevNum { major: 0, minor: 0 }, 0);
+    let refused = warn_to_accept(none, Path::new("/nonexistent-volume"), |all| all);
+    assert_eq!(refused.expect_err("nothing there").id, "unreadable");
+}
+
 fn source() -> Source {
     Source::parse("/etc/nixos#laptop").unwrap()
 }

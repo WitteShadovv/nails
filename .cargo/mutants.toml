@@ -448,4 +448,7 @@ exclude_re = [
     # other mutants set the same distinct bits.
     'nails-kexec/src/clone_ahead\.rs:\d+:(35|53): replace \| with [&^] in needed$',
     'nails-kexec/src/clone_ahead\.rs:\d+:39: replace \| with \^ in needed$',
+
+    # `RDONLY | NONBLOCK`: RDONLY is 0, so `^` sets the same bits.
+    'nails-kexec/src/kconfig\.rs:\d+:\d+: replace \| with \^ in (before_copy|read_config)$',
 ]
