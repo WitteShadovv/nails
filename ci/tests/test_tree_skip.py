@@ -119,17 +119,28 @@ class WorkflowTest(unittest.TestCase):
         )
 
     def test_every_caller_grants_the_lookup(self) -> None:
-        # GitHub refuses a call that grants less than the called jobs declare.
-        calls = {
-            "e2e.yml": "kexec.yml",
-            "distro-e2e.yml": "kexec.yml",
-            "release.yml": "e2e.yml",
-        }
-        for caller, called in calls.items():
-            text = (WORKFLOWS / caller).read_text(encoding="utf-8")
-            jobs = re.split(r"(?m)^  (?=[\w-]+:$)", text)
-            (job,) = [j for j in jobs if f"uses: ./.github/workflows/{called}\n" in j]
-            self.assertIn("      actions: read", job, caller)
+        # GitHub refuses a call that grants less than the called jobs declare,
+        # and with it the whole workflow. e2e.yml hands on what kexec.yml asks.
+        uses = re.compile(r"(?m)^    uses: \./\.github/workflows/(?:kexec|e2e)\.yml$")
+        callers = []
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for job in re.split(r"(?m)^  (?=[\w-]+:$)", path.read_text("utf-8")):
+                if not uses.search(job):
+                    continue
+                name = f"{path.name}#{job.split(':', 1)[0]}"
+                callers.append(name)
+                with self.subTest(name):
+                    self.assertRegex(job, r"(?m)^      actions: read\b")
+        for name in ("release.yml#e2e", "release.yml#fence", "release.yml#clone"):
+            self.assertIn(name, callers)
+        self.assertEqual(
+            len(callers),
+            sum(
+                len(re.findall(r"uses: \./\.github/workflows/(?:kexec|e2e)\.yml", text))
+                for text in (p.read_text("utf-8") for p in WORKFLOWS.glob("*.yml"))
+            ),
+            "a call this test does not see",
+        )
 
 
 if __name__ == "__main__":
