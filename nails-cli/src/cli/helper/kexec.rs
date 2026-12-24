@@ -223,16 +223,16 @@ impl Drop for Wiped {
     }
 }
 
-/// Run `command` to its end with `input` written to its input first, which
+/// Run `launch` to its end with `input` written to its input first, which
 /// then closes: a verb that asks nothing but reads `input`, so a question
 /// is not its own. The copy of `input` is wiped once written.
 pub(crate) fn run_with_input(
-    command: Command,
+    launch: impl Into<Launch>,
     input: Wiped,
     events: &mut impl EventSink,
     cancel: Option<&CancelToken>,
 ) -> Result<Planned, String> {
-    let mut run = Run::start(command)?;
+    let mut run = Run::start(launch.into())?;
     if let Some(stdin) = run.stdin.as_mut() {
         drop(stdin.write_all(&input.0).and_then(|()| stdin.flush()));
     }
@@ -280,7 +280,10 @@ pub(crate) struct Run {
 impl Run {
     /// Start `command` with its input a pipe of its own and both its outputs
     /// one pipe, read line by line on a thread.
-    pub(crate) fn start(mut command: Command) -> Result<Self, String> {
+    ///
+    /// The file it runs from is closed again as soon as it runs: `activate`
+    /// refuses while any program has a file of the volume open.
+    pub(crate) fn start(mut launch: Launch) -> Result<Self, String> {
         let (reader, writer) =
             std::io::pipe().map_err(|e| format!("no pipe for {PROGRAM}: {e}"))?;
         let second = writer
@@ -289,17 +292,20 @@ impl Run {
         // A group of its own: a stop reaches the program and every child it
         // started (Nix's builds), as a terminal's Ctrl+C reaches its whole
         // foreground group.
-        command
+        launch
+            .command
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::from(writer))
             .stderr(Stdio::from(second));
-        let mut child = command
+        let mut child = launch
+            .command
             .spawn()
             .map_err(|e| format!("{PROGRAM} could not be started: {e}"))?;
         // The command still holds the pipe's write ends: dropped here, so the
-        // reader sees the end once the program's own ends close.
-        drop(command);
+        // reader sees the end once the program's own ends close. `spawn`
+        // returned after the exec, so the program needs its file no more.
+        drop(launch);
         let stdin = child.stdin.take();
         let (send, lines) = channel();
         std::thread::Builder::new()
@@ -519,13 +525,13 @@ impl Asked {
     }
 }
 
-/// The plan: start `command` and run it to its question.
+/// The plan: start `launch` and run it to its question.
 pub(crate) fn plan(
-    command: Command,
+    launch: impl Into<Launch>,
     events: &mut impl EventSink,
     cancel: Option<&CancelToken>,
 ) -> Result<Planned, String> {
-    let mut run = Run::start(command)?;
+    let mut run = Run::start(launch.into())?;
     let mut seen = Kept::default();
     if run.until_question(events, &mut seen, cancel) {
         return Ok(Planned::Asked(Box::new(Asked {

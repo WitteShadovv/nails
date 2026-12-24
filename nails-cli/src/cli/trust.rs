@@ -125,7 +125,7 @@ impl Trusted {
         command.arg0(&self.path);
         Launch {
             command,
-            _fd: self.fd,
+            _fd: Some(self.fd),
         }
     }
 
@@ -145,7 +145,7 @@ impl Trusted {
         command.arg0(&self.path);
         Ok(Launch {
             command,
-            _fd: copy.into(),
+            _fd: Some(copy.into()),
         })
     }
 }
@@ -180,13 +180,20 @@ pub fn find_own_file(arg0: &std::ffi::OsStr) -> Result<(), String> {
 pub(crate) struct Launch {
     /// The command; it runs only while this [`Launch`] lives.
     pub(crate) command: Command,
-    _fd: OwnedFd,
+    _fd: Option<OwnedFd>,
 }
 
 impl Launch {
     /// The command, and the descriptor to keep until it has started.
-    pub(crate) fn into_parts(self) -> (Command, OwnedFd) {
+    pub(crate) fn into_parts(self) -> (Command, Option<OwnedFd>) {
         (self.command, self._fd)
+    }
+}
+
+#[cfg(test)]
+impl From<Command> for Launch {
+    fn from(command: Command) -> Self {
+        Self { command, _fd: None }
     }
 }
 

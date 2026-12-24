@@ -92,10 +92,10 @@ impl Seam for Real {
 
     fn run(&self, args: &[String], events: Option<&mut EventOut>) -> Result<KexecRunData, String> {
         let program = kexec::own_program()?;
-        let (command, _running_from) = kexec::command(program, args).into_parts();
+        let launch = kexec::command(program, args);
         let planned = match events {
-            Some(events) => kexec::plan(command, events, None),
-            None => kexec::plan(command, &mut Quiet, None),
+            Some(events) => kexec::plan(launch, events, None),
+            None => kexec::plan(launch, &mut Quiet, None),
         };
         match planned? {
             kexec::Planned::Ended(data) => Ok(data),

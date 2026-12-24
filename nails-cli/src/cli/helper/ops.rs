@@ -211,10 +211,8 @@ impl Engine<'_> {
             .pipe
             .as_ref()
             .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        // The descriptor the command runs from stays open until it started.
-        let (command, _running_from) =
-            kexec::command(program, &kexec::activate_args(args)).into_parts();
-        match kexec::plan(command, &mut events, Some(&token)) {
+        let launch = kexec::command(program, &kexec::activate_args(args));
+        match kexec::plan(launch, &mut events, Some(&token)) {
             Err(text) => {
                 let body = ErrorBody::new(KEXEC_PLAN, text);
                 Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_PLAN, body))
@@ -335,8 +333,8 @@ impl Engine<'_> {
             .pipe
             .as_ref()
             .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        let (line, _running_from) = kexec::command(program, &kexec::clone_args(&with)).into_parts();
-        let text = match kexec::run_with_input(line, input, &mut events, Some(&token)) {
+        let launch = kexec::command(program, &kexec::clone_args(&with));
+        let text = match kexec::run_with_input(launch, input, &mut events, Some(&token)) {
             Ok(kexec::Planned::Ended(data)) => return kexec_answer(KEXEC_CLONE, data),
             Ok(kexec::Planned::Asked(_)) => {
                 "the program asked a question it never asks".to_string()
@@ -357,8 +355,8 @@ fn kexec_run(
     mut events: EventOut,
     cancel: Option<&CancelToken>,
 ) -> Answer {
-    let (line, _running_from) = kexec::command(program, args).into_parts();
-    let text = match kexec::plan(line, &mut events, cancel) {
+    let launch = kexec::command(program, args);
+    let text = match kexec::plan(launch, &mut events, cancel) {
         Ok(kexec::Planned::Ended(data)) => return kexec_answer(command, data),
         Ok(kexec::Planned::Asked(_)) => "the program asked a question it never asks".to_string(),
         Err(text) => text,

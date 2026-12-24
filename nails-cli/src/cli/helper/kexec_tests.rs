@@ -150,6 +150,60 @@ fn the_plan_holds_at_the_question_and_only_the_apply_answers_yes() {
     });
 }
 
+/// A sink that notes, at each line of the program, where the link `fd` of
+/// `/proc/self/fd` leads.
+struct Looks(PathBuf, Vec<Option<PathBuf>>);
+
+impl EventSink for Looks {
+    fn emit(&mut self, _: Event) {
+        self.1.push(std::fs::read_link(&self.0).ok());
+    }
+}
+
+/// `activate` checks what has a file of the volume open between its start and
+/// its question. The helper must not have its program open then.
+#[test]
+fn the_helper_does_not_keep_the_program_open_while_it_runs() {
+    within(|| {
+        let program = std::fs::canonicalize("/bin/sh").unwrap();
+        let script = format!("echo checking; echo '{QUESTION}'; read a");
+        let args = ["-c".to_string(), script];
+        let launch = command(Trusted::unjudged(&program), &args);
+        // The command runs the program by this very link.
+        let mut looks = Looks(PathBuf::from(launch.command.get_program()), Vec::new());
+        // The control: the same look finds the program while it is open.
+        assert_eq!(std::fs::read_link(&looks.0).unwrap(), program);
+        let Ok(Planned::Asked(asked)) = plan(launch, &mut looks, None) else {
+            panic!("no question");
+        };
+        assert!(!looks.1.is_empty(), "no line was seen");
+        looks.1.push(std::fs::read_link(&looks.0).ok());
+        assert!(
+            !looks.1.contains(&Some(program)),
+            "still open: {:?}",
+            looks.1
+        );
+        drop(asked);
+    });
+}
+
+#[test]
+fn a_program_that_cannot_start_still_says_why() {
+    let planned = within(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("nails");
+        std::fs::write(&program, "not a program").unwrap();
+        plan(
+            command(Trusted::unjudged(&program), &[]),
+            &mut Kept::default(),
+            None,
+        )
+        .map(|_| ())
+    });
+    let said = planned.unwrap_err();
+    assert!(said.contains("could not be started: "), "{said}");
+}
+
 #[test]
 fn a_withdrawn_plan_answers_nothing_and_waits_for_the_refusal() {
     within(|| {

@@ -82,10 +82,7 @@ fn spawn_helper(
     streams: (Stdio, Stdio),
 ) -> std::io::Result<std::process::Child> {
     let (engine, _running_from) = match engine {
-        super::Helper::Judged(launch) => {
-            let (command, fd) = launch.into_parts();
-            (command, Some(fd))
-        }
+        super::Helper::Judged(launch) => launch.into_parts(),
         super::Helper::Path(command) => (command, None),
     };
     let mut command = helper_command(engine, helper_args, operator_uid);
