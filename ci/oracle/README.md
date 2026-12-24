@@ -361,33 +361,6 @@ Three things read differently from the ext4 images:
   bulk_extractor carves the getty, boot and shutdown records of that block
   from control2 and after, and none from before and control.
 
-The third, `records`, runs over before, control and a copy of after into
-which `plant-records.sh` has planted the record-level positive controls,
-before the scan's free-space controls: a row in
-`/var/lib/lastlog/lastlog2.db`, the table pam_lastlog2 keeps (the file made
-where the image has none), a login row in wtmpdb's database where the image
-has one, and a file below `/var/lib/dnf`, each with a plain value no image
-holds, no address, domain or URL. It mounts the copy's btrfs read-write from its top
-level for that, which rewrites the filesystem's own metadata, so the copy is
-this scan's alone. The verdict must fail, not blind, with residue of the
-restore channel at exactly the planted paths (a folder the planting had to
-make among them) and nothing else, as the free-space controls cannot show.
-The oracle's Fedora decoys hold neither database, since nothing logs in on
-them through PAM, so on them the planting makes `lastlog2.db` new, in the
-`/var/lib/lastlog` the images already have, and plants no wtmpdb row. The
-file below `/var/lib/dnf`, the folder older dnf kept its state in, is new
-too, and so is that folder on Fedora 44, where it is missing; dnf5 keeps its
-history in `/usr/lib/sysimage/libdnf5`, which no control touches. So the scan
-shows that the collector sees a new login database and a new file where
-there was none, not a row added to a database or a change to where dnf5
-writes. It compares a file by its digest, not a database by its
-rows, so a row added to a database the control cycle changed as well would
-read as noise; the distribution tests' records checks judge the rows of the
-decoy's login records instead
-(the gate).
-`planted.json`, beside the verdict, names each planted path with whether the
-planting made it new or changed it, and the databases it found absent.
-
 #### Login records the control holds
 
 A carved login record is therefore also compared with the control image's
@@ -425,6 +398,25 @@ images as it scans Fedora's, but for the records scan, which plants a Fedora
 decoy's record controls and runs on the Fedora images alone. With the root
 mounted from the top level, the restore channel keys a file by its own path
 (`/etc/fstab`), and the disk's partitions are compared as on Fedora.
+
+### The scan that must fail
+
+A verdict that finds nothing is worth something only when the same scan finds
+what is there. So once real images passed, `run-scan.sh` scans before, control
+and a copy of after into which `plant-leaks.sh` planted one trace for each
+channel, each naming a hidden system:
+
+- a new file, for the restore carve;
+- a file written, flushed and deleted again through the file system, whose text
+  bulk_extractor must find in free space;
+- a log record of an installed package at the end of `/var/log/dpkg.log`, for
+  plaso. On btrfs, where no timeline runs, the changed log file is the restore
+  carve's to report.
+
+`leaks-found.sh` passes only a verdict that fails, is not blind and names every
+one of them. The copy is mounted read-write for the planting, which rewrites
+the file system's own metadata, so it is this scan's alone.
+`verdict-planted.json` and `planted.json` lie beside the verdict.
 
 ### What it does not see
 

@@ -247,7 +247,13 @@ jobs:
           read -ra spec <<< "$cells"
           matrix=$(python3 -m ci.kexec plan "${spec[@]}" ${group:+--group "$group"} --key "$RUN_NUMBER" --format github-matrix)
           if [ "$(jq '.include | length' <<< "$matrix")" = 0 ]; then
-            # Only secure-boot may select nothing: the lane has no such cell.
+            # Only secure-boot may select nothing, where the lane has no such
+            # cell. Whoever asks for every cell and gets none, a release among
+            # them, must not read that as a pass.
+            if [ "$cells" != secure-boot ]; then
+              echo "::error::The ${group:-whole} lane has no cell for '$cells'."
+              exit 1
+            fi
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The lane has no cell for '$cells'; nothing ran."
             exit 0
@@ -416,12 +422,17 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           RUN: ${{ needs.plan.outputs.run }}
+          CELLS_INPUT: ${{ inputs.cells }}
           ARCHIVE_RESULT: ${{ needs.archive.result }}
           CELL_RESULT: ${{ needs.cell.result }}
         run: |
           echo "plan: $PLAN_RESULT, run: ${RUN:-unknown}, cells: $CELL_RESULT"
           if [ "$PLAN_RESULT" != success ]; then
             echo "::error::Planning the kexec lane failed."
+            exit 1
+          fi
+          if [ "$RUN" != true ] && [ -n "$CELLS_INPUT" ] && [ "$CELLS_INPUT" != secure-boot ]; then
+            echo "::error::'$CELLS_INPUT' was asked for and no cell ran."
             exit 1
           fi
           if [ "$RUN" != true ]; then

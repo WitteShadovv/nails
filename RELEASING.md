@@ -37,14 +37,15 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
 4. **Merge** the pull request into `main` once `gate` and `e2e-result` are green.
 5. **Wait for the runs on `main`.** The push of the merge commit starts `ci.yml`, whose `sbom`
    job writes and checks the SBOM as the release run will, and `e2e.yml` with every flow cell.
-   The push run takes a cell that passed before from the binary cache, and neither it nor the
-   release run covers the clone and fence cells. So before you tag, start every cell on `main`
-   and wait until all three runs are green:
+   The push run takes a cell that passed before from the binary cache and covers neither the
+   clone and fence cells nor the forensic oracle. The release run needs all of them to pass. So
+   before you tag, start them on `main` and wait until all four runs are green:
 
    ```bash
    gh workflow run e2e.yml --ref main -f cells=all -f cache=false
    gh workflow run distro-e2e.yml --ref main -f cells=all
    gh workflow run kexec.yml --ref main -f cells=all -f group=fence
+   gh workflow run oracle-real-nightly.yml --ref main
    ```
 
    A cell that fails there costs a fix on `main`. One that fails in the release run costs the
@@ -61,13 +62,13 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    A lightweight tag fails the first job.
 7. **Watch the run.** The first job fails within seconds when the tag, `Cargo.lock` or the
    changelog section is wrong, and the `sbom` job within minutes, before the VM cells start,
-   when `actions/attest` would refuse the SBOM; the whole run takes about as long as the flow
-   cells. A failed run opens or comments on the `CI red: Release` issue.
-8. **Review the draft** on the Releases page: the notes, and the eight assets (the archive,
+   when `actions/attest` would refuse the SBOM. Every flow, fence and clone cell and the forensic
+   oracle run on the tagged commit, and nothing is attested unless each of them passed. A failed run opens or comments on the `CI red: Release` issue.
+8. **Review the draft** on the Releases page: the notes, and the nine assets (the archive,
    `nails`, `nails-init`, `checksums.txt`, `sbom.cdx.json`, `musl.openvex.json` and the Sigstore bundles
    `provenance.sigstore.json`, `sbom.sigstore.json`, `vex.sigstore.json`). Drafts are visible to
    maintainers only, and the download URLs work only once a release is published, so download
-   `nails`, `nails-init`, `checksums.txt` and `provenance.sigstore.json` from the draft and follow
+   the archive, `checksums.txt` and `provenance.sigstore.json` from the draft and follow
    [docs/verify-release.md](docs/verify-release.md) from step 2.
 9. **Publish** the draft. Once published, a release, its assets and its tag never change. For a
    candidate, keep "Set as a pre-release"; the workflow ticks it for `-rc.N` versions.

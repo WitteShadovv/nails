@@ -23,6 +23,10 @@
 # dropped plaso channel fails it too. The run passes only when nails-oracle
 # exits 0 and the verdict.json it wrote says clean.
 #
+# Real images that passed are scanned once more with leaks planted into a copy
+# of after (plant-leaks.sh), and the run fails unless that verdict fails on
+# every one of them, in every channel that ran.
+#
 # btrfs images are the one exception, by design: plaso cannot open btrfs, so on
 # them no timeline runs at all and outputs/plaso/not-run (holding "btrfs") says
 # so. nails-oracle then requires the restore carve and bulk_extractor on every
@@ -594,42 +598,13 @@ else
   fi
 fi
 
-# --- Stream the three labels. -----------------------------------------------
-for label in "${LABELS[@]}"; do
-  echo "==> label $label" >&2
-
-  # Image source: a caller-supplied pre-built raw, or a freshly built synthetic
-  # btrfs image. In synthetic mode the filesystem is always our bare btrfs.
-  if [ -n "$images_src" ]; then
-    img="$images_src/$label.raw"
-    # detect_fs prints why when it fails.
-    fs=$(detect_fs "$img") || exit 1
-    read -r fstype off size <<<"$fs"
-    # The partitions of any kind on a whole-disk image (0 for a bare
-    # filesystem): plaso stops on more than one, and its failure says so below.
-    nparts=$(partition_slots "$img" | wc -l)
-    if [ "$label" = after ]; then
-      # Inject the positive controls into a sparse working copy; the retained
-      # source raw is left untouched and is never scanned directly for 'after'.
-      # The filesystem detected on the source applies to the copy (same bytes).
-      injected="$work/after.injected.raw"
-      rm -f "$injected"
-      cp --sparse=always "$img" "$injected"
-      inject_after_sentinels "$injected" "$fstype" "$off"
-      img="$injected"
-    fi
-  else
-    img="$images/$label.img"
-    "$here/make-sample-images.sh" "$images" "$label"
-    fstype=btrfs
-    off=0
-    size=0
-    nparts=0
-  fi
-
+# scan_image <label> <image> <fstype> <byte-offset> <byte-size> <partitions>:
+# run every channel over one image, into the $outputs tree under <label>.
+scan_image() {
+  local label=$1 img=$2 fstype=$3 off=$4 size=$5 nparts=$6
   # File-level restore into an empty tree, so a carve that recovers nothing
   # cannot pass on an earlier run's files.
-  dest="$outputs/restore/$label"
+  local dest="$outputs/restore/$label"
   rm -rf "$dest" "$dest.sha256"
   mkdir -p "$dest"
   carve_restore "$img" "$dest" "$fstype" "$off" "$size"
@@ -684,6 +659,42 @@ for label in "${LABELS[@]}"; do
       plaso_failed=1
     fi
   fi
+}
+
+# --- Stream the three labels. -----------------------------------------------
+for label in "${LABELS[@]}"; do
+  echo "==> label $label" >&2
+
+  # Image source: a caller-supplied pre-built raw, or a freshly built synthetic
+  # btrfs image. In synthetic mode the filesystem is always our bare btrfs.
+  if [ -n "$images_src" ]; then
+    img="$images_src/$label.raw"
+    # detect_fs prints why when it fails.
+    fs=$(detect_fs "$img") || exit 1
+    read -r fstype off size <<<"$fs"
+    # The partitions of any kind on a whole-disk image (0 for a bare
+    # filesystem): plaso stops on more than one, and its failure says so below.
+    nparts=$(partition_slots "$img" | wc -l)
+    if [ "$label" = after ]; then
+      # Inject the positive controls into a sparse working copy; the retained
+      # source raw is left untouched and is never scanned directly for 'after'.
+      # The filesystem detected on the source applies to the copy (same bytes).
+      injected="$work/after.injected.raw"
+      rm -f "$injected"
+      cp --sparse=always "$img" "$injected"
+      inject_after_sentinels "$injected" "$fstype" "$off"
+      img="$injected"
+    fi
+  else
+    img="$images/$label.img"
+    "$here/make-sample-images.sh" "$images" "$label"
+    fstype=btrfs
+    off=0
+    size=0
+    nparts=0
+  fi
+
+  scan_image "$label" "$img" "$fstype" "$off" "$size" "$nparts"
 
   # Delete this label's synthetic image before building the next (bounded peak
   # disk). A caller-supplied pre-built image is a retained source; never delete
@@ -736,4 +747,60 @@ if [ "$status" -eq 3 ]; then
     status=1
   fi
 fi
-exit "$status"
+[ "$status" -eq 0 ] || exit "$status"
+
+# --- The same scan must fail on planted leaks (real-image mode only). --------
+# The verdict above says the scan found nothing. Scan a copy of after with a
+# file, a deleted file and a log record that name a hidden system
+# (plant-leaks.sh) against the same before and control: a scan that does not
+# fail on every one of them would have missed them in after as well.
+if [ -n "$images_src" ]; then
+  echo "==> the same scan over planted leaks, which must fail" >&2
+  rm -f "$injected"
+  planted="$work/after.planted.raw"
+  rm -f "$planted"
+  cp --sparse=always "$images_src/after.raw" "$planted"
+  # detect_fs prints why when it fails.
+  fs=$(detect_fs "$planted") || exit 1
+  read -r fstype off size <<<"$fs"
+  nparts=$(partition_slots "$planted" | wc -l)
+  "$here/plant-leaks.sh" "$planted" "$off" "$size" "$timeline" "$work/planted.json"
+  inject_after_sentinels "$planted" "$fstype" "$off"
+
+  clean_outputs=$outputs
+  outputs="$work/outputs-planted"
+  rm -rf "$outputs"
+  mkdir -p "$outputs/restore" "$outputs/nix_db" "$outputs/bulk_extractor" "$outputs/plaso"
+  # What before and control hold is known; only after is another image.
+  for label in before control; do
+    cp -al "$clean_outputs/restore/$label" "$clean_outputs/restore/$label.sha256" "$outputs/restore/"
+    cp -al "$clean_outputs/bulk_extractor/$label" "$outputs/bulk_extractor/"
+    for file in "nix_db/$label.jsonl" "plaso/$label.jsonl"; do
+      if [ -f "$clean_outputs/$file" ]; then cp -al "$clean_outputs/$file" "$outputs/$file"; fi
+    done
+  done
+  if [ -f "$clean_outputs/plaso/not-run" ]; then
+    cp "$clean_outputs/plaso/not-run" "$outputs/plaso/not-run"
+  fi
+  scan_image after "$planted" "$fstype" "$off" "$size" "$nparts"
+  rm -f "$planted"
+  if [ "$plaso_failed" -ne 0 ]; then
+    echo "run-scan: no timeline of the planted image, so its record cannot be shown to be found" >&2
+    exit 1
+  fi
+  # A failed verdict (1) is what the leaks must give; leaks-found.sh reads it.
+  # Any other status is a tool that did not judge.
+  planted_rc=0
+  "$bin" "$outputs" --allowlist "$allowlist" --controls "$controls_used" \
+    >"$work/verdict-planted.json" || planted_rc=$?
+  if [ "$planted_rc" -ne 1 ]; then
+    echo "run-scan: the verdict on the planted leaks ended with $planted_rc, not 1; failing closed" >&2
+    exit 1
+  fi
+  if ! "$here/leaks-found.sh" "$work/verdict-planted.json" "$work/planted.json"; then
+    echo "run-scan: the scan does not see every planted leak, so its verdict on after proves nothing; failing closed" >&2
+    cat "$work/verdict-planted.json" >&2 || true
+    exit 1
+  fi
+  echo "run-scan: the same scan reports every planted leak" >&2
+fi
