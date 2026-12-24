@@ -156,7 +156,7 @@ fn a_management_controller_refuses_unless_this_computers_is_accepted() {
     let refused = management(server.path(), &[]).expect_err("refused");
     assert_eq!(refused.id, "management-log");
     let line = "`accept-controller-log 4c4c4544-0001`";
-    assert!(refused.text.contains(line), "{}", refused.text);
+    assert!(refused.text.contains(line), "the refusal names no line to add");
     assert!(management(server.path(), &["4c4c4544-0001".into()]).is_ok());
     assert!(management(server.path(), &["another".into()]).is_err());
     assert_eq!(check(server.path()).expect("no log in flash"), None);
