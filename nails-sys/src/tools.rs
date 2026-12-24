@@ -153,11 +153,14 @@ pub fn run_output_any_status(program: &Path, args: &[&str], budget: Duration) ->
 const GRACE: Duration = Duration::from_millis(100);
 /// The pause between two looks at a running program.
 const STEP: Duration = Duration::from_millis(5);
+/// The most output a program may write: many times the longest list of units.
+const OUTPUT_LIMIT: usize = 16 << 20;
 
 /// Run `program args…` bounded by `budget`, and give its status and all of
 /// its standard output. The output is whole or an error: a line that is
-/// missing could turn a refusal into a pass. A program that overruns is
-/// killed with every process it started in its group.
+/// missing could turn a refusal into a pass. A program that overruns, or
+/// writes more than [`OUTPUT_LIMIT`], is killed with every process it started
+/// in its group.
 fn run_reading(
     program: &Path,
     args: &[&str],
@@ -212,6 +215,7 @@ fn read_until(child: &mut Child, deadline: Instant) -> Result<(ExitStatus, Vec<u
         if let Some(open) = &mut pipe {
             match open.read(&mut chunk) {
                 Ok(0) => pipe = None,
+                Ok(n) if n > OUTPUT_LIMIT - bytes.len() => return Err(NoOutput::Failed),
                 Ok(n) => {
                     bytes.extend_from_slice(&chunk[..n]);
                     more = true;
@@ -419,6 +423,16 @@ mod tests {
             soon && pid.is_some_and(|pid| !Path::new("/proc").join(pid.trim()).exists())
         };
         assert!((0..10).any(|_| collected()));
+    }
+
+    #[test]
+    fn an_output_beyond_the_limit_is_no_answer() {
+        let zeros = |len| timed(&format!("head -c {len} /dev/zero"), TOOL_BUDGET).0;
+        assert_eq!(zeros(OUTPUT_LIMIT).map(|text| text.len()), Ok(OUTPUT_LIMIT));
+        assert_eq!(zeros(OUTPUT_LIMIT + 1), Err(NoOutput::Failed));
+        // One without an end is not read up to the budget.
+        let endless = timed("exec cat /dev/zero", Duration::from_secs(60)).0;
+        assert_eq!(endless, Err(NoOutput::Failed));
     }
 
     #[test]
