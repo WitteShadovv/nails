@@ -36,6 +36,7 @@ fn filesystem_classes_are_told_apart() {
         file: "/x".into(),
         vfstype: t.into(),
         options: o.split(',').map(str::to_string).collect(),
+        escaped_options: false,
     };
     assert!(entry("9p", "trans=virtio").is_host_share());
     assert!(entry("nfs4", "defaults").is_network());
@@ -57,6 +58,7 @@ fn an_option_named_bind_or_rbind_makes_a_bind_with_a_value_too() {
         file: "/mnt".into(),
         vfstype: t.into(),
         options: o.split(',').map(str::to_string).collect(),
+        escaped_options: false,
     };
     for (vfstype, options) in [
         ("none", "bind"),
@@ -156,6 +158,7 @@ fn the_last_of_an_option_and_its_opposite_counts() {
         file: "/data".into(),
         vfstype: t.into(),
         options: o.split(',').map(str::to_string).collect(),
+        escaped_options: false,
     };
     assert!(!entry("ext4", "noauto,auto").is_noauto());
     assert!(entry("ext4", "auto,noauto").is_noauto());
@@ -202,6 +205,7 @@ fn options_are_read_by_their_names_as_systemd_reads_them() {
         file: file.into(),
         vfstype: t.into(),
         options: o.split(',').map(str::to_string).collect(),
+        escaped_options: false,
     };
     for options in [
         "noauto,auto=1",
@@ -347,4 +351,48 @@ fn a_long_unit_name_is_hashed_as_pid_1_hashes_it() {
         unit_name(Path::new(&short), ".mount"),
         format!("run-nails\\x2dunit\\x2dprobe-{}.mount", "c".repeat(222))
     );
+}
+
+#[test]
+fn every_field_is_decoded_as_libmount_decodes_it() {
+    let one = |line: &str| {
+        let mut entries = parse_fstab(line);
+        assert_eq!(entries.len(), 1, "{line}");
+        entries.remove(0)
+    };
+    let entry = one(r"tmpfs /mnt tmpf\163 defaults");
+    assert_eq!(entry.vfstype, "tmpfs");
+    assert!(entry.is_virtual() && !entry.escaped_options);
+    let entry = one(r"LABEL=My\040Data /mnt/My\040Disk ext4 defaults");
+    assert_eq!(entry.spec, "LABEL=My Data");
+    assert_eq!(entry.file, Path::new("/mnt/My Disk"));
+    let entry = one(r"/srv/x /mnt none \142ind,x-a=\163");
+    assert_eq!(entry.options, ["bind", "x-a=s"]);
+    assert!(entry.is_bind() && entry.escaped_options);
+}
+
+#[test]
+fn an_escape_that_shapes_the_option_list_stays_written() {
+    let entry = &parse_fstab(r"x /mnt ext4 a=b\040c\011\012,d\054nofail\134")[0];
+    assert_eq!(entry.options, [r"a=b\040c\011\012", r"d\054nofail\134"]);
+    assert!(!entry.escaped_options);
+}
+
+#[test]
+fn an_invalid_escape_in_the_type_or_the_options_stays() {
+    let entry = &parse_fstab(r"x /mnt ext\9\06 a\x2d,b\")[0];
+    assert_eq!(entry.vfstype, r"ext\9\06");
+    assert_eq!(entry.options, [r"a\x2d", r"b\"]);
+    assert!(!entry.escaped_options);
+}
+
+/// As `unmangle()`: the low eight bits, the end at a NUL, and a backslash
+/// before an escape stays.
+#[test]
+fn an_escape_in_the_type_reads_as_unmangle_reads_it() {
+    let vfstype = |written: &str| parse_fstab(&format!("x /mnt {written}"))[0].vfstype.clone();
+    assert_eq!(vfstype(r"\564mpfs"), "tmpfs");
+    assert_eq!(vfstype(r"tmpfs\000x"), "tmpfs");
+    assert_eq!(vfstype(r"tmpf\\163"), r"tmpf\s");
+    assert_eq!(vfstype(r"a\377"), r"a\377");
 }
