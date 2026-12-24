@@ -18,12 +18,10 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 mod file;
-mod lock;
 #[cfg(test)]
 mod tests;
 
 pub use file::{LastActivation, LoadOutcome, LoadResult, PlatformState, StateFile};
-pub use lock::{EMERGENCY_LOCK_TIMEOUT, StateLock};
 
 // Kernel boot id reader.
 pub use file::read_boot_id;

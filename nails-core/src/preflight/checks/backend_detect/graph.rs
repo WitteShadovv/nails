@@ -281,22 +281,6 @@ pub(super) fn dm_kind_unread(layer: &Layer) -> Vec<Attribute> {
     kind
 }
 
-/// Why a check cannot tell, where sysfs shows `attributes` of the device
-/// `device`, but NAILS cannot read them; the device is named.
-pub(super) fn unread_of(attributes: &[Attribute], device: &str) -> String {
-    let mut names: Vec<&str> = attributes
-        .iter()
-        .map(|attribute| attribute.name())
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    let them = if names.len() == 1 { "it" } else { "them" };
-    format!(
-        "sysfs shows {} of {device}, but NAILS cannot read {them}",
-        super::listing(&names)
-    )
-}
-
 /// The names of the attributes and listings among `among` that sysfs shows
 /// of one of `layers` but NAILS could not read, sorted and each once.
 pub(super) fn unread_names<'a>(

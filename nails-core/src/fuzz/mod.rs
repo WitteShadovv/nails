@@ -10,8 +10,6 @@
 //! `cargo test` runs the default number of cases; `just fuzz` raises
 //! `PROPTEST_CASES` for a long run.
 
-mod conf;
-mod mountinfo;
 mod overlay_opts;
 mod swaps;
 

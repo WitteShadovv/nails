@@ -43,16 +43,11 @@ test-support = [
 nails-base = { path = "../nails-base" }
 nails-platform = { path = "../nails-platform" }
 nails-teardown = { path = "../nails-teardown" }
-hex = { workspace = true }
-# Fast substring search for the raw-device canary scan (already in the tree
-# through regex-automata).
-memchr = "2.8"
 rustix = { workspace = true, features = ["fs", "process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-nix = { workspace = true, features = ["mount"] }
 tempfile = { workspace = true }
 # Self dev-dependency, as in nails-core: the test-only hooks and fixtures for
 # this crate's own tests.

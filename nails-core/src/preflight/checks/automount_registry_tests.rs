@@ -1,35 +1,27 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! No check of `check` and activation makes a lookup that would mount an
-//! automount point that nothing is mounted on yet. The whole registry, as it
-//! is built for an operator on a decoy that is no NixOS, and again with the
-//! NixOS layer's checks, runs on a mock decoy with unmounted automount points
-//! where the checks read and a hidden volume mounted at `/mnt/data`, so that
-//! the checks that need the volume run too: nothing at or below a point is
-//! looked up, and each check that reads there names the point. Without a
-//! mount table, the checks [`guarded`] lists, which read the decoy through
-//! the automount guard, look nothing up on it and say so.
+//! No check the kexec entry keeps (`nails_kexec::checks::KEPT`, the checks
+//! of `check` and `activate`) makes a lookup that would mount an automount
+//! point that nothing is mounted on yet. The kept checks, built as the entry
+//! builds them, run on a mock decoy with unmounted automount points where the
+//! checks read and a hidden volume mounted at `/mnt/data`, so that the checks
+//! that need the volume run too: nothing at or below a point is looked up,
+//! and each check that reads there names the point. Without a mount table,
+//! the checks [`guarded`] lists, which read the decoy through the automount
+//! guard, look nothing up on it and say so.
 //!
-//! Some checks of the registry skip themselves in tests, such as
-//! mount-namespace and host-tools, and binary-location and
-//! locate-database run again with test inputs. fstab-policy reads the decoy
-//! with nextroot, not through the mock, so its own tests cover it.
-//! kernel-modules reads the running kernel's module tree in `/usr/lib/modules`
-//! and the hidden root's upper with the real filesystem, so this test sees
-//! none of its lookups.
+//! binary-location and locate-database run with test inputs, as their
+//! registry forms skip the host in tests.
 
 use super::automount_fixture::{ROOT_MOUNT, direct, reached};
-use crate::config::SleepPolicyMode;
+use crate::TargetUser;
 use crate::filesystem::MockFilesystem;
-use crate::manager::{PreflightOptions, RegistryInputs, build_registry};
 use crate::preflight::{
-    BinaryLocationCheck, CheckResult, CryptsetupArgon2idCheck, DecoyNixTraceCheck,
-    DecoyPersistenceCheck, HiddenVolumeCheck, IncrementalHistoryFlushCheck,
-    InheritedAutostartCheck, InspectedShell, LocateDatabaseCheck, MemoryWipeCheck, PreFlightCheck,
-    ResidueCatalogCheck, SleepPolicyCheck, UpperFsCapabilityCheck,
+    BackendDetectCheck, BinaryLocationCheck, CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck,
+    IncrementalHistoryFlushCheck, InspectedShell, LocateDatabaseCheck, OuterVolumeCheck,
+    PreFlightCheck, PreFlightRegistry, SwapCheck, UpgradeRunCheck,
 };
-use crate::{Config, SystemState, TargetUser};
 use std::path::PathBuf;
 
 /// The direct automount points of the decoy, as systemd makes one for
@@ -59,20 +51,9 @@ const HIDDEN: &str = "/mnt/data";
 /// The hidden volume, mounted at [`HIDDEN`], as the mount table lists it.
 const HIDDEN_MOUNT: &str = "25 1 8:17 / /mnt/data rw,relatime - ext4 /dev/sdb1 rw\n";
 
-/// The checks of the registry that need the hidden volume, which the runner
-/// skips where `hidden-volume` refuses it.
-const ON_THE_VOLUME: &[&str] = &[
-    "backend-entries",
-    "symlink-support",
-    "upper-fs-capability",
-    "backend-encryption",
-    "outer-volume",
-    "backend-partition-type",
-    "storage-readiness",
-    "kernel-modules",
-    "package-drift",
-    "space",
-];
+/// The kept checks that need the hidden volume, which the runner skips where
+/// `hidden-volume` refuses it.
+const ON_THE_VOLUME: &[&str] = &["outer-volume"];
 
 /// bob, the operator, whose home is a name of the indirect map.
 fn bob() -> TargetUser {
@@ -120,32 +101,30 @@ fn none_reached(fs: &MockFilesystem, points: &[&str]) {
     }
 }
 
-/// The checks of the registry for bob on a decoy that is no NixOS, beside
-/// the ones whose registry form skips the host in tests, built with their
-/// test inputs: binary-location with /usr/local/bin on its PATH, and
+/// The kept checks for bob, in the order the entry runs them, built with
+/// their test inputs: binary-location with /usr/local/bin on its PATH, and
 /// locate-database with what the system manager shows of its units.
 fn checks(fs: &MockFilesystem) -> Vec<(String, CheckResult)> {
-    let inputs = RegistryInputs {
-        options: PreflightOptions::default(),
-        current_state: SystemState::Inactive,
-        flake_target_already_validated: false,
-        selected_flake_dir: None,
-        discovered_target: crate::platform::HostTarget::None,
-        operator: Some(bob()),
-        caller_path: Some("/usr/local/bin:/usr/bin".into()),
-        typed_shell: None,
-        host_profile: None,
-        systemd_version: None,
-        unit_domains: crate::preflight::UnitDomains::UNKNOWN,
-    };
-    let registry = build_registry(fs, &Config::test_default(), &inputs, None).unwrap();
+    let hidden = PathBuf::from(HIDDEN);
+    let mut registry = PreFlightRegistry::new();
+    registry.add_check(Box::new(HiddenVolumeCheck::new(hidden.clone())));
+    registry.add_check(Box::new(BackendDetectCheck::new(hidden.clone())));
+    registry.add_check(Box::new(OuterVolumeCheck::new(hidden.clone())));
+    registry.add_check(Box::new(
+        DecoyPersistenceCheck::new(false, false).with_hidden_root(hidden.clone()),
+    ));
+    registry.add_check(Box::new(IncrementalHistoryFlushCheck::new(
+        InspectedShell::login(&bob()),
+    )));
+    registry.add_check(Box::new(UpgradeRunCheck::new()));
+    registry.add_check(Box::new(SwapCheck::new()));
     let (mut results, _) = registry.run_all_detailed(fs);
     results.push((
         "binary-location (test inputs)".to_string(),
         PreFlightCheck::run(
             &BinaryLocationCheck::with_probes(
-                PathBuf::from(HIDDEN),
-                PathBuf::from(HIDDEN).join("nails"),
+                hidden.clone(),
+                hidden.join("nails"),
                 vec![PathBuf::from("/usr/local/bin")],
             ),
             fs,
@@ -155,7 +134,7 @@ fn checks(fs: &MockFilesystem) -> Vec<(String, CheckResult)> {
     results.push((
         "locate-database (test inputs)".to_string(),
         PreFlightCheck::run(
-            &LocateDatabaseCheck::new(PathBuf::from(HIDDEN), false)
+            &LocateDatabaseCheck::new(hidden, false)
                 .with_shown(Ok("init.scope loaded active running x\n".to_string())),
             fs,
         )
@@ -236,22 +215,12 @@ fn no_check_looks_up_a_path_behind_an_automount_point() {
     );
     assert!(locate.is_fail(), "{locate:?}");
     for (name, points) in [
-        ("sleep-policy", &["/usr/local"][..]),
-        ("decoy-nix-trace", &["/usr/local", "/home/bob"][..]),
         ("binary-location (test inputs)", &["/usr/local"][..]),
-        ("inherited-autostart", &["/home/bob"][..]),
         ("incremental-history-flush", &["/home/bob"][..]),
-        ("residue-catalog", &["/.snapshots"][..]),
     ] {
         let result = names(&results, name, points);
         assert!(result.is_warn(), "{name}: {result:?}");
     }
-    let memory = names(&results, "memory-wipe", &["/boot"]);
-    assert!(memory.is_pass(), "{memory:?}");
-    // With the volume mounted, the overlay trial would load the overlay
-    // module, which reads its settings below /usr/local: no trial is made.
-    let capability = names(&results, "upper-fs-capability", &["/usr/local"]);
-    assert!(capability.is_fail(), "{capability:?}");
 
     // With /usr/local mounted, journald's settings say Storage=auto, and the
     // journal's place, an automount point itself, is what the refusal names.
@@ -260,62 +229,6 @@ fn no_check_looks_up_a_path_behind_an_automount_point() {
     none_reached(&fs, &POINTS[1..]);
     let persistence = names(&results, "decoy-persistence", &["/var/log/journal"]);
     assert!(persistence.is_fail(), "{persistence:?}");
-}
-
-/// On a NixOS decoy whose /etc/nixos links into bob's home, a name of the
-/// indirect map, the checks of the NixOS layer look up nothing behind the
-/// point either: suspicious-nails-reference and nixos-config refuse, naming
-/// it.
-#[test]
-fn the_nixos_layer_looks_up_nothing_behind_an_automount_point() {
-    use crate::Filesystem;
-    let fs = decoy();
-    fs.create_symlink(
-        std::path::Path::new("/home/bob/nixos"),
-        std::path::Path::new("/etc/nixos"),
-    )
-    .unwrap();
-    fs.mock_clear_lookups();
-    let inputs = RegistryInputs {
-        options: PreflightOptions::default(),
-        current_state: SystemState::Inactive,
-        flake_target_already_validated: false,
-        selected_flake_dir: None,
-        discovered_target: crate::platform::HostTarget::None,
-        operator: Some(bob()),
-        caller_path: None,
-        typed_shell: None,
-        host_profile: None,
-        systemd_version: None,
-        unit_domains: crate::preflight::UnitDomains::UNKNOWN,
-    };
-    let registry = build_registry(
-        &fs,
-        &Config::test_default(),
-        &inputs,
-        Some(&crate::platform::NixOsConfigLayer),
-    )
-    .unwrap();
-    let registered = registry.names();
-    assert!(
-        [
-            "suspicious-nails-reference",
-            "nixos-config",
-            "nixos-build-target"
-        ]
-        .iter()
-        .all(|name| registered.contains(name)),
-        "{registered:?}"
-    );
-    let (results, _) = registry.run_all_detailed(&fs);
-    none_reached(&fs, POINTS);
-    let mut needing = ON_THE_VOLUME.to_vec();
-    needing.push("nixos-config");
-    the_volume_let_run(&results, &needing);
-    for name in ["suspicious-nails-reference", "nixos-config"] {
-        let result = names(&results, name, &["/home/bob"]);
-        assert!(result.is_fail(), "{name}: {result:?}");
-    }
 }
 
 /// The checks that read the decoy through the automount guard, each built
@@ -328,19 +241,11 @@ fn guarded() -> Vec<(&'static str, Box<dyn PreFlightCheck<MockFilesystem>>)> {
             Box::new(DecoyPersistenceCheck::new(false, false)),
         ),
         (
-            "sleep-policy",
-            Box::new(SleepPolicyCheck::new(SleepPolicyMode::Warn)),
-        ),
-        (
             "locate-database",
             Box::new(
                 LocateDatabaseCheck::new(hidden.clone(), false)
                     .with_shown(Ok("init.scope loaded active running x\n".to_string())),
             ),
-        ),
-        (
-            "decoy-nix-trace",
-            Box::new(DecoyNixTraceCheck::new(hidden.clone(), false)),
         ),
         (
             "binary-location",
@@ -351,52 +256,13 @@ fn guarded() -> Vec<(&'static str, Box<dyn PreFlightCheck<MockFilesystem>>)> {
             )),
         ),
         (
-            "inherited-autostart",
-            Box::new(InheritedAutostartCheck::new(
-                PathBuf::from("/home/bob"),
-                "bob".to_string(),
-                Config::test_default().persona,
-            )),
-        ),
-        (
             "incremental-history-flush",
             Box::new(IncrementalHistoryFlushCheck::new(InspectedShell::login(
                 &bob(),
             ))),
         ),
-        ("residue-catalog", Box::new(ResidueCatalogCheck::new())),
-        ("memory-wipe", Box::new(MemoryWipeCheck::new())),
-        (
-            "cryptsetup-argon2id",
-            Box::new(CryptsetupArgon2idCheck::as_root()),
-        ),
-        (
-            "hidden-volume",
-            Box::new(HiddenVolumeCheck::new(hidden.clone())),
-        ),
-        (
-            "upper-fs-capability",
-            Box::new(UpperFsCapabilityCheck::new(hidden.clone())),
-        ),
-        (
-            "package-drift",
-            Box::new(crate::session::package_drift::PackageDriftCheck::new(
-                PathBuf::from("/"),
-                hidden.clone(),
-            )),
-        ),
-        (
-            "unattended-upgrade-run",
-            Box::new(crate::preflight::UpgradeRunCheck::new()),
-        ),
-        (
-            "nixos-config",
-            Box::new(crate::preflight::NixOSConfigCheck::new(hidden.clone())),
-        ),
-        (
-            "suspicious-nails-reference",
-            Box::new(crate::preflight::SuspiciousNailsReferenceCheck::new(hidden)),
-        ),
+        ("hidden-volume", Box::new(HiddenVolumeCheck::new(hidden))),
+        ("unattended-upgrade-run", Box::new(UpgradeRunCheck::new())),
     ]
 }
 

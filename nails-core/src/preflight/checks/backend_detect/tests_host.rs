@@ -240,14 +240,4 @@ impl Host {
         self.fs.mock_set_directory_contents(&devices, entries);
         self
     }
-
-    /// The loop driver records the file of the loop device `name` on the
-    /// filesystem of the device `major:minor`, as root can read it.
-    pub(super) fn recorded(self, name: &str, major: u32, minor: u32) -> Self {
-        self.fs.mock_set_loop_backing_device(
-            &Path::new("/dev").join(name),
-            rustix::fs::makedev(major, minor),
-        );
-        self
-    }
 }
