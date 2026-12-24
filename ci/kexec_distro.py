@@ -1255,10 +1255,19 @@ def wait_shutdown(qmp: Qmp, seconds: int) -> None:
         time.sleep(1)
 
 
+#: Setting the access times back moves every file's change time, by which the
+#: entry tells whether apt's configuration changed after the shutdown helper
+#: started, and it refuses. With this setting it need not tell.
+APT_SAYS_NO = """set -e; [ ! -d /etc/apt/apt.conf.d ] ||
+echo 'Unattended-Upgrade::InstallOnShutdown "false";' > /etc/apt/apt.conf.d/99-cell"""
+
+
 def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     """Power the aged decoy off as usual and start it again: the new QMP
     connection, and what that power-off stamped."""
     vm.must(f"umount {MNT} && cryptsetup close data")
+    # Before the control, which then reads the file as the session does.
+    vm.must(APT_SAYS_NO)
     times.hold()
     begun = times.age()
     # What the wait for the entry runs, too.
