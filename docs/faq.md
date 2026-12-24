@@ -225,9 +225,8 @@ what an offline examiner finds on the decoy disk afterwards.
 of two virtual machines, a Gateway that runs Tor and a Workstation, where "all
 connections are forced through Tor or otherwise blocked". Its goal is
 anonymity on the network. NAILS does not address that goal: the hidden session
-uses the decoy's connection and network card. A NixOS session shows its own host
-name, DHCP identity and IPv6 address there
-([open finding](threat-model.md#open-findings)).
+uses the decoy's connection and network card, and shows the decoy's host name
+and addresses there ([the network identity](kexec-preview.md#the-network-identity)).
 
 **A VeraCrypt hidden operating system** is, in VeraCrypt's
 [documentation](https://veracrypt.jp/en/VeraCrypt%20Hidden%20Operating%20System.html),

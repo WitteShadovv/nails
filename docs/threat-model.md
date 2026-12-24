@@ -267,11 +267,16 @@ However a session ended, the next power-on starts the decoy.
 The session has its own kernel, userland, accounts and files. It shares:
 
 - **the hardware**, with its MAC addresses, serial numbers and firmware;
-- **the network**: the same line and the same network card. How the session
-  names itself there differs. A clone uses the decoy's host name, machine-id,
-  network settings and SSH host keys as they were on the day it was copied. A
-  NixOS system that `init` built uses its own, so the local network can see a
-  second computer on the same card ([open finding](#open-findings));
+- **the network**: the same line and the same network card. At every entry NAILS
+  hands the session the decoy's current host name, machine-id (and so its DHCP
+  client id, DUID and stable IPv6 addresses), network profiles and MAC address
+  policy, so the local network should see the same computer. It can still tell a
+  session apart if the volume's system uses other network programs, program
+  versions or another kernel than the decoy (DHCP options and vendor class), by
+  a NixOS system's own SSH host keys, and by the traffic itself. It always sees
+  when the computer restarted. With `identity own` in the volume's settings the
+  session shows a second computer on the same card, dated per session.
+  [The network identity](kexec-preview.md#the-network-identity) lists the rest, and what no test covers;
 - **the hardware clock**;
 - **what you copy or log in to.** An account or a sync client used on both
   sides links them, and can bring a hidden file back to the decoy.
@@ -322,7 +327,6 @@ means that a fix is a pull request, not that it is in the code.
 
 | Severity | Finding | State |
 |---|---|---|
-| High | A NixOS system that `init` built shows the local network its own host name, DHCP identity and IPv6 address, on the same network card as the decoy, so a session looks like a second computer (found by reading the code). A clone shows the decoy's as of the day it was copied, which can be out of date. | in review |
 | Medium | At the restart itself systemd reads the decoy's `kexec.target` and `systemd-kexec.service`, after the time in which NAILS keeps access times from changing. On a root mounted `relatime` a new access time on them could reach the disk and date the entry (found by reading the code, not measured). | in work |
 | Low | On x86 the entry disarms a wake alarm the decoy had set (found by reading the code). | open |
 

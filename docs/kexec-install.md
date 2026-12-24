@@ -335,10 +335,11 @@ A small one to start from, `/mnt/data/nixos/flake.nix`:
 `laptop` after `nixosConfigurations.` is the `<name>` below. The file systems and
 the boot loader are missing on purpose: `init` sets them.
 
-**The local network can see a second computer.** This system shows its own host
-name, DHCP identity and IPv6 address on the same network card as the decoy
-([open finding](threat-model.md#open-findings)). Giving it the decoy's host name
-makes the difference smaller and does not remove it.
+**Give it the decoy's network program** (NetworkManager, systemd-networkd or
+dhcpcd). On the local network the session then looks like the decoy, whose host
+name, machine-id and addresses every `activate` hands over. With another program
+its DHCP requests differ, and `check` and `activate` say so
+([the network identity](kexec-preview.md#the-network-identity)).
 
 - `init` turns off GRUB, systemd-boot, the extlinux boot loader and the initrd,
   and replaces the configuration's file systems and swap with the volume's root.
