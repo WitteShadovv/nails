@@ -429,6 +429,19 @@ fn a_window_of_another_release_is_refused_and_its_helper_ends() {
     wait_until_ended(helper);
 }
 
+/// A window that cannot run (the entry's exit 127 for a missing loader, say)
+/// is a failed launch, not a success with two process ids.
+#[test]
+fn a_window_that_ends_as_it_starts_is_a_failed_launch() {
+    let bundle = Bundle::new(Some("exit 127\n"));
+    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    assert_ne!(exit, 0, "{envelope}");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "launch_failed", "{envelope}");
+    let message = envelope["error"]["message"].as_str().unwrap();
+    assert!(message.contains("ended as it started"), "{message}");
+}
+
 /// A relative `--config` names the file the launcher read for the helper as
 /// well, which starts in `/`: the window asks for the configuration's path
 /// and gets the launcher's, found.

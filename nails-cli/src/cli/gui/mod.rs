@@ -141,7 +141,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         },
         vars: nails_api::window_env::vars(env.inherited.iter(), &runtime, &own_dir),
     };
-    let (helper_pid, window_pid) =
+    let (helper_pid, mut window) =
         spawn::start(helper, &helper_args(options), window).map_err(|error| {
             Refusal::new(
                 ExitStatus::Failed,
@@ -149,11 +149,47 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
                 format!("the window could not be started: {error}"),
             )
         })?;
+    if let Some(status) = failed_at_start(&mut window, START_WATCH) {
+        return Err(Refusal::new(
+            ExitStatus::Failed,
+            "launch_failed",
+            format!(
+                "The window ended as it started ({status}): its files may be missing or \
+                 damaged. Install the window's folder gui/ from the same release beside the \
+                 engine again."
+            ),
+        ));
+    }
+    let window_pid = window.id();
     tracing::info!(helper_pid, window_pid, "the window and its helper run");
     Ok(Opened {
         helper_pid,
         window_pid,
     })
+}
+
+/// How long the launcher watches the window's start before its prompt comes
+/// back: an entry that cannot run the window exits 127 at once, and a window
+/// that panics before its toolkit starts ends within this.
+const START_WATCH: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The status of `window` when it ended with a failure within `watch`;
+/// `None` while it runs, or when it ended cleanly (a window that was
+/// refused by its helper, say, and closed).
+fn failed_at_start(
+    window: &mut std::process::Child,
+    watch: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let until = std::time::Instant::now() + watch;
+    loop {
+        match window.try_wait() {
+            Ok(Some(status)) => return (!status.success()).then_some(status),
+            Ok(None) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// The operator the window runs as: never root.

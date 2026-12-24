@@ -29,6 +29,9 @@
 {
   pkgs,
   window,
+  # The nixpkgs revision the libraries are built from, with its patches
+  # (glibc's, for one): libraries.json names it.
+  nixpkgsRev,
 }:
 let
   inherit (pkgs) lib;
@@ -46,7 +49,6 @@ let
       name = "glibc";
       package = pkgs.glibc;
       license = "LGPL-2.1-or-later";
-      notices = false;
     }
     {
       name = "gcc-runtime";
@@ -234,6 +236,7 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
       pkgs.patchelf
       pkgs.jq
       pkgs.nukeReferences
+      pkgs.perl
     ];
     # Neither the toolchain nor any library's store path is left in the
     # bundle: it runs from the hidden volume, not from a store.
@@ -298,8 +301,14 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
     done
 
     # Every store path compiled in, made unusable: nothing outside the
-    # bundle is ever looked for there.
+    # bundle is ever looked for there. nuke-refs only replaces the hash, and
+    # a store the operator can write (single-user Nix) could hold that
+    # path, so every /nix/store/ becomes /dev/null//, which no lookup can
+    # pass: the loader's default directories and its ld.so.cache, glibc's
+    # gconv modules, x11-dl's directories and the libraries' data paths.
+    # checks.gui-bundle fails on any /nix/store left.
     find "$gui" -type f -exec nuke-refs {} +
+    find "$gui" -type f -exec perl -0777 -pi -e 's|/nix/store/|/dev/null//|g' {} +
 
     ${lib.concatMapStringsSep "\n" (id: ''
       text=${pkgs.spdx-license-list-data.text}/text/${id}.txt
@@ -311,8 +320,8 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
     '') allIds}
 
     # Each project's own licence files from its source, with the copyright
-    # notices its licence asks to keep. glibc's and the GCC runtime's are
-    # the standard texts above.
+    # notices its licence asks to keep (glibc's COPYING, COPYING.LIB and
+    # LICENSES among them). The GCC runtime's are the standard texts above.
     ${lib.concatMapStringsSep "\n" (
       project:
       lib.optionalString (project.notices or true) ''
@@ -341,10 +350,11 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
       printf '{"file":"lib/%s","project":"%s","bytes":%s}\n' \
         "$soname" "$name" "$(stat -c %s "$gui/lib/$soname")"
     done < "$TMPDIR/files" | jq -s .)
-    jq --argjson files "$files" \
+    jq --argjson files "$files" --arg nixpkgs ${lib.escapeShellArg nixpkgsRev} \
       --arg entry "$(stat -c %s "$gui/bin/session")" \
       --arg window "$(stat -c %s "$gui/libexec/session")" \
       '{
+        nixpkgs: {revision: $nixpkgs, note: "each library is built as this nixpkgs revision builds it, with its patches"},
         entry: {file: "bin/session", bytes: ($entry | tonumber)},
         window: {file: "libexec/session", bytes: ($window | tonumber)},
         libraries: map(. as $p | $p + {files: [$files[] | select(.project == $p.name) | {file, bytes}]})

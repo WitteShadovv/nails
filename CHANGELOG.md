@@ -34,7 +34,8 @@ of this changelog for that version becomes the release notes word for word, and
   it beside the engine on the hidden volume ([docs/gui.md](docs/gui.md#installing-the-window)), and
   `nails gui` opens it; the release's engine now has the window's launcher and root helper. On the
   decoy the window still opens only on a desktop whose trace test has passed. The launcher judges
-  every file of the bundle as it judges the window's program (`untrusted_file`). The release SBOM
+  every file of the bundle as it judges the window's program (`untrusted_file`), and reports a
+  window that ends with a failure as it starts (`launch_failed`) instead of success. The release SBOM
   lists the window's crates and the bundle's C libraries, and the bundle ships their licence texts.
 
 ### Security
