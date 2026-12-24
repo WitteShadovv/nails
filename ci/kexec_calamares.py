@@ -18,6 +18,8 @@ What differs from an install by hand:
 - GRUB goes to the removable path (``EFI/BOOT``) only, with no boot entry in
   the firmware's variables and without the signed image. Calamares writes both
   places; the cell's firmware has Secure Boot off.
+- The cloud image names its root by the partition's UUID, which a crypt
+  mapping has not: that setting is taken back to GRUB's own default.
 - The cell types the passphrase at GRUB's prompt through the serial port, on
   which the firmware's console is.
 """
@@ -127,11 +129,15 @@ def install(vm: VM) -> None:
         f"set -e; echo UMASK=0077 > "
         f"{TARGET}/etc/initramfs-tools/conf.d/calamares-safe-initramfs.conf; "
         f"echo GRUB_ENABLE_CRYPTODISK=y >> {TARGET}/etc/default/grub; "
+        "printf 'GRUB_DISABLE_LINUX_UUID=false\\nGRUB_DISABLE_LINUX_PARTUUID=true\\n' "
+        f"> {TARGET}/etc/default/grub.d/zz-default-root.cfg; "
         f"for d in dev proc sys run; do mount --rbind /$d {TARGET}/$d; done; "
         f"chroot {TARGET} grub-install --target=x86_64-efi "
         "--efi-directory=/boot/efi --removable --no-nvram --no-uefi-secure-boot "
         "--force; "
-        f"chroot {TARGET} update-grub; chroot {TARGET} update-initramfs -u -k all; "
+        f"chroot {TARGET} update-grub; "
+        f"grep -q ' root=UUID=[0-9a-f]' {TARGET}/boot/grub/grub.cfg; "
+        f"chroot {TARGET} update-initramfs -u -k all; "
         "sync",
         1800,
     )
@@ -146,8 +152,8 @@ def install(vm: VM) -> None:
 INSTALLED = (
     "set -e; . /etc/os-release; test $VERSION_ID = 13; "
     "s=$(findmnt -nro SOURCE /); u=${s#/dev/mapper/luks-}; test $u != $s; "
-    "grep -qx \"luks-$u  *UUID=$u  *"
-    f"{KEY_FILE} luks,discard,keyscript=/bin/cat\" /etc/crypttab; "
+    'grep -qx "luks-$u  *UUID=$u  *'
+    f'{KEY_FILE} luks,discard,keyscript=/bin/cat" /etc/crypttab; '
     "p=$(cryptsetup status ${s#/dev/mapper/} | awk '$1==\"device:\"{print $2}'); "
     "cryptsetup isLuks --type luks1 $p; "
     "test $(lsblk -dnro SERIAL /dev/$(lsblk -dnro PKNAME $p)) = DECOY0; "
