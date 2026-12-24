@@ -52,7 +52,7 @@
 //! those still present with the same sequence number and the same size
 //! that still pass both tests, and opens each one's partitions present
 //! then. A `refence` that cannot replace the program powers off
-//! (`main.rs`): a removed disk's number could otherwise stay open for the
+//! (`entry.rs`): a removed disk's number could otherwise stay open for the
 //! next disk.
 
 use crate::Refusal;
@@ -726,7 +726,7 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
 
 /// `refence`: keep open only the opened disks still present with their
 /// identity and size, with their partitions present now. Nothing ever
-/// opened needs nothing. An error here must power off (`main.rs`).
+/// opened needs nothing. An error here must power off (`entry.rs`).
 pub fn refence(places: &Places, fence: &impl Fence) -> Result<(), Refusal> {
     let entry = session(places)?;
     match nails_sys::nomount::file_type(&places.list, false) {

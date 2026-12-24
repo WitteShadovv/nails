@@ -2,29 +2,28 @@
 .el .ds Aq '
 .TH nails 1 1980-01-01 nails "NAILS Manual"
 .SH NAME
-nails \- Run a hidden session on a decoy Linux system
+nails \- Run a hidden system on a decoy Linux system
 .SH SYNOPSIS
 \fBnails\fR [\fB\-c\fR|\fB\-\-config\fR] [\fB\-v\fR|\fB\-\-verbose\fR]... [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-\-color\fR] [\fB\-\-ascii\fR] [\fB\-\-json\fR] [\fB\-\-no\-log\-file\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-Run a hidden session on a decoy Linux system.
+Run a hidden system on a decoy Linux system.
 .PP
-NAILS runs a hidden session on a decoy system: one OverlayFS over the whole
-decoy root, with every change kept on the hidden volume, entered with
-`systemctl soft\-reboot` (systemd 254 or newer). A hidden session never goes
-back to the decoy: it ends in a power\-off. The binary and its
-configuration live on the hidden volume, so you run it by its
-full path from the mounted volume (e.g. `sudo /mnt/data/nails status`),
-never from a copy on the decoy disk.
+NAILS starts the hidden system that lives on an encrypted volume: `activate`
+checks the decoy, then starts the volume\*(Aqs own kernel with kexec, so the decoy
+system is gone from memory and its disks stay closed while the hidden system
+runs. A hidden session never goes back to the decoy: it ends in a power\-off.
+The program lives on the volume, so you run it by its full path from the
+mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
+decoy disk.
 .PP
 The workflow has four steps:
-  1. Open and mount the hidden backend (e.g. unlock the LUKS/VeraCrypt volume).
-  2. `init <root>` once, to lay out the hidden volume.
-  3. `activate` to soft\-reboot into the hidden session. You are logged out;
-     the hidden session starts at its own login screen (a display manager set
-     to log an account in automatically logs it in again, as at boot).
-  4. `deactivate` to end the session and power off, or `emergency` to kill
-     the hidden session at once and power off (or reboot). If an activation
-     was interrupted, `recover` removes what it left behind.
+  1. Open and mount the volume (e.g. unlock the LUKS volume).
+  2. `init` once, to install the hidden system onto the volume: a NixOS
+     configuration (`init <flake>#<configuration>`) or a copy of this system
+     (`init \-\-clone`).
+  3. `check`, then `activate` to enter the hidden system.
+  4. `deactivate` to end the session and power off, or `emergency` to power
+     off at once.
 .SH OPTIONS
 .TP
 \fB\-c\fR, \fB\-\-config\fR \fI<PATH>\fR
@@ -68,31 +67,31 @@ Print version
 .SH SUBCOMMANDS
 .TP
 nails\-activate(1)
-Soft\-reboot into the hidden session (whole\-root overlay on the hidden volume)
+Enter the hidden system: check the decoy, then start the volume\*(Aqs kernel
+.TP
+nails\-check(1)
+The readiness report: activate\*(Aqs checks, entering nothing
 .TP
 nails\-deactivate(1)
 End the hidden session and power off
 .TP
 nails\-emergency(1)
-Kill the hidden session at once and power off (or reboot)
-.TP
-nails\-recover(1)
-Remove what an interrupted activation left in /run
+Power off at once
 .TP
 nails\-status(1)
-Show the session, security posture and hidden volume
+Show the last entry and whether a kernel is loaded
+.TP
+nails\-init(1)
+Install the hidden system onto the volume
+.TP
+nails\-media(1)
+In a hidden session: list the disks and whether each is open
+.TP
+nails\-unfence(1)
+In a hidden session: open the removable disk of this identity
 .TP
 nails\-verify(1)
 Check for known NAILS traces (evidence, not proof)
-.TP
-nails\-rehearse(1)
-Rehearse: plant a canary in a hidden session, then scan the raw decoy for it
-.TP
-nails\-check(1)
-Check readiness to activate, leaving no file or mount behind but in rare cases
-.TP
-nails\-init(1)
-Initialize NAILS directory structure on a hidden volume
 .TP
 nails\-config(1)
 Inspect and check the configuration file (nails.toml)
@@ -104,17 +103,17 @@ nails\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
 EXAMPLES:
-  # Run by full path from the mounted backend, never from a decoy copy.
-  sudo /mnt/data/nails init /mnt/data   Lay out the hidden volume (once)
-  sudo /mnt/data/nails activate         Soft\-reboot into the hidden session
-  sudo /mnt/data/nails status \-\-json    Machine\-readable state and uptime
-  sudo /mnt/data/nails deactivate       End the hidden session and power off
-  sudo /mnt/data/nails emergency        Kill the hidden session and power off now
+  # Run by full path from the mounted volume, never from a decoy copy.
+  sudo /mnt/data/nails init \-\-clone     Copy this system onto the volume (once)
+  sudo /mnt/data/nails check            The readiness report, entering nothing
+  sudo /mnt/data/nails activate         Enter the hidden system
+  sudo nails deactivate                 End the hidden session and power off
+  sudo nails emergency                  Power off at once
   source <(/mnt/data/nails completions bash)   Load completions in the session
 
 EXIT STATUS:
   0    success
-  1    the operation failed
+  1    the operation failed, or an entry verb refused
   2    command\-line usage error
   3    the configuration file or environment was unusable
   4    a pre\-flight check refused the operation
@@ -124,7 +123,7 @@ EXIT STATUS:
   8    the host is not one NAILS can operate on
   9    completed, but with a warning the caller should act on
   10   verify found warnings
-  11   verify found critical artifacts, or rehearse scan found its canary
+  11   verify found critical artifacts
   130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)
 .SH VERSION
 v0.4.0\-rc.1

@@ -27,10 +27,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use nails_api::Event;
 use nails_api::protocol::{
-    ActivateArgs, ActivatePlanData, ConfigEditArgs, ConfigEditPlanData, DeactivateArgs,
-    DeactivatePlanData, DiscardPlanArgs, DiscardPlanData, ErrorCode, Frame, Hello, InitArgs,
-    InitPlanData, KexecArgs, KexecPlanData, Op, PROTOCOL_VERSION, ProtocolError, RELEASE, Request,
-    Token,
+    ErrorCode, Frame, Hello, KexecArgs, KexecPlanData, Op, PROTOCOL_VERSION, ProtocolError,
+    RELEASE, Request, Token,
 };
 
 use crate::emergency::{EMERGENCY_ID, HelperLine};
@@ -98,16 +96,6 @@ impl From<FrameError> for ClientError {
 /// An operation the engine runs in two requests: this plan, then its apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
-    /// `nails discard`.
-    Discard(DiscardPlanArgs),
-    /// `nails activate`.
-    Activate(ActivateArgs),
-    /// `nails deactivate`.
-    Deactivate(DeactivateArgs),
-    /// `nails init`.
-    Init(InitArgs),
-    /// `nails config set` and `nails config unset`.
-    ConfigEdit(ConfigEditArgs),
     /// `nails-kexec activate`, up to its question.
     Kexec(KexecArgs),
 }
@@ -115,11 +103,6 @@ pub enum Plan {
 impl Plan {
     fn op(self) -> Op {
         match self {
-            Plan::Discard(args) => Op::DiscardPlan(args),
-            Plan::Activate(args) => Op::ActivatePlan(args),
-            Plan::Deactivate(args) => Op::DeactivatePlan(args),
-            Plan::Init(args) => Op::InitPlan(args),
-            Plan::ConfigEdit(args) => Op::ConfigEditPlan(args),
             Plan::Kexec(args) => Op::KexecPlan(args),
         }
     }
@@ -128,11 +111,6 @@ impl Plan {
     /// token, read as this kind of plan.
     fn data(&self, data: serde_json::Value) -> Result<PlanData, serde_json::Error> {
         Ok(match self {
-            Plan::Discard(_) => PlanData::Discard(serde_json::from_value(data)?),
-            Plan::Activate(_) => PlanData::Activate(serde_json::from_value(data)?),
-            Plan::Deactivate(_) => PlanData::Deactivate(serde_json::from_value(data)?),
-            Plan::Init(_) => PlanData::Init(serde_json::from_value(data)?),
-            Plan::ConfigEdit(_) => PlanData::ConfigEdit(serde_json::from_value(data)?),
             Plan::Kexec(_) => PlanData::Kexec(serde_json::from_value(data)?),
         })
     }
@@ -142,16 +120,6 @@ impl Plan {
 /// it, token included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanData {
-    /// What a discard would delete.
-    Discard(DiscardPlanData),
-    /// What an activation past its gates would say before it asks.
-    Activate(ActivatePlanData),
-    /// What a deactivation would not put back.
-    Deactivate(DeactivatePlanData),
-    /// The layout an init would write.
-    Init(InitPlanData),
-    /// What a change of the settings would write.
-    ConfigEdit(ConfigEditPlanData),
     /// The lines of a kexec entry up to its question, and the question.
     Kexec(KexecPlanData),
 }
@@ -161,11 +129,6 @@ impl PlanData {
     #[must_use]
     pub fn token(&self) -> &str {
         match self {
-            PlanData::Discard(data) => &data.token,
-            PlanData::Activate(data) => &data.token,
-            PlanData::Deactivate(data) => &data.token,
-            PlanData::Init(data) => &data.token,
-            PlanData::ConfigEdit(data) => &data.token,
             PlanData::Kexec(data) => &data.token,
         }
     }
@@ -175,11 +138,6 @@ impl PlanData {
             token: self.token().to_string(),
         };
         match self {
-            PlanData::Discard(_) => Op::DiscardApply(token),
-            PlanData::Activate(_) => Op::ActivateApply(token),
-            PlanData::Deactivate(_) => Op::DeactivateApply(token),
-            PlanData::Init(_) => Op::InitApply(token),
-            PlanData::ConfigEdit(_) => Op::ConfigEditApply(token),
             PlanData::Kexec(_) => Op::KexecApply(token),
         }
     }
@@ -443,13 +401,5 @@ impl Client {
 }
 
 fn is_plan(op: &Op) -> bool {
-    matches!(
-        op,
-        Op::DiscardPlan(_)
-            | Op::ActivatePlan(_)
-            | Op::DeactivatePlan(_)
-            | Op::InitPlan(_)
-            | Op::ConfigEditPlan(_)
-            | Op::KexecPlan(_)
-    )
+    matches!(op, Op::KexecPlan(_))
 }

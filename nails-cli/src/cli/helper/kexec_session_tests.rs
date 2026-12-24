@@ -79,6 +79,7 @@ fn outside_a_session_every_page_is_refused_and_nothing_runs() {
             SESSION_UNFENCE,
         ),
         (end(&seam, &mut events()), SESSION_END),
+        (emergency(seam.as_ref(), &mut events()), EMERGENCY),
     ] {
         let (exit, envelope) = result(answer);
         assert_eq!(exit, ExitStatus::Unsupported, "{envelope}");
@@ -86,7 +87,6 @@ fn outside_a_session_every_page_is_refused_and_nothing_runs() {
         assert_eq!(envelope["ok"], false);
         assert_eq!(envelope["error"]["message"], NOT_A_SESSION);
     }
-    assert!(emergency(seam.as_ref(), &mut events()).is_none());
     assert!(fake.log().is_empty(), "{:?}", fake.log());
 }
 
@@ -158,7 +158,7 @@ fn an_end_that_began_but_never_ended_the_session_powers_off_after_the_watch() {
 #[test]
 fn the_emergency_of_a_session_runs_its_program_then_powers_off() {
     let fake = Fake::new(true, &[("emergency", Some(0))]);
-    let answer = emergency(fake.as_ref(), &mut events()).expect("a session's emergency");
+    let answer = emergency(fake.as_ref(), &mut events());
     let (exit, envelope) = result(answer);
     assert_eq!(exit, ExitStatus::Failed, "still here: nothing powered off");
     assert_eq!(envelope["error"]["message"], NOT_POWERED_OFF);

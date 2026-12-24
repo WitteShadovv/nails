@@ -44,11 +44,9 @@ use crate::events::Event;
 mod args;
 
 pub use args::{
-    ActivateArgs, ActivatePlanData, CheckArgs, ConfigChange, ConfigEditArgs, ConfigEditPlanData,
-    ConfigShowArgs, DeactivateArgs, DeactivatePlanData, DiscardPlanArgs, DiscardPlanData,
-    EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecCloneArgs, KexecInitArgs, KexecPlanData,
-    KexecRunData, PlanAdvisory, PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg,
-    SettingValue, Token, UnfenceArgs, VerifyArgs,
+    ConfigChange, ConfigEditArgs, ConfigEditPlanData, ConfigShowArgs, EmergencyArgs, KexecArgs,
+    KexecCloneArgs, KexecInitArgs, KexecPlanData, KexecRunData, SettingArg, SettingValue, Token,
+    UnfenceArgs, VerifyArgs,
 };
 
 /// The version of this protocol. A window and a helper talk only when theirs
@@ -114,17 +112,13 @@ pub struct Request {
 /// The operations a window can ask of the helper, each with the arguments the
 /// matching CLI command takes.
 ///
-/// On the wire an operation without arguments is its name (`"status"`) and
-/// one with arguments is an object with one key, its name (`{"check":{}}`).
+/// On the wire an operation without arguments is its name (`"kexec_status"`) and
+/// one with arguments is an object with one key, its name (`{"verify":{}}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
     /// The window's half of the handshake.
     Hello(Hello),
-    /// `nails status`.
-    Status,
-    /// `nails check`.
-    Check(CheckArgs),
     /// `nails config path`.
     ConfigPath,
     /// `nails config show`.
@@ -132,39 +126,11 @@ pub enum Op {
     /// `nails config validate`, of the configuration the helper resolved. It
     /// takes no path: the helper reads no file a window names.
     ConfigValidate,
-    /// The plan half of `nails discard`: what it would delete, and the token
-    /// that applies it.
-    DiscardPlan(DiscardPlanArgs),
-    /// The apply half of `nails discard`, for the plan the token names.
-    DiscardApply(Token),
-    /// The plan half of `nails activate`: its gates and the state lock, and
-    /// the token that enters.
-    ActivatePlan(ActivateArgs),
-    /// The apply half of `nails activate`, with each step streamed.
-    ActivateApply(Token),
-    /// The plan half of `nails deactivate`: whether a way back exists and what
-    /// it will not put back.
-    DeactivatePlan(DeactivateArgs),
-    /// The apply half of `nails deactivate`.
-    DeactivateApply(Token),
-    /// `nails emergency`, at once.
+    /// The window's Emergency, at once: in a hidden session that `nails`
+    /// entered, its power-off; refused anywhere else.
     Emergency(EmergencyArgs),
-    /// `nails recover`: the window's Clean Up and Reset Record.
-    Recover,
     /// `nails verify`.
     Verify(VerifyArgs),
-    /// `nails rehearse status`.
-    RehearseStatus,
-    /// `nails rehearse plant`.
-    RehearsePlant(RehearsePlantArgs),
-    /// `nails rehearse scan`.
-    RehearseScan(RehearseScanArgs),
-    /// `nails rehearse reset`.
-    RehearseReset,
-    /// The plan half of `nails init`: every precondition that can be read.
-    InitPlan(InitArgs),
-    /// The apply half of `nails init`.
-    InitApply(Token),
     /// The plan half of `nails config set` and `nails config unset`: what each
     /// key named would hold, and the token that writes it.
     ConfigEditPlan(ConfigEditArgs),
@@ -207,26 +173,11 @@ impl Op {
     pub fn name(&self) -> &'static str {
         match self {
             Op::Hello(_) => "hello",
-            Op::Status => "status",
-            Op::Check(_) => "check",
             Op::ConfigPath => "config_path",
             Op::ConfigShow(_) => "config_show",
             Op::ConfigValidate => "config_validate",
-            Op::DiscardPlan(_) => "discard_plan",
-            Op::DiscardApply(_) => "discard_apply",
-            Op::ActivatePlan(_) => "activate_plan",
-            Op::ActivateApply(_) => "activate_apply",
-            Op::DeactivatePlan(_) => "deactivate_plan",
-            Op::DeactivateApply(_) => "deactivate_apply",
             Op::Emergency(_) => "emergency",
-            Op::Recover => "recover",
             Op::Verify(_) => "verify",
-            Op::RehearseStatus => "rehearse_status",
-            Op::RehearsePlant(_) => "rehearse_plant",
-            Op::RehearseScan(_) => "rehearse_scan",
-            Op::RehearseReset => "rehearse_reset",
-            Op::InitPlan(_) => "init_plan",
-            Op::InitApply(_) => "init_apply",
             Op::ConfigEditPlan(_) => "config_edit_plan",
             Op::ConfigEditApply(_) => "config_edit_apply",
             Op::KexecPlan(_) => "kexec_plan",
@@ -247,12 +198,7 @@ impl Op {
     #[must_use]
     pub fn apply_token(&self) -> Option<&str> {
         match self {
-            Op::DiscardApply(token)
-            | Op::ActivateApply(token)
-            | Op::DeactivateApply(token)
-            | Op::InitApply(token)
-            | Op::ConfigEditApply(token)
-            | Op::KexecApply(token) => Some(&token.token),
+            Op::ConfigEditApply(token) | Op::KexecApply(token) => Some(&token.token),
             _ => None,
         }
     }
@@ -398,54 +344,24 @@ pub fn decode_request(line: &[u8]) -> Result<Request, DecodeError> {
 pub fn validate(op: &Op) -> Result<(), String> {
     match op {
         Op::Hello(hello) => valid_engine(&hello.engine),
-        Op::Check(args) => valid_build(args.overlay_only, args.nixos_flake.as_deref()),
         Op::ConfigShow(args) => valid_flake(args.nixos_flake.as_deref()),
-        Op::DiscardPlan(args) => valid_target(&args.target),
-        Op::ActivatePlan(args) => valid_build(args.overlay_only, args.nixos_flake.as_deref()),
         Op::Emergency(args) => conflict(args.poweroff && args.reboot, "--poweroff", "--reboot"),
         Op::Verify(args) => valid_verify(args),
-        Op::RehearsePlant(args) => args.user.as_deref().map_or(Ok(()), valid_user),
-        Op::RehearseScan(args) => valid_scan(args),
-        Op::InitPlan(args) => valid_init(args),
         Op::ConfigEditPlan(args) => valid_config_edit(args),
         Op::KexecPlan(args) => args.kernel.as_deref().map_or(Ok(()), valid_release),
         Op::KexecInit(args) => valid_init_source(&args.source),
         Op::KexecClone(args) => valid_clone(args),
         Op::SessionUnfence(args) => valid_identity(&args.identity),
-        Op::DiscardApply(token)
-        | Op::ActivateApply(token)
-        | Op::DeactivateApply(token)
-        | Op::InitApply(token)
-        | Op::ConfigEditApply(token)
-        | Op::KexecApply(token) => valid_token(&token.token),
-        Op::Status
-        | Op::KexecCancel
+        Op::ConfigEditApply(token) | Op::KexecApply(token) => valid_token(&token.token),
+        Op::KexecCancel
         | Op::KexecStatus
         | Op::KexecSwapCheck
         | Op::SessionStatus
         | Op::SessionEnd
         | Op::SessionMedia
         | Op::ConfigPath
-        | Op::ConfigValidate
-        | Op::DeactivatePlan(_)
-        | Op::Recover
-        | Op::RehearseStatus
-        | Op::RehearseReset => Ok(()),
+        | Op::ConfigValidate => Ok(()),
     }
-}
-
-/// The longest account name a rehearsal plant takes.
-const MAX_USER_BYTES: usize = 256;
-
-/// A hidden NixOS build target and `--overlay-only`, which the CLI refuses
-/// together.
-fn valid_build(overlay_only: bool, flake: Option<&str>) -> Result<(), String> {
-    conflict(
-        overlay_only && flake.is_some(),
-        "--overlay-only",
-        "--nixos-flake",
-    )?;
-    valid_flake(flake)
 }
 
 /// Refuse two options the CLI refuses together.
@@ -484,67 +400,6 @@ fn valid_verify(args: &VerifyArgs) -> Result<(), String> {
     }
     if let Some(disk) = &args.disk {
         valid_path("examiner's disk", disk)?;
-    }
-    Ok(())
-}
-
-fn valid_user(user: &str) -> Result<(), String> {
-    let shaped = !user.is_empty()
-        && user.len() <= MAX_USER_BYTES
-        && !user.chars().any(|c| c.is_control() || c == '/' || c == ':');
-    if !shaped {
-        return Err(format!(
-            "the user is 1 to {MAX_USER_BYTES} bytes with no control character, slash or colon"
-        ));
-    }
-    Ok(())
-}
-
-fn valid_scan(args: &RehearseScanArgs) -> Result<(), String> {
-    conflict(
-        !args.devices.is_empty() && args.offline,
-        "--device",
-        "--offline",
-    )?;
-    requires(
-        args.offline,
-        !args.images.is_empty(),
-        "--offline",
-        "--image",
-    )?;
-    requires(
-        !args.images.is_empty(),
-        args.offline,
-        "--image",
-        "--offline",
-    )?;
-    requires(
-        args.token_file.is_some(),
-        args.offline,
-        "--token-file",
-        "--offline",
-    )?;
-    for device in &args.devices {
-        valid_path("device", device)?;
-    }
-    for image in &args.images {
-        valid_path("image", image)?;
-    }
-    if let Some(file) = &args.token_file {
-        valid_path("token file", file)?;
-    }
-    Ok(())
-}
-
-fn valid_init(args: &InitArgs) -> Result<(), String> {
-    conflict(
-        args.no_hardware_config && args.hardware_config.is_some(),
-        "--hardware-config",
-        "--no-hardware-config",
-    )?;
-    valid_path("hidden volume", &args.path)?;
-    if let Some(hardware) = &args.hardware_config {
-        valid_path("hardware configuration", hardware)?;
     }
     Ok(())
 }
@@ -632,10 +487,6 @@ fn valid_flake(flake: Option<&str>) -> Result<(), String> {
         }
         _ => Ok(()),
     }
-}
-
-fn valid_target(target: &str) -> Result<(), String> {
-    valid_path("discard target", target)
 }
 
 /// The longest kernel release `--kernel` takes.

@@ -25,13 +25,7 @@
 //! The file is then edited as a document ([`crate::config::edit`]), so its
 //! comments, its order and every key the edit does not name stay as they were,
 //! and the result is checked by the loader `config validate` runs before
-//! anything is written. While a hidden session runs, is entering or was left
-//! behind by an interrupted entry ([`SessionView`], from `/run` and the mount
-//! table), the hidden volume root and the state file must stay where the
-//! session recorded them at entry (its plan and its copy of the
-//! configuration): the way back and `recover` find the session's state there.
-//! An edit that points them back there is written, so a file that went wrong
-//! can be put right. The new text replaces the file at once
+//! anything is written. The new text replaces the file at once
 //! ([`PinnedDir::replace`]: a new file in the same directory with the old one's
 //! owner and mode, flushed and renamed over it), under an exclusive lock on the
 //! directory, so two edits at the same time never lose one another. A cancel
@@ -55,9 +49,7 @@ use crate::filesystem::pinned_dir::{DirLock, Owner, PinError, PinnedDir};
 use crate::hidden_root::{
     Assessment, HiddenRoot, MARKER_CONFIG_DIR, MARKER_CONFIG_FILE, MARKER_STATE_FILE, Refusal,
 };
-use crate::session::entry::CONFIG_COPY_NAME;
-use crate::session::{Paths, SessionView};
-use crate::{Config, Filesystem, LoadedConfig, NailsError, RealFilesystem};
+use crate::{Filesystem, LoadedConfig, NailsError, RealFilesystem};
 
 pub use crate::config::edit::{Edit, Kind, SETTINGS, Setting, Value, setting, unknown_key};
 
@@ -89,10 +81,6 @@ pub enum Failure {
     OffVolume(String),
     /// The volume holds neither a state file nor a configuration.
     NoLayout(PathBuf),
-    /// While a hidden session runs, is entering or was left behind, the edit
-    /// moves the hidden volume root or the state file away from where the
-    /// session recorded them.
-    SessionPaths(&'static str),
     /// The file could not be read.
     Read(NailsError),
     /// The file with the edits made is not a configuration nails accepts.
@@ -115,7 +103,6 @@ impl Failure {
             Failure::Refused(refusal) | Failure::InFolder { refusal, .. } => refusal.code(),
             Failure::OffVolume(_) => "config_off_volume",
             Failure::NoLayout(_) => "no_layout",
-            Failure::SessionPaths(_) => "session_paths",
             Failure::Read(_) | Failure::Invalid(_) => "config",
             Failure::Stale(_) => "plan_stale",
             Failure::Busy(_) => "config_busy",
@@ -131,8 +118,7 @@ impl Failure {
             Failure::Refused(_)
             | Failure::InFolder { .. }
             | Failure::OffVolume(_)
-            | Failure::NoLayout(_)
-            | Failure::SessionPaths(_) => ExitStatus::PreflightRefused,
+            | Failure::NoLayout(_) => ExitStatus::PreflightRefused,
             Failure::Read(_) | Failure::Invalid(_) => ExitStatus::Config,
             Failure::Stale(_) | Failure::Busy(_) | Failure::Write(_) => ExitStatus::Failed,
             Failure::Cancelled => ExitStatus::Cancelled,
@@ -196,12 +182,6 @@ impl Failure {
                 root.display(),
                 crate::next_step::sudo_line(crate::next_step::NextStep::Init)
             ),
-            Failure::SessionPaths(key) => format!(
-                "`{key}` cannot change while a hidden session runs, is entering or was left \
-                 behind by an interrupted entry: NAILS finds the session's state where the \
-                 session recorded it. Make this change on another machine, with \
-                 the hidden volume mounted there. Nothing was written."
-            ),
             Failure::Read(error) | Failure::Invalid(error) => format!(
                 "{}. Nothing was written.",
                 super::config::config_error_line(error)
@@ -232,9 +212,6 @@ pub(crate) struct Target {
     name: OsString,
     /// The mount the gate judged, which the opened root must be on.
     mount_id: Option<u64>,
-    /// The hidden session on this machine, if one runs, is entering or was
-    /// left behind.
-    session: Option<Session>,
     /// Admitted for the root the file names, the mount point of the volume
     /// nails lies in a folder of: an edit must keep that root.
     named_root: bool,
@@ -244,43 +221,6 @@ impl Target {
     /// The file, as the gate judged it: absolute, beneath the root.
     fn path(&self) -> PathBuf {
         self.root.join(&self.dir).join(&self.name)
-    }
-}
-
-/// A hidden session that runs, is entering or was left behind by an
-/// interrupted entry, with the paths it recorded at entry where they can be
-/// read.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Session {
-    /// Whether this is the hidden session itself, not an entry on the decoy.
-    running: bool,
-    /// The hidden volume root its plan names.
-    hidden_root: Option<PathBuf>,
-    /// The state file its copy of the configuration names.
-    state_file: Option<PathBuf>,
-}
-
-impl Session {
-    /// The session `view` shows, if any, with what the runtime directory of
-    /// `paths` recorded for it.
-    fn of(view: &SessionView, paths: &Paths) -> Option<Self> {
-        let plan = match view {
-            SessionView::Decoy => return None,
-            SessionView::Hidden(plan) | SessionView::Entering(plan) => Some(plan.as_ref()),
-            SessionView::Interrupted { plan, .. } => plan.as_deref(),
-            SessionView::HiddenWithoutPlan(_) => None,
-        };
-        let copy: Option<Config> = std::fs::read_to_string(paths.runtime().join(CONFIG_COPY_NAME))
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok());
-        let hidden_root = plan
-            .map(|plan| plan.hidden_root.clone())
-            .or_else(|| copy.as_ref().map(|copy| copy.hidden_volume_root.clone()));
-        Some(Self {
-            running: view.is_hidden(),
-            hidden_root,
-            state_file: copy.map(|copy| copy.state_file_path),
-        })
     }
 }
 
@@ -299,7 +239,7 @@ struct EngineGate;
 impl Gate for EngineGate {
     fn admit(&self, path: &Path) -> Result<Target, Failure> {
         let folder = engine_root()?;
-        admit_engine(&RealFilesystem, &Paths::system(), &folder, path)
+        admit_engine(&RealFilesystem, &folder, path)
     }
 }
 
@@ -310,11 +250,10 @@ impl Gate for EngineGate {
 /// root. Any other refusal stands as it is.
 pub(crate) fn admit_engine<F: Filesystem>(
     fs: &F,
-    paths: &Paths,
     folder: &Path,
     path: &Path,
 ) -> Result<Target, Failure> {
-    let refusal = match admit(fs, paths, folder, path) {
+    let refusal = match admit(fs, folder, path) {
         Err(Failure::Refused(refusal)) => refusal,
         other => return other,
     };
@@ -328,7 +267,7 @@ pub(crate) fn admit_engine<F: Filesystem>(
     }
     match root_named_in(fs, &mount_point, path)? {
         Some(named) if named == mount_point => {
-            let mut target = admit(fs, paths, &mount_point, path)?;
+            let mut target = admit(fs, &mount_point, path)?;
             target.named_root = true;
             Ok(target)
         }
@@ -389,14 +328,8 @@ fn engine_root() -> Result<PathBuf, Failure> {
 }
 
 /// Admit `path` beneath `root` when the attach gate passes `root` and it
-/// holds a NAILS layout, and tell the hidden session `paths` (`/` and `/run`)
-/// show, if there is one.
-pub(crate) fn admit<F: Filesystem>(
-    fs: &F,
-    paths: &Paths,
-    root: &Path,
-    path: &Path,
-) -> Result<Target, Failure> {
+/// holds a NAILS layout.
+pub(crate) fn admit<F: Filesystem>(fs: &F, root: &Path, path: &Path) -> Result<Target, Failure> {
     let (dir, name) = beneath(root, path)?;
     match HiddenRoot::assess(fs, root) {
         Ok(Assessment::Refused(refusal)) => return Err(Failure::Refused(Box::new(refusal))),
@@ -419,13 +352,11 @@ pub(crate) fn admit<F: Filesystem>(
             root.display()
         )));
     }
-    let view = crate::session::probe::probe_with(paths, root, &table);
     Ok(Target {
         root: root.to_path_buf(),
         dir,
         name,
         mount_id,
-        session: Session::of(&view, paths),
         named_root: false,
     })
 }
@@ -507,9 +438,6 @@ pub struct Applied {
     pub changes: Vec<Change>,
     /// Whether the file was written.
     pub written: bool,
-    /// Whether this ran in a hidden session. Its watcher and its sleep guard
-    /// keep the copy of the settings activation made.
-    pub in_session: bool,
 }
 
 impl Applied {
@@ -692,14 +620,6 @@ fn plan_in(
             target.root.display()
         )));
     }
-    if let Some(session) = &target.session {
-        session_paths(
-            &path,
-            before.as_ref().map(|_| text),
-            &checked.config,
-            session,
-        )?;
-    }
     let after = (edited.text != text).then_some(edited.text);
     Ok(Plan {
         target,
@@ -730,44 +650,6 @@ fn edit_failure(path: &Path, text: &str, error: EditError) -> Failure {
     }
 }
 
-/// While `session` runs, is entering or was left behind, refuse an edit that
-/// moves the hidden volume root or the state file anywhere but where the
-/// session recorded them: the way back and `recover` find its state there.
-/// An edit that leaves a path as the file has it now is not refused for it,
-/// and one that moves it back to the recorded place is the repair of a file
-/// that went wrong. A path the session did not record (no plan or copy to
-/// read) stays where the way back reads it now: the file as it is, or the
-/// defaults where it is missing or broken, as `deactivate` reads it.
-fn session_paths(
-    path: &Path,
-    before: Option<&str>,
-    after: &Config,
-    session: &Session,
-) -> Result<(), Failure> {
-    let now = before
-        .and_then(|text| LoadedConfig::parse(path, text).ok())
-        .map_or_else(Config::default, LoadedConfig::into_config);
-    let kept = |key, now: &PathBuf, after: &PathBuf, recorded: Option<&PathBuf>| {
-        if after == now || recorded == Some(after) {
-            Ok(())
-        } else {
-            Err(Failure::SessionPaths(key))
-        }
-    };
-    kept(
-        "hidden_volume_root",
-        &now.hidden_volume_root,
-        &after.hidden_volume_root,
-        session.hidden_root.as_ref(),
-    )?;
-    kept(
-        "state_file_path",
-        &now.state_file_path,
-        &after.state_file_path,
-        session.state_file.as_ref(),
-    )
-}
-
 fn write(dir: &PinnedDir, plan: &Plan) -> Result<Applied, Failure> {
     if let Some(text) = &plan.after {
         dir.replace(&plan.target.name, text.as_bytes(), plan.owner)
@@ -777,11 +659,6 @@ fn write(dir: &PinnedDir, plan: &Plan) -> Result<Applied, Failure> {
         path: plan.path.clone(),
         changes: plan.changes.clone(),
         written: plan.after.is_some(),
-        in_session: plan
-            .target
-            .session
-            .as_ref()
-            .is_some_and(|session| session.running),
     })
 }
 

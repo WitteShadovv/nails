@@ -11,9 +11,9 @@
 //!
 //! A plan stays with the worker: the window hears what it would do
 //! ([`Update::Planned`]) and answers with [`Ask::Apply`] or
-//! [`Ask::Withdraw`]. A withdrawn plan is dropped at once with a status
-//! request, which also releases whatever the helper held for it (the state
-//! lock of an activation or a discard).
+//! [`Ask::Withdraw`]. A withdrawn plan is dropped at once with a request for
+//! the entry's status, which also ends the `activate` the helper held at its
+//! question.
 //!
 //! While a request runs the worker waits on the pipe, so the window cannot
 //! reach the helper through it; [`HangUp`] is how it still can: it shuts the
@@ -32,8 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nails_api::Event;
 use nails_api::protocol::{
-    CheckArgs, ConfigShowArgs, Hello, KexecCloneArgs, KexecInitArgs, Op, ProtocolError,
-    RehearsePlantArgs, RehearseScanArgs, UnfenceArgs, VerifyArgs,
+    Hello, KexecCloneArgs, KexecInitArgs, Op, ProtocolError, UnfenceArgs, VerifyArgs,
 };
 
 use crate::client::{Answer, Client, ClientError, Plan, PlanAnswer, PlanData, Planned};
@@ -43,18 +42,8 @@ use crate::launch::{PkexecEnd, pkexec_end, start_helper};
 /// What the window asks the worker to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
-    /// `nails status`.
-    Status,
-    /// `nails check`, with each check sent as it finishes.
-    Check(CheckArgs),
-    /// `nails recover`: the window's Clean Up and Reset Record.
-    Recover,
     /// `nails verify`.
     Verify(VerifyArgs),
-    /// A step of `nails rehearse`.
-    Rehearse(Rehearse),
-    /// `nails config show`: every effective setting and where it comes from.
-    ConfigShow,
     /// The plan of an operation the engine confirms first.
     Plan(Plan),
     /// Apply the plan that waits, when it is the plan with this token: the
@@ -108,40 +97,9 @@ impl SessionAsk {
     }
 }
 
-/// One step of `nails rehearse`, each a request of its own: none of them
-/// asks first, in the CLI or here.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Rehearse {
-    /// `nails rehearse status`: where the rehearsal stands.
-    Status,
-    /// `nails rehearse plant`: plant the test words in this hidden session.
-    Plant(RehearsePlantArgs),
-    /// `nails rehearse scan`: read this computer's disks for them.
-    Scan(RehearseScanArgs),
-    /// `nails rehearse reset`: remove the rehearsal from the hidden volume.
-    Reset,
-}
-
-impl Rehearse {
-    fn op(self) -> Op {
-        match self {
-            Rehearse::Status => Op::RehearseStatus,
-            Rehearse::Plant(args) => Op::RehearsePlant(args),
-            Rehearse::Scan(args) => Op::RehearseScan(args),
-            Rehearse::Reset => Op::RehearseReset,
-        }
-    }
-}
-
 /// The request an answer belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// [`Ask::Status`].
-    Status,
-    /// [`Ask::Check`].
-    Check,
-    /// [`Ask::Recover`].
-    Recover,
     /// [`Ask::KexecCancel`].
     KexecCancel,
     /// [`Ask::KexecInit`].
@@ -162,10 +120,6 @@ pub enum Kind {
     SessionUnfence,
     /// [`Ask::Verify`].
     Verify,
-    /// [`Ask::Rehearse`].
-    Rehearse,
-    /// [`Ask::ConfigShow`].
-    Config,
     /// [`Ask::Plan`].
     Plan,
     /// [`Ask::Apply`].
@@ -458,9 +412,6 @@ fn serve(
     report: &dyn Fn(Update),
 ) -> Result<(), ClientError> {
     match ask {
-        Ask::Status => call(client, Kind::Status, Op::Status, planned, report),
-        Ask::Check(args) => call(client, Kind::Check, Op::Check(args), planned, report),
-        Ask::Recover => call(client, Kind::Recover, Op::Recover, planned, report),
         Ask::Verify(args) => call(client, Kind::Verify, Op::Verify(args), planned, report),
         Ask::KexecCancel => call(client, Kind::KexecCancel, Op::KexecCancel, planned, report),
         Ask::KexecStatus => call(client, Kind::KexecStatus, Op::KexecStatus, planned, report),
@@ -485,18 +436,10 @@ fn serve(
             planned,
             report,
         ),
-        Ask::Rehearse(step) => call(client, Kind::Rehearse, step.op(), planned, report),
         Ask::Session(ask) => {
             let (kind, op) = ask.op();
             call(client, kind, op, planned, report)
         }
-        Ask::ConfigShow => call(
-            client,
-            Kind::Config,
-            Op::ConfigShow(ConfigShowArgs::default()),
-            planned,
-            report,
-        ),
         Ask::Plan(plan) => {
             report(Update::Running(Kind::Plan));
             *planned = None;
@@ -522,7 +465,7 @@ fn serve(
             // helper's withdrawn by the status that follows.
             Some(_) => {
                 report(Update::Withdrawn);
-                call(client, Kind::Status, Op::Status, planned, report)
+                call(client, Kind::KexecStatus, Op::KexecStatus, planned, report)
             }
             None => {
                 report(Update::Withdrawn);
@@ -534,7 +477,7 @@ fn serve(
                 report(Update::Withdrawn);
                 // Any request withdraws the helper's plan; a status one
                 // also brings the page up to date.
-                call(client, Kind::Status, Op::Status, planned, report)?;
+                call(client, Kind::KexecStatus, Op::KexecStatus, planned, report)?;
             } else {
                 // Nothing to withdraw: the window still learns that the
                 // withdrawal is done, so nothing waits for it.

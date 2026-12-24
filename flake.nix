@@ -78,22 +78,22 @@
         ./nails-base
         ./nails-cli
         ./nails-core
-        # nails-enter, nails-fence, nails-init and nails-kexec are the kexec
-        # preview, and nails-oracle is a leaf CI tool: the binary links none
-        # of them, but cargo reads their manifests to resolve the workspace.
-        # Only the manifests are here, so editing their sources never rebuilds
-        # the binary.
-        ./nails-enter/Cargo.toml
-        ./nails-fence/Cargo.toml
+        # The binary is the kexec entry: it links nails-kexec and the crates
+        # below it. nails-init is the hidden system's PID 1, built on its own
+        # (below), and nails-oracle is a leaf CI tool: cargo reads their
+        # manifests to resolve the workspace. Only the manifests are here, so
+        # editing their sources never rebuilds the binary.
+        ./nails-enter
+        ./nails-fence
         ./nails-forensics
         ./nails-init/Cargo.toml
-        ./nails-kexec/Cargo.toml
+        ./nails-kexec
         ./nails-oracle/Cargo.toml
         ./nails-platform
         ./nails-session
         ./nails-sys
         ./nails-teardown
-        ./nails-tripwire/Cargo.toml
+        ./nails-tripwire
         (lib.fileset.maybeMissing ./rust-toolchain.toml)
       ];
 
@@ -244,35 +244,20 @@
         };
       });
 
-      # The kexec preview's development binary, built the same way from the
-      # release's source plus the crates it links. No release holds it.
+      # The entry the kexec cells install on the volume: the release binary
+      # itself, under the name the volume's layout gives it
+      # (`usr/local/sbin/nails-kexec`, linked from `<volume>/nails`), so every
+      # cell tests the program a release ships.
       nails-kexec = nails.overrideAttrs (old: {
         pname = "nails-kexec";
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [
-            sourceFileset
-            ./nails-enter
-            ./nails-fence
-            ./nails-kexec
-            ./nails-tripwire
-          ];
-        };
-        cargoBuildFlags = [
-          "--locked"
-          "--package"
-          "nails-kexec"
-          "--bin"
-          "nails-kexec"
-        ];
         installPhase = ''
           runHook preInstall
-          install -Dm755 target/${targetTriple}/release/nails-kexec $out/bin/nails-kexec
+          install -Dm755 target/${targetTriple}/release/nails $out/bin/nails
+          ln -s nails $out/bin/nails-kexec
           runHook postInstall
         '';
         meta = old.meta // {
-          description = "The kexec preview's development binary, an unreleased preview";
-          mainProgram = "nails-kexec";
+          description = "The release binary under the name the kexec cells install it as";
         };
       });
 

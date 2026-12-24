@@ -76,28 +76,17 @@ pub fn flush_stdio() {
 
 pub use nails_core::output::count_noun;
 
-pub mod activate;
-pub mod check;
-pub mod deactivate;
-pub mod dto;
 pub mod envelope;
 pub mod exit;
-pub mod refusal;
-pub mod rehearse;
 pub mod settings;
-pub mod status;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod verify;
 
 // Re-export commonly used formatters
-pub use activate::{ActivateResult, print_activate_human, print_activate_json_result};
-pub use check::{print_check_human, print_check_json};
-pub use deactivate::{deactivate_error_body, print_deactivate_json};
 pub use envelope::{Envelope, ErrorBody, report_error};
 pub use exit::ExitStatus;
 pub use settings::{Environment, OutputMode, OutputSettings};
-pub use status::{print_status_header, print_status_human, print_status_json};
 pub use verify::print_verify_result;
 
 #[cfg(test)]

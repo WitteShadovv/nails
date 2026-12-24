@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use nails_api::protocol::{CheckArgs, Request, Token};
+use nails_api::protocol::{Request, Token, VerifyArgs};
 
 /// A pipe end that keeps what was written, shared with the test.
 #[derive(Clone, Default)]
@@ -40,7 +40,7 @@ impl Dispatch for Recorder {
     fn run(&mut self, op: Op, mut events: EventOut) -> Answer {
         self.ran.push(op.clone());
         events.emit(Event::Finished { success: true });
-        if let Op::DiscardApply(_) = op {
+        if let Op::KexecApply(_) = op {
             return Answer::Refused(ProtocolError {
                 code: ErrorCode::BadToken,
                 message: "no plan".to_string(),
@@ -106,12 +106,15 @@ fn requests_run_one_at_a_time_in_order_with_their_events_before_the_answer() {
     let input = format!(
         "{}{}{}",
         hello_line(),
-        line(2, Op::Status),
-        line(3, Op::Check(CheckArgs::default()))
+        line(2, Op::KexecStatus),
+        line(3, Op::Verify(VerifyArgs::default()))
     );
     let (end, frames, ran) = session(&input);
     assert_eq!(end, End::Closed);
-    assert_eq!(ran, vec![Op::Status, Op::Check(CheckArgs::default())]);
+    assert_eq!(
+        ran,
+        vec![Op::KexecStatus, Op::Verify(VerifyArgs::default())]
+    );
     let ids: Vec<(u64, &str)> = frames[2..]
         .iter()
         .map(|frame| match frame {
@@ -138,7 +141,7 @@ fn a_hello_from_another_release_or_protocol_ends_the_session() {
             engine: env!("CARGO_PKG_VERSION").to_string(),
         },
     ] {
-        let input = format!("{}{}", line(1, Op::Hello(theirs)), line(2, Op::Status));
+        let input = format!("{}{}", line(1, Op::Hello(theirs)), line(2, Op::KexecStatus));
         let (end, frames, ran) = session(&input);
         assert_eq!(end, End::Refused);
         assert_eq!(frames.len(), 2, "{frames:?}");
@@ -149,12 +152,17 @@ fn a_hello_from_another_release_or_protocol_ends_the_session() {
 
 #[test]
 fn an_operation_before_the_hello_or_a_second_hello_ends_the_session() {
-    let (end, frames, ran) = session(&line(1, Op::Status));
+    let (end, frames, ran) = session(&line(1, Op::KexecStatus));
     assert_eq!(end, End::Refused);
     assert_eq!(error_code(&frames[1]), ErrorCode::Handshake);
     assert!(ran.is_empty());
 
-    let input = format!("{}{}{}", hello_line(), hello_line(), line(3, Op::Status));
+    let input = format!(
+        "{}{}{}",
+        hello_line(),
+        hello_line(),
+        line(3, Op::KexecStatus)
+    );
     let (end, frames, ran) = session(&input);
     assert_eq!(end, End::Refused);
     assert_eq!(error_code(frames.last().unwrap()), ErrorCode::Handshake);
@@ -163,7 +171,7 @@ fn an_operation_before_the_hello_or_a_second_hello_ends_the_session() {
 
 #[test]
 fn a_malformed_or_overlong_request_ends_the_session() {
-    let input = format!("{}not json\n{}", hello_line(), line(3, Op::Status));
+    let input = format!("{}not json\n{}", hello_line(), line(3, Op::KexecStatus));
     let (end, frames, ran) = session(&input);
     assert_eq!(end, End::Refused);
     let Frame::Error { id, error } = frames.last().unwrap() else {
@@ -180,7 +188,7 @@ fn a_malformed_or_overlong_request_ends_the_session() {
 
 #[test]
 fn a_request_with_a_bad_argument_is_refused_with_its_id() {
-    let bad = "{\"v\":2,\"id\":9,\"op\":{\"discard_plan\":{\"target\":\"home\"}}}\n";
+    let bad = "{\"v\":2,\"id\":9,\"op\":{\"verify\":{\"offline\":true}}}\n";
     let (end, frames, ran) = session(&format!("{}{bad}", hello_line()));
     assert_eq!(end, End::Refused);
     let Frame::Error { id, error } = frames.last().unwrap() else {
@@ -192,10 +200,15 @@ fn a_request_with_a_bad_argument_is_refused_with_its_id() {
 
 #[test]
 fn a_refused_token_answers_the_request_and_the_session_goes_on() {
-    let apply = Op::DiscardApply(Token {
+    let apply = Op::KexecApply(Token {
         token: "0".repeat(nails_api::protocol::TOKEN_HEX_DIGITS),
     });
-    let input = format!("{}{}{}", hello_line(), line(2, apply), line(3, Op::Status));
+    let input = format!(
+        "{}{}{}",
+        hello_line(),
+        line(2, apply),
+        line(3, Op::KexecStatus)
+    );
     let (end, frames, ran) = session(&input);
     assert_eq!(end, End::Closed);
     assert_eq!(ran.len(), 2);
@@ -211,8 +224,8 @@ fn a_stop_request_ends_the_session_after_the_running_answer() {
     let input = format!(
         "{}{}{}",
         hello_line(),
-        line(2, Op::Status),
-        line(3, Op::Status)
+        line(2, Op::KexecStatus),
+        line(3, Op::KexecStatus)
     );
     let asked = std::cell::Cell::new(0);
     let (end, _, ran) = session_stopping(&input, || {
@@ -220,7 +233,11 @@ fn a_stop_request_ends_the_session_after_the_running_answer() {
         asked.get() >= 2
     });
     assert_eq!(end, End::Stopped);
-    assert_eq!(ran, vec![Op::Status], "the second status never ran");
+    assert_eq!(
+        ran,
+        vec![Op::KexecStatus],
+        "the second kexec_status never ran"
+    );
 }
 
 #[test]

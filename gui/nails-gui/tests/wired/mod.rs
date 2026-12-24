@@ -66,8 +66,9 @@ pub struct Wired {
 
 impl Wired {
     /// A window on `connect` that powers off through `power_off`, in a
-    /// hidden session by its own reading when `in_hidden_session`.
-    pub fn new(connect: Connect, power_off: &FakePowerOff, in_hidden_session: bool) -> Self {
+    /// hidden session that `nails` entered by its own reading when
+    /// `in_session`.
+    pub fn new(connect: Connect, power_off: &FakePowerOff, in_session: bool) -> Self {
         let (tell, outcomes) = channel();
         let emergency = Emergency::start(power_off.fallback(GRACE), move |outcome| {
             let _ = tell.send(outcome);
@@ -76,8 +77,8 @@ impl Wired {
         let worker = spawn(connect, Some(emergency.clone()), move |update| {
             let _ = tell.send(update);
         });
-        let model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false)
-            .in_hidden_session(in_hidden_session);
+        let model =
+            Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_kexec_session(in_session);
         let screen = Screen::with_emergency(
             model,
             Box::new(move |finish| {

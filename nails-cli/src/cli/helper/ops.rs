@@ -11,58 +11,38 @@
 //! of printing ([`captured`]). So the two front ends cannot describe one
 //! outcome differently.
 //!
-//! An operation the CLI confirms, init, and a change of the configuration
-//! run in two requests (the discard and the configuration change here,
-//! activate and deactivate in [`switch`], init in [`maintain`]). The plan
-//! keeps what the apply needs (for a discard and an activation, the exclusive
-//! state lock too) behind a single-use token drawn from the kernel's random
+//! An operation the CLI confirms runs in two requests: the kexec entry (its
+//! question) and a change of the configuration. The plan keeps what the
+//! apply needs behind a single-use token drawn from the kernel's random
 //! source; the apply carrying that token runs exactly that plan. Any other
-//! request withdraws the plan and releases its lock, so a plan never outlives
-//! the next request. A configuration plan holds no lock: its apply writes only
-//! while the file is still what the plan read.
+//! request withdraws the plan, so a plan never outlives the next request. A
+//! configuration plan holds no lock: its apply writes only while the file is
+//! still what the plan read.
 
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use nails_api::protocol::{
-    CheckArgs, ConfigChange, ConfigEditArgs, ConfigEditPlanData, ConfigShowArgs, DiscardPlanArgs,
-    DiscardPlanData, ErrorCode, Op, ProtocolError, SettingValue, TOKEN_HEX_DIGITS,
+    ConfigChange, ConfigEditArgs, ConfigEditPlanData, ConfigShowArgs, ErrorCode, Op, ProtocolError,
+    SettingValue, TOKEN_HEX_DIGITS,
 };
+use nails_core::RuntimeEnv;
 use nails_core::app::config_edit;
-use nails_core::app::discard_upper::{DiscardData, LockedDiscard};
 use nails_core::cancel::CancelToken;
-use nails_core::reporter::{EventReporter, progress};
-use nails_core::{NailsError, ResetUpperPlan, RuntimeEnv};
 
 use super::session::{Answer, Dispatch, EventOut};
-use super::{kexec, kexec_session, maintain, switch};
-use crate::cli::args::{ConfigCommand, RehearseStep};
+use super::{kexec, kexec_session, maintain};
+use crate::cli::args::ConfigCommand;
 use crate::cli::commands;
 use crate::cli::output::envelope::{Envelope, ErrorBody, error_envelope};
 use crate::cli::output::{ExitStatus, OutputMode, OutputSettings};
 
 /// What a plan keeps for its apply.
 pub(crate) enum Planned {
-    /// A discard, with the lock it was made under.
-    Discard(Box<PlannedDiscard>),
-    /// An activation past its gates, holding the lock.
-    Activate(Box<switch::PlannedActivation>),
-    /// A deactivation with a way back.
-    Deactivate(Box<switch::PlannedDeactivation>),
-    /// An init whose preconditions held.
-    Init(crate::cli::args::InitArgs),
     /// A configuration change, checked against the file as it was read.
     ConfigEdit(Box<config_edit::Plan>),
     /// `nails-kexec activate`, waiting on its question.
     Kexec(Box<kexec::Asked>),
-}
-
-/// A discard planned for the window.
-pub(crate) struct PlannedDiscard {
-    /// What the apply deletes.
-    plan: ResetUpperPlan,
-    /// The lock the plan was made under.
-    locked: LockedDiscard,
 }
 
 /// A plan waiting for its apply.
@@ -149,8 +129,6 @@ impl Dispatch for Engine<'_> {
             }
         };
         match op {
-            Op::Status => status(self.config()),
-            Op::Check(args) => check(self.env, &args, self.config(), events),
             Op::ConfigPath => config(self.config(), &ConfigCommand::Path),
             Op::ConfigShow(ConfigShowArgs { nixos_flake }) => config(
                 self.config(),
@@ -160,41 +138,11 @@ impl Dispatch for Engine<'_> {
                 },
             ),
             Op::ConfigValidate => config(self.config(), &ConfigCommand::Validate { path: None }),
-            Op::DiscardPlan(args) => self.discard_plan(&args),
-            Op::DiscardApply(_) => match planned {
-                Some(Planned::Discard(planned)) => discard_apply(&planned.plan, &planned.locked),
-                _ => bad_token(),
-            },
-            Op::ActivatePlan(args) => self.activate_plan(&args),
-            Op::ActivateApply(_) => match planned {
-                Some(Planned::Activate(planned)) => self.activate_apply(*planned, events),
-                _ => bad_token(),
-            },
-            Op::DeactivatePlan(args) => self.deactivate_plan(&args),
-            Op::DeactivateApply(_) => match planned {
-                Some(Planned::Deactivate(planned)) => switch::deactivate_apply(*planned),
-                _ => bad_token(),
-            },
-            // In a session `nails-kexec` entered, its own emergency, and
-            // the helper's power-off after it: the engine's knows no such
-            // session.
-            Op::Emergency(args) => kexec_session::emergency(self.session.as_ref(), &mut events)
-                .unwrap_or_else(|| switch::emergency(self.env, &args, self.config())),
-            Op::Recover => switch::recover(self.env, self.config()),
+            // In a session `nails` entered, its own emergency, and the
+            // helper's power-off after it. Refused anywhere else: no other
+            // hidden session exists.
+            Op::Emergency(_) => kexec_session::emergency(self.session.as_ref(), &mut events),
             Op::Verify(args) => maintain::verify(self.env, &args, self.config()),
-            Op::RehearseStatus => maintain::rehearse(self.env, RehearseStep::Status, self.config()),
-            Op::RehearsePlant(args) => {
-                maintain::rehearse(self.env, maintain::plant_step(&args), self.config())
-            }
-            Op::RehearseScan(args) => {
-                maintain::rehearse(self.env, maintain::scan_step(&args), self.config())
-            }
-            Op::RehearseReset => maintain::rehearse(self.env, RehearseStep::Reset, self.config()),
-            Op::InitPlan(args) => self.init_plan(&args),
-            Op::InitApply(_) => match planned {
-                Some(Planned::Init(args)) => maintain::init_apply(&args),
-                _ => bad_token(),
-            },
             Op::ConfigEditPlan(args) => self.config_edit_plan(&args),
             Op::ConfigEditApply(_) => match planned {
                 Some(Planned::ConfigEdit(plan)) => config_edit_apply(&plan),
@@ -479,107 +427,10 @@ pub(super) fn answer_from(command: &'static str, exit: ExitStatus, line: Option<
     }
 }
 
-/// `nails status`.
-fn status(config: Option<&Path>) -> Answer {
-    use crate::cli::output::status::{status_envelope, status_unknown_envelope};
-    use commands::status::status_exit_code;
-    use nails_core::app::StatusOutcome;
-    use nails_core::status::Posture;
-
-    let loaded = match commands::resolve_config(config) {
-        Ok(loaded) => loaded,
-        Err(error) => return config_failure("status", &error),
-    };
-    match nails_core::app::status(loaded.into_config()) {
-        StatusOutcome::Report(report) => {
-            Answer::result(status_exit_code(report.posture), &status_envelope(&report))
-        }
-        StatusOutcome::Unknown { message, source } => {
-            let sudo = commands::sudo_line_for(&source, "status");
-            Answer::result(
-                status_exit_code(Posture::Unknown),
-                &status_unknown_envelope(message, sudo),
-            )
-        }
-    }
-}
-
-/// `nails check`, with each check's result sent as an event as it finishes.
-fn check(env: &RuntimeEnv, args: &CheckArgs, config: Option<&Path>, events: EventOut) -> Answer {
-    use crate::cli::commands::check::{exit_status, readiness_report};
-    use crate::cli::output::check::COMMAND;
-    let args = crate::cli::args::CheckArgs {
-        overlay_only: args.overlay_only,
-        nixos_flake: args.nixos_flake.clone(),
-        allow_persistent_decoy: args.allow_persistent_decoy,
-        allow_decoy_storage: args.allow_decoy_storage,
-        allow_discards: args.allow_discards,
-    };
-    let _scope = progress::install(progress::shared(EventReporter::new(events)));
-    match readiness_report(env, &args, config, |_| {}) {
-        Ok(report) => Answer::result(
-            exit_status(&report),
-            &Envelope::outcome(COMMAND, report.ready, &report),
-        ),
-        Err((exit, error)) => Answer::result(exit, &error_envelope(COMMAND, error)),
-    }
-}
-
 /// A `nails config` subcommand.
 fn config(config: Option<&Path>, command: &ConfigCommand) -> Answer {
     let (exit, envelope) = commands::config::json_outcome(config, command);
     Answer::Result { exit, envelope }
-}
-
-impl Engine<'_> {
-    /// The plan half of `nails discard`: plan under the lock, keep both behind
-    /// a token. An empty plan answers as the CLI does and keeps nothing.
-    fn discard_plan(&mut self, args: &DiscardPlanArgs) -> Answer {
-        let loaded = match commands::resolve_config(self.config()) {
-            Ok(loaded) => loaded,
-            Err(error) => return config_failure(DISCARD, &error),
-        };
-        let ready = nails_core::app::discard_upper::prepare(self.env, loaded.into_config());
-        let allow = if args.allow_decoy_storage {
-            nails_core::hidden_root::Allow::DecoyStorage
-        } else {
-            nails_core::hidden_root::Allow::Nothing
-        };
-        let locked = match ready.lock(allow) {
-            Ok(locked) => locked,
-            Err(error) => {
-                let (exit, body) = commands::lock_error_body(error, DISCARD);
-                return Answer::result(exit, &error_envelope(DISCARD, body));
-            }
-        };
-        let plan = match locked.plan(Path::new(&args.target)) {
-            Ok(plan) => plan,
-            Err(error) => return discard_failure(&error),
-        };
-        if plan.is_empty() {
-            return Answer::result(
-                ExitStatus::Ok,
-                &Envelope::success(DISCARD, DiscardData::from_plan(&plan)),
-            );
-        }
-        let target = plan.target.display().to_string();
-        let removals = plan
-            .removals()
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
-        let resets_nix_store = plan.resets_nix_store;
-        self.hold(
-            DISCARD,
-            Planned::Discard(Box::new(PlannedDiscard { plan, locked })),
-            |token| DiscardPlanData {
-                target,
-                removals,
-                resets_nix_store,
-                token,
-            },
-        )
-    }
 }
 
 impl Engine<'_> {
@@ -664,34 +515,6 @@ fn config_edit_failure(failure: &config_edit::Failure) -> Answer {
 }
 
 const CONFIG: &str = "config";
-
-/// The apply half of `nails discard`: delete the plan its token named, which
-/// was the plan of the request just before.
-fn discard_apply(plan: &ResetUpperPlan, locked: &LockedDiscard) -> Answer {
-    if let Err(error) = locked.apply(plan) {
-        let body = ErrorBody::new(DISCARD, error.to_string());
-        return Answer::result(ExitStatus::Failed, &error_envelope(DISCARD, body));
-    }
-    Answer::result(
-        ExitStatus::Ok,
-        &Envelope::success(DISCARD, DiscardData::from_plan(plan)),
-    )
-}
-
-const DISCARD: &str = "discard";
-
-/// A plan that could not be made, as `nails discard` reports it.
-fn discard_failure(error: &NailsError) -> Answer {
-    let (exit, body) = commands::discard::plan_failure(error);
-    Answer::result(exit, &error_envelope(DISCARD, body))
-}
-
-/// A configuration that could not be loaded for `command`, as the CLI
-/// reports it.
-fn config_failure(command: &'static str, error: &NailsError) -> Answer {
-    let body = commands::config_error_body(error, command);
-    Answer::result(ExitStatus::Config, &error_envelope(command, body))
-}
 
 /// A fresh token: [`TOKEN_HEX_DIGITS`] hexadecimal digits from the kernel's
 /// random source.

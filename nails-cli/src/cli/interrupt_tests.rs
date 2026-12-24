@@ -27,8 +27,8 @@ fn subprocess_interrupt_entrypoint() {
         return;
     };
     use nix::sys::signal::{Signal, raise};
-    super::report_signals_as_cancel("status");
-    let result = || Envelope::success("status", serde_json::json!({"place": "decoy"})).print();
+    super::report_signals_as_cancel("verify");
+    let result = || Envelope::success("verify", serde_json::json!({"place": "decoy"})).print();
     let ctrl_c = || raise(Signal::SIGINT).expect("raise SIGINT");
     // The watcher ends the process at once when it prints; otherwise the
     // command runs on and ends as it would have.
@@ -62,7 +62,7 @@ fn a_signal_before_the_result_is_the_one_cancel_envelope() {
     let output = run_subprocess("signal-first");
     let lines = stdout_lines(&output);
     assert_eq!(lines.len(), 1, "one envelope: {output:?}");
-    let value = envelope("status", &lines[0]);
+    let value = envelope("verify", &lines[0]);
     assert_eq!(value["ok"], false, "{value}");
     assert_eq!(value["error"]["code"], "cancelled", "{value}");
     assert_eq!(value["error"]["message"], super::INTERRUPTED, "{value}");
@@ -78,7 +78,7 @@ fn a_result_right_after_the_signal_gives_way_to_the_cancel() {
     let output = run_subprocess("result-right-after");
     let lines = stdout_lines(&output);
     assert_eq!(lines.len(), 1, "one envelope: {output:?}");
-    let value = envelope("status", &lines[0]);
+    let value = envelope("verify", &lines[0]);
     assert_eq!(value["error"]["code"], "cancelled", "{value}");
     assert!(value.get("data").is_none(), "{value}");
     assert_eq!(output.status.code(), Some(130), "{output:?}");

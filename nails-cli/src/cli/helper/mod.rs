@@ -30,7 +30,6 @@ mod maintain;
 mod ops;
 mod reader;
 mod session;
-mod switch;
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;

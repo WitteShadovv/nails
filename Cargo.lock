@@ -1273,7 +1273,7 @@ dependencies = [
  "nails-api",
  "nails-cli",
  "nails-core",
- "nails-teardown",
+ "nails-kexec",
  "nix",
  "predicates",
  "serde",

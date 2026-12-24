@@ -18,41 +18,22 @@
 //! exit-5 behaviour — the hundreds of other integration tests that drive the
 //! real write paths unprivileged are never affected.
 
-use crate::cli::args::{Commands, RehearseStep};
+use crate::cli::args::Commands;
 use crate::cli::output::envelope::{EnvelopePrint, ErrorBody, error_envelope};
 use crate::cli::output::{ExitStatus, OutputSettings};
 
-/// Whether `command` must run as root.
-///
-/// `activate --dry-run` is an alias for `check`, which keeps nothing it
-/// writes, so it is exempt; every other activation, and deactivation and
-/// emergency teardown, require root.
+/// Whether `command` must run as root. The entry's verbs check it
+/// themselves (`nails_kexec::entry`) and never reach clap.
 pub fn requires_root(command: &Commands) -> bool {
     match command {
-        Commands::Activate(args) => !args.dry_run,
-        Commands::Deactivate(_)
-        | Commands::Emergency(_)
-        | Commands::Recover(_)
-        | Commands::Transition
-        | Commands::GuardDevice { .. } => true,
         // The window's helper reads the root-only configuration and runs the
-        // mutating operations for a window that runs as the operator.
+        // operations for a window that runs as the operator.
         #[cfg(feature = "gui")]
         Commands::Helper(_) => true,
         // The launcher reads the root-only configuration, starts the helper as
         // root and drops the window to the operator.
         #[cfg(feature = "gui")]
         Commands::Gui => true,
-        // Planting writes into the overlays, a live scan reads raw block devices
-        // and reset deletes from the hidden volume. An offline scan of image
-        // files and the status view are not gated here: they still read the
-        // configuration, which `init` leaves readable by root only, and a
-        // refused read names the `sudo` line (`commands::config_read_hint`).
-        Commands::Rehearse(args) => match &args.step {
-            Some(RehearseStep::Plant(_) | RehearseStep::Reset) => true,
-            Some(RehearseStep::Scan(scan)) => !scan.offline,
-            Some(RehearseStep::Status) | None => false,
-        },
         _ => false,
     }
 }
@@ -61,21 +42,19 @@ pub fn requires_root(command: &Commands) -> bool {
 fn subcommand_name(command: &Commands) -> &'static str {
     match command {
         Commands::Activate(_) => "activate",
-        Commands::Deactivate(_) => "deactivate",
-        Commands::Emergency(_) => "emergency",
-        Commands::Recover(_) => "recover",
-        Commands::Status(_) => "status",
-        Commands::Verify(_) => "verify",
-        Commands::Rehearse(_) => "rehearse",
-        Commands::Check(_) => "check",
+        Commands::Check => "check",
+        Commands::Deactivate => "deactivate",
+        Commands::Emergency => "emergency",
+        Commands::Status => "status",
         Commands::Init(_) => "init",
-        Commands::Discard(_) => "discard",
+        Commands::Media => "media",
+        Commands::Unfence { .. } => "unfence",
+        Commands::Listen => "listen",
+        Commands::Guard => "guard",
+        Commands::Refence => "refence",
+        Commands::Verify(_) => "verify",
         Commands::Config(_) => "config",
         Commands::Completions(_) => "completions",
-        Commands::Watch => "watch",
-        Commands::SleepGuard => "sleep-guard",
-        Commands::Transition => "transition",
-        Commands::GuardDevice { .. } => "guard-device",
         #[cfg(feature = "gui")]
         Commands::Helper(_) => "helper",
         #[cfg(feature = "gui")]
@@ -285,15 +264,14 @@ fn emit_needs_root(settings: &OutputSettings, command: &'static str, message: &s
 /// command when it fails).
 const SUBCOMMAND_NAMES: &[&str] = &[
     "activate",
+    "check",
     "deactivate",
     "emergency",
-    "recover",
     "status",
-    "verify",
-    "rehearse",
-    "check",
     "init",
-    "discard",
+    "media",
+    "unfence",
+    "verify",
     "config",
     "completions",
 ];
@@ -362,34 +340,14 @@ fn missing_subcommand(command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::args::{ActivateArgs, DeactivateArgs, EmergencyArgs, StatusArgs, VerifyArgs};
+    use crate::cli::args::VerifyArgs;
     use std::path::Path;
 
     #[test]
-    fn mutating_commands_require_root() {
-        assert!(requires_root(&Commands::Activate(ActivateArgs::default())));
-        assert!(requires_root(&Commands::Deactivate(
-            DeactivateArgs::default()
-        )));
-        assert!(requires_root(
-            &Commands::Emergency(EmergencyArgs::default())
-        ));
-    }
-
-    #[test]
-    fn dry_run_activate_is_read_only() {
-        let args = ActivateArgs {
-            dry_run: true,
-            ..ActivateArgs::default()
-        };
-        assert!(!requires_root(&Commands::Activate(args)));
-    }
-
-    #[test]
-    fn read_only_commands_do_not_require_root() {
-        assert!(!requires_root(&Commands::Status(StatusArgs::default())));
+    fn no_command_clap_reads_requires_root_but_the_window() {
         assert!(!requires_root(&Commands::Verify(VerifyArgs::default())));
-        assert!(!requires_root(&Commands::Check(Default::default())));
+        assert!(!requires_root(&Commands::Check));
+        assert!(!requires_root(&Commands::Status));
     }
 
     fn args(args: &[&str]) -> Vec<std::ffi::OsString> {
@@ -431,12 +389,12 @@ mod tests {
         );
         let top = missing_subcommand("nails");
         assert!(
-            top.starts_with("nails needs a subcommand: activate, deactivate, "),
+            top.starts_with("nails needs a subcommand: activate, check, deactivate, "),
             "{top}"
         );
         assert!(top.ends_with(" or completions"), "{top}");
         assert!(
-            !top.contains("watch"),
+            !top.contains("listen"),
             "a hidden command is not named: {top}"
         );
     }

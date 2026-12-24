@@ -34,16 +34,6 @@ fn answered(kind: Kind, envelope: Value) -> Update {
 fn opened() -> Model {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
-    model.apply(answered(
-        Kind::Check,
-        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
-            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
-    ));
     let index = model
         .page()
         .links
@@ -182,7 +172,7 @@ fn a_refused_copy_shows_its_refusal_with_its_remedy_and_only_zero_copies() {
 
 #[test]
 fn a_hidden_session_never_copies() {
-    let mut model = opened().in_hidden_session(true);
+    let mut model = opened().in_kexec_session(true);
     typed(
         &mut model,
         "",
@@ -204,16 +194,6 @@ fn a_hidden_session_never_copies() {
 fn no_password_field_shows_while_swap_is_on_a_disk() {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
-    model.apply(answered(
-        Kind::Check,
-        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
-            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
-    ));
     let index = model
         .page()
         .links

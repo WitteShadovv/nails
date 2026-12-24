@@ -46,7 +46,6 @@ const GRAPH: &[(&str, &[&str])] = &[
             "nails-teardown",
         ],
     ),
-    ("nails-cli", &["nails-api", "nails-core", "nails-teardown"]),
     // The CI forensic oracle links the residue catalog's read-only data from
     // nails-forensics, so a citation resolves against the project's own rows.
     ("nails-oracle", &["nails-forensics"]),
@@ -70,6 +69,9 @@ const GRAPH: &[(&str, &[&str])] = &[
             "nails-tripwire",
         ],
     ),
+    // The binary: its own commands over nails-core, and the entry's verbs,
+    // which run the kexec entry.
+    ("nails-cli", &["nails-api", "nails-core", "nails-kexec"]),
 ];
 
 fn workspace_root() -> PathBuf {
