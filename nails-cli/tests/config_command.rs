@@ -230,16 +230,11 @@ fn a_config_path_that_is_not_utf8_gives_one_envelope() {
 }
 
 #[test]
-fn activate_exits_3_on_unknown_key_before_any_operation() {
+fn config_show_exits_3_on_unknown_key() {
     let bad = write_config("hidden_volume_root = \"/mnt/hv\"\nnixos_flak = \"x\"\n");
 
     nails()
-        .args([
-            "--config",
-            bad.path().to_str().unwrap(),
-            "activate",
-            "--dry-run",
-        ])
+        .args(["--config", bad.path().to_str().unwrap(), "config", "show"])
         .assert()
         .code(3)
         .stdout("")
@@ -254,11 +249,7 @@ fn missing_explicit_config_prints_one_line_and_exits_3() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nails.toml");
 
-    for command in [
-        &["activate", "--dry-run"][..],
-        &["status"],
-        &["config", "show"],
-    ] {
+    for command in [&["config", "show"][..], &["verify"]] {
         let output = nails()
             .arg("--config")
             .arg(&missing)
@@ -296,11 +287,11 @@ fn vm_fixture(name: &str) -> tempfile::NamedTempFile {
 }
 
 #[test]
-fn unknown_nested_key_fixture_is_refused_by_a_dry_run_with_a_hint() {
+fn unknown_nested_key_fixture_is_refused_with_a_hint() {
     let file = vm_fixture("unknown-nested-key.toml");
     nails()
         .args(["--config", file.path().to_str().unwrap()])
-        .args(["activate", "--dry-run", "--overlay-only"])
+        .args(["config", "show"])
         .assert()
         .code(3)
         .stderr(predicate::str::contains("did you mean `enabled`?"));
@@ -321,7 +312,7 @@ fn invalid_type_fixture_exits_3_and_names_the_line() {
     let file = vm_fixture("invalid-type.toml");
     let path = file.path().to_str().unwrap();
     nails()
-        .args(["--config", path, "status"])
+        .args(["--config", path, "config", "show"])
         .assert()
         .code(3)
         .stderr(predicate::str::contains(format!(

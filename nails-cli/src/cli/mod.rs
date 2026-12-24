@@ -4,7 +4,6 @@
 pub mod args;
 pub(crate) mod chokepoint;
 pub mod commands;
-pub mod early;
 #[cfg(feature = "gui")]
 pub mod gui;
 #[cfg(feature = "gui")]
@@ -13,6 +12,7 @@ pub(crate) mod interrupt;
 pub mod logging;
 pub mod main_guard;
 pub mod output;
+#[cfg(feature = "gui")]
 pub(crate) mod trust;
 
 // Re-export main types for convenience
@@ -22,27 +22,14 @@ pub use logging::init_subscriber;
 pub use output::{ExitStatus, OutputSettings};
 
 /// Whether a command mutates the system and so must survive interrupting signals
-/// and OOM pressure.
-///
-/// The mutating commands take overlays up or down and run a chain of rollback
-/// guards that a signal's default action would skip, or replace the
-/// configuration (`config set`, `config unset`), which must either remove its
-/// new file or report the change it made; for them we install the cancellation
-/// handlers and bias the process away from the OOM killer. Read-only commands
-/// (`status`, `verify`, `check` and its alias `activate --dry-run`, the other
-/// `config` commands) and `init` touch no live overlay, so they keep the
-/// default signal behaviour, which `--json` replaces with the cancel envelope
-/// ([`interrupt::report_signals_as_cancel`]).
+/// and OOM pressure: `config set` and `config unset`, which must either remove
+/// their new file or report the change they made, and the window's helper,
+/// which runs operations for as long as the window lives. Every other command
+/// keeps the default signal behaviour, which `--json` replaces with the cancel
+/// envelope ([`interrupt::report_signals_as_cancel`]).
 fn command_is_mutating(command: &Commands) -> bool {
     match command {
-        Commands::Activate(args) => !args.dry_run,
-        Commands::Deactivate(_)
-        | Commands::Emergency(_)
-        | Commands::Recover(_)
-        | Commands::Discard(_)
-        | Commands::Config(ConfigCommand::Set { .. } | ConfigCommand::Unset { .. }) => true,
-        // The window's helper runs mutating operations for as long as the
-        // window lives, so it must outlive a terminal's hangup too.
+        Commands::Config(ConfigCommand::Set { .. } | ConfigCommand::Unset { .. }) => true,
         #[cfg(feature = "gui")]
         Commands::Helper(_) => true,
         _ => false,
@@ -50,17 +37,10 @@ fn command_is_mutating(command: &Commands) -> bool {
 }
 
 /// The `command` of the envelope a command that keeps the default signal
-/// behaviour prints under `--json`, or `None` for one that prints none (the
-/// completion script and the runtime units). `activate --dry-run` runs `check`
-/// and prints its envelope.
+/// behaviour prints under `--json`, or `None` for one that prints none.
 fn envelope_command(command: &Commands) -> Option<&'static str> {
     match command {
-        Commands::Activate(args) if args.dry_run => Some(output::check::COMMAND),
-        Commands::Status(_) => Some("status"),
         Commands::Verify(_) => Some("verify"),
-        Commands::Rehearse(_) => Some("rehearse"),
-        Commands::Check(_) => Some(output::check::COMMAND),
-        Commands::Init(_) => Some("init"),
         Commands::Config(_) => Some("config"),
         _ => None,
     }
@@ -122,20 +102,25 @@ pub fn execute_command(
     }
 
     match cli.command {
-        Commands::Activate(args) => commands::activate::execute(settings, env, &args, config),
-        Commands::Deactivate(args) => commands::deactivate::execute(settings, env, &args, config),
-        Commands::Emergency(args) => commands::emergency::execute(settings, env, &args, config),
-        Commands::Recover(args) => commands::recover::execute(settings, env, &args, config),
-        Commands::Status(args) => commands::status::execute(settings, &args, config),
+        // The entry reads its own lines before clap runs (main.rs): one that
+        // reaches here is a line the entry did not take.
+        Commands::Activate(_)
+        | Commands::Check
+        | Commands::Deactivate
+        | Commands::Emergency
+        | Commands::Status
+        | Commands::Init(_)
+        | Commands::Media
+        | Commands::Unfence { .. }
+        | Commands::Listen
+        | Commands::Guard
+        | Commands::Refence => {
+            eprintln!("{}", nails_kexec::cli::USAGE);
+            ExitStatus::Usage
+        }
         Commands::Verify(args) => commands::verify::execute(settings, env, &args, config),
-        Commands::Rehearse(args) => commands::rehearse::execute(settings, env, &args, config),
-        Commands::Check(args) => commands::check::execute(settings, env, &args, config),
-        Commands::Init(args) => commands::init::execute(settings, &args, config),
-        Commands::Discard(args) => commands::discard::execute(settings, env, &args, config),
         Commands::Config(command) => commands::config::execute(settings, config, &command),
         Commands::Completions(args) => commands::completions::execute(&args),
-        Commands::Watch => commands::watch::execute(settings, env, config),
-        Commands::SleepGuard => commands::sleep_guard::execute(settings, env, config),
         #[cfg(feature = "gui")]
         Commands::Helper(_) => helper::execute(env, config),
         #[cfg(feature = "gui")]
@@ -147,18 +132,8 @@ pub fn execute_command(
                 no_log_file,
             },
         ),
-        // The transition step runs in `early::dispatch` as root; reaching clap
-        // means it was not run as root (a test-hooks build has no root gate
-        // before it), so it is not the step PID 1 starts. It does nothing,
-        // and fails: a unit that starts it as another user then powers off
-        // through its `FailureAction=` instead of switching.
-        Commands::Transition => ExitStatus::NeedsRoot,
-        // Likewise the read-only guard, which udev runs as root.
-        Commands::GuardDevice { .. } => ExitStatus::Ok,
     }
 }
 
-#[cfg(test)]
-mod tests_activate;
 #[cfg(test)]
 mod tests_commands;

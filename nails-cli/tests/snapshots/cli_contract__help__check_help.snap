@@ -9,7 +9,7 @@ info:
 success: true
 exit_code: 0
 ----- stdout -----
-Check readiness to activate, leaving no file or mount behind but in rare cases
+The readiness report: activate's checks, entering nothing
 
 Usage: nails check [OPTIONS]
 
@@ -17,27 +17,11 @@ Options:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
-      --overlay-only
-          Check as for `activate --overlay-only` (skip the hidden NixOS build checks)
-
-      --nixos-flake <FLAKE_REF>
-          NixOS layer: check a specific flake reference as <path>#<host> (e.g. /mnt/data/nixos#my-host)
-
   -v, --verbose...
           More diagnostics on stderr: -v for debug, -vv for trace
 
-      --allow-persistent-decoy
-          Report a persistent decoy posture as a warning instead of a failure
-
-          Mirrors `activate --allow-persistent-decoy` so `check`/`--dry-run` reflects what activation would do.
-
   -q, --quiet
           Print only errors and the final result
-
-      --allow-decoy-storage
-          Report a hidden root on this computer's own storage as a warning
-
-          Mirrors `activate --allow-decoy-storage`: a root this computer's own storage seems to hold, or one on a network or userspace block device (nbd, ublk), then warns instead of failing. A folder that is no mount point, a covered root, a root whose files another mount of its filesystem reaches too (one that neither / nor a line of the fstab makes) and storage that cannot be judged (a ZFS volume among it) still fail. Activation refuses a root on a filesystem this computer has mounted (a subvolume or a bind mount of a folder of it, an image file on it) all the same, with the flag or without it, which `check` only warns about.
 
       --color <WHEN>
           When to use colour
@@ -48,11 +32,6 @@ Options:
           - never:  Never colour
 
           [default: auto]
-
-      --allow-discards
-          Report discards over the hidden volume as a warning instead of a failure (expert override)
-
-          Mirrors `activate --allow-discards` so `check`/`--dry-run` reflects what activation would do. A per-run expert override that is never stored and is distinct from cryptsetup's open-time `--allow-discards`.
 
       --ascii
           Use ASCII markers instead of Unicode symbols and box drawing
@@ -67,7 +46,6 @@ Options:
           Print help (see a summary with '-h')
 
 EXAMPLES:
-  nails check                         Report readiness to activate
-  nails check --overlay-only          Skip the hidden NixOS build checks
+  sudo /mnt/data/nails check          Each check, its result and its fix
 
 ----- stderr -----

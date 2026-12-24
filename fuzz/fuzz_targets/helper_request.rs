@@ -24,8 +24,8 @@
 use libfuzzer_sys::fuzz_target;
 use nails_api::protocol::{
     ConfigEditArgs, ErrorCode, MAX_KEY_BYTES, MAX_LINE_BYTES, MAX_LIST_ENTRIES, MAX_SETTING_BYTES,
-    MAX_SETTINGS, Op, PROTOCOL_VERSION, RehearseScanArgs, Request, SettingValue, VerifyArgs,
-    decode_request, validate,
+    MAX_SETTINGS, Op, PROTOCOL_VERSION, Request, SettingValue, VerifyArgs, decode_request,
+    validate,
 };
 
 /// A path the helper may hand the engine.
@@ -50,15 +50,6 @@ fn verify_ok(args: &VerifyArgs) -> bool {
         && (args.examiner || args.disk.is_none())
         && args.root.as_deref().is_none_or(path_ok)
         && args.disk.as_deref().is_none_or(path_ok)
-}
-
-fn scan_ok(args: &RehearseScanArgs) -> bool {
-    !(args.offline && !args.devices.is_empty())
-        && args.offline == !args.images.is_empty()
-        && (args.offline || args.token_file.is_none())
-        && args.devices.iter().all(|path| path_ok(path))
-        && args.images.iter().all(|path| path_ok(path))
-        && args.token_file.as_deref().is_none_or(path_ok)
 }
 
 /// A key of `nails.toml` as a change names it: lowercase letters, digits and
@@ -112,29 +103,9 @@ fn shaped(op: &Op) -> bool {
                 && hello.engine.len() <= 64
                 && hello.engine.bytes().all(|b| b.is_ascii_graphic())
         }
-        Op::Check(args) => {
-            !(args.overlay_only && args.nixos_flake.is_some())
-                && flake_ok(args.nixos_flake.as_ref())
-        }
-        Op::ActivatePlan(args) => {
-            !(args.overlay_only && args.nixos_flake.is_some())
-                && flake_ok(args.nixos_flake.as_ref())
-        }
         Op::ConfigShow(args) => flake_ok(args.nixos_flake.as_ref()),
-        Op::DiscardPlan(args) => path_ok(&args.target),
         Op::Emergency(args) => !(args.poweroff && args.reboot),
         Op::Verify(args) => verify_ok(args),
-        Op::RehearsePlant(args) => args.user.as_deref().is_none_or(|user| {
-            !user.is_empty()
-                && user.len() <= 256
-                && !user.chars().any(|c| c.is_control() || c == '/' || c == ':')
-        }),
-        Op::RehearseScan(args) => scan_ok(args),
-        Op::InitPlan(args) => {
-            path_ok(&args.path)
-                && args.hardware_config.as_deref().is_none_or(path_ok)
-                && !(args.no_hardware_config && args.hardware_config.is_some())
-        }
         Op::ConfigEditPlan(args) => edit_ok(args),
         Op::KexecPlan(args) => args.kernel.as_deref().is_none_or(|release| {
             !release.is_empty()
@@ -174,12 +145,7 @@ fn shaped(op: &Op) -> bool {
                 && p.iter()
                     .all(|b| !matches!(b, b'\n' | b'\r' | 0 | 3 | 26 | 28))
         }
-        Op::DiscardApply(token)
-        | Op::ActivateApply(token)
-        | Op::DeactivateApply(token)
-        | Op::InitApply(token)
-        | Op::ConfigEditApply(token)
-        | Op::KexecApply(token) => token_ok(&token.token),
+        Op::ConfigEditApply(token) | Op::KexecApply(token) => token_ok(&token.token),
         Op::SessionUnfence(args) => {
             let parts: Vec<&str> = args.identity.split(':').collect();
             args.identity.len() <= 64
@@ -188,19 +154,14 @@ fn shaped(op: &Op) -> bool {
                     .iter()
                     .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
         }
-        Op::Status
-        | Op::KexecCancel
+        Op::KexecCancel
         | Op::KexecStatus
         | Op::KexecSwapCheck
         | Op::SessionStatus
         | Op::SessionEnd
         | Op::SessionMedia
         | Op::ConfigPath
-        | Op::ConfigValidate
-        | Op::DeactivatePlan(_)
-        | Op::Recover
-        | Op::RehearseStatus
-        | Op::RehearseReset => true,
+        | Op::ConfigValidate => true,
     }
 }
 

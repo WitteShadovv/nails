@@ -9,13 +9,12 @@
 //!   window's end is its standard input (file descriptor 0). This works on
 //!   the decoy, where the launcher has already checked that the window may
 //!   open there, and in a hidden session.
-//! - **In a hidden session, from its menu entry.** The entry that activation
-//!   writes into the hidden root starts the window as the operator with
-//!   `--engine <root>/nails`, and the window asks pkexec to start the helper,
-//!   `pkexec <root>/nails helper --stdio`, on a pair of its own. pkexec's
-//!   lines land on the hidden volume there, and only there: the window does
-//!   this only when `/` is the overlay of a hidden session whose upper lies
-//!   on the volume of that engine. It starts pkexec by its set-user-ID path
+//! - **In a hidden session, from its menu entry.** The entry of the hidden
+//!   system starts the window as the operator with `--engine <path>`, and
+//!   the window asks pkexec to start the helper, `pkexec <path> helper
+//!   --stdio`, on a pair of its own. pkexec's lines land on the volume there,
+//!   and only there: the window does this only when `/` is the root of a
+//!   hidden session that `nails` entered ([`kexec_session`]). It starts pkexec by its set-user-ID path
 //!   ([`find_pkexec`]), never through `PATH`, and before it sets
 //!   `no_new_privs` ([`crate::process`]): a pkexec found through `PATH`, or
 //!   started under `no_new_privs`, would not become root.
@@ -27,10 +26,8 @@
 //! engine at `<root>/nails`, so that is the engine a page names when the
 //! window was not told one.
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::AsFd;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -211,41 +208,15 @@ fn shell_word(word: &str) -> String {
     }
 }
 
-/// Decide how the window reaches the helper: `engine` is the engine a menu
-/// entry named with `--engine`, if any, `launcher` the socket the launcher
-/// handed the window, if any, `program` the window's own program and
-/// `mountinfo` this process's mount table, byte for byte, or why it could not
-/// be read.
-///
-/// A named engine is the menu entry's way in, which never reads its standard
-/// input as the launcher's socket; the launcher names none. Without the mount
-/// table a named engine is refused, and the refusal says that the table could
-/// not be read.
+/// Decide how the window reaches the helper on the decoy: `engine` is the
+/// engine a menu entry named with `--engine`, if any, `launcher` the socket
+/// the launcher handed the window, if any, and `program` the window's own
+/// program. A named engine is the menu entry's way in, which only a hidden
+/// session has: on the decoy it is refused, and the window opens only on the
+/// launcher's socket.
 #[must_use]
-pub fn decide(
-    engine: Option<PathBuf>,
-    launcher: Option<UnixStream>,
-    program: &Path,
-    mountinfo: Result<&[u8], String>,
-) -> Start {
+pub fn decide(engine: Option<PathBuf>, launcher: Option<UnixStream>, program: &Path) -> Start {
     if let Some(engine) = engine {
-        let mountinfo = match mountinfo {
-            Ok(mountinfo) => mountinfo,
-            Err(why) => {
-                return Start::Refuse(format!(
-                    "The window could not read the mount table ({why}), so it cannot tell that \
-                     it runs in a hidden session. It opens from a terminal: {}",
-                    gui_line(Some(&engine))
-                ));
-            }
-        };
-        let hidden = engine.is_absolute()
-            && engine
-                .parent()
-                .is_some_and(|root| root_is_hidden_overlay(mountinfo, root));
-        if hidden {
-            return Start::Pkexec { engine };
-        }
         return refuse(Some(&engine));
     }
     let beside = install_root(program).map(|root| engine_of(&root));
@@ -255,26 +226,6 @@ pub fn decide(
             engine: beside,
         },
         None => refuse(beside.as_deref()),
-    }
-}
-
-/// Whether the window takes itself for a hidden session from the start, by
-/// its own reading of `mountinfo` for the hidden volume of `engine`: where `/`
-/// is the overlay of a hidden session, and where the mount table could not be
-/// read, which leaves that untold. There it shows its Emergency control, and
-/// of its tools it offers at most a hidden session's (Verify, Rehearsal and
-/// Settings), never Discard Hidden Changes, Set Up Hidden Volume or
-/// Activation Options: the stricter end, as in a hidden session the control
-/// is the way out, and on the decoy it ends nothing that the person does not
-/// ask it to.
-#[must_use]
-pub fn emergency_from_start(engine: Option<&Path>, mountinfo: Result<&[u8], &str>) -> bool {
-    match (engine, mountinfo) {
-        (Some(engine), Ok(mountinfo)) => engine
-            .parent()
-            .is_some_and(|root| root_is_hidden_overlay(mountinfo, root)),
-        (_, Err(_)) => true,
-        (None, Ok(_)) => false,
     }
 }
 
@@ -342,103 +293,6 @@ pub fn take_launcher_socket() -> Option<UnixStream> {
         .ok()?;
     rustix::stdio::dup2_stdin(&null).ok()?;
     Some(UnixStream::from(std::os::fd::OwnedFd::from(file)))
-}
-
-/// Whether `/` is the overlay of a hidden session whose upper lies under
-/// `root`, read from `mountinfo` (`/proc/self/mountinfo`, byte for byte: a
-/// path in it may hold any byte, valid UTF-8 or not). The last mount on `/`
-/// is the one in view. Anything unexpected reads as no. The upper's path
-/// carries two escapes, as the engine reads it: the kernel's octal ones,
-/// and below them the backslashes the overlay's option syntax puts before a
-/// `,`, `:` or `\` of a layer's path.
-#[must_use]
-pub fn root_is_hidden_overlay(mountinfo: &(impl AsRef<[u8]> + ?Sized), root: &Path) -> bool {
-    let Some(entry) = mountinfo
-        .as_ref()
-        .split(|&b| b == b'\n')
-        .filter_map(MountLine::parse)
-        .rfind(|entry| entry.mount_point == b"/")
-    else {
-        return false;
-    };
-    if entry.fstype != b"overlay" {
-        return false;
-    }
-    entry
-        .super_options
-        .split(|&b| b == b',')
-        .filter_map(|option| option.strip_prefix(b"upperdir="))
-        .map(|upper| unescape_overlay(&unescape_octal(upper)))
-        .any(|upper| {
-            upper.starts_with(b"/") && Path::new(OsStr::from_bytes(&upper)).starts_with(root)
-        })
-}
-
-/// The fields of one mountinfo line the window reads.
-struct MountLine<'a> {
-    mount_point: Vec<u8>,
-    fstype: &'a [u8],
-    super_options: &'a [u8],
-}
-
-impl<'a> MountLine<'a> {
-    /// `id parent dev root mount-point options [optional...] - fstype source
-    /// super-options`, or `None` for a line of another shape.
-    fn parse(line: &'a [u8]) -> Option<Self> {
-        let fields: Vec<&[u8]> = line.split(|&b| b == b' ').collect();
-        let separator = fields.iter().position(|&field| field == b"-")?;
-        if separator < 6 || fields.len() < separator + 4 {
-            return None;
-        }
-        Some(Self {
-            mount_point: unescape_octal(fields[4]),
-            fstype: fields[separator + 1],
-            super_options: fields[separator + 3],
-        })
-    }
-}
-
-/// Undo the kernel's `\ooo` octal escapes of a mountinfo field, giving the
-/// bytes they stand for.
-fn unescape_octal(field: &[u8]) -> Vec<u8> {
-    let bytes = field;
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let octal = bytes
-            .get(i + 1..i + 4)
-            .filter(|digits| bytes[i] == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)))
-            .map(|d| {
-                u32::from(d[0] - b'0') * 64 + u32::from(d[1] - b'0') * 8 + u32::from(d[2] - b'0')
-            })
-            .and_then(|value| u8::try_from(value).ok());
-        match octal {
-            Some(byte) => {
-                out.push(byte);
-                i += 4;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// Undo the overlay option syntax's escapes: a backslash takes the next byte
-/// as it is.
-fn unescape_overlay(value: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(value.len());
-    let mut bytes = value.iter();
-    while let Some(&byte) = bytes.next() {
-        if byte == b'\\' {
-            out.push(bytes.next().copied().unwrap_or(b'\\'));
-        } else {
-            out.push(byte);
-        }
-    }
-    out
 }
 
 /// Start `engine helper --stdio` through `pkexec` (the one [`find_pkexec`]

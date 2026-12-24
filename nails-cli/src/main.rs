@@ -3,37 +3,23 @@
 
 //! # NAILS CLI Binary Entry Point
 //!
-//! Command-line interface binary for the nails overlay environment manager.
-//!
-//! The actual CLI logic is in lib.rs to allow for proper unit test coverage.
+//! The entry's verbs (`activate`, `check`, `deactivate`, `emergency`,
+//! `status`, `init` and the session's own) go to the entry before anything
+//! else runs: no clap, no configuration, no log, no environment snapshot, so
+//! the program the entry runs is the one the kexec matrix tests. Every other
+//! line is the CLI's (lib.rs).
 
-use nails::cli::{Cli, Commands, OutputSettings, execute_command};
-
-/// Whether a command may write a log file onto the hidden volume.
-///
-/// Only the commands that act on an attached hidden volume do. The commands
-/// that keep nothing they write (`status`, `verify`, `check` and its alias
-/// `activate --dry-run`, the `config` views, `transition`), `config set` and
-/// `config unset`, which write the configuration file alone, and `init` — which
-/// runs before the volume holds any NAILS structure — never create a log
-/// directory or file, so running them from the decoy or a download directory
-/// leaves nothing behind there. The attach gate is still the backstop: even a
-/// writing command logs to a file only when the hidden volume is really mounted.
-fn command_writes_logs(command: &Commands) -> bool {
-    match command {
-        Commands::Activate(args) => !args.dry_run,
-        Commands::Deactivate(_) | Commands::Emergency(_) | Commands::Discard(_) => true,
-        // The rehearsal steps act on the attached hidden volume; the status view
-        // only reads.
-        Commands::Rehearse(args) => !matches!(
-            args.step,
-            None | Some(nails::cli::args::RehearseStep::Status)
-        ),
-        _ => false,
-    }
-}
+use nails::cli::{Cli, execute_command};
+use std::ffi::OsString;
 
 fn main() -> std::process::ExitCode {
+    let mut args = std::env::args_os();
+    let arg0 = args.next().unwrap_or_default();
+    let rest: Vec<OsString> = args.collect();
+    if nails_kexec::entry::is_entry_line(&rest) {
+        return nails_kexec::entry::run(&arg0, &rest);
+    }
+
     // First, before parsing: no crash from here on may dump core onto the decoy.
     let core_dump_error = nails::cli::disable_core_dumps();
 
@@ -42,16 +28,9 @@ fn main() -> std::process::ExitCode {
     nails::cli::exit_code_catching_panics(|| run(core_dump_error))
 }
 
-/// Everything after the core-dump guard: the early paths, parsing, the root
-/// gate, logging and the command itself.
+/// Everything after the core-dump guard: parsing, the root gate, logging and
+/// the command itself.
 fn run(core_dump_error: Option<std::io::Error>) -> std::process::ExitCode {
-    // The emergency hot path and the soft-reboot transition step run here,
-    // before clap, the environment snapshot, the configuration and tracing exist,
-    // so a failed hidden volume or an unreadable configuration cannot stop them.
-    // The emergency command then prints and logs the result; the transition
-    // step ends the process itself. Any other command line is left untouched.
-    nails::cli::early::dispatch();
-
     // Read the environment exactly once. Every handler receives this snapshot,
     // and it is installed for the leaf helpers (the process runner, the
     // runtime-safety switch) that sit below every handler; nothing else reads
@@ -76,7 +55,7 @@ fn run(core_dump_error: Option<std::io::Error>) -> std::process::ExitCode {
     }
 
     // Resolve verbosity, colour and ASCII once, before anything prints.
-    let settings = OutputSettings::detect(&cli.global, &runtime_env);
+    let settings = nails::cli::OutputSettings::detect(&cli.global, &runtime_env);
     settings.install();
 
     // Refuse privileged commands run without root before logging is initialised
@@ -89,13 +68,12 @@ fn run(core_dump_error: Option<std::io::Error>) -> std::process::ExitCode {
     }
 
     // Diagnostics go to stderr for every command; stdout carries only the
-    // command's own output (under --json, its documented JSON).
-    let log_file = !cli.global.no_log_file && command_writes_logs(&cli.command);
-    nails::cli::logging::init_subscriber(&settings, log_file, cli.global.config.as_deref());
+    // command's own output (under --json, its documented JSON). No command
+    // left here writes a log file.
+    nails::cli::logging::init_subscriber(&settings);
 
-    // Route panics through tracing (the hidden-root log when one is active) and
-    // keep source paths and payloads off stderr, so a detached worker's crash
-    // never lands in the decoy journal. Installed after the subscriber exists.
+    // Route panics through tracing and keep source paths and payloads off
+    // stderr. Installed after the subscriber exists.
     nails::cli::install_panic_hook();
 
     if let Some(err) = core_dump_error {
@@ -103,49 +81,4 @@ fn run(core_dump_error: Option<std::io::Error>) -> std::process::ExitCode {
     }
 
     execute_command(cli, &settings, &runtime_env).to_exit_code()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use nails::cli::args::{ActivateArgs, VerifyArgs};
-
-    #[test]
-    fn writing_commands_enable_the_log_file() {
-        use nails::cli::args::DiscardArgs;
-        use std::path::PathBuf;
-
-        assert!(command_writes_logs(&Commands::Activate(
-            ActivateArgs::default()
-        )));
-        assert!(command_writes_logs(&Commands::Deactivate(
-            Default::default()
-        )));
-        assert!(command_writes_logs(&Commands::Discard(DiscardArgs {
-            target: PathBuf::from("/home"),
-            yes: true,
-            allow_decoy_storage: false,
-        })));
-    }
-
-    #[test]
-    fn read_only_and_setup_commands_never_create_log_files() {
-        use nails::cli::args::InitArgs;
-        use std::path::PathBuf;
-
-        assert!(!command_writes_logs(&Commands::Activate(ActivateArgs {
-            dry_run: true,
-            ..ActivateArgs::default()
-        })));
-        assert!(!command_writes_logs(&Commands::Verify(
-            VerifyArgs::default()
-        )));
-        assert!(!command_writes_logs(&Commands::Check(Default::default())));
-        assert!(!command_writes_logs(&Commands::Status(Default::default())));
-        assert!(!command_writes_logs(&Commands::Init(InitArgs {
-            path: PathBuf::from("/mnt/data"),
-            ..Default::default()
-        })));
-        assert!(!command_writes_logs(&Commands::Transition));
-    }
 }

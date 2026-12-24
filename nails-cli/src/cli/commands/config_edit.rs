@@ -139,12 +139,6 @@ fn human(applied: &Applied) -> String {
     } else {
         out.push_str(&format!("{path} is unchanged.\n"));
     }
-    if applied.written && applied.in_session {
-        out.push_str(
-            "The watcher and the sleep guard of this hidden session keep the settings\n\
-             it started with until the next activation.\n",
-        );
-    }
     out
 }
 
@@ -154,12 +148,11 @@ mod tests {
     use nails_core::config::edit::Change;
     use std::path::PathBuf;
 
-    fn applied(changes: Vec<Change>, written: bool, in_session: bool) -> Applied {
+    fn applied(changes: Vec<Change>, written: bool) -> Applied {
         Applied {
             path: PathBuf::from("/mnt/data/config/nails.toml"),
             changes,
             written,
-            in_session,
         }
     }
 
@@ -193,7 +186,7 @@ mod tests {
             change(None, removed()),
         ];
         assert_eq!(
-            human(&applied(changes, true, false)),
+            human(&applied(changes, true)),
             "\
 persona.mode = \"fresh-home\" (was \"shared-home\")
 persona.mode = \"fresh-home\" (was not set)
@@ -204,13 +197,8 @@ Wrote /mnt/data/config/nails.toml.
 "
         );
         assert_eq!(
-            human(&applied(vec![change(None, removed())], false, true)),
+            human(&applied(vec![change(None, removed())], false)),
             "persona.mode is not set\n/mnt/data/config/nails.toml is unchanged.\n"
-        );
-        let session = human(&applied(vec![change(None, fresh())], true, true));
-        assert!(
-            session.ends_with("keep the settings\nit started with until the next activation.\n"),
-            "{session}"
         );
     }
 

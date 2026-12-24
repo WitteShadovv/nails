@@ -128,7 +128,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         ..options
     };
     let operator = operator(env, &engine)?;
-    gate::admit(env, options.config, &engine)?;
+    gate::admit(env, &engine)?;
     let program = window_program(&engine)?;
     let helper = trusted_files(&engine, &program, trust_waived(env))?;
     let runtime = runtime_dir::find(env, &operator)?;
@@ -222,18 +222,6 @@ pub(crate) fn gui_line(engine: &Path) -> String {
         "sudo {} {COMMAND}",
         nails_core::next_step::shell_word(engine.as_os_str())
     )
-}
-
-/// The window's launcher in the hidden session for `engine`, when the window's
-/// program lies beside it: what an activation writes into the hidden root, a
-/// menu entry that runs the window and the polkit action of the helper the
-/// window then starts through pkexec.
-pub(crate) fn hidden_launcher(engine: &Path) -> Option<nails_core::session::WindowLauncher> {
-    let window = window_program(engine).ok()?;
-    Some(nails_core::session::WindowLauncher {
-        engine: engine.to_path_buf(),
-        window,
-    })
 }
 
 /// The command that starts the helper from `engine`, once `engine` and the

@@ -25,16 +25,6 @@ fn answered(kind: Kind, envelope: Value) -> Update {
 fn decoy() -> Model {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
-    model.apply(answered(
-        Kind::Check,
-        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
-            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
-    ));
     model
 }
 
@@ -257,16 +247,6 @@ fn lines_show_as_they_come() {
 fn enter_by_restart_is_offered_only_where_nails_kexec_lies() {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false);
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
-    model.apply(answered(
-        Kind::Check,
-        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
-            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
-    ));
     assert!(
         model
             .page()
@@ -286,14 +266,9 @@ fn enter_by_restart_is_offered_only_where_nails_kexec_lies() {
 #[test]
 fn a_hidden_session_never_offers_enter_by_restart() {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false)
-        .in_hidden_session(true)
+        .in_kexec_session(true)
         .offering_kexec(true);
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "hidden", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
     assert!(
         model
             .page()
@@ -380,7 +355,7 @@ fn an_unload_that_refused_shows_its_refusal() {
 
 #[test]
 fn a_hidden_session_never_unloads() {
-    let mut model = left_loaded().in_hidden_session(true);
+    let mut model = left_loaded().in_kexec_session(true);
     assert_eq!(model.page().action, None);
     assert_eq!(model.tool_action(text::KEXEC_CANCEL), None);
     assert!(model.page().question.is_none());
@@ -447,7 +422,7 @@ fn a_second_press_before_the_first_answer_asks_for_nothing() {
 
 #[test]
 fn a_hidden_session_never_checks_or_enters() {
-    let mut model = opened().in_hidden_session(true);
+    let mut model = opened().in_kexec_session(true);
     assert_eq!(model.tool_action(text::KEXEC_ENTER), None);
     assert_eq!(model.tool_action(text::KEXEC_CHECK), None);
     assert!(model.page().question.is_none());

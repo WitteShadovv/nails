@@ -31,8 +31,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use nails_api::Event;
-use nails_gui::client::{Answer, PlanData, ours};
+use nails_gui::client::{Answer, ours};
 use nails_gui::model::Model;
 use nails_gui::ui::{Controller, Hooks};
 use nails_gui::worker::{Ask, Kind, Update};
@@ -47,7 +46,6 @@ use support::fixture;
 const WIDTH: f32 = 480.0;
 const HEIGHT: f32 = 560.0;
 const NARROW: f32 = 360.0;
-const SHORT: f32 = 400.0;
 /// A pixel differs where one of its channels is further than this from the
 /// golden image's, and a page differs where more than `SPREAD` pixels do: room
 /// for the rounding of another processor, none for a layout that moved.
@@ -156,13 +154,15 @@ impl Drop for Win {
 }
 
 /// The window, opened for the engine as the tests open it, in a hidden
-/// session when `hidden`.
-fn open(hidden: bool) -> Win {
+/// session that `nails` entered when `session`.
+fn open(session: bool) -> Win {
     let app = AppWindow::new().expect("the window builds");
     let adapter = WINDOWS
         .with(|windows| windows.borrow().last().cloned())
         .expect("the window's adapter");
-    let model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_hidden_session(hidden);
+    let model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false)
+        .offering_kexec(!session)
+        .in_kexec_session(session);
     let controller = Controller::new(
         &app,
         model,
@@ -239,121 +239,29 @@ impl Win {
     }
 }
 
-fn status(place: &str) -> Value {
-    json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-        "place": place, "attention": null, "uptime_seconds": 7800,
-        "hidden_root": "/mnt/data", "hidden_root_mounted": true}})
-}
-
-/// The recorded check of a decoy that is not ready, read as ready: its
-/// failures and the warning that the engine runs off the decoy disk passed.
-fn ready_check() -> Value {
-    let mut recorded = fixture("check-decoy");
-    let data = &mut recorded["data"];
-    let (mut passed, mut warnings) = (0, 0);
-    for check in data["checks"].as_array_mut().expect("the checks") {
-        if check["status"] == "fail" || check["name"] == "binary-location" {
-            check["status"] = json!("pass");
-            if let Some(row) = check.as_object_mut() {
-                row.remove("remediation");
-                row.remove("allowable");
-            }
-        }
-        match check["status"].as_str() {
-            Some("pass") => passed += 1,
-            Some("warn") => warnings += 1,
-            _ => {}
-        }
-    }
-    data["ready"] = json!(true);
-    data["refusal"] = Value::Null;
-    data["summary"] = json!({"failed": 0, "passed": passed, "warnings": warnings});
-    recorded["ok"] = json!(true);
-    recorded
-}
-
-/// A decoy whose check settled on `check`.
-fn decoy(check: Value, exit: u8) -> Win {
+/// The decoy's main page.
+fn decoy() -> Win {
     let win = open(false);
     win.update(Update::Connected(ours()));
-    win.answered(Kind::Status, 0, fixture("status-decoy"));
-    win.answered(Kind::Check, exit, check);
     win
 }
 
-/// A hidden session's page, with the recorded settings its Emergency
-/// control reads.
-fn hidden() -> Win {
+/// A hidden session's page, its status in.
+fn session() -> Win {
     let win = open(true);
     win.update(Update::Connected(ours()));
-    win.answered(Kind::Status, 0, status("hidden"));
-    win.answered(Kind::Config, 0, fixture("config-show"));
+    win.answered(
+        Kind::SessionStatus,
+        0,
+        json!({"schema_version": 2, "command": "session_status", "ok": true,
+            "data": {"lines": ["The last entry arrived."], "code": 0}}),
+    );
     win
 }
 
-/// The activation of a ready decoy, asked: its question is open.
-fn activation_asked() -> Win {
-    let win = decoy(ready_check(), 0);
-    win.app.invoke_action_activated();
-    win.update(Update::Planned(PlanData::Activate(
-        serde_json::from_value(json!({"warning": null, "defaults_notice": null,
-            "builds_hidden_system": false, "token": "c".repeat(32)}))
-        .expect("an activation's plan"),
-    )));
-    win
-}
-
-/// The question before an activation whose plan, recorded from the real
-/// helper, starts with an advisory: hidden sessions' package database no
-/// longer follows the decoy's.
-fn activation_advisory() -> Win {
-    let win = decoy(ready_check(), 0);
-    win.app.invoke_action_activated();
-    let recorded = fixture("activate-plan-advisory");
-    win.update(Update::Planned(PlanData::Activate(
-        serde_json::from_value(recorded["data"].clone()).expect("an activation's plan"),
-    )));
-    win
-}
-
-/// The question before a deactivation, on its plan as the helper gives it:
-/// the computer powers off.
-fn deactivation_asked() -> Win {
-    let win = hidden();
-    win.app.invoke_action_activated();
-    let recorded = fixture("deactivate-plan");
-    win.update(Update::Planned(PlanData::Deactivate(
-        serde_json::from_value(recorded["data"].clone()).expect("a deactivation's plan"),
-    )));
-    win
-}
-
-/// The activation under way: four of its six steps streamed.
-fn activating() -> Win {
-    let win = activation_asked();
-    win.app.invoke_question_answered(true);
-    win.update(Update::Running(Kind::Apply));
-    let steps = [
-        ("runtime", "Staging the runtime"),
-        ("overlay", "Mounting the root overlay"),
-        ("mount_policy", "Applying the mount policy"),
-        ("mask_units", "Masking decoy units"),
-    ];
-    for (index, (phase, label)) in (1..).zip(steps) {
-        win.update(Update::Event(Event::Step {
-            phase: phase.to_string(),
-            label: label.to_string(),
-            index,
-            total: 6,
-        }));
-    }
-    wait_ms(250);
-    win
-}
-
-/// The tool of the session page's row `row` open on a hidden session.
+/// The tool of the decoy page's row `row` open.
 fn tool(row: i32) -> Win {
-    let win = hidden();
+    let win = decoy();
     win.app.invoke_link_activated(row);
     win
 }
@@ -363,37 +271,13 @@ type Page = (&'static str, fn() -> Win);
 
 /// The pages.
 const PAGES: &[Page] = &[
-    ("01-decoy-not-ready", not_ready),
-    ("02-decoy-ready-narrow", ready_narrow),
-    ("03-activate-question-narrow", activation_asked_narrow),
-    ("04-activating", activating),
-    ("05-logging-out", logging_out),
-    ("06-clean-up", clean_up),
-    ("07-hidden", hidden),
+    ("01-decoy", decoy),
+    ("02-decoy-narrow", decoy_narrow),
+    ("07-session", session),
     ("08-emergency-armed-narrow", emergency_armed),
     ("09-emergency-held-dark", emergency_held),
     ("10-verify-found", verify_found),
-    ("11-rehearsal-planting", planting),
-    ("12-settings-number", settings_number),
-    ("13-activate-question-advisory", activation_advisory),
-    (
-        "14-activate-question-advisory-narrow",
-        activation_advisory_narrow,
-    ),
-    (
-        "15-activate-question-advisory-short",
-        activation_advisory_short,
-    ),
-    ("16-deactivate-question", deactivation_asked),
-    ("17-deactivate-question-narrow", deactivation_asked_narrow),
-    ("18-deactivate-question-short", deactivation_asked_short),
-    (
-        "19-activate-question-advisory-short-scrolled",
-        activation_advisory_short_scrolled,
-    ),
     ("20-scan-an-image", scan_an_image),
-    ("21-set-up-narrow", set_up_narrow),
-    ("22-activation-options", activation_options),
 ];
 
 fn narrow(win: Win) -> Win {
@@ -401,80 +285,15 @@ fn narrow(win: Win) -> Win {
     win
 }
 
-/// At the window's least height.
-fn short(win: Win) -> Win {
-    win.resize_to(WIDTH, SHORT);
-    win
-}
-
-fn activation_advisory_narrow() -> Win {
-    narrow(activation_advisory())
-}
-
-fn activation_advisory_short() -> Win {
-    short(activation_advisory())
-}
-
-fn deactivation_asked_narrow() -> Win {
-    narrow(deactivation_asked())
-}
-
-fn deactivation_asked_short() -> Win {
-    short(deactivation_asked())
-}
-
-/// Its sentence read to the end from the keyboard: the page keys move the
-/// view from Cancel, where the focus starts, and stop at the end.
-fn activation_advisory_short_scrolled() -> Win {
-    let win = activation_advisory_short();
-    let _ = win.render();
-    for _ in 0..40 {
-        win.press_key(Key::PageDown);
-    }
-    win
-}
-
-/// A decoy that is not ready, as the recorded check found it.
-fn not_ready() -> Win {
-    decoy(fixture("check-decoy"), 1)
-}
-
-/// A ready decoy at the window's narrowest.
-fn ready_narrow() -> Win {
-    narrow(decoy(ready_check(), 0))
-}
-
-/// The question before an activation, at the window's narrowest.
-fn activation_asked_narrow() -> Win {
-    narrow(activation_asked())
-}
-
-/// Past the point of no return: the page takes no input, Close included.
-fn logging_out() -> Win {
-    let win = activating();
-    win.update(Update::Event(Event::PointOfNoReturn));
-    win
-}
-
-/// An activation that was interrupted, with its Clean Up.
-fn clean_up() -> Win {
-    let win = open(false);
-    win.update(Update::Connected(ours()));
-    win.answered(
-        Kind::Status,
-        0,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "decoy", "attention": "interrupted", "hidden_root": "/mnt/data",
-            "hidden_root_mounted": true,
-            "remediation": "Run `sudo /mnt/data/nails recover` to remove them"}}),
-    );
-    win
+/// The decoy's page at the window's narrowest.
+fn decoy_narrow() -> Win {
+    narrow(decoy())
 }
 
 /// The Emergency control after the keyboard's first press, at the window's
 /// narrowest: its longest label.
 fn emergency_armed() -> Win {
-    let win = narrow(hidden());
+    let win = narrow(session());
     win.tab_to("Emergency");
     win.press_key(Key::Return);
     win
@@ -482,7 +301,7 @@ fn emergency_armed() -> Win {
 
 /// The Emergency control held for half its time, in the dark scheme.
 fn emergency_held() -> Win {
-    let win = hidden();
+    let win = session();
     win.app.global::<Adw>().set_dark(true);
     let _ = win.render();
     let position = LogicalPosition::new(40.0, 23.0);
@@ -505,16 +324,6 @@ fn verify_found() -> Win {
     win
 }
 
-/// The rehearsal while it plants: a busy page.
-fn planting() -> Win {
-    let win = tool(1);
-    win.answered(Kind::Rehearse, 0, fixture("rehearse-status-none"));
-    win.app.invoke_action_activated();
-    win.update(Update::Running(Kind::Rehearse));
-    wait_ms(200);
-    win
-}
-
 /// Scan an Image, with the examiner's view on and both paths typed.
 fn scan_an_image() -> Win {
     let win = tool(0);
@@ -522,30 +331,6 @@ fn scan_an_image() -> Win {
     win.app.invoke_field_edited("/mnt/decoy".into());
     win.app.invoke_switch_toggled(true);
     win.app.invoke_field2_edited("/mnt/decoy.img".into());
-    win
-}
-
-/// Set Up on a ready decoy, its layout switch first, at the window's
-/// narrowest.
-fn set_up_narrow() -> Win {
-    let win = narrow(decoy(ready_check(), 0));
-    win.app.invoke_link_activated(3);
-    win
-}
-
-/// Activation Options on a ready decoy, a flake typed.
-fn activation_options() -> Win {
-    let win = decoy(ready_check(), 0);
-    win.app.invoke_link_activated(4);
-    win.app.invoke_field_edited("/srv/flake#decoy".into());
-    win
-}
-
-/// Settings: a number's page, its field and its facts.
-fn settings_number() -> Win {
-    let win = tool(2);
-    win.answered(Kind::Config, 0, fixture("config-show"));
-    win.app.invoke_choice_activated(3);
     win
 }
 

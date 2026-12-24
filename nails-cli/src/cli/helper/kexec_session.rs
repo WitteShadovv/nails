@@ -235,14 +235,14 @@ pub(crate) fn end(seam: &Arc<dyn Seam>, events: &mut EventOut) -> Answer {
 }
 
 /// The window's Emergency in such a session: `emergency`, then the
-/// helper's own power-off. `None` outside one, where the engine's own
-/// emergency runs.
-pub(crate) fn emergency(seam: &dyn Seam, events: &mut EventOut) -> Option<Answer> {
+/// helper's own power-off. Refused outside one, where no session exists to
+/// end.
+pub(crate) fn emergency(seam: &dyn Seam, events: &mut EventOut) -> Answer {
     if !seam.in_session() {
-        return None;
+        return refused(EMERGENCY);
     }
     power_off_now(seam, Some(events));
-    Some(not_powered_off(EMERGENCY))
+    not_powered_off(EMERGENCY)
 }
 
 #[cfg(test)]

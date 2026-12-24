@@ -20,24 +20,14 @@ fn answered(kind: Kind, envelope: Value) -> Update {
     Update::Answered(kind, Answer { exit, envelope })
 }
 
-fn settled(model: &mut Model, place: &str) {
+fn settled(model: &mut Model) {
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": place, "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
-    model.apply(answered(
-        Kind::Check,
-        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
-            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
-    ));
 }
 
 /// The decoy's window with the install page open.
 fn opened() -> Model {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
-    settled(&mut model, "decoy");
+    settled(&mut model);
     let index = model
         .page()
         .links
@@ -65,7 +55,7 @@ fn installed(model: &mut Model, source: &str) -> Option<Ask> {
 #[test]
 fn the_install_is_offered_only_on_the_decoy_beside_nails_kexec() {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false);
-    settled(&mut model, "decoy");
+    settled(&mut model);
     assert!(
         model
             .page()
@@ -74,9 +64,9 @@ fn the_install_is_offered_only_on_the_decoy_beside_nails_kexec() {
             .all(|link| link.tool != ToolKind::KexecInit)
     );
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false)
-        .in_hidden_session(true)
+        .in_kexec_session(true)
         .offering_kexec(true);
-    settled(&mut model, "hidden");
+    settled(&mut model);
     assert!(
         model
             .page()
@@ -206,7 +196,7 @@ fn a_helper_that_refused_the_install_says_why() {
 
 #[test]
 fn a_hidden_session_never_installs() {
-    let mut model = opened().in_hidden_session(true);
+    let mut model = opened().in_kexec_session(true);
     model.edited("/etc/nixos#hidden");
     assert_eq!(model.page().action, None);
     assert_eq!(model.tool_action(text::KEXEC_INIT_ACTION), None);

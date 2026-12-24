@@ -3,19 +3,16 @@
 
 //! The emergency while the helper is busy with a long request.
 //!
-//! The helper serves one request at a time, and a verify or a rehearsal's
-//! scan can keep it busy for minutes: an emergency fired meanwhile reaches
-//! its pipe at once, but the helper reads it only once that request is
-//! answered. The window does not wait for that: once its grace has passed
-//! (the real one, [`HELPER_GRACE`]), it asks for the power-off of its own,
-//! here through a stand-in for `systemctl` (no test reaches a real power
-//! action). So while the request runs, the control powers off whatever the
-//! settings say, the recorded ones a return to the decoy, and the page says
-//! so before it is used. Each test holds the helper on a verify or a scan
-//! for longer than the grace and shows the power-off asked for while the
-//! helper is still busy, and the engine's emergency, a power-off too, read
-//! only after it. Run with `--no-capture`, each prints how long each step
-//! took.
+//! The helper serves one request at a time, and a request of the session's
+//! pages can keep it busy: an emergency fired meanwhile reaches its pipe at
+//! once, but the helper reads it only once that request is answered. The
+//! window does not wait for that: once its grace has passed (the real one,
+//! [`HELPER_GRACE`]), it asks for the power-off of its own, here through a
+//! stand-in for `systemctl` (no test reaches a real power action). The test
+//! holds the helper on the session's disk list for longer than the grace and
+//! shows the power-off asked for while the helper is still busy, and the
+//! engine's emergency, a power-off too, read only after it. Run with
+//! `--no-capture`, it prints how long each step took.
 
 mod screen;
 mod support;
@@ -33,7 +30,7 @@ use nails_gui::text;
 use nails_gui::worker::{Connect, Kind, Update, Worker, spawn};
 use screen::Screen;
 use serde_json::{Value, json};
-use support::{FakeHelper, FakePowerOff, fixture, hello_answer, result};
+use support::{FakeHelper, FakePowerOff, hello_answer, result};
 use wired::{PATIENCE, hold};
 
 /// How long the helper stays on the long request: well past the grace, and
@@ -43,9 +40,8 @@ const LONG: Duration = Duration::from_secs(8);
 /// When the helper read each request, after it started.
 type Seen = Receiver<(Request, Instant)>;
 
-/// A hidden session's helper that answers the status, the settings, a
-/// rehearsal's status and the emergency at once, and `long` only after
-/// [`LONG`].
+/// A hidden session's helper that answers its status and the emergency at
+/// once, and `long` only after [`LONG`].
 fn busy_helper(
     long: fn(&Op) -> bool,
     answer: Value,
@@ -56,14 +52,12 @@ fn busy_helper(
         let id = request.id;
         Some(match &request.op {
             Op::Hello(hello) => vec![hello_answer(id, hello)],
-            Op::Status => vec![result(
+            Op::SessionStatus => vec![result(
                 id,
                 0,
-                json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-                    "place": "hidden", "attention": null, "hidden_root": "/mnt/data"}}),
+                json!({"schema_version": 2, "command": "session_status", "ok": true,
+                    "data": {"lines": ["The last entry arrived."], "code": 0}}),
             )],
-            Op::ConfigShow(_) => vec![result(id, 0, fixture("config-show"))],
-            Op::RehearseStatus => vec![result(id, 0, fixture("rehearse-status-planted"))],
             Op::Emergency(_) => vec![result(
                 EMERGENCY_ID,
                 0,
@@ -99,7 +93,7 @@ impl Window {
             let _ = tell.send(update);
         });
         let model =
-            Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_hidden_session(true);
+            Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_kexec_session(true);
         let screen = Screen::with_emergency(
             model,
             Box::new(move |firing| {
@@ -168,13 +162,7 @@ fn fire_while_busy(window: &Window, seen: &Seen, what: &str) {
         !matches!(op, Op::Emergency(_)),
         "the long request reached the helper first: {op:?}"
     );
-    // Before it is used, the page and the control say it powers off, though
-    // the settings say to return.
-    let said = format!("Power off, {}", text::EMERGENCY_BUSY);
-    let row = window
-        .screen
-        .find_with(text::FACT_EMERGENCY, AccessibleRole::ListItem);
-    assert_eq!(row.accessible_description().as_deref(), Some(said.as_str()));
+    // Before it is used, the control says it powers off.
     let control = window
         .screen
         .find_with(text::EMERGENCY, AccessibleRole::Button);
@@ -222,37 +210,18 @@ fn fire_while_busy(window: &Window, seen: &Seen, what: &str) {
 }
 
 #[test]
-fn an_emergency_during_a_long_scan_powers_off_without_waiting_for_it() {
+fn an_emergency_during_a_long_request_powers_off_without_waiting_for_it() {
     let (stream, _helper, seen) = busy_helper(
-        |op| matches!(op, Op::RehearseScan(_)),
-        fixture("rehearse-scan-blind"),
+        |op| matches!(op, Op::SessionMedia),
+        json!({"schema_version": 2, "command": "session_media", "ok": true,
+            "data": {"lines": [], "code": 0}}),
     );
     let power_off = FakePowerOff::new("exit 0");
     let window = Window::new(Connect::Stream(stream), &power_off);
-    window.pump_until(|update| matches!(update, Update::Answered(Kind::Config, _)));
-    window.press(text::REHEARSAL);
-    window.pump_until(|update| matches!(update, Update::Answered(Kind::Rehearse, _)));
-    window.press(text::SCAN);
-    window.pump_until(|update| *update == Update::Running(Kind::Rehearse));
-    assert_eq!(next(&seen).0, Op::Status);
-    assert!(matches!(next(&seen).0, Op::ConfigShow(_)));
-    assert_eq!(next(&seen).0, Op::RehearseStatus);
-    fire_while_busy(&window, &seen, "scan");
-    assert_eq!(power_off.calls(), ["poweroff --no-ask-password"]);
-}
-
-#[test]
-fn an_emergency_during_a_long_verify_powers_off_without_waiting_for_it() {
-    let (stream, _helper, seen) =
-        busy_helper(|op| matches!(op, Op::Verify(_)), fixture("verify-clean"));
-    let power_off = FakePowerOff::new("exit 0");
-    let window = Window::new(Connect::Stream(stream), &power_off);
-    window.pump_until(|update| matches!(update, Update::Answered(Kind::Config, _)));
-    window.press(text::VERIFY);
-    window.press(text::DEEP_SCAN);
-    window.pump_until(|update| *update == Update::Running(Kind::Verify));
-    assert_eq!(next(&seen).0, Op::Status);
-    assert!(matches!(next(&seen).0, Op::ConfigShow(_)));
-    fire_while_busy(&window, &seen, "deep verify");
+    window.pump_until(|update| matches!(update, Update::Answered(Kind::SessionStatus, _)));
+    window.press(text::SESSION_MEDIA);
+    window.pump_until(|update| *update == Update::Running(Kind::SessionMedia));
+    assert_eq!(next(&seen).0, Op::SessionStatus);
+    fire_while_busy(&window, &seen, "disk list");
     assert_eq!(power_off.calls(), ["poweroff --no-ask-password"]);
 }

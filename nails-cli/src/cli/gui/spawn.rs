@@ -106,7 +106,7 @@ pub(super) fn start(
 
     let mut child = Command::new(&window.program);
     child
-        .arg0(nails_core::session::window_launcher::APP_ID)
+        .arg0(nails_api::window_env::APP_ID)
         .env_clear()
         .envs(window.vars)
         .current_dir("/")

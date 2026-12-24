@@ -10,9 +10,7 @@
 //! it: each line, a refusal with its identifier, its text and its remedy.
 //! Its rows open End Session, Emergency and Removable Media
 //! ([`super::tools::session`]). The Emergency control shows on every page
-//! and powers off: the helper runs `nails-kexec emergency` there. The
-//! window asks the engine nothing of its own: no status, no check, no
-//! setting.
+//! and powers off: the helper runs `nails emergency` there.
 //!
 //! Fail closed: an end that did not begin, or whose helper went before it
 //! answered, makes the window fire its own Emergency too
@@ -36,24 +34,7 @@ impl Model {
     #[must_use]
     pub fn in_kexec_session(mut self, kexec: bool) -> Self {
         self.in_kexec_session = kexec;
-        self.in_hidden_session |= kexec;
         self
-    }
-
-    /// `asks` in the terms of a session `nails-kexec` entered, which asks
-    /// the engine nothing: its status is that program's, and no check or
-    /// setting applies. Elsewhere `asks` as they are.
-    pub(super) fn in_session_terms(&self, asks: Vec<Ask>) -> Vec<Ask> {
-        if !self.in_kexec_session {
-            return asks;
-        }
-        asks.into_iter()
-            .filter_map(|ask| match ask {
-                Ask::Status => Some(self.status_ask()),
-                Ask::Check(_) | Ask::ConfigShow => None,
-                ask => Some(ask),
-            })
-            .collect()
     }
 
     /// Fail closed on the answer of a `kind` request: an end that did not
@@ -92,14 +73,11 @@ impl Model {
             .then_some(Ask::Session(SessionAsk::Unfence(identity)))
     }
 
-    /// The ask that brings the session's page up to date: the engine's
-    /// status, or in a session `nails-kexec` entered, that program's.
-    pub(super) fn status_ask(&self) -> Ask {
-        if self.in_kexec_session {
-            Ask::Session(SessionAsk::Status)
-        } else {
-            Ask::Status
-        }
+    /// The ask that brings the main page up to date: in a hidden session,
+    /// its status; on the decoy, whose main page reads nothing, none.
+    pub(super) fn status_ask(&self) -> Option<Ask> {
+        self.in_kexec_session
+            .then_some(Ask::Session(SessionAsk::Status))
     }
 
     /// The page of a session `nails-kexec` entered: its status, and the
@@ -122,7 +100,7 @@ impl Model {
             (self.running == Some(Kind::SessionStatus)).then(|| text::SESSION_READING.to_string());
         // The pages open whatever the status said: End and Emergency are
         // the ways out.
-        page.links = self.links(crate::envelope::Place::Hidden);
+        page.links = self.links();
         page
     }
 

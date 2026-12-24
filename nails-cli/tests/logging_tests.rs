@@ -13,6 +13,5 @@ use nails::cli::output::OutputSettings;
 /// and no output mode: the console is on stderr for every command.
 #[test]
 fn init_subscriber_takes_resolved_output_settings() {
-    let _: fn(&OutputSettings, bool, Option<&std::path::Path>) =
-        nails::cli::logging::init_subscriber;
+    let _: fn(&OutputSettings) = nails::cli::logging::init_subscriber;
 }

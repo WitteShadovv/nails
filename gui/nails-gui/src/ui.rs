@@ -11,9 +11,6 @@
 //! can stand in for the worker. The Emergency control's gesture fires the
 //! emergency from its input event, through a function that only signals
 //! ([`crate::emergency::Emergency::fire`]), before the page is drawn again.
-//! While the page is that of a switch the window waits for, a timer of the
-//! controller's runs, and once [`SWITCH_OVERDUE`] passed it tells the model
-//! that the switch did not come.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -22,10 +19,7 @@ use nails_api::CheckOutcome;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::emergency::Finish;
-use crate::model::{
-    ActionKind, Asker, CheckView, Effect, Field, Model, Page, SWITCH_OVERDUE, View,
-};
-use crate::text;
+use crate::model::{ActionKind, CheckView, Effect, Field, Model, Page, View};
 use crate::worker::{Ask, Update};
 use crate::{AppWindow, CheckLine, Fact, Outcome, RowGroup, StepLine, ToolLink};
 
@@ -49,10 +43,6 @@ pub struct Controller {
     hooks: Hooks,
     /// The controller itself, for its timer to call back.
     me: Weak<RefCell<Controller>>,
-    /// Times the switch whose page shows.
-    switch_timer: slint::Timer,
-    /// Whether the timer runs for the page that shows.
-    timing_switch: bool,
     /// The page drawn last, whose focus goes back to the page's start when
     /// another one replaces it, and the page of a tool it was.
     view: View,
@@ -68,8 +58,6 @@ impl Controller {
             model,
             hooks,
             me: Weak::new(),
-            switch_timer: slint::Timer::default(),
-            timing_switch: false,
             view: View::default(),
             subpage: None,
         }));
@@ -109,14 +97,6 @@ impl Controller {
         self.refresh();
     }
 
-    /// Ask for a plan, whose question `asker` words once it holds: what a
-    /// screen of an operation the engine confirms first calls.
-    pub fn plan(&mut self, plan: crate::client::Plan, asker: Asker) {
-        let ask = self.model.plan(plan, asker);
-        (self.hooks.ask)(ask);
-        self.refresh();
-    }
-
     /// The page drawn now.
     #[must_use]
     pub fn page(&self) -> Page {
@@ -137,35 +117,7 @@ impl Controller {
         }
     }
 
-    /// Draw the page, and time the switch it waits for, if any: a timer
-    /// starts when such a page comes, and stops when it goes.
     fn refresh(&mut self) {
-        match (self.model.switch_pending(), self.timing_switch) {
-            (true, false) => {
-                self.timing_switch = true;
-                self.model.set_switch_overdue(false);
-                let me = self.me.clone();
-                self.switch_timer
-                    .start(slint::TimerMode::SingleShot, SWITCH_OVERDUE, move || {
-                        if let Some(controller) = me.upgrade() {
-                            controller.borrow_mut().overdue();
-                        }
-                    });
-            }
-            (false, true) => {
-                self.timing_switch = false;
-                self.switch_timer.stop();
-                self.model.set_switch_overdue(false);
-            }
-            _ => {}
-        }
-        self.draw();
-    }
-
-    fn overdue(&mut self) {
-        if self.timing_switch {
-            self.model.set_switch_overdue(true);
-        }
         self.draw();
     }
 
@@ -193,16 +145,6 @@ impl Controller {
     fn escape(&mut self) {
         let effect = self.model.escape();
         self.effect(effect);
-        self.refresh();
-    }
-
-    fn allow(&mut self, index: usize) {
-        self.model.allow(index);
-        self.refresh();
-    }
-
-    fn typed(&mut self, typed: &str) {
-        self.model.typed(typed);
         self.refresh();
     }
 
@@ -279,18 +221,6 @@ fn wire(window: &AppWindow, controller: &Rc<RefCell<Controller>>) {
     window.on_escape_pressed(move || {
         if let Some(controller) = weak.upgrade() {
             controller.borrow_mut().escape();
-        }
-    });
-    let weak = Rc::downgrade(controller);
-    window.on_allow_requested(move |index| {
-        if let (Some(controller), Ok(index)) = (weak.upgrade(), usize::try_from(index)) {
-            controller.borrow_mut().allow(index);
-        }
-    });
-    let weak = Rc::downgrade(controller);
-    window.on_question_typed(move |typed| {
-        if let Some(controller) = weak.upgrade() {
-            controller.borrow_mut().typed(&typed);
         }
     });
     let weak = Rc::downgrade(controller);
@@ -518,12 +448,7 @@ fn check_line(check: &CheckView) -> CheckLine {
         word: check.word.as_str().into(),
         message: check.message.as_str().into(),
         fix: check.fix.as_str().into(),
-        allow: if check.allow.is_some() {
-            text::ALLOW
-        } else {
-            ""
-        }
-        .into(),
+        allow: SharedString::new(),
     }
 }
 

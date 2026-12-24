@@ -17,11 +17,6 @@ Options:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
-  -y, --yes
-          Proceed without the confirmation prompt
-
-          Deactivation ends the hidden session. Without this flag it prompts on a terminal and refuses to run without one.
-
   -v, --verbose...
           More diagnostics on stderr: -v for debug, -vv for trace
 
@@ -50,15 +45,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-WHAT HAPPENS:
-  In the hidden session, deactivation stops every hidden program in order and
-  powers the machine off. A hidden session never goes back to the decoy: the
-  kernel that ran it ends with it. Leave the machine off for a few minutes
-  before you hand it over. Deactivation refuses while a program blocks
-  shutdown; `emergency` does not wait for it.
-
 EXAMPLES:
-  nails deactivate                    End the session and power off
-  nails deactivate -y                 Skip the confirmation prompt
+  sudo nails deactivate               In the hidden session: end it, power off
 
 ----- stderr -----

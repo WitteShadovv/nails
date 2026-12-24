@@ -207,28 +207,10 @@ fn run_json(config: &std::path::Path, args: &[&str]) -> (i32, Value) {
 #[test]
 fn every_envelope_is_version_two() {
     let (_dir, config) = isolated_config();
-    for args in [vec!["status"], vec!["verify"], vec!["config", "path"]] {
+    for args in [vec!["verify"], vec!["config", "path"]] {
         let (_code, value) = run_json(&config, &args);
         assert_eq!(value["schema_version"], 2, "{value}");
     }
-}
-
-#[test]
-fn status_json_matches_the_schema_with_place_and_attention() {
-    let (_dir, config) = isolated_config();
-    let (code, value) = run_json(&config, &["status"]);
-
-    assert_eq!(code, 0, "status on a clean decoy exits 0: {value}");
-    assert_valid("status", &value);
-    assert_eq!(value["command"], "status");
-    assert_eq!(value["ok"], true);
-    // The version-1 posture/session/state/state_source are gone.
-    assert_eq!(value["data"]["place"], "decoy", "{value}");
-    assert!(value["data"]["attention"].is_null(), "{value}");
-    assert!(value["data"].get("posture").is_none(), "{value}");
-    assert!(value["data"].get("session").is_none(), "{value}");
-    assert!(value["data"].get("state").is_none(), "{value}");
-    assert!(value["data"].get("state_source").is_none(), "{value}");
 }
 
 #[test]
@@ -260,41 +242,6 @@ fn config_path_is_one_envelope() {
 }
 
 #[test]
-fn check_json_matches_the_schema() {
-    // The isolated hidden root is a plain folder, so the attach gate refuses the
-    // readiness check (exit 4); `check` still emits one readiness envelope of its
-    // schema, which is what the contract covers. `--overlay-only` keeps the run
-    // off the hidden-NixOS build checks so it is the same on every host.
-    let (_dir, config) = isolated_config();
-    let (code, value) = run_json(&config, &["check", "--overlay-only"]);
-
-    assert_eq!(
-        code, 4,
-        "a folder root refuses the readiness check: {value}"
-    );
-    assert_valid("check", &value);
-    assert_eq!(value["command"], "check");
-    // A refused check is exit 4, so the envelope is not ok; the readiness report
-    // still rides in data.
-    assert_eq!(value["ok"], false, "{value}");
-    assert!(value["data"]["checks"].is_array(), "{value}");
-}
-
-#[test]
-fn rehearse_json_matches_the_schema() {
-    // With nothing planted, the guided status is a clean exit-0 envelope naming
-    // the first step; it reads the rehearsal state only, so a folder root is fine.
-    let (_dir, config) = isolated_config();
-    let (code, value) = run_json(&config, &["rehearse"]);
-
-    assert_eq!(code, 0, "the guided status exits 0: {value}");
-    assert_valid("rehearse", &value);
-    assert_eq!(value["command"], "rehearse");
-    assert_eq!(value["ok"], true, "{value}");
-    assert_eq!(value["data"]["phase"], "none", "{value}");
-}
-
-#[test]
 fn a_config_load_failure_is_one_error_envelope_on_stdout() {
     // A missing explicit config is a pre-dispatch failure; under --json it is
     // one error envelope on stdout, not plain text on stderr.
@@ -304,7 +251,7 @@ fn a_config_load_failure_is_one_error_envelope_on_stdout() {
         .arg("--no-log-file")
         .arg("--config")
         .arg(&missing)
-        .args(["status", "--json"])
+        .args(["verify", "--json"])
         .output()
         .unwrap();
 
@@ -313,9 +260,9 @@ fn a_config_load_failure_is_one_error_envelope_on_stdout() {
     let value: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
         panic!("config failure must be one JSON doc on stdout ({e}): {stdout}")
     });
-    assert_valid("status", &value);
+    assert_valid("verify", &value);
     assert_eq!(value["schema_version"], 2);
-    assert_eq!(value["command"], "status");
+    assert_eq!(value["command"], "verify");
     assert_eq!(value["ok"], false);
     assert_eq!(value["error"]["code"], "config");
     // The error body carries a typed next step field, null here.
@@ -330,83 +277,15 @@ fn a_config_load_failure_is_one_error_envelope_on_stdout() {
 }
 
 #[test]
-fn activate_json_is_one_envelope_not_a_stream() {
-    // Off a terminal without -y, activate refuses at the confirmation gate
-    // before staging anything: one envelope on stdout, never a line stream.
-    let dir = tempfile::tempdir().unwrap();
-    let hidden_root = dir.path().join("hidden-volume");
-    std::fs::create_dir_all(&hidden_root).unwrap();
-    let config_path = dir.path().join("nails.toml");
-    let mut file = std::fs::File::create(&config_path).unwrap();
-    writeln!(file, "hidden_volume_root = \"{}\"", hidden_root.display()).unwrap();
-
-    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"))
-        .arg("--no-log-file")
-        .arg("--config")
-        .arg(&config_path)
-        .args(["activate", "--json"])
-        .output()
-        .unwrap();
-
-    assert_eq!(output.status.code(), Some(2));
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(
-        stdout.trim().lines().count(),
-        1,
-        "exactly one envelope line: {stdout}"
-    );
-    let value: Value = serde_json::from_str(stdout.trim())
-        .unwrap_or_else(|e| panic!("activate --json must be one JSON doc ({e}): {stdout}"));
-    assert_valid("activate", &value);
-    assert_eq!(value["schema_version"], 2);
-    assert_eq!(value["command"], "activate");
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], "needs_confirmation");
-}
-
-#[test]
 fn a_usage_error_is_one_error_envelope_on_stdout() {
     // An unknown flag for a known command is a usage error; under --json it is
     // one error envelope naming that command, on stdout, with exit 2.
     let (_dir, config) = isolated_config();
-    let (code, value) = run_json(&config, &["status", "--not-a-real-flag"]);
+    let (code, value) = run_json(&config, &["verify", "--not-a-real-flag"]);
 
     assert_eq!(code, 2, "a usage error exits 2: {value}");
-    assert_valid("status", &value);
-    assert_eq!(value["command"], "status");
+    assert_valid("verify", &value);
+    assert_eq!(value["command"], "verify");
     assert_eq!(value["ok"], false);
     assert_eq!(value["error"]["code"], "usage");
-}
-
-#[test]
-fn the_root_gate_is_one_error_envelope_on_stdout() {
-    // The integration binary carries `test-hooks`, so the root gate is off by
-    // default; NAILS_TEST_ENFORCE_ROOT turns it on. The sandbox runs
-    // unprivileged, so a privileged command under --json prints one needs_root
-    // envelope on stdout and exits 5 before touching anything.
-    let (_dir, config) = isolated_config();
-    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"))
-        .arg("--no-log-file")
-        .arg("--config")
-        .arg(&config)
-        .env("NAILS_TEST_ENFORCE_ROOT", "1")
-        .args(["activate", "--json"])
-        .output()
-        .expect("run activate --json unprivileged");
-
-    assert_eq!(output.status.code(), Some(5), "needs root => exit 5");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let value: Value = serde_json::from_str(stdout.trim())
-        .unwrap_or_else(|e| panic!("root gate must be one JSON doc on stdout ({e}): {stdout}"));
-    assert_valid("activate", &value);
-    assert_eq!(value["command"], "activate");
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], "needs_root");
-    assert!(
-        value["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("must run as root"),
-        "{value}"
-    );
 }
