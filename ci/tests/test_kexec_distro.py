@@ -437,6 +437,18 @@ class ProbeTest(unittest.TestCase):
             with self.assertRaises(kexec_distro.CellFailed):
                 kexec_distro.daily_closing(silent)
 
+    def test_the_check_of_a_held_volume_must_refuse_the_desktops_mount(self) -> None:
+        kexec_distro.daily_refused(
+            "ready    volume: open\nrefused  mount-elsewhere: the volume is mounted at"
+        )
+        for other in (
+            "refused  volume-busy: a program holds it",
+            "ready    mount-elsewhere: nothing",
+            "",
+        ):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.daily_refused(other)
+
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec
 

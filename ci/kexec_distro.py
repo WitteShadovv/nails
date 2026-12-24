@@ -2595,6 +2595,14 @@ def daily_closing(output: str) -> list[str]:
     return commands
 
 
+def daily_refused(output: str) -> None:
+    """The check of a held volume must refuse it for the desktop's mount."""
+    if not re.search(r"^refused +mount-elsewhere: ", output, re.M):
+        raise CellFailed(
+            f"check does not refuse a volume mounted elsewhere too: {output.strip()}"
+        )
+
+
 def daily_left(vm: VM) -> str:
     """What of the volume is open or mounted, in any mount namespace."""
     return vm.ssh(
@@ -2605,8 +2613,8 @@ def daily_left(vm: VM) -> str:
 
 def daily_held(vm: VM, work: Path) -> None:
     """The daily line with ``check`` while the desktop mounts the volume as
-    soon as it is open: the line cannot close it, and the commands it prints
-    then do."""
+    soon as it is open: the check refuses, the line cannot close the volume,
+    and the commands it prints then do."""
     vm.must(
         f"mkdir -p {DESKTOP}; nohup sh -c 'for i in $(seq 1200); do "
         f"[ -e /dev/mapper/data ] && mount /dev/mapper/data {DESKTOP} && exit; "
@@ -2615,6 +2623,7 @@ def daily_held(vm: VM, work: Path) -> None:
     done = vm.ssh(f"{daily_command('check')} 2>&1", timeout=600)
     (work / "daily-held.log").write_text(done.stdout)
     log("the daily line with a held volume", done.stdout.strip())
+    daily_refused(done.stdout)
     for command in daily_closing(done.stdout):
         vm.must(f"runuser -l op -c {shlex.quote(command)}")
     if left := daily_left(vm).strip():
