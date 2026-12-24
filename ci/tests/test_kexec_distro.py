@@ -511,5 +511,49 @@ class BtrfsTimesTest(unittest.TestCase):
         self.assertEqual(found, {"/etc/x y", "/", "/home/op/.bashrc"})
 
 
+class Mirror(kexec_distro.VM):
+    """A machine whose package setup fails a number of times."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.ran: list[str] = []
+
+    def must(self, command: str, timeout: int = 900, stdin: str | None = None) -> str:
+        self.ran.append(command)
+        if self.failures:
+            self.failures -= 1
+            raise kexec_distro.CellFailed("`install` ended with 1")
+        return ""
+
+    def ssh(
+        self, command: str, timeout: int = 900, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        self.ran.append(command)
+        return subprocess.CompletedProcess([], 0, "", "")
+
+
+class SetupPackagesTest(unittest.TestCase):
+    def test_a_failed_try_cleans_waits_and_is_taken_again(self) -> None:
+        vm = Mirror(2)
+        waits: list[float] = []
+        kexec_distro.setup_packages(vm, "install", "clean", waits.append)
+        self.assertEqual(vm.ran, ["install", "clean", "install", "clean", "install"])
+        self.assertEqual(waits, [30, 90])
+
+    def test_a_good_first_try_runs_once(self) -> None:
+        vm = Mirror(0)
+        waits: list[float] = []
+        kexec_distro.setup_packages(vm, "install", "clean", waits.append)
+        self.assertEqual((vm.ran, waits), (["install"], []))
+
+    def test_three_failed_tries_name_the_mirror(self) -> None:
+        vm = Mirror(3)
+        waits: list[float] = []
+        with self.assertRaisesRegex(kexec_distro.CellFailed, "^setup failed: mirror"):
+            kexec_distro.setup_packages(vm, "install", "clean", waits.append)
+        self.assertEqual(vm.ran.count("install"), 3)
+        self.assertEqual(waits, [30, 90])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -85,7 +85,7 @@ import sys
 import tarfile
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -1260,6 +1260,35 @@ class CellFailed(Exception):
     """The cell failed, and why."""
 
 
+#: The seconds waited after each failed try of the package setup but the last.
+SETUP_WAITS = (30, 90)
+
+
+def setup_packages(
+    vm: VM, command: str, clean: str, wait: Callable[[float], None] = time.sleep
+) -> None:
+    """Install the cell's packages, before NAILS is on the machine.
+
+    A distribution mirror fails now and then, so a failed try is taken again,
+    three in all, with the package manager's metadata removed in between.
+    """
+    tries = len(SETUP_WAITS) + 1
+    for attempt in range(1, tries + 1):
+        try:
+            vm.must(command, 1800)
+            return
+        except CellFailed as error:
+            if attempt == tries:
+                raise CellFailed(
+                    f"setup failed: mirror: no packages after {tries} tries ({error}). "
+                    "NAILS was not on the machine yet: not a product failure"
+                ) from error
+            pause = SETUP_WAITS[attempt - 1]
+            log(f"package setup: try {attempt} of {tries} failed, next in {pause} s")
+            vm.ssh(clean, timeout=120)
+            wait(pause)
+
+
 #: Terminal control sequences: CSI, OSC and two-byte escapes.
 ESCAPES = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)")
 
@@ -1728,14 +1757,20 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     if spec.get("fedora"):
         # No sssd (a warning of decoy-persistence) and the IOMMU through
         # grubby.
-        vm.must(f"dnf -y -q install {spec['packages']}", 1800)
+        setup_packages(
+            vm, f"dnf -y -q install {spec['packages']}", "dnf clean metadata"
+        )
         vm.must(
             "systemctl disable --now sssd.service sssd-kcm.socket >/dev/null 2>&1; "
             "! systemctl is-active -q sssd.service sssd-kcm.socket && "
             "grubby --update-kernel=ALL --args=intel_iommu=on"
         )
     elif spec.get("arch"):
-        vm.must(f"pacman -Sy --noconfirm --needed {spec['packages']}", 1800)
+        setup_packages(
+            vm,
+            f"pacman -Sy --noconfirm --needed {spec['packages']}",
+            "rm -rf /var/lib/pacman/sync/* /var/lib/pacman/db.lck",
+        )
         # The IOMMU through GRUB, as on Debian; no swap file (the clone
         # refuses a disk swap), and no wait for NTP before time-sync.target,
         # which holds the boot where the runner gives no NTP.
@@ -1748,10 +1783,11 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             "systemctl disable --quiet systemd-time-wait-sync.service"
         )
     else:
-        vm.must(
+        setup_packages(
+            vm,
             "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
             f"apt-get -q install -y {spec['packages']}",
-            1800,
+            "apt-get -q clean; rm -rf /var/lib/apt/lists/*",
         )
         # The decoy's kernel turns the IOMMU on (activate refuses without one).
         vm.must(
