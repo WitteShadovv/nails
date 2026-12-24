@@ -868,8 +868,8 @@ fn a_name_from_another_user_is_shown_escaped() {
     smartd.cmdline = vec!["smartd".into(), format!("--attributelog={ESCAPE}")];
     let mut refused = judge_marks(&[process], TARGET);
     refused.extend(judge_secrets(&[file]));
-    refused.extend(judge_smartd(&[smartd], &[], &[]));
-    refused.extend(judge_smartd(&[], &[format!("attrlog.{ESCAPE}")], &[]));
+    refused.extend(judge_smartd(&[smartd], &[], &[], &[]));
+    refused.extend(judge_smartd(&[], &[format!("attrlog.{ESCAPE}")], &[], &[]));
     assert_eq!(refused.len(), 4);
     for refusal in refused {
         assert!(!refusal.text.contains('\x1b'), "{:?}", refusal.text);

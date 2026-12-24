@@ -574,7 +574,7 @@ fn sizes(files: &[PathBuf]) -> Result<BTreeMap<PathBuf, u64>, Refusal> {
             rustix::fs::statx(rustix::fs::CWD, file, AtFlags::NO_AUTOMOUNT, want)
         });
         match stat {
-            Err(Errno::NOENT | Errno::NOTDIR) => {}
+            Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {}
             stat => {
                 let stat = stat.map_err(io::Error::from).map_err(unreadable(file.display()))?;
                 found.insert(file.clone(), stat.stx_size);
