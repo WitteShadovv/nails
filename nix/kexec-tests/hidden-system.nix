@@ -22,6 +22,9 @@
   # The network mode the system is built with (tor-module.nix): "tor" for
   # the network cells N1 and N2, "none" for every other cell.
   network ? "none",
+  # One more module, or null: a desktop, for the window's cells
+  # (nix/window-tests).
+  desktop ? null,
   # NetworkManager on, uid 1000 in its group, and the tap writer: N2.
   networkmanager ? false,
 }:
@@ -190,6 +193,7 @@ let
           pkgs.util-linux
         ];
       }
+      (if desktop == null then { } else desktop)
       # N2: NetworkManager manages the card, uid 1000 is in its group (whose
       # NixOS rule says yes to every NetworkManager action), and the tap
       # writer is there.

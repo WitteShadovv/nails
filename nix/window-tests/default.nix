@@ -102,12 +102,18 @@ let
 
   # The hidden system of the entry's harness on a disk of its own, with the
   # cells' engine as the program `init` installs.
+  # `desktop`, a NixOS module, logs the operator in to a desktop there, from
+  # the same release as the decoy's.
   volume =
+    desktop:
     (import ../kexec-tests {
-      inherit pkgs;
-      nixpkgs = pkgs.path;
+      pkgs = pkgsStable;
+      nixpkgs = pkgsStable.path;
       init = nails-init;
       kexec = parts.engine;
+      inherit desktop;
+      # 16 GiB.
+      wholeSectors = 33554432;
     }).disks.disk
       { name = "whole"; };
 

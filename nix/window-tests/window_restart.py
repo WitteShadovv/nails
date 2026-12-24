@@ -9,6 +9,10 @@ window is open it holds nothing of the volume. The first answer meets a program
 that keeps the volume busy, so the close fails after the question: the window
 must still be there and say that the volume is open. The second one arrives.
 In the hidden system a stick can then be unmounted while the window is open.
+There the window opens on the session's own desktop, shows its status with no
+error, and ends the session: by End Session or by Emergency. The computer must
+power off as the page says, with nothing written to the decoy's disk since the
+arrival.
 
 The volume is the entry harness's (nix/kexec-tests/disks.nix), with a hidden
 system that carries the test driver's backdoor.
@@ -38,6 +42,14 @@ HIDDEN_HOST = "hidden"
 SCALE = 3
 #: The root-owned program that keeps the volume busy for the late refusal.
 HOLDER = "window-restart-holder"
+
+#: What a page says when something failed.
+ERRORS = r"(?i)could not|\berror\b|\bfailed\b|\brefused\b"
+#: The name of the record of writes on each drive.
+WRITES = "window-restart"
+#: How long each end may take: End Session up to its own forced power-off after
+#: a minute, Emergency three seconds by its page, and the screen's reading.
+END_SECONDS = {"end": 120, "emergency": 30}
 
 #: One word read off the screen: its text and its box in screen pixels.
 Word = tuple[str, int, int, int, int]
@@ -390,11 +402,108 @@ class Restart:
             m.succeed(f"losetup -d {device}")
         self.report["unplug"] = "free while the window is open"
 
-    def run(self) -> None:
+    def session(self, hidden: Any, end: str) -> None:
+        """In the hidden system: its window, as ``hidden`` (a window_trace.py
+        Trace of that desktop's operator) opens it, and its ``end``."""
+        m = self.machine
+        hidden.login()
+        self._record_writes()
+        out = m.succeed(hidden.operator(f"sudo {hidden.engine} --json gui"))
+        opened = json.loads(out.strip().splitlines()[-1])
+        assert opened["ok"] is True, opened
+        self.wait_for("End Session", seconds=180, fail=ERRORS)
+        # The status has been read, or its error stands there.
+        deadline = time.monotonic() + 60
+        while "Reading the session" in (text := self.text()):
+            assert time.monotonic() < deadline, f"the status never came:\n{text}"
+            time.sleep(1)
+        m.screenshot(f"{self.shot}-session")
+        print(f"FINDING: the session's page reads:\n{text}")
+        assert not re.search(ERRORS, text), f"the session's page fails:\n{text}"
+        since = len(m.get_console_log())
+        if end == "end":
+            self.click("End Session")
+            self.click("Power Off", fail=ERRORS)
+            self.wait_for("Power Off Now")
+            m.screenshot(f"{self.shot}-end-question")
+            self.click("Power Off")
+        else:
+            self.click("Emergency")
+            self.wait_for("Power Off at Once", fail=ERRORS)
+            m.screenshot(f"{self.shot}-emergency")
+            self.click("Power Off at Once")
+        reason = self._wait_for_power_off(END_SECONDS[end])
+        console = m.get_console_log()[since:]
+        orderly = "Shutting down" in console or "systemd-shutdown" in console
+        written = self._written()
+        self.report["session"] = {
+            "end": end,
+            "reason": reason,
+            "orderly": orderly,
+            "written": written,
+        }
+        print(f"FINDING: the session's end: {self.report['session']}")
+        print(console[-4000:])
+        assert reason == "guest-shutdown", f"the computer ended by {reason!r}"
+        assert written["volume"] > 0, "the record of writes saw none to the volume"
+        assert written["decoy"] == 0, f"the session wrote to the decoy: {written}"
+        assert orderly == (end == "end"), f"not the end the page names:\n{console}"
+
+    def text(self) -> str:
+        """What the screen reads."""
+        return "\n".join(" ".join(word[0] for word in line) for line in self.screen())
+
+    def _qmp(self, command: str, **arguments: Any) -> Any:
+        return self.machine.qmp_client.send(command, arguments).get("return")
+
+    def _drives(self) -> dict[str, dict[str, Any]]:
+        """The writable drives: the volume's, by its file, and the decoy's."""
+        found: dict[str, dict[str, Any]] = {}
+        for block in self._qmp("query-block"):
+            inserted = block.get("inserted")
+            if not inserted or inserted["ro"]:
+                continue
+            node = inserted["node-name"]
+            # `snapshot=on` puts a file of QEMU's own above the volume's image.
+            image = json.dumps(inserted["image"])
+            name = "volume" if "kexec-disk-whole" in image else "decoy"
+            if name == "decoy" and "machine.qcow2" not in image:
+                continue
+            assert name not in found, f"two drives are the {name}'s: {image}"
+            found[name] = {"node": node, "bitmaps": inserted.get("dirty-bitmaps", [])}
+        assert set(found) == {"volume", "decoy"}, f"the drives are {found}"
+        return found
+
+    def _record_writes(self) -> None:
+        for drive in self._drives().values():
+            self._qmp("block-dirty-bitmap-add", node=drive["node"], name=WRITES)
+
+    def _written(self) -> dict[str, int]:
+        """The bytes written to each drive since :meth:`_record_writes`."""
+        return {
+            name: next(b["count"] for b in drive["bitmaps"] if b["name"] == WRITES)
+            for name, drive in self._drives().items()
+        }
+
+    def _wait_for_power_off(self, seconds: int) -> str:
+        """Wait until QEMU pauses at the power-off, and return its reason."""
+        deadline = time.monotonic() + seconds
+        while self._qmp("query-status")["status"] != "shutdown":
+            assert time.monotonic() < deadline, f"no power-off in {seconds} s"
+            time.sleep(0.2)
+        events = self.machine.qmp_client.pending_events
+        while not events.empty():
+            event = events.get_nowait()
+            if event.get("event") == "SHUTDOWN":
+                return str(event["data"]["reason"])
+        return "no SHUTDOWN event"
+
+    def run(self, hidden: Any, end: str) -> None:
         self.open_volume()
         self.check()
         self.open_window()
         self.refused_late()
         self.arrive()
         self.unplug()
+        self.session(hidden, end)
         print(f"FINDING: {json.dumps(self.report)}")
