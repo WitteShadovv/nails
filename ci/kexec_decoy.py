@@ -479,6 +479,28 @@ def warned(checked: dict[str, list[Line]], entry: Warned) -> bool:
     return any(x.mark == "warning" and entry.says in x.text for x in lines)
 
 
+def held(vm: VM, found: Findings) -> None:
+    """Step 1a: a program that stands on the volume is named before the
+    question, since the volume could not be closed, and then no more."""
+    vm.must(
+        f"systemd-run --quiet --unit cell-holder --working-directory={MNT} sleep 3600"
+    )
+    line = report(program(vm, MNT, "check")).get("volume-busy", [])
+    text = "".join(x.text for x in line)
+    found.expect(
+        [x.mark for x in line] == ["refused"] and "sleep (process " in text,
+        f"check does not name the program that stands on the volume: {line}",
+    )
+    entered = program(vm, MNT, "activate")
+    found.expect(
+        status(entered) > 0 and "sleep (process " in entered,
+        f"activate does not name the program that stands on the volume: {entered}",
+    )
+    vm.must("systemctl stop cell-holder.service")
+    line = report(program(vm, MNT, "check")).get("volume-busy", [])
+    found.expect(not line, f"check still finds the volume busy: {line}")
+
+
 def warnings(vm: VM, found: Findings) -> None:
     """Step 2: each warning is there with its setting on and gone with it."""
     for entry in WARNINGS:
@@ -1001,6 +1023,7 @@ def cell(vm: VM, programs: dict[str, bytes]) -> list[str]:
     found = Findings()
     prepare(vm, programs)
     refusals(vm, found)
+    held(vm, found)
     warnings(vm, found)
     recorded(vm, found)
     gate(vm, found)

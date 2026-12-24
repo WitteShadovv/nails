@@ -1019,7 +1019,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     drop(root);
     // The copy of the mounts holds the volume's too.
     drop(quiet);
-    close::close(&ctl, &volume.root, &names)?;
+    close::close(&ctl, &volume.root, &names).map_err(|e| journal::take_back(&volume, e))?;
     let handed = (|| -> Result<Secret, Refusal> {
         let first = close::read_first(&node, stack.range.start)
             .map_err(closed("the volume's first bytes did not read"))?;

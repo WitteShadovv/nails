@@ -236,6 +236,9 @@ distribution sections below give the commands.
   Debian's and Ubuntu's smartd writes both by default: start it with `-A -` and
   `-s -`, or disable it.
 - **No fapolicyd** (`fapolicyd`), off for good before you unlock the volume.
+- **No program that uses the volume** (`volume-busy`): type `cd /` in a terminal
+  that stands in one of its folders, and close programs that run from it or
+  have a file of it open. The entry could not close the volume otherwise.
 - **Nothing that watches the volume's files** (`watch-mark`): close file manager
   windows on the volume and stop indexers that look into it, or
   [open it where the desktop does not see it](kexec-preview.md#each-day-the-line-that-opens-the-volume).
@@ -684,6 +687,7 @@ is loaded.
     sudo install -m0755 new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
     sudo ln -sfn usr/local/sbin/nails nails
     sudo rm -f usr/local/sbin/nails-kexec   # the name of an earlier preview
+    cd /                                    # leave it, or it cannot be closed
     ```
 
     No VM test covers this. Run `check` afterwards.

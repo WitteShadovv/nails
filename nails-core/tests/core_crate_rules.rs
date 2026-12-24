@@ -536,6 +536,7 @@ const REFUSAL_IDS: &[&str] = &[
     "visible-header",
     "vmd",
     "watch-mark",
+    "volume-busy",
     "volume-full",
     "volume-mount",
     "watchdog",

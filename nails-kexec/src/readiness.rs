@@ -416,6 +416,9 @@ fn record_remedy(id: &str) -> Option<Text> {
         "mount-elsewhere" => Some(terminal!(
             "unmount the volume where the desktop mounted it; turn the desktop's automount of encrypted and removable disks off long before the next entry, not now, since the change leaves a date"
         )),
+        "volume-busy" => Some(terminal!(
+            "type `cd /` in the terminal that stands in the volume, close the other programs the text names, then check again"
+        )),
         _ => None,
     }
 }

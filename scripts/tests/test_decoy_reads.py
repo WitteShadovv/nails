@@ -102,10 +102,17 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/entry.rs": (5, KERNEL),
     "nails-kexec/src/firmware.rs": (4, KERNEL),
     "nails-kexec/src/guard.rs": (1, KERNEL),
+    "nails-kexec/src/holders.rs": (
+        4,
+        "/proc, and a statx of what its links lead to, which changes no time",
+    ),
     "nails-kexec/src/init_nixos.rs": (5, VOLUME),
     "nails-kexec/src/installed.rs": (4, "/proc/self/exe and the volume"),
     "nails-kexec/src/iommu.rs": (7, KERNEL),
-    "nails-kexec/src/journal.rs": (1, "the volume's free space, no file"),
+    "nails-kexec/src/journal.rs": (
+        2,
+        "the volume's free space, and its own directory as a path only",
+    ),
     "nails-kexec/src/media.rs": (9, "/proc, /sys, /run and /dev in the session"),
     "nails-kexec/src/network.rs": (1, "the session's own marker"),
     "nails-kexec/src/platform.rs": (1, KERNEL),

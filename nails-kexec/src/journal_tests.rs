@@ -311,3 +311,41 @@ fn a_volume_with_no_room_or_no_write_refuses_before_the_question() {
     assert_eq!(judged(&|stat| stat.f_bavail = 0), None);
     assert_eq!(judged(&|stat| stat.f_flag = StatVfsMountFlags::RDONLY), Some("journal-write"));
 }
+
+#[test]
+fn a_start_whose_close_failed_counts_as_none() {
+    let old = "attempted running=a entered=6.1 firmware=c\narrived display=1 wifi=1\n";
+    let text = format!("{old}attempted running=a entered=6.2 firmware=c\nstopped\n");
+    assert_eq!(last(&text), last(old));
+    assert!(!failed(&text, "6.2"));
+    assert_eq!(offer(&text, "6.2"), None, "no older kernel for a program that held the volume");
+    // Only the attempt right before it: what arrived, or did not, stays.
+    assert_eq!(last(&format!("{old}stopped\n")), last(old));
+    let lost = "attempted running=a entered=6.2 firmware=c\nno-arrival\n";
+    assert!(failed(&format!("{lost}stopped\n"), "6.2"));
+}
+
+#[test]
+fn an_attempt_is_taken_back_only_on_the_volume_itself() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let key = Key { running: "a".into(), entered: "6.2".into(), firmware: "c".into() };
+    let root = File::open(dir.path()).expect("the root");
+    attempt(root.as_fd(), &key).expect("the attempt");
+    let stat = rustix::fs::fstat(&root).expect("stat");
+    let dev =
+        DevNum { major: rustix::fs::major(stat.st_dev), minor: rustix::fs::minor(stat.st_dev) };
+    let other = DevNum { major: dev.major, minor: dev.minor + 1 };
+    let busy = || Refusal::new("close", "busy");
+    // Unmounted, the path is the decoy's own folder: nothing is written.
+    let gone = Volume { root: dir.path().to_path_buf(), dev: other };
+    assert_eq!(take_back(&gone, busy()).id, "close");
+    assert!(failed(&read(root.as_fd()).expect("reads").0, "6.2"));
+    let volume = Volume { root: dir.path().to_path_buf(), dev };
+    assert_eq!(take_back(&volume, busy()).id, "close");
+    assert_eq!(last(&read(root.as_fd()).expect("reads").0), Last::None);
+    // No journal: none is made.
+    let empty = tempfile::tempdir().expect("a directory");
+    let volume = Volume { root: empty.path().to_path_buf(), dev };
+    take_back(&volume, busy());
+    assert_eq!(std::fs::read_dir(empty.path()).expect("reads").count(), 0);
+}

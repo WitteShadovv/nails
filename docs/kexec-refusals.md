@@ -77,6 +77,7 @@ set up a decoy's logging before the first unlock.
 | A watchdog kept armed across the restart (`systemd.watchdog_sec=`, `KExecWatchdogSec=`) | `watchdog` | Remove the setting the text names and restart. |
 | smartd's attribute log or saved state: files in `/var/lib/smartmontools`, a smartd started with `-A` or `-s`, or one built with a default place for them (Debian, Ubuntu) | `smartd-log` | Start smartd with `-A -` and `-s -` (Debian, Ubuntu: `smartd_opts="-A - -s -"` in `/etc/default/smartmontools`; Fedora: `smartd_opts` in `/etc/sysconfig/smartmontools`; NixOS: `services.smartd.extraOptions`) or disable it, remove those files and restart. |
 | The desktop saved the volume's passphrase in a GNOME keyring or KWallet | `secret-store` | Remove the saved passphrase from the keyring. |
+| A terminal stands in a folder of the volume, or a program runs from it or has a file of it open | `volume-busy` | Type `cd /` in that terminal; close the program. |
 | A file manager window, an indexer or another program watches the volume's files | `watch-mark` | Close the window or end the program. |
 | The hardware clock is held open, or set back; or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
 | A program blocks the shutdown, or a shutdown or sleep is under way | `shutdown-blockers`, `shutdown-under-way` | `systemd-inhibit --list` names it: close it, or wait. |
@@ -255,6 +256,7 @@ the advice.
 | `swap` | A swap on a disk, or a resume device for hibernation. | Turn the swap off and remove it from `/etc/fstab`; take the resume device out as [Everywhere](#everywhere) says. zram without a backing disk is fine. |
 | `terminal-recorded` | sudo's I/O logging (`log_input`, `log_output`, a `LOG_OUTPUT:` tag) or a program such as `script` or tlog records the terminal, or sudo's settings cannot be told. | Take the setting out of sudoers or end the program, delete the records in `/var/log/sudo-io`, and start again in a new terminal. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
+| `volume-busy` | A program uses the volume, so it cannot be closed: a shell (and the `sudo` typed in it) that stands in one of its folders, a program that runs from it or has a file of it open. The text names each with its process number. | Type `cd /` in that terminal, close the other programs, try again. |
 | `watch-mark` | A program watches the volume's files. | Close the window or end the program. |
 | `mount-elsewhere` | `activate` or `check` runs in a mount namespace of its own ([the daily line](kexec-preview.md#each-day-the-line-that-opens-the-volume)), and the desktop has mounted the volume too. | Unmount it there (`udisksctl unmount`), then try again. Turn the automount of encrypted and removable disks off long before the next entry, not right before it: the change leaves a date on the decoy. |
 

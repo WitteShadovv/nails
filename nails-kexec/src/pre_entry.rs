@@ -1056,12 +1056,14 @@ pub fn target(root: &Path, dev: DevNum) -> Result<Target, Refusal> {
 }
 
 /// What can come up while the operator reads the question: the marks on the
-/// volume `target` and its mount in the first namespace, read now under
-/// `places`.
+/// volume `target`, its mount in the first namespace and the programs that
+/// hold it, read now under `places`. The mount first: the desktop's own holds
+/// the volume too, and its fix is the one that helps.
 pub fn marks_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
     let processes = processes(&places.proc, &Inputs::default())?;
     let mut refused = judge_marks(&processes, target);
     refused.extend(elsewhere(&places.proc, target.dev)?);
+    refused.extend(crate::holders::check(&places.proc, target.dev));
     Ok(refused)
 }
 
@@ -1129,6 +1131,7 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
     refused.extend(elsewhere(&places.proc, target.dev)?);
+    refused.extend(crate::holders::check(&places.proc, target.dev));
     Ok(refused)
 }
 

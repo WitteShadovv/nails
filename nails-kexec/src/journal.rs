@@ -8,7 +8,9 @@
 //! `update` when the volume's system started into an offline update or an
 //! SELinux relabel, where nobody logs in. A line `attempted`
 //! with nothing after it is an entry that never reached the session, or
-//! one whose session could not write (a hang, a crash, a reset).
+//! one whose session could not write (a hang, a crash, a reset). Where the
+//! volume could not be unmounted, `activate` writes `stopped`, and the
+//! attempt counts as none: no kernel was at fault.
 //!
 //! The key is what decides whether an entry can come back: the running
 //! kernel's release, the entered kernel's release and the firmware's
@@ -27,13 +29,16 @@
 //! A volume mounted read-only or full cannot take the attempt: [`room`] says
 //! so before the question, and [`write_attempt`] when it changed since.
 
-use nails_enter::Refusal;
-use rustix::fd::{BorrowedFd, OwnedFd};
+use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{Mode, OFlags, ResolveFlags, StatVfs, StatVfsMountFlags};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+
+use crate::Refusal;
+use crate::volume::Volume;
+use nails_fence::sysfs::DevNum;
 
 /// The journal, relative to the volume's root.
 pub const PATH: &str = "var/lib/entry/journal";
@@ -110,6 +115,8 @@ fn entries(text: &str) -> Vec<(String, Last)> {
                     entry.1 = Last::Update;
                 }
             }
+            // The close failed: this start never left the decoy.
+            ("stopped", _) => drop(found.pop_if(|entry| entry.1 == Last::Unknown)),
             _ => {}
         }
     }
@@ -276,6 +283,28 @@ pub fn read(root: BorrowedFd<'_>) -> io::Result<(String, usize)> {
 pub fn about_skipped(skipped: usize) -> Option<String> {
     (skipped > 0)
         .then(|| format!("{skipped} line(s) of the entry journal are no text and were skipped"))
+}
+
+/// Take the attempt back after the close of `volume` failed with `refusal`,
+/// which is returned. Written only while the volume is still mounted: once it
+/// is not, the same path is a folder of the decoy.
+pub fn take_back(volume: &Volume, refusal: Refusal) -> Refusal {
+    let write = || -> io::Result<()> {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let root = rustix::fs::open(&volume.root, flags, Mode::empty())?;
+        let dev = rustix::fs::fstat(&root)?.st_dev;
+        let dev = DevNum { major: rustix::fs::major(dev), minor: rustix::fs::minor(dev) };
+        if dev != volume.dev {
+            return Ok(());
+        }
+        // Never created: the attempt before it made the file.
+        let mut file = regular(open(root.as_fd(), PATH, OFlags::RDWR | OFlags::APPEND)?)?;
+        file.write_all(b"stopped\n")?;
+        file.sync_all()
+    };
+    // Without the line, the next start only says that this one did not finish.
+    drop(write());
+    refusal
 }
 
 /// Append `attempted` with `key` to the journal under `root`, and sync it.

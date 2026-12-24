@@ -496,6 +496,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "smartd keeps a record of the drive's counters. Turn its log and saved state off, remove their files, restart, and try again.",
     ),
     (
+        "volume-busy",
+        "Programs named in the text use the volume, so it cannot be closed. Type cd / in a terminal that stands there and close the others. If the text names this window's own programs, close the window and start from a terminal: sudo <path>/nails activate.",
+    ),
+    (
         "watch-mark",
         "A program watches the volume's files. Close the window or end the program, then try again.",
     ),

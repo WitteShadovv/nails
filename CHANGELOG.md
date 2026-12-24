@@ -16,6 +16,10 @@ of this changelog for that version becomes the release notes word for word, and
 - The fixes for a journal, a syslog daemon or an audit daemon on the disk now say that the records
   it already wrote stay there and how to delete them. `check` warns (`old-records`) while the disk
   holds such logs.
+- `check` and `activate` name the programs that keep the volume from being closed (`volume-busy`), a
+  shell that stands in one of its folders among them, before the question. A start that could not
+  unmount the volume no longer counts as one that did not finish, so it offers no older kernel.
+- The `platform` refusal for a udev rule on the volume names what clears it: `init` again on NixOS.
 - `verify` finds the volume's path when it runs from a volume that `init` set up, and says when it
   does not know that path. The setup traces of `--examiner` count in its headline and its exit code
   (10 for warnings).

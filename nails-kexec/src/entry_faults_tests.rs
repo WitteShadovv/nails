@@ -346,7 +346,7 @@ fn before_close() -> String {
     let source = include_str!("activate.rs");
     let start = source.find("\nfn enter(").expect("enter");
     let body = source.get(start..).expect("the body");
-    let close = body.find("close::close(&ctl, &volume.root, &names)?").expect("the close");
+    let close = body.find("close::close(&ctl, &volume.root, &names)").expect("the close");
     body.get(..close).expect("before the close").to_string()
 }
 
