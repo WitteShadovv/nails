@@ -14,7 +14,7 @@ prints the workflow's matrix as one JSON line: ``{"include": [...]}``, one
 entry per image with its ``family``, the flake attribute of its ``builder``,
 the ``version`` its asset name carries and a ``title``. A schedule builds
 every image; a dispatch the ones ``--images`` names (``all`` by default); a
-pull request or a push the ones its changed files (``--changed``, one path a
+pull request the ones its changed files (``--changed``, one path a
 line) touch.
 """
 

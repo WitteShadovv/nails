@@ -12,8 +12,8 @@ name: Kexec lane
 # the tor mode, must send nothing but its allowlist, N0 every probe. It tests an unreleased preview; no release
 # contains nails-init.
 #
-#   push of a branch     four cells in turn, when the push changes a file of
-#   but main             the push filter below: successive runs walk the lane
+#   push to next         four cells in turn, when the push changes a file of
+#                        the push filter below: successive runs walk the lane
 #   pull request         every cell, when the change touches a path of the
 #   to main or next      push filter or the pull request has the 'kexec'
 #                        label; otherwise nothing, and kexec-result says so
@@ -31,8 +31,11 @@ on:
   # The merge queue of next (docs/ci.md, The merge queue).
   merge_group:
     types: [checks_requested]
+  # next only: a push to a pull request's branch would start a second run
+  # beside the pull_request one, and hosted runners are scarce. A branch
+  # without a pull request is run by dispatch.
   push:
-    branches-ignore: [main]
+    branches: [next]
     # What the cells are mainly built from: the crates of the entry, the
     # harness, the oracle core it imports, the runner, the flake and the
     # locks, the toolchain pin and this workflow with the action it sets Nix

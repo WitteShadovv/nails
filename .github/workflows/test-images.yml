@@ -38,11 +38,10 @@ name: Test images
 #   dispatch           the images `images` names (all by default) on any
 #                      branch, published unless `publish` is off
 #   pull request       build only, the images its changed files touch
-#   push to a branch   build only, the same, on any branch but main and next.
-#                      GitHub dispatches a workflow that is not on the
-#                      default branch only once it has run, so this run is
-#                      also what lets a branch with a new or changed copy of
-#                      this file be dispatched.
+#
+# No push trigger: beside a pull request's run it built every image a second
+# time, hours on scarce hosted runners. A branch without a pull request is
+# built by dispatch, with `publish` off.
 #
 # The upload token, NAILS_TEST_IMAGES_TOKEN, is a fine-grained token with
 # Contents read and write on the assets repository alone. Only the upload step
@@ -55,14 +54,6 @@ on:
     - cron: "23 1 * * *"
   pull_request:
     branches: [main, next]
-    paths:
-      - nix/distro-tests/arch-install/**
-      - nix/distro-tests/desktop/**
-      - ci/test_images.py
-      - .github/workflows/test-images.yml
-      - .github/workflows/test-image.yml
-  push:
-    branches-ignore: [main, next]
     paths:
       - nix/distro-tests/arch-install/**
       - nix/distro-tests/desktop/**
@@ -84,11 +75,11 @@ permissions:
   contents: read
 
 concurrency:
-  # A new push to a pull request or a branch cancels its build in progress; a
+  # A new push to a pull request cancels its build in progress; a
   # scheduled or dispatched run waits for the one before it, so two uploads
   # never prune each other's assets.
-  group: test-images-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('push-{0}', github.ref) || 'publish' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: test-images-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -110,24 +101,14 @@ jobs:
           persist-credentials: false
 
       - name: List the changed files
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
-          SHA: ${{ github.sha }}
         run: |
           changed="$RUNNER_TEMP/changed"
-          if [ "$EVENT_NAME" = pull_request ]; then
-            gh api --paginate "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename' > "$changed"
-          elif [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \
-            || ! gh api "repos/$REPOSITORY/compare/$BEFORE...$SHA" --jq '.files[].filename' > "$changed"; then
-            # A new branch, or a push the compare cannot read: this
-            # workflow's own file names every image.
-            echo .github/workflows/test-images.yml > "$changed"
-          fi
+          gh api --paginate "repos/$REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename' > "$changed"
           cat "$changed"
 
       - name: Plan the images

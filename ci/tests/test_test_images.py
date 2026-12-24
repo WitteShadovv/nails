@@ -67,7 +67,7 @@ class PlanTest(unittest.TestCase):
         desktop = self.families(pr, changed=["nix/distro-tests/desktop/build.sh"])
         self.assertEqual(desktop, sorted(set(self.known) - {"arch-install"}))
         self.assertEqual(
-            self.families("push", changed=[".github/workflows/test-image.yml"]),
+            self.families(pr, changed=[".github/workflows/test-image.yml"]),
             sorted(self.known),
         )
 
