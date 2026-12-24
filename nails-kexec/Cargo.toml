@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "The kexec entry's development binary: activate, deactivate, emergency and listen, an unreleased preview"
+description = "The kexec entry: the verbs `nails` runs to enter a hidden system and to end it"
 homepage.workspace = true
 repository.workspace = true
 readme = "../README.md"
@@ -21,10 +21,6 @@ workspace = true
 [lib]
 name = "nails_kexec"
 path = "src/lib.rs"
-
-[[bin]]
-name = "nails-kexec"
-path = "src/main.rs"
 
 # The entry's decoy side (nails-enter, with nails-fence's kernel interfaces
 # and nails-sys's leaf modules) and the kept checks of nails-core. libc

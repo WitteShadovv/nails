@@ -33,9 +33,7 @@ fn failed(command: &str, message: &str) -> Value {
 
 /// The window of a session `nails-kexec` entered, connected, its status in.
 fn session() -> Model {
-    let mut model = Model::new(Some(PathBuf::from("/engine/nails")), false)
-        .in_hidden_session(true)
-        .in_kexec_session(true);
+    let mut model = Model::new(Some(PathBuf::from("/engine/nails")), false).in_kexec_session(true);
     assert_eq!(
         model.apply(Update::Connected(crate::client::ours())),
         [Ask::Session(SessionAsk::Status)],
@@ -81,7 +79,12 @@ fn the_session_page_is_its_status_with_the_sessions_pages_and_the_control() {
     let tools: Vec<ToolKind> = page.links.iter().map(|link| link.tool).collect();
     assert_eq!(tools, ToolKind::SESSION);
     assert!(page.emergency, "the control shows from the start");
-    assert_eq!(model.emergency_finish(), (Finish::PowerOff, None));
+    let mut fired = model.clone();
+    assert_eq!(
+        fired.emergency(),
+        Some(crate::model::Effect::Emergency(Finish::PowerOff)),
+        "it powers off"
+    );
     assert_eq!(
         messages(&model, text::GROUP_KEXEC_LINES)[0].0,
         "the last entry arrived"
@@ -111,16 +114,8 @@ fn a_status_refusal_shows_its_identifier_text_and_remedy() {
 }
 
 #[test]
-fn the_engine_is_never_asked_in_such_a_session() {
+fn back_reads_the_sessions_status_again() {
     let mut model = session();
-    // An engine's status that arrives anyway changes nothing and asks for
-    // no check and no setting.
-    let asks = model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
-    assert!(asks.is_empty(), "{asks:?}");
     assert_eq!(model.page().heading, text::SESSION_HEADING);
     // Back from a page reads the session's status again.
     open(&mut model, ToolKind::SessionEmergency);
@@ -357,14 +352,8 @@ fn a_media_line_has_one_shape() {
 
 #[test]
 fn outside_such_a_session_its_pages_are_never_offered_or_opened() {
-    let mut model =
-        Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_hidden_session(true);
+    let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
     model.apply(Update::Connected(crate::client::ours()));
-    model.apply(answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": "hidden", "attention": null, "hidden_root": "/mnt/data"}}),
-    ));
     let tools: Vec<ToolKind> = model.page().links.iter().map(|link| link.tool).collect();
     assert!(
         tools.iter().all(|tool| !ToolKind::SESSION.contains(tool)),

@@ -3,9 +3,7 @@
 
 //! # nails-kexec
 //!
-//! The development binary of the kexec entry, an unreleased preview: no
-//! release contains it, and nothing here is a claim about what a session
-//! keeps off the decoy's disks.
+//! The kexec entry: the verbs the `nails` program runs ([`entry`]).
 //!
 //! - `activate` runs on the decoy, as root, from the volume it enters: the
 //!   operator unlocks and mounts the volume and runs this program from it.
@@ -98,6 +96,7 @@ pub mod checks;
 pub mod cli;
 pub mod clone;
 pub mod endings;
+pub mod entry;
 pub mod finish;
 pub mod firmware;
 pub mod guard;

@@ -118,25 +118,23 @@ Every command shares one set of exit codes.
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | The operation failed |
+| 1 | The operation failed, or an entry verb refused |
 | 2 | Command-line usage error |
 | 3 | The configuration file or environment was unusable |
 | 4 | A pre-flight check refused the operation |
 | 5 | The operation needs privileges it did not have |
 | 6 | The on-disk state could not be trusted |
-| 7 | A degraded or interrupted session, or an incomplete cleanup; `nails status` names the fix (usually `nails recover`) |
+| 7 | A degraded or interrupted session, or an incomplete cleanup |
 | 8 | The host is not one NAILS can operate on |
 | 9 | Completed, but with a warning the caller should act on |
 | 10 | `verify` found warnings |
-| 11 | `verify` found critical artifacts, or `rehearse scan` found its canary |
+| 11 | `verify` found critical artifacts |
 | 130 | Cancelled: a declined prompt, or a signal (SIGINT/SIGTERM) |
 
-Notable per-command codes: `verify` returns 0/10/11 for secure/warning/critical;
-`rehearse scan` returns 0 when the canary is not found, 11 when it is, and 9
-when a device could not be scanned completely or its storage can hide the
-canary from a raw scan (reported not checked);
-`status` returns 7 on a degraded posture and 6 on an untrusted state file; every
-mutating command returns 5 when run without root.
+Notable per-command codes: `verify` returns 0/10/11 for secure/warning/critical.
+The entry's verbs (`activate`, `check`, `deactivate`, `emergency`, `status`,
+`init`, `media`, `unfence`) return 0 on success, 1 when they refuse, with the
+refusal's words and its id, and 2 for a line they do not take.
 ";
 
 /// Compare generated content against a committed file, or rewrite it when

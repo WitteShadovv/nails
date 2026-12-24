@@ -61,14 +61,7 @@ fn state_and_verification_are_never_debug_formatted_in_renderers() {
     // Modules that render a system state or overlay verification must emit tagged
     // objects / short labels, never `{:?}`. (Other `{:?}` uses, e.g. ShellType,
     // are fine and live in other files.)
-    let guarded = [
-        "cli/output/status/json.rs",
-        "cli/output/status/human.rs",
-        "cli/output/verify.rs",
-        "cli/output/dto.rs",
-        "cli/commands/status.rs",
-        "cli/commands/verify.rs",
-    ];
+    let guarded = ["cli/output/verify.rs", "cli/commands/verify.rs"];
     for path in all_sources() {
         let relpath = rel(&path);
         if guarded.iter().any(|g| relpath.ends_with(g)) {

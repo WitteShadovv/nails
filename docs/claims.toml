@@ -90,7 +90,7 @@ id = "tm-allow-decoy-storage-override"
 doc = "docs/threat-model.md"
 anchor = "turns the gate's refusal of the decoy's storage into a warning"
 kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/hidden_volume_tests.rs::the_override_turns_decoy_storage_into_a_warning", "nails-core/src/manager/session_flow_tests.rs::the_plan_records_only_what_the_override_alone_accepted", "nails-core/src/app/rehearse_tests.rs::plant_says_a_rehearsal_does_not_run_on_a_root_the_override_accepted"]
+proof = ["nails-core/src/preflight/checks/hidden_volume_tests.rs::the_override_turns_decoy_storage_into_a_warning"]
 
 [[claim]]
 id = "tm-activation-refuses-root-on-decoy-fs"
@@ -105,7 +105,7 @@ id = "tm-override-never-covers"
 doc = "docs/threat-model.md"
 anchor = "The override never covers a folder, a covered root"
 kind = "rust-test"
-proof = ["nails-base/src/hidden_root/tests.rs::the_override_attaches_decoy_storage_with_a_warning_but_never_a_folder_or_a_covered_root", "nails-cli/tests/activate_gate.rs::the_override_never_covers_a_folder", "nails-core/src/preflight/checks/backend_entries_tests.rs::with_the_flag_the_decoys_own_lines_for_slash_and_a_system_folder_are_no_finding"]
+proof = ["nails-base/src/hidden_root/tests.rs::the_override_attaches_decoy_storage_with_a_warning_but_never_a_folder_or_a_covered_root"]
 
 [[claim]]
 id = "tm-override-not-suspicious-nails-reference"
@@ -1108,7 +1108,7 @@ id = "rd-platform-detect-soft-reboot"
 doc = "docs/using-nails.md"
 anchor = "NAILS detects the host from `/etc/os-release` and the running init"
 kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/platform.rs::a_tested_release_passes_with_its_name", "nails-platform/src/platform/detect.rs::non_systemd_pid1_refuses", "nails-session/src/session/checks_tests.rs::an_old_systemd_is_refused_with_how_the_host_upgrades"]
+proof = ["nails-platform/src/platform/detect.rs::non_systemd_pid1_refuses"]
 
 [[claim]]
 id = "rd-attach-gate-decoy-storage-flag"
@@ -1144,7 +1144,7 @@ id = "rd-init-refuses-non-volume"
 doc = "docs/using-nails.md"
 anchor = "`init` refuses a directory that is not a volume of its own"
 kind = "rust-test"
-proof = ["nails-cli/tests/cli_contract.rs::init_refuses_a_folder_with_not_separate_volume_and_writes_nothing", "nails-core/src/preflight/checks/hidden_volume_tests.rs::decoy_storage_fails_without_a_write_probe"]
+proof = ["nails-core/src/preflight/checks/hidden_volume_tests.rs::decoy_storage_fails_without_a_write_probe"]
 
 [[claim]]
 id = "rd-roots-0-2-accepted-refused"

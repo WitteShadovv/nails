@@ -10,12 +10,13 @@ mod screen;
 mod support;
 
 use i_slint_backend_testing::AccessibleRole;
-use nails_api::protocol::{DiscardPlanArgs, DiscardPlanData};
-use nails_gui::client::{Answer, Plan, PlanData, ours};
-use nails_gui::model::Question;
+use nails_api::protocol::KexecPlanData;
+use nails_gui::client::{Answer, PlanData, ours};
+use nails_gui::model::Model;
+use nails_gui::text;
 use nails_gui::worker::{Failure, Kind, Update};
 use screen::Screen;
-use support::{fixture, fixture_events};
+use serde_json::json;
 
 /// Every role a person reaches by keyboard or a screen reader announces,
 /// with the name it must carry.
@@ -54,6 +55,16 @@ fn answered(kind: Kind, envelope: serde_json::Value) -> Update {
     Update::Answered(kind, Answer { exit: 0, envelope })
 }
 
+/// The decoy's window, the entry's tools offered.
+fn decoy() -> Screen {
+    let screen = Screen::with(
+        Model::new(Some(std::path::PathBuf::from("/mnt/data/nails")), false).offering_kexec(true),
+    );
+    screen.tall();
+    screen.update(Update::Connected(ours()));
+    screen
+}
+
 #[test]
 fn every_page_names_each_control_and_row() {
     let screen = Screen::new(true);
@@ -62,33 +73,29 @@ fn every_page_names_each_control_and_row() {
     let screen = Screen::new(false);
     screen.tall();
     assert_named(&screen, "starting");
-    screen.update(Update::Connected(ours()));
-    screen.update(answered(Kind::Status, fixture("status-decoy")));
-    assert_named(&screen, "checking");
-    screen.update(Update::Running(Kind::Check));
-    for event in fixture_events("check-decoy") {
-        screen.update(Update::Event(event));
-    }
-    assert_named(&screen, "checks streaming");
-    screen.update(answered(Kind::Check, fixture("check-decoy")));
-    assert_named(&screen, "checked");
-    assert!(!screen.with_role(AccessibleRole::ListItem).is_empty());
-    // The recorded decoy keeps a persistent record, which can be allowed for
-    // one activation: its row has the button for that.
-    // The rows that open the tools follow the checks.
+
+    let screen = decoy();
+    assert_named(&screen, "the decoy");
     assert_eq!(
         screen.labels(AccessibleRole::Button),
         [
             "Close",
-            nails_gui::text::ALLOW,
-            nails_gui::text::VERIFY,
-            nails_gui::text::REHEARSAL,
-            nails_gui::text::DISCARD,
-            nails_gui::text::SET_UP,
-            nails_gui::text::ACTIVATION_OPTIONS,
-            "Check Again"
+            text::VERIFY,
+            text::KEXEC,
+            text::KEXEC_INIT,
+            text::KEXEC_CLONE
         ]
     );
+
+    let screen = Screen::in_hidden_session();
+    screen.tall();
+    screen.update(Update::Connected(ours()));
+    screen.update(answered(
+        Kind::SessionStatus,
+        json!({"schema_version": 2, "command": "session_status", "ok": true,
+            "data": {"lines": ["The last entry arrived."], "code": 0}}),
+    ));
+    assert_named(&screen, "a hidden session");
 
     for failure in [
         Failure::Lost { in_flight: true },
@@ -107,60 +114,51 @@ fn every_page_names_each_control_and_row() {
     }
 }
 
-fn question(_: &PlanData) -> Question {
-    Question {
-        heading: "Discard Hidden Changes?".to_string(),
-        body: "The hidden copy of /srv/notes is deleted.".to_string(),
-        confirm: "Discard".to_string(),
-        destructive: true,
-        ..Question::default()
-    }
+/// The decoy with the entry's question open.
+fn entry_asked(screen: &Screen) {
+    screen
+        .find_with(text::KEXEC, AccessibleRole::Button)
+        .invoke_accessible_default_action();
+    screen.update(answered(
+        Kind::KexecStatus,
+        json!({"schema_version": 2, "command": "kexec_status", "ok": true,
+            "data": {"lines": ["No start yet.", "No kernel is loaded."], "code": 0}}),
+    ));
+    screen
+        .find_with(text::KEXEC_ENTER, AccessibleRole::Button)
+        .invoke_accessible_default_action();
+    screen.update(Update::Running(Kind::Plan));
+    screen.update(Update::Planned(PlanData::Kexec(KexecPlanData {
+        lines: vec!["check: passed".to_string()],
+        question: "This system shuts down now. Type yes to go on:".to_string(),
+        token: "0".repeat(32),
+    })));
 }
 
 #[test]
 fn a_question_names_itself_and_disables_the_window_behind_it() {
-    let screen = Screen::new(false);
-    screen.update(Update::Connected(ours()));
-    screen.update(answered(Kind::Status, fixture("status-decoy")));
-    screen.update(answered(Kind::Check, fixture("check-decoy")));
-    screen.asks();
-    screen.controller.borrow_mut().plan(
-        Plan::Discard(DiscardPlanArgs {
-            target: "/srv/notes".to_string(),
-            allow_decoy_storage: false,
-        }),
-        question,
-    );
-    screen.update(Update::Planned(PlanData::Discard(DiscardPlanData {
-        target: "/srv/notes".to_string(),
-        removals: vec![],
-        resets_nix_store: false,
-        token: "0".repeat(32),
-    })));
+    let screen = decoy();
+    entry_asked(&screen);
     assert_named(&screen, "question");
-    let dialog = screen.find_with("Discard Hidden Changes?", AccessibleRole::Groupbox);
-    assert_eq!(
-        dialog.accessible_description().as_deref(),
-        Some("The hidden copy of /srv/notes is deleted.")
+    let dialog = screen.find_with(text::KEXEC_QUESTION, AccessibleRole::Groupbox);
+    assert!(
+        dialog
+            .accessible_description()
+            .is_some_and(|said| said.ends_with("Type yes to go on:")),
+        "{:?}",
+        dialog.accessible_description()
     );
-    for label in ["Cancel", "Discard"] {
+    for label in ["Cancel", text::KEXEC_CONFIRM] {
         let button = screen.find_with(label, AccessibleRole::Button);
         assert_eq!(button.accessible_enabled(), Some(true), "{label}");
     }
-    for label in ["Close", "Check Again"] {
-        let button = screen.find_with(label, AccessibleRole::Button);
-        assert_eq!(
-            button.accessible_enabled(),
-            Some(false),
-            "{label} behind the question"
-        );
-        // A screen reader's default action does nothing behind it either.
-        button.invoke_accessible_default_action();
-    }
-    // The plan was asked for, and nothing behind the question asked anything.
-    assert!(matches!(
-        screen.asks()[..],
-        [nails_gui::worker::Ask::Plan(_)]
-    ));
+    let close = screen.find_with("Close", AccessibleRole::Button);
+    assert_eq!(
+        close.accessible_enabled(),
+        Some(false),
+        "Close behind the question"
+    );
+    // A screen reader's default action does nothing behind it either.
+    close.invoke_accessible_default_action();
     assert!(!screen.closed());
 }

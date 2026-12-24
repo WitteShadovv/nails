@@ -44,6 +44,11 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
+/// The window's id: the name of its menu entry's file, the app id the window
+/// gives itself so that the desktop puts the two together, and the name its
+/// program runs under.
+pub const APP_ID: &str = "session";
+
 /// The `PATH` the window gets: the system's directories, NixOS's first.
 pub const WINDOW_PATH: &str = "/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin";
 

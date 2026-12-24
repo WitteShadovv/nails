@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::gate::{ADMITTED_DESKTOPS, DecoyFacts, decide, decide_on_decoy, view_or_decoy};
+use super::gate::{ADMITTED_DESKTOPS, DecoyFacts, decide_on_decoy};
 use super::*;
 use crate::cli::{Cli, Commands};
 
@@ -215,24 +215,9 @@ fn every_file_of_a_bundle_is_judged_with_its_entry() {
 }
 
 #[test]
-fn an_activation_writes_the_hidden_launcher_only_beside_a_window() {
-    let dir = tempfile::tempdir().unwrap();
-    let engine = dir.path().join("nails");
-    assert_eq!(hidden_launcher(&engine), None);
-    std::fs::create_dir_all(dir.path().join("gui/bin")).unwrap();
-    std::fs::write(dir.path().join("gui/bin/session"), "").unwrap();
-    assert_eq!(
-        hidden_launcher(&engine),
-        Some(nails_core::session::WindowLauncher {
-            engine: engine.clone(),
-            window: dir.path().join("gui/bin/session"),
-        })
-    );
-}
-
-#[test]
 fn the_action_written_for_the_window_matches_the_helper_command() {
-    use nails_core::session::window_launcher::HELPER_COMMAND;
+    // The word of the hidden system's polkit action (`helper`).
+    const HELPER_COMMAND: &str = "helper";
     // pkexec compares the action's argv1 with the word after the engine: the
     // command line the window runs must be the helper's, with no global
     // option before it.
@@ -335,57 +320,6 @@ fn the_windows_own_directory_is_fresh_private_and_the_operators() {
 
     let gone = runtime_dir::make_own_dir(&runtime.path().join("missing"), &operator).unwrap_err();
     assert_eq!(gone.body.code, "launch_failed");
-}
-
-/// In the hidden session the window always opens, and the decoy's records
-/// and desktop are not even read; anywhere else the decoy gate decides.
-#[test]
-fn in_the_hidden_session_the_window_always_opens() {
-    use nails_core::session::SessionView;
-    let engine = Path::new(ENGINE);
-    let hidden = SessionView::HiddenWithoutPlan("/mnt/data".to_string());
-    assert!(
-        decide(
-            &hidden,
-            || panic!("the decoy is not looked at in a hidden session"),
-            engine
-        )
-        .is_ok()
-    );
-    for view in [
-        SessionView::Decoy,
-        SessionView::Interrupted {
-            plan: None,
-            nextroot_mounted: true,
-        },
-    ] {
-        let refused = decide(
-            &view,
-            || decoy(&["persistent journal"], Some("GNOME")),
-            engine,
-        )
-        .expect_err("the decoy gate refuses");
-        assert_eq!(refused.body.code, "decoy_persistent", "{view:?}");
-    }
-}
-
-/// Where the mount table cannot be read, the gate is the decoy's, the
-/// stricter one: a decoy that keeps records refuses the window, as it would
-/// on the decoy, where an open gate would let it run there.
-#[test]
-fn a_mount_table_that_cannot_be_read_takes_the_decoy_gate() {
-    let unread = Err(nails_core::NailsError::io(
-        "/proc/self/mountinfo",
-        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-    ));
-    let view = view_or_decoy(unread);
-    let refused = decide(
-        &view,
-        || decoy(&["persistent journal"], Some("GNOME")),
-        Path::new(ENGINE),
-    )
-    .expect_err("the decoy gate refuses");
-    assert_eq!(refused.body.code, "decoy_persistent");
 }
 
 /// The window's directory goes to the operator: made by the launcher, handed

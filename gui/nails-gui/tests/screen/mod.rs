@@ -53,12 +53,10 @@ impl Screen {
         ))
     }
 
-    /// A window that read the mount table of a hidden session, before the
-    /// helper answered.
+    /// A window that read the mount table of a hidden session that `nails`
+    /// entered, before the helper answered.
     pub fn in_hidden_session() -> Self {
-        Self::with(
-            Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_hidden_session(true),
-        )
+        Self::with(Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_kexec_session(true))
     }
 
     /// A window with `model`, shown on the headless platform.

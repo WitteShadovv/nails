@@ -178,12 +178,12 @@ fn hello_line(engine: &str) -> String {
 }
 
 /// A window that takes the helper's hello, answers with its own, then waits
-/// for the test's go and asks for the status.
+/// for the test's go and asks for the configuration's path.
 fn greeting_window() -> String {
     let status = Request {
         v: PROTOCOL_VERSION,
         id: 2,
-        op: Op::Status,
+        op: Op::ConfigPath,
     }
     .to_line();
     format!(
@@ -393,8 +393,8 @@ fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     match bundle.frame("status-answer") {
         Frame::Result {
             id: 2, envelope, ..
-        } => assert_eq!(envelope["command"], "status"),
-        other => panic!("the status was answered with {other:?}"),
+        } => assert_eq!(envelope["command"], "config"),
+        other => panic!("the request was answered with {other:?}"),
     }
 
     // The window ended and closed its end: the helper ends too.

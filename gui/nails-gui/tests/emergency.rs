@@ -13,8 +13,7 @@ mod screen;
 mod support;
 
 use i_slint_backend_testing::{AccessibleLiveness, AccessibleRole, ElementHandle};
-use nails_api::protocol::DeactivatePlanData;
-use nails_gui::client::{Answer, PlanData, ours};
+use nails_gui::client::{Answer, ours};
 use nails_gui::emergency::Finish;
 use nails_gui::text;
 use nails_gui::worker::{Failure, Kind, Update};
@@ -27,20 +26,21 @@ fn answered(kind: Kind, envelope: Value) -> Update {
     Update::Answered(kind, Answer { exit: 0, envelope })
 }
 
-fn status(place: &str) -> Update {
-    answered(
-        Kind::Status,
-        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-            "place": place, "attention": null, "uptime_seconds": 600,
-            "hidden_root": "/mnt/data", "hidden_root_mounted": true}}),
-    )
-}
-
-/// A hidden session's window, its status read.
+/// A hidden session's window, its status read and End Session open: a page
+/// whose only control named Emergency is the control itself (the main page
+/// also has the row of the Emergency page).
 fn hidden() -> Screen {
-    let screen = Screen::new(false);
+    let screen = Screen::in_hidden_session();
+    screen.tall();
     screen.update(Update::Connected(ours()));
-    screen.update(status("hidden"));
+    screen.update(answered(
+        Kind::SessionStatus,
+        json!({"schema_version": 2, "command": "session_status", "ok": true,
+            "data": {"lines": ["The last entry arrived."], "code": 0}}),
+    ));
+    screen
+        .find_with(text::SESSION_END, AccessibleRole::Button)
+        .invoke_accessible_default_action();
     screen.asks();
     screen
 }
@@ -106,7 +106,7 @@ fn it_sits_at_the_start_of_a_hidden_sessions_header_bar_and_says_how() {
     let screen = hidden();
     let button = control(&screen);
     assert_eq!(label(&screen), text::EMERGENCY);
-    // The settings are not read yet: it powers off, and says so.
+    // It powers off, and says so.
     assert_eq!(
         button.accessible_description().as_deref(),
         Some(text::emergency_how(Finish::PowerOff))
@@ -130,7 +130,6 @@ fn it_sits_at_the_start_of_a_hidden_sessions_header_bar_and_says_how() {
     // Not on the decoy.
     let decoy = Screen::new(false);
     decoy.update(Update::Connected(ours()));
-    decoy.update(status("decoy"));
     assert!(!decoy.shows(text::EMERGENCY));
 }
 
@@ -257,20 +256,20 @@ fn a_press_beside_it_let_go_on_it_does_nothing() {
 #[test]
 fn the_keyboard_takes_two_presses_and_escape_or_tab_cancels() {
     let screen = hidden();
-    let walk = screen.walk(Key::Tab, 7);
-    assert_eq!(
-        walk,
-        [
-            "Hidden volume",
-            text::FACT_EMERGENCY,
-            text::VERIFY,
-            text::REHEARSAL,
-            text::SETTINGS,
-            text::DEACTIVATE,
-            text::EMERGENCY
-        ],
-        "after the page, never first"
-    );
+    let mut walk = Vec::new();
+    while screen.focused() != text::EMERGENCY {
+        assert!(walk.len() < 16, "Tab never reached it: {walk:?}");
+        screen.press(Key::Tab);
+        walk.push(screen.focused());
+    }
+    // After the page, never first.
+    for row in [text::BACK, text::SESSION_POWER_OFF] {
+        let at = walk.iter().position(|seen| seen == row);
+        assert!(
+            at.is_some_and(|at| at + 1 < walk.len()),
+            "{row} before it: {walk:?}"
+        );
+    }
     screen.press(Key::Return);
     assert_eq!(label(&screen), text::EMERGENCY_AGAIN);
     assert_eq!(screen.emergencies(), 0, "one press does nothing");
@@ -295,8 +294,9 @@ fn the_keyboard_takes_two_presses_and_escape_or_tab_cancels() {
 #[test]
 fn a_key_held_down_is_one_press_however_long_it_repeats() {
     let screen = hidden();
-    let walk = screen.walk(Key::Tab, 7);
-    assert_eq!(walk.last().map(String::as_str), Some(text::EMERGENCY));
+    while screen.focused() != text::EMERGENCY {
+        screen.press(Key::Tab);
+    }
     for (key, name) in [(Key::Return, "Return"), (Key::Space, "Space")] {
         // Past a keyboard's repeat delay and well past the pointer's hold.
         screen.hold_key(key, 20, 100);
@@ -322,28 +322,21 @@ fn a_screen_readers_activate_action_takes_the_same_two_steps() {
     assert_ended(&screen);
 }
 
-/// `screen` with the question before a deactivation open.
-fn deactivation_asked(screen: &Screen) {
+/// `screen` with the question before End Session's power-off open.
+fn end_asked(screen: &Screen) {
     screen
-        .find_with(text::DEACTIVATE, AccessibleRole::Button)
+        .find_with(text::SESSION_POWER_OFF, AccessibleRole::Button)
         .invoke_accessible_default_action();
-    screen.asks();
-    screen.update(Update::Planned(PlanData::Deactivate(DeactivatePlanData {
-        poweroff: true,
-        warnings: vec![],
-        powers_off_instead: None,
-        token: "0".repeat(32),
-    })));
     assert!(screen.window.get_question_open());
 }
 
 #[test]
 fn an_open_question_keeps_neither_the_pointer_nor_the_keyboard_from_it() {
     let screen = hidden();
-    deactivation_asked(&screen);
+    end_asked(&screen);
     // The keyboard: Tab goes from the question's buttons to it and back.
     let walk = screen.walk(Key::Tab, 3);
-    assert_eq!(walk, [text::POWER_OFF, text::EMERGENCY, "Cancel"]);
+    assert_eq!(walk, [text::SESSION_END_CONFIRM, text::EMERGENCY, "Cancel"]);
     // The pointer: the question's dimming lies under it.
     hold(&screen, 1100, None);
     assert_ended(&screen);
@@ -352,21 +345,14 @@ fn an_open_question_keeps_neither_the_pointer_nor_the_keyboard_from_it() {
 }
 
 #[test]
-fn the_page_of_a_deactivation_that_ends_keeps_it_working() {
+fn the_page_of_an_end_under_way_keeps_it_working() {
     let screen = hidden();
     screen.tall();
-    screen.update(settings_with("reboot"));
-    deactivation_asked(&screen);
+    end_asked(&screen);
     screen
-        .find_with(text::POWER_OFF, AccessibleRole::Button)
+        .find_with(text::SESSION_END_CONFIRM, AccessibleRole::Button)
         .invoke_accessible_default_action();
-    screen.update(Update::Running(Kind::Apply));
-    assert!(screen.shows(text::POWERING_OFF));
-    // A restart would be the weaker ending while the computer powers off:
-    // the page says the control powers off too.
-    let row = screen.find_with(text::FACT_EMERGENCY, AccessibleRole::ListItem);
-    let said = format!("Power off, {}", text::EMERGENCY_POWERING_OFF);
-    assert_eq!(row.accessible_description().as_deref(), Some(said.as_str()));
+    screen.update(Update::Running(Kind::SessionEnd));
     let button = control(&screen);
     assert_eq!(button.accessible_enabled(), Some(true));
     assert_eq!(
@@ -387,67 +373,6 @@ fn a_hidden_session_window_without_its_helper_still_has_it() {
         "pkexec could not be started".to_string(),
     )));
     assert!(screen.shows(text::NOT_STARTED));
-    // The page says it powers off, and why, before it is used.
-    let row = screen.find_with(text::FACT_EMERGENCY, AccessibleRole::ListItem);
-    let said = format!("Power off, {}", text::EMERGENCY_NO_HELPER);
-    assert_eq!(row.accessible_description().as_deref(), Some(said.as_str()));
-    hold(&screen, 1100, None);
-    assert_ended(&screen);
-}
-
-/// The recorded settings with `window.emergency` set to `spelling`.
-fn settings_with(spelling: &str) -> Update {
-    let mut shown = support::fixture("config-show");
-    shown["data"]["config"]["window"]["emergency"] = json!(spelling);
-    answered(Kind::Config, shown)
-}
-
-#[test]
-fn before_it_is_used_the_page_and_the_control_say_how_it_ends_the_session() {
-    for (spelling, finish, name, now) in [
-        // An older engine's settings: the return before every hidden
-        // session ended in a power-off.
-        ("return", Finish::PowerOff, "Power off", text::EMERGENCY_NOW),
-        (
-            "poweroff",
-            Finish::PowerOff,
-            "Power off",
-            text::EMERGENCY_NOW,
-        ),
-        (
-            "reboot",
-            Finish::Reboot,
-            "Restart",
-            text::EMERGENCY_RESTARTING_NOW,
-        ),
-    ] {
-        let screen = hidden();
-        screen.tall();
-        screen.update(settings_with(spelling));
-        let row = screen.find_with(text::FACT_EMERGENCY, AccessibleRole::ListItem);
-        assert_eq!(row.accessible_description().as_deref(), Some(name));
-        assert_eq!(
-            control(&screen).accessible_description().as_deref(),
-            Some(text::emergency_how(finish)),
-            "{spelling}"
-        );
-        hold(&screen, 1100, None);
-        assert_eq!(screen.finishes(), [finish], "{spelling}");
-        assert!(screen.shows(now), "{spelling}");
-    }
-}
-
-#[test]
-fn settings_that_cannot_be_read_power_off_and_the_page_says_why() {
-    let screen = hidden();
-    screen.tall();
-    screen.update(answered(
-        Kind::Config,
-        support::fixture("config-show-invalid"),
-    ));
-    let row = screen.find_with(text::FACT_EMERGENCY, AccessibleRole::ListItem);
-    let said = format!("Power off, {}", text::EMERGENCY_UNREADABLE);
-    assert_eq!(row.accessible_description().as_deref(), Some(said.as_str()));
     hold(&screen, 1100, None);
     assert_eq!(screen.finishes(), [Finish::PowerOff]);
     assert_ended(&screen);

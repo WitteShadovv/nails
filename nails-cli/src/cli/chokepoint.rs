@@ -101,13 +101,13 @@ mod tests {
             return;
         };
         install_panic_hook();
-        let json: [std::ffi::OsString; 2] = ["--json".into(), "status".into()];
-        let plain: [std::ffi::OsString; 1] = ["status".into()];
+        let json: [std::ffi::OsString; 2] = ["--json".into(), "verify".into()];
+        let plain: [std::ffi::OsString; 1] = ["verify".into()];
         let code = match case.as_str() {
             "json" => catching_panics(&json, || panic!("a payload naming /mnt/data")),
             "plain" => catching_panics(&plain, || panic!("a payload naming /mnt/data")),
             "after-the-envelope" => catching_panics(&json, || {
-                Envelope::success("status", serde_json::json!({"place": "decoy"})).print();
+                Envelope::success("verify", serde_json::json!({"place": "decoy"})).print();
                 panic!("a payload naming /mnt/data")
             }),
             "no-panic" => catching_panics(&json, || ExitStatus::SuccessWithWarnings.to_exit_code()),
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let lines = stdout_lines(&output);
         assert_eq!(lines.len(), 1, "one envelope: {output:?}");
-        let value = envelope("status", &lines[0]);
+        let value = envelope("verify", &lines[0]);
         assert_eq!(value["ok"], false, "{value}");
         assert_eq!(value["error"]["code"], "internal_error", "{value}");
         assert_eq!(value["error"]["message"], PANIC_NOTICE, "{value}");

@@ -9,33 +9,26 @@ info:
 success: true
 exit_code: 0
 ----- stdout -----
-Initialize NAILS directory structure on a hidden volume
+Install the hidden system onto the volume
 
-Usage: nails init [OPTIONS] <PATH>
+Usage: nails init [OPTIONS] [FLAKE#CONFIGURATION]
 
 Arguments:
-  <PATH>
-          Path to the mounted hidden volume to initialize
+  [FLAKE#CONFIGURATION]
+          The NixOS configuration to install, `<flake directory>#<configuration>`
 
 Options:
-      --allow-decoy-storage
-          Initialize a volume that this computer's own storage seems to hold
-
-          By default `init` refuses a target that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it), because writing the NAILS layout there leaves an identifying tree on this computer's disk, and one on a network or userspace block device (nbd, ublk), whose server can keep the data there. Use this flag only for storage you know this computer does not use, or a device you know is served from such storage; it turns those refusals into a warning. A folder that is no mount point, a target with a second filesystem mounted over it, and one whose storage cannot be judged (a ZFS volume among it) are still refused.
-
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
-      --hardware-config <PATH>
-          Base hardware configuration to seed the hidden NixOS layout from
-
-          Overrides the default `/etc/nixos/hardware-configuration.nix`. On a non-NixOS host the layout is skipped unless this is given.
+      --clone
+          Copy the running system onto the volume instead
 
   -v, --verbose...
           More diagnostics on stderr: -v for debug, -vv for trace
 
-      --no-hardware-config
-          Do not create the hidden NixOS layout at all
+      --with <DIRECTORY>
+          A directory the copy adds (repeat for more)
 
   -q, --quiet
           Print only errors and the final result
@@ -63,7 +56,8 @@ Options:
           Print help (see a summary with '-h')
 
 EXAMPLES:
-  nails init /mnt/data                Lay out the hidden volume at /mnt/data
-  nails init /mnt/data --no-hardware-config   Skip the hidden NixOS layout
+  sudo /mnt/data/nails init /etc/nixos#hidden   Install this NixOS configuration
+  sudo /mnt/data/nails init --clone             Copy the running system
+  sudo /mnt/data/nails init --clone --with /srv Copy it with /srv
 
 ----- stderr -----

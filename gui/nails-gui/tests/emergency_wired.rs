@@ -8,8 +8,8 @@
 //! worker stuck on a request the helper never answers, an open question
 //! whose plan waits, a flood of updates the window draws a turn at a time
 //! through its mailbox, as its event loop does, and a window with no helper
-//! at all. The request asks for the ending the settings name once the window
-//! read them, and for a power-off before.
+//! at all. The request asks for a power-off, the only ending of a hidden
+//! session that `nails` entered.
 
 mod screen;
 mod support;
@@ -21,19 +21,18 @@ use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::AccessibleRole;
 use nails_api::Event;
-use nails_api::protocol::{ConfigShowArgs, DeactivateArgs, EmergencyArgs, Op};
-use nails_gui::emergency::{EMERGENCY_ID, Emergency, Finish, Outcome};
+use nails_api::protocol::{EmergencyArgs, Op};
+use nails_gui::emergency::{EMERGENCY_ID, Emergency, Outcome};
 use nails_gui::mailbox::{Mailbox, TURN};
 use nails_gui::model::Model;
 use nails_gui::text;
 use nails_gui::worker::{Connect, Kind, Update, spawn};
 use screen::Screen;
 use serde_json::json;
-use support::{FakePowerOff, event, fixture, result};
+use support::{FakePowerOff, event, result};
 use wired::{GRACE, PATIENCE, Wired, helper, next_request};
 
-/// The emergency's own request before the window read the settings, as the
-/// helper reads it.
+/// The emergency's own request, as the helper reads it.
 fn emergency_op() -> Op {
     Op::Emergency(EmergencyArgs {
         poweroff: true,
@@ -51,8 +50,8 @@ fn a_worker_stuck_on_a_request_does_not_hold_the_emergency_up() {
     });
     let power_off = FakePowerOff::new("exit 0");
     let wired = Wired::new(Connect::Stream(stream), &power_off, true);
-    wired.pump_until(|update| *update == Update::Running(Kind::Status));
-    assert_eq!(next_request(&requests).op, Op::Status);
+    wired.pump_until(|update| *update == Update::Running(Kind::SessionStatus));
+    assert_eq!(next_request(&requests).op, Op::SessionStatus);
 
     wired.hold();
     assert!(wired.screen.shows(text::EMERGENCY_NOW));
@@ -69,54 +68,39 @@ fn a_worker_stuck_on_a_request_does_not_hold_the_emergency_up() {
 fn an_open_question_does_not_hold_the_emergency_up_nor_answer_itself() {
     let (seen, requests) = channel();
     let (stream, _helper) = helper(seen, |request| match &request.op {
-        Op::Status => vec![result(
+        Op::SessionStatus => vec![result(
             request.id,
             0,
-            json!({"schema_version": 2, "command": "status", "ok": true, "data": {
-                "place": "hidden", "attention": null, "hidden_root": "/mnt/data"}}),
-        )],
-        // The recorded settings, set to restart.
-        Op::ConfigShow(_) => {
-            let mut shown = fixture("config-show");
-            shown["data"]["config"]["window"]["emergency"] = json!("reboot");
-            vec![result(request.id, 0, shown)]
-        }
-        Op::DeactivatePlan(_) => vec![result(
-            request.id,
-            0,
-            json!({"schema_version": 2, "command": "deactivate", "ok": true, "data": {
-                "poweroff": true, "warnings": [], "token": "0".repeat(32)}}),
+            json!({"schema_version": 2, "command": "session_status", "ok": true,
+                "data": {"lines": ["The last entry arrived."], "code": 0}}),
         )],
         _ => vec![],
     });
     let power_off = FakePowerOff::new("exit 0");
     let wired = Wired::new(Connect::Stream(stream), &power_off, true);
-    wired.pump_until(|update| matches!(update, Update::Answered(Kind::Config, _)));
+    wired.pump_until(|update| matches!(update, Update::Answered(Kind::SessionStatus, _)));
+    wired.screen.tall();
     wired
         .screen
-        .find_with(text::DEACTIVATE, AccessibleRole::Button)
+        .find_with(text::SESSION_END, AccessibleRole::Button)
         .invoke_accessible_default_action();
-    wired.pump_until(|update| matches!(update, Update::Planned(_)));
+    wired
+        .screen
+        .find_with(text::SESSION_POWER_OFF, AccessibleRole::Button)
+        .invoke_accessible_default_action();
     assert!(wired.screen.window.get_question_open());
 
     wired.hold();
     assert!(!wired.screen.window.get_question_open());
-    assert!(wired.screen.shows(text::EMERGENCY_RESTARTING_NOW));
-    let ops: Vec<Op> = (0..4).map(|_| next_request(&requests).op).collect();
+    assert!(wired.screen.shows(text::EMERGENCY_NOW));
+    let ops: Vec<Op> = (0..2).map(|_| next_request(&requests).op).collect();
     assert_eq!(
         ops,
-        [
-            Op::Status,
-            Op::ConfigShow(ConfigShowArgs::default()),
-            Op::DeactivatePlan(DeactivateArgs { poweroff: true }),
-            // The restart, as the settings say: `nails emergency --reboot`.
-            Op::Emergency(Finish::Reboot.args())
-        ],
-        "the plan was neither applied nor withdrawn first"
+        [Op::SessionStatus, emergency_op()],
+        "the question was not answered first"
     );
     assert_eq!(wired.outcome(), Outcome::HelperAsked);
-    // Still here after the grace: whatever the settings say, the window's
-    // own way out is the power-off.
+    // Still here after the grace: the window's own way out is the power-off.
     assert_eq!(wired.outcome(), Outcome::PowerOffAsked);
     assert_eq!(power_off.calls(), ["poweroff --no-ask-password"]);
 }
@@ -126,17 +110,17 @@ fn a_flood_drawn_a_turn_at_a_time_leaves_room_for_the_hold() {
     let (seen, requests) = channel();
     const FLOOD: u64 = 20_000;
     let (stream, _helper) = helper(seen, |request| match &request.op {
-        Op::Status => (0..FLOOD)
+        Op::SessionStatus => (0..FLOOD)
             .map(|second| {
                 event(
                     request.id,
                     Event::Heartbeat {
-                        phase: "status".to_string(),
+                        phase: "session_status".to_string(),
                         elapsed_seconds: second,
                     },
                 )
             })
-            .chain([result(request.id, 0, json!({"command": "status"}))])
+            .chain([result(request.id, 0, json!({"command": "session_status"}))])
             .collect(),
         _ => vec![],
     });
@@ -157,7 +141,7 @@ fn a_flood_drawn_a_turn_at_a_time_leaves_room_for_the_hold() {
         Some(emergency.clone()),
         move |update| inbox.put(update),
     );
-    let model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_hidden_session(true);
+    let model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_kexec_session(true);
     let fire = emergency.clone();
     let screen = Screen::with_emergency(
         model,
@@ -200,7 +184,7 @@ fn a_flood_drawn_a_turn_at_a_time_leaves_room_for_the_hold() {
         "more than a turn of the flood still waits: {}",
         mailbox.waiting()
     );
-    assert_eq!(next_request(&requests).op, Op::Status);
+    assert_eq!(next_request(&requests).op, Op::SessionStatus);
     let request = next_request(&requests);
     assert_eq!((request.id, request.op), (EMERGENCY_ID, emergency_op()));
 }

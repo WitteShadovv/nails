@@ -4,9 +4,8 @@
 //! Where the window may open.
 //!
 //! In the hidden session everything the window writes lands on the hidden
-//! volume, so it always opens there: the engine's hidden session, and a
-//! hidden session that `nails-kexec` entered, whose root is the volume
-//! itself ([`nails_api::kexec_session`]). On the decoy it would run a toolkit
+//! volume, so it always opens there: a hidden session that `nails` entered,
+//! whose root is the volume itself ([`nails_api::kexec_session`]). On the decoy it would run a toolkit
 //! beside the decoy's own desktop, a larger trace surface than the CLI, so it
 //! opens only where two conditions hold:
 //!
@@ -24,8 +23,7 @@
 use std::path::Path;
 
 use nails_core::preflight::{DecoyPersistenceCheck, PersistenceFinding};
-use nails_core::session::SessionView;
-use nails_core::{NailsManager, RealFilesystem, RuntimeEnv};
+use nails_core::{RealFilesystem, RuntimeEnv};
 
 use super::Refusal;
 use crate::cli::output::ExitStatus;
@@ -63,26 +61,14 @@ pub(super) struct DecoyFacts {
     pub(super) desktop: Option<String>,
 }
 
-/// Let the window open, or refuse with every reason it does not.
-pub(super) fn admit(env: &RuntimeEnv, config: Option<&Path>, engine: &Path) -> Result<(), Refusal> {
+/// Let the window open, or refuse with every reason it does not: open in a
+/// hidden session, and on the decoy as [`decide_on_decoy`] decides on the
+/// facts, which are read only there.
+pub(super) fn admit(env: &RuntimeEnv, engine: &Path) -> Result<(), Refusal> {
     if decoy_gate_waived(env) || in_kexec_session() {
         return Ok(());
     }
-    decide(&session_view(env, config), || decoy_facts(env), engine)
-}
-
-/// The gate where the machine is as `view` says: open in the hidden session,
-/// and on the decoy as [`decide_on_decoy`] decides on the `facts`, which are
-/// read only there.
-pub(super) fn decide(
-    view: &SessionView,
-    facts: impl FnOnce() -> DecoyFacts,
-    engine: &Path,
-) -> Result<(), Refusal> {
-    if view.is_hidden() {
-        return Ok(());
-    }
-    decide_on_decoy(&facts(), ADMITTED_DESKTOPS, engine)
+    decide_on_decoy(&decoy_facts(env), ADMITTED_DESKTOPS, engine)
 }
 
 /// Whether `/` is the root of a hidden session that `nails-kexec` entered,
@@ -94,25 +80,6 @@ fn in_kexec_session() -> bool {
             std::fs::read_to_string(nails_api::kexec_session::dm_name_path(major, minor)).ok()
         })
     })
-}
-
-/// Where this machine is, from the live mount table and the session plan
-/// (never from the state file alone). A mount table that cannot be read
-/// takes the decoy's gate, the stricter one.
-fn session_view(env: &RuntimeEnv, config: Option<&Path>) -> SessionView {
-    let config = nails_core::app::config::load_config_or_defaults(config).into_config();
-    let state_path = config.state_file_path.clone();
-    view_or_decoy(
-        NailsManager::new(RealFilesystem, config, state_path)
-            .with_runtime_env(env.clone())
-            .session_view(),
-    )
-}
-
-/// The view the gate decides on for `view` as the probe read it: the
-/// decoy's, the stricter gate, where the mount table could not be read.
-pub(super) fn view_or_decoy(view: nails_core::Result<SessionView>) -> SessionView {
-    view.unwrap_or(SessionView::Decoy)
 }
 
 /// What the gate reads of the decoy: its persistent records, without writing

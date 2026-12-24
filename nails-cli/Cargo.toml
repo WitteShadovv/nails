@@ -56,8 +56,7 @@ nix = { workspace = true, features = ["fs", "user", "poll", "signal", "reboot"] 
 nails-api = { path = "../nails-api" }
 # Core library
 nails-core = { path = "../nails-core" }
-# The emergency hot path, dispatched from `main` before clap, config and tracing.
-nails-teardown = { path = "../nails-teardown" }
+nails-kexec = { path = "../nails-kexec" }
 
 [dev-dependencies]
 # Workspace testing dependencies

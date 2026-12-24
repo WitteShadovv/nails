@@ -51,7 +51,7 @@ fn the_console_log_survives_a_reader_that_has_gone() {
                 verbosity: Verbosity::Verbose,
                 ..OutputSettings::default()
             };
-            nails::cli::init_subscriber(&settings, false, None);
+            nails::cli::init_subscriber(&settings);
             let logged = std::panic::catch_unwind(|| {
                 tracing::info!("a line for a terminal that has gone");
                 tracing::debug!(phases = "kill=1ms", "emergency hot path finished");

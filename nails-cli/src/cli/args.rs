@@ -15,47 +15,38 @@ use std::path::PathBuf;
 
 /// The workflow description shown in `nails --help` (long form).
 const ROOT_LONG_ABOUT: &str = "\
-Run a hidden session on a decoy Linux system.
+Run a hidden system on a decoy Linux system.
 
-NAILS runs a hidden session on a decoy system: one OverlayFS over the whole
-decoy root, with every change kept on the hidden volume, entered with
-`systemctl soft-reboot` (systemd 254 or newer). A hidden session never goes
-back to the decoy: it ends in a power-off. The binary and its
-configuration live on the hidden volume, so you run it by its
-full path from the mounted volume (e.g. `sudo /mnt/data/nails status`),
-never from a copy on the decoy disk.
+NAILS starts the hidden system that lives on an encrypted volume: `activate`
+checks the decoy, then starts the volume's own kernel with kexec, so the decoy
+system is gone from memory and its disks stay closed while the hidden system
+runs. A hidden session never goes back to the decoy: it ends in a power-off.
+The program lives on the volume, so you run it by its full path from the
+mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
+decoy disk.
 
 The workflow has four steps:
-  1. Open and mount the hidden backend (e.g. unlock the LUKS/VeraCrypt volume).
-  2. `init <root>` once, to lay out the hidden volume.
-  3. `activate` to soft-reboot into the hidden session. You are logged out;
-     the hidden session starts at its own login screen (a display manager set
-     to log an account in automatically logs it in again, as at boot).
-  4. `deactivate` to end the session and power off, or `emergency` to kill
-     the hidden session at once and power off (or reboot). If an activation
-     was interrupted, `recover` removes what it left behind.";
+  1. Open and mount the volume (e.g. unlock the LUKS volume).
+  2. `init` once, to install the hidden system onto the volume: a NixOS
+     configuration (`init <flake>#<configuration>`) or a copy of this system
+     (`init --clone`).
+  3. `check`, then `activate` to enter the hidden system.
+  4. `deactivate` to end the session and power off, or `emergency` to power
+     off at once.";
 
-/// The EXAMPLES and EXIT STATUS sections shown at the foot of `nails --help`.
-///
-/// Examples use neutral placeholders only (`/mnt/data` for the mounted backend,
-/// `/mnt/usb` for an offline image): no default hidden path appears here, so the
-/// security binary scan and `help_and_version_carry_no_blocked_substrings` stay
-/// green. The EXIT STATUS table is kept in step with the
-/// [`ExitStatus`](crate::cli::output::ExitStatus) enum by
-/// `exit_status_help_lists_every_code`.
 const EXIT_STATUS_HELP: &str = "\
 EXAMPLES:
-  # Run by full path from the mounted backend, never from a decoy copy.
-  sudo /mnt/data/nails init /mnt/data   Lay out the hidden volume (once)
-  sudo /mnt/data/nails activate         Soft-reboot into the hidden session
-  sudo /mnt/data/nails status --json    Machine-readable state and uptime
-  sudo /mnt/data/nails deactivate       End the hidden session and power off
-  sudo /mnt/data/nails emergency        Kill the hidden session and power off now
+  # Run by full path from the mounted volume, never from a decoy copy.
+  sudo /mnt/data/nails init --clone     Copy this system onto the volume (once)
+  sudo /mnt/data/nails check            The readiness report, entering nothing
+  sudo /mnt/data/nails activate         Enter the hidden system
+  sudo nails deactivate                 End the hidden session and power off
+  sudo nails emergency                  Power off at once
   source <(/mnt/data/nails completions bash)   Load completions in the session
 
 EXIT STATUS:
   0    success
-  1    the operation failed
+  1    the operation failed, or an entry verb refused
   2    command-line usage error
   3    the configuration file or environment was unusable
   4    a pre-flight check refused the operation
@@ -65,14 +56,13 @@ EXIT STATUS:
   8    the host is not one NAILS can operate on
   9    completed, but with a warning the caller should act on
   10   verify found warnings
-  11   verify found critical artifacts, or rehearse scan found its canary
+  11   verify found critical artifacts
   130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)";
 
-/// Run a hidden session on a decoy Linux system
 #[derive(Parser, Debug)]
 #[command(name = "nails")]
 #[command(version)]
-#[command(about = "Run a hidden session on a decoy Linux system", long_about = ROOT_LONG_ABOUT)]
+#[command(about = "Run a hidden system on a decoy Linux system", long_about = ROOT_LONG_ABOUT)]
 #[command(after_long_help = EXIT_STATUS_HELP)]
 pub struct Cli {
     #[command(flatten)]
@@ -163,29 +153,63 @@ pub struct GlobalArgs {
     pub no_log_file: bool,
 }
 
+/// The commands. The entry's verbs (`activate` to `refence`) are read by
+/// the entry itself ([`nails_kexec::cli`]) before clap runs: clap lists them
+/// for the help, the completions and the reference, and reaches one only for a
+/// line the entry did not take, which then gets the entry's usage.
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    /// Soft-reboot into the hidden session (whole-root overlay on the hidden volume)
+    /// Enter the hidden system: check the decoy, then start the volume's kernel
+    #[command(after_long_help = ACTIVATE_HELP)]
     Activate(ActivateArgs),
+    /// The readiness report: activate's checks, entering nothing
+    #[command(after_long_help = "\
+EXAMPLES:
+  sudo /mnt/data/nails check          Each check, its result and its fix")]
+    Check,
     /// End the hidden session and power off
-    Deactivate(DeactivateArgs),
-    /// Kill the hidden session at once and power off (or reboot)
-    Emergency(EmergencyArgs),
-    /// Remove what an interrupted activation left in /run
-    Recover(RecoverArgs),
-    /// Show the session, security posture and hidden volume
-    Status(StatusArgs),
+    #[command(after_long_help = "\
+EXAMPLES:
+  sudo nails deactivate               In the hidden session: end it, power off")]
+    Deactivate,
+    /// Power off at once
+    #[command(after_long_help = "\
+EXAMPLES:
+  sudo nails emergency                Power off now, no questions")]
+    Emergency,
+    /// Show the last entry and whether a kernel is loaded
+    #[command(after_long_help = "\
+EXAMPLES:
+  sudo /mnt/data/nails status         On the decoy: how the last entry ended
+  sudo nails status                   In the hidden session: its network mode")]
+    Status,
+    /// Install the hidden system onto the volume
+    #[command(after_long_help = INIT_HELP)]
+    Init(InitArgs),
+    /// In a hidden session: list the disks and whether each is open
+    #[command(after_long_help = "\
+EXAMPLES:
+  sudo nails media                    Each disk, its identity and whether it is open")]
+    Media,
+    /// In a hidden session: open the removable disk of this identity
+    #[command(after_long_help = "\
+EXAMPLES:
+  sudo nails unfence 8:16:42          Open the disk media lists as 8:16:42")]
+    Unfence {
+        /// The disk's identity as `media` prints it, `<major>:<minor>:<diskseq>`
+        identity: String,
+    },
+    /// Power off on the chord or a lid's close (a unit of the hidden session)
+    #[command(hide = true)]
+    Listen,
+    /// The guard `activate` starts (not by hand)
+    #[command(hide = true)]
+    Guard,
+    /// Keep open only the disks that still hold (run by udev, not by hand)
+    #[command(hide = true)]
+    Refence,
     /// Check for known NAILS traces (evidence, not proof)
     Verify(VerifyArgs),
-    /// Rehearse: plant a canary in a hidden session, then scan the raw decoy for it
-    Rehearse(RehearseArgs),
-    /// Check readiness to activate, leaving no file or mount behind but in rare cases
-    Check(CheckArgs),
-    /// Initialize NAILS directory structure on a hidden volume
-    Init(InitArgs),
-    /// Delete a path's hidden copy from the hidden root's upper
-    #[command(name = "discard", hide = true)]
-    Discard(DiscardArgs),
     /// Inspect and check the configuration file (nails.toml)
     #[command(
         subcommand,
@@ -194,21 +218,6 @@ pub enum Commands {
     Config(ConfigCommand),
     /// Print a shell completion script on stdout (for `source <(...)`)
     Completions(CompletionsArgs),
-    /// In-session backend watcher (a runtime unit of the hidden session)
-    #[command(hide = true)]
-    Watch,
-    /// Sleep guard holding a logind inhibitor (a runtime unit of the hidden session)
-    #[command(name = "sleep-guard", hide = true)]
-    SleepGuard,
-    /// The last step before the soft-reboot into the hidden session (run by systemd, not by hand)
-    #[command(hide = true)]
-    Transition,
-    /// Make a disk the hidden session does not use read-only (run by udev, not by hand)
-    #[command(name = "guard-device", hide = true)]
-    GuardDevice {
-        /// The device node.
-        device: std::path::PathBuf,
-    },
     /// Serve a window on stdin and stdout (started for the window, not by hand)
     #[cfg(feature = "gui")]
     #[command(hide = true)]
@@ -222,6 +231,54 @@ pub enum Commands {
     Gui,
 }
 
+const ACTIVATE_HELP: &str = "\
+WHAT HAPPENS:
+  activate runs again from a sealed copy of itself in RAM, checks the decoy
+  and the volume, mutes the decoy kernel's crash stores, loads the volume's
+  kernel and asks once before it starts it. From then on the decoy system is
+  gone: the hidden system's first process keeps the decoy's disks closed, and
+  every ending powers off. docs/threat-model.md lists the residual channels.
+
+EXAMPLES:
+  sudo /mnt/data/nails activate              Enter the hidden system
+  sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
+  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, and power off";
+
+/// `nails activate` arguments (read by the entry, listed here for the help)
+#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivateArgs {
+    /// Enter with this kernel release of the volume's system
+    #[arg(long, value_name = "RELEASE", conflicts_with = "cancel")]
+    pub kernel: Option<String>,
+    /// Unload a kernel left loaded, and power off: it may hold the keys
+    #[arg(long)]
+    pub cancel: bool,
+}
+
+const INIT_HELP: &str = "\
+EXAMPLES:
+  sudo /mnt/data/nails init /etc/nixos#hidden   Install this NixOS configuration
+  sudo /mnt/data/nails init --clone             Copy the running system
+  sudo /mnt/data/nails init --clone --with /srv Copy it with /srv";
+
+/// `nails init` arguments (read by the entry, listed here for the help)
+#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+pub struct InitArgs {
+    /// The NixOS configuration to install, `<flake directory>#<configuration>`
+    #[arg(
+        value_name = "FLAKE#CONFIGURATION",
+        conflicts_with = "clone",
+        required_unless_present = "clone"
+    )]
+    pub source: Option<String>,
+    /// Copy the running system onto the volume instead
+    #[arg(long)]
+    pub clone: bool,
+    /// A directory the copy adds (repeat for more)
+    #[arg(long, value_name = "DIRECTORY", requires = "clone")]
+    pub with: Vec<std::path::PathBuf>,
+}
+
 /// `nails helper` arguments.
 #[cfg(feature = "gui")]
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -229,194 +286,6 @@ pub struct HelperArgs {
     /// Speak the window protocol on stdin and stdout (the only transport)
     #[arg(long, required = true)]
     pub stdio: bool,
-}
-
-/// `nails activate` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-WHAT HAPPENS:
-  Activation builds one overlay over the whole decoy root at /run/nextroot,
-  with every change stored on the hidden volume, and soft-reboots into it
-  (systemd 254 or newer). Every program is closed and you are logged out; the
-  hidden session starts at its own login screen (a display manager set to log
-  an account in automatically logs it in again, as at boot). Nothing the
-  hidden session writes through the decoy's filesystems reaches the decoy
-  disk: the ESP is read-only, other decoy filesystems are overlaid, and decoy
-  swap is never used. docs/threat-model.md lists the residual channels.
-
-EXAMPLES:
-  nails activate                      Enter the hidden session
-  nails activate --overlay-only       Enter with the decoy's own system (NixOS)
-  nails activate --dry-run            Preview, as check does")]
-pub struct ActivateArgs {
-    /// Proceed without the confirmation prompt
-    ///
-    /// Without this flag activation prompts on a terminal and refuses to run
-    /// without one, because it logs you out.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
-
-    /// NixOS: the hidden configuration as a flake reference <path>#<host>
-    ///
-    /// The hidden system is built from it into the hidden root's store before
-    /// the soft-reboot. Supports attribute selection after the `#`.
-    #[arg(
-        long = "nixos-flake",
-        value_name = "FLAKE_REF",
-        conflicts_with = "overlay_only"
-    )]
-    pub nixos_flake: Option<String>,
-
-    /// Preview activation steps, leaving no file or mount behind but in rare cases
-    #[arg(long)]
-    pub dry_run: bool,
-
-    /// NixOS: enter with the decoy's own system, without building the hidden
-    /// configuration (the hidden /etc and home still apply)
-    #[arg(long)]
-    pub overlay_only: bool,
-
-    /// Allow a persistent decoy posture instead of refusing activation
-    ///
-    /// By default activation refuses a host that keeps forensic traces on the
-    /// decoy disk: a persistent systemd-journald journal, an active
-    /// rsyslog/syslog-ng/auditd or an enabled auditd, tuned or tuned-ppd
-    /// logging to a file, an armed kdump, or unattended-upgrades set to
-    /// install at shutdown. What the decoy logs while it shuts down for the
-    /// soft-reboot, and while it starts again afterwards, would survive on the
-    /// decoy disk, a kernel crash during the session would leave a dump of its
-    /// memory in /var/crash there, and unattended-upgrades would install the
-    /// pending updates there at the switch. This flag allows that risk for
-    /// this activation only and cannot be stored.
-    #[arg(long)]
-    pub allow_persistent_decoy: bool,
-
-    /// Use a hidden root that this computer's own storage seems to hold
-    ///
-    /// By default activation refuses a root that this computer's own storage
-    /// holds (a subvolume or a bind mount of one of its filesystems, a volume
-    /// inside its storage, an image file on it): everything the session writes
-    /// there lands on this computer's disk. It refuses a root on a network or
-    /// userspace block device (nbd, ublk) too, since the program that serves
-    /// it can keep the data on this computer's disk. With this flag or without
-    /// it, activation refuses a root on a filesystem this computer has mounted
-    /// (a subvolume or a bind mount of a folder of it, an image file on it),
-    /// which the session would have to keep writable. The flag turns the other
-    /// refusals into a warning: a volume of its own inside this computer's
-    /// storage, such as a logical volume in its volume group, and an nbd or
-    /// ublk device. Use it only for a volume you know this computer does not
-    /// use, or a device you know is served from storage it does not use. It
-    /// also adds a line to the logout confirmation and records the choice for
-    /// `status`. A folder that is no mount point, a root with a second
-    /// filesystem mounted over it, a root whose files another mount of its
-    /// filesystem reaches too (one that neither / nor a line of its fstab
-    /// makes), storage that cannot be judged (a ZFS volume among it), and a
-    /// decoy entry that opens the volume are still refused.
-    #[arg(long)]
-    pub allow_decoy_storage: bool,
-
-    /// Accept discards over the hidden volume for this run (expert override)
-    ///
-    /// By default activation refuses when discards (TRIM) reach the hidden
-    /// volume: forwarding TRIM to the physical device leaves a readable map of
-    /// used and free blocks where a deniable volume should look like random
-    /// data, and writing an outer volume with discards on can destroy a hidden
-    /// volume inside it. This expert override turns that refusal into a warning
-    /// for this activation only and cannot be stored. It is distinct from
-    /// cryptsetup's open-time `--allow-discards`, which is what enables
-    /// discards; prefer re-opening the volume with discards off instead.
-    #[arg(long, hide_short_help = true)]
-    pub allow_discards: bool,
-}
-
-/// `nails deactivate` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-WHAT HAPPENS:
-  In the hidden session, deactivation stops every hidden program in order and
-  powers the machine off. A hidden session never goes back to the decoy: the
-  kernel that ran it ends with it. Leave the machine off for a few minutes
-  before you hand it over. Deactivation refuses while a program blocks
-  shutdown; `emergency` does not wait for it.
-
-EXAMPLES:
-  nails deactivate                    End the session and power off
-  nails deactivate -y                 Skip the confirmation prompt")]
-pub struct DeactivateArgs {
-    /// Proceed without the confirmation prompt
-    ///
-    /// Deactivation ends the hidden session. Without this flag it prompts on
-    /// a terminal and refuses to run without one.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
-
-    /// Kept for scripts: deactivate always powers off.
-    #[arg(long, hide = true)]
-    pub poweroff: bool,
-}
-
-/// `nails emergency` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-WHAT HAPPENS:
-  In the hidden session: every interactive shell is killed, the power-off is
-  enqueued and every hidden program is killed at once. A hidden session never
-  goes back to the decoy. With --reboot the machine reboots fully instead. On
-  the decoy, emergency removes what an interrupted activation left in /run.
-
-EXAMPLES:
-  nails emergency                     Kill the hidden session and power off now
-  nails emergency --countdown 5       Wait 5s (Ctrl+C to abort), then act
-  nails emergency --reboot            Kill the hidden session and reboot fully")]
-pub struct EmergencyArgs {
-    /// Wait this many seconds before acting, printing a Ctrl+C abort hint.
-    ///
-    /// Omitted (the default) acts immediately. The wait is never affected by
-    /// `--quiet` or `--json`, so output flags never change the timing.
-    #[arg(long, value_name = "SECS")]
-    pub countdown: Option<u64>,
-
-    /// Power off, also on the decoy side, where the emergency otherwise only
-    /// cleans up. In the hidden session it powers off without the flag too.
-    /// RAM decays: leave the machine off for a few minutes. Mutually exclusive
-    /// with `--reboot`.
-    #[arg(long, conflicts_with = "reboot")]
-    pub poweroff: bool,
-
-    /// Reboot fully (firmware and bootloader) instead of powering off.
-    ///
-    /// A warm reboot does not clear RAM. Prefer the power-off when RAM residue
-    /// matters. Mutually exclusive with `--poweroff`.
-    #[arg(long)]
-    pub reboot: bool,
-}
-
-/// `nails recover` arguments
-///
-/// Recover takes no options of its own: on the decoy it detaches a next root
-/// an interrupted activation left at `/run/nextroot`, removes its runtime files
-/// and resets the state, so a later reboot never enters the leftover tree.
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-EXAMPLES:
-  nails recover                       Remove an interrupted activation's leftovers")]
-pub struct RecoverArgs {}
-
-/// `nails status` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-EXAMPLES:
-  sudo /mnt/data/nails status             Show the current state and uptime
-  sudo /mnt/data/nails status --details   Add resolved paths and overlay details
-  sudo /mnt/data/nails status --json      Emit a machine-readable envelope
-
-The configuration `init` writes is readable by root only, so status runs with
-sudo like the other commands, by the binary's full path: sudo's secure_path
-never includes the hidden volume.")]
-pub struct StatusArgs {
-    /// Show resolved paths and overlay mount details
-    #[arg(long)]
-    pub details: bool,
 }
 
 /// `nails verify` arguments
@@ -471,159 +340,7 @@ pub struct VerifyArgs {
     pub disk: Option<std::path::PathBuf>,
 }
 
-/// `nails rehearse` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-STEPS:
-  1. In an active hidden session:     nails rehearse plant
-  2. Deactivate as usual, then on the decoy unlock and mount the hidden volume
-  3. From the decoy, after the power-off: nails rehearse scan
-  Then `nails rehearse reset` removes the rehearsal from the hidden volume.
-
-EXAMPLES:
-  nails rehearse                      Show where the rehearsal stands
-  nails rehearse plant --user alice   Plant the canary for alice's session
-  nails rehearse scan                 Scan the mounted decoy devices
-  nails rehearse scan --offline --image decoy.raw
-                                      Scan an image of the unlocked decoy
-
-The scan exits 0 when no canary is found, 11 when one is, and 9 when a device
-could not be scanned completely or its storage can hide the canary from a raw
-scan (reported not checked).")]
-pub struct RehearseArgs {
-    /// The step to run; without one, show the status and the next step
-    #[command(subcommand)]
-    pub step: Option<RehearseStep>,
-}
-
-/// One step of a rehearsal.
-#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
-pub enum RehearseStep {
-    /// Step 1, in an active hidden session: plant a random canary in the
-    /// session's files, log, a process, recent files and a notification
-    Plant(RehearsePlantArgs),
-    /// Step 3, after deactivating: scan the raw decoy devices for the canary
-    Scan(RehearseScanArgs),
-    /// Show where the rehearsal stands and the next step
-    Status,
-    /// Remove the rehearsal state and its planted files from the hidden volume
-    Reset,
-}
-
-/// `nails rehearse plant` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-pub struct RehearsePlantArgs {
-    /// The operator whose home, recent files and notifications are used
-    /// (default: the user who ran sudo)
-    #[arg(long, value_name = "NAME")]
-    pub user: Option<String>,
-}
-
-/// `nails rehearse scan` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-pub struct RehearseScanArgs {
-    /// Scan this block device instead of the mounted decoy devices (repeatable)
-    ///
-    /// Name the unlocked decoy filesystem. A mounted device is classified by
-    /// its mount, and an ext4 or f2fs also by its superblock, which shows the
-    /// encrypt feature no mount option does. One that is not mounted is
-    /// identified from its raw superblock, a whole disk partition by
-    /// partition. An encrypted container (scan its unlocked mapping instead),
-    /// a compressing, copy-on-write or NTFS filesystem, an ext4 or f2fs with
-    /// the encrypt feature, a device that holds the folder of an eCryptfs
-    /// mount (the filesystem the folder lies on, a disk with that filesystem
-    /// in a partition, a device below or above it), or storage the scan does
-    /// not identify is reported not checked rather than clean.
-    #[arg(long = "device", value_name = "DEVICE", value_hint = ValueHint::FilePath, conflicts_with = "offline")]
-    pub devices: Vec<std::path::PathBuf>,
-
-    /// Scan disk images or devices given with --image, not this machine's mounts
-    #[arg(long, requires = "images")]
-    pub offline: bool,
-
-    /// An image or device to scan in --offline mode (repeatable)
-    ///
-    /// An image of the unlocked decoy filesystem, or of a whole disk, whose
-    /// partitions are then classified one by one from their raw superblocks.
-    /// An encrypted container (scan its unlocked mapping instead), a
-    /// compressing, copy-on-write or NTFS filesystem, an ext4 or f2fs with the
-    /// encrypt feature, or storage the scan does not identify is reported not
-    /// checked rather than clean. So is an image cut short: an ext4, xfs,
-    /// f2fs, vfat, exFAT or swap image that ends before its filesystem or swap
-    /// area does, or a whole-disk image that ends before a partition its table
-    /// lists or before the disk its GPT was written for. An empty image is not
-    /// scanned. The targets of an offline scan never use the mount table, so
-    /// it does not see an eCryptfs folder: scan a live device with --device
-    /// instead.
-    #[arg(long = "image", value_name = "IMAGE", value_hint = ValueHint::FilePath, requires = "offline")]
-    pub images: Vec<std::path::PathBuf>,
-
-    /// Read the canary token from this file instead of the hidden volume's
-    /// rehearsal state (--offline only)
-    #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath, requires = "offline")]
-    pub token_file: Option<std::path::PathBuf>,
-
-    /// Scan even in the session the canary was planted in (proves little: the
-    /// session's writes may not have reached the disk yet)
-    #[arg(long)]
-    pub allow_same_boot: bool,
-
-    /// Stop each device after this many bytes
-    #[arg(long, value_name = "BYTES")]
-    pub max_bytes: Option<u64>,
-}
-
-/// `nails check` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-EXAMPLES:
-  nails check                         Report readiness to activate
-  nails check --overlay-only          Skip the hidden NixOS build checks")]
-pub struct CheckArgs {
-    /// Check as for `activate --overlay-only` (skip the hidden NixOS build checks)
-    #[arg(long)]
-    pub overlay_only: bool,
-
-    /// NixOS layer: check a specific flake reference as <path>#<host> (e.g. /mnt/data/nixos#my-host)
-    #[arg(
-        long = "nixos-flake",
-        value_name = "FLAKE_REF",
-        conflicts_with = "overlay_only"
-    )]
-    pub nixos_flake: Option<String>,
-
-    /// Report a persistent decoy posture as a warning instead of a failure
-    ///
-    /// Mirrors `activate --allow-persistent-decoy` so `check`/`--dry-run`
-    /// reflects what activation would do.
-    #[arg(long)]
-    pub allow_persistent_decoy: bool,
-
-    /// Report a hidden root on this computer's own storage as a warning
-    ///
-    /// Mirrors `activate --allow-decoy-storage`: a root this computer's own
-    /// storage seems to hold, or one on a network or userspace block device
-    /// (nbd, ublk), then warns instead of failing. A folder that is no mount
-    /// point, a covered root, a root whose files another mount of its
-    /// filesystem reaches too (one that neither / nor a line of the fstab
-    /// makes) and storage that cannot be judged (a ZFS volume among it) still
-    /// fail. Activation refuses a root on a filesystem this computer has
-    /// mounted (a subvolume or a bind mount of a folder of it, an image file
-    /// on it) all the same, with the flag or without it, which `check` only
-    /// warns about.
-    #[arg(long)]
-    pub allow_decoy_storage: bool,
-
-    /// Report discards over the hidden volume as a warning instead of a failure (expert override)
-    ///
-    /// Mirrors `activate --allow-discards` so `check`/`--dry-run` reflects what
-    /// activation would do. A per-run expert override that is never stored and
-    /// is distinct from cryptsetup's open-time `--allow-discards`.
-    #[arg(long, hide_short_help = true)]
-    pub allow_discards: bool,
-}
-
-/// `nails config` subcommands
+/// `nails config` commands
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 #[command(after_long_help = "\
 EXAMPLES:
@@ -697,76 +414,6 @@ EXAMPLES:
   nails config set persona.mask_inherited dropbox syncthing.service
   nails config unset persona.mode nixos_flake";
 
-/// `nails init` arguments
-#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
-#[command(after_long_help = "\
-EXAMPLES:
-  nails init /mnt/data                Lay out the hidden volume at /mnt/data
-  nails init /mnt/data --no-hardware-config   Skip the hidden NixOS layout")]
-pub struct InitArgs {
-    /// Path to the mounted hidden volume to initialize
-    #[arg(value_hint = ValueHint::DirPath)]
-    pub path: PathBuf,
-
-    /// Initialize a volume that this computer's own storage seems to hold
-    ///
-    /// By default `init` refuses a target that this computer's own storage
-    /// holds (a subvolume or a bind mount of one of its filesystems, a volume
-    /// inside its storage, an image file on it), because writing the NAILS
-    /// layout there leaves an identifying tree on this computer's disk, and
-    /// one on a network or userspace block device (nbd, ublk), whose server
-    /// can keep the data there. Use this flag only for storage you know this
-    /// computer does not use, or a device you know is served from such
-    /// storage; it turns those refusals into a warning. A folder that is no
-    /// mount point, a target with a second filesystem mounted over it, and one
-    /// whose storage cannot be judged (a ZFS volume among it) are still
-    /// refused.
-    #[arg(long)]
-    pub allow_decoy_storage: bool,
-
-    /// Base hardware configuration to seed the hidden NixOS layout from
-    ///
-    /// Overrides the default `/etc/nixos/hardware-configuration.nix`. On a
-    /// non-NixOS host the layout is skipped unless this is given.
-    #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath, conflicts_with = "no_hardware_config")]
-    pub hardware_config: Option<PathBuf>,
-
-    /// Do not create the hidden NixOS layout at all
-    #[arg(long)]
-    pub no_hardware_config: bool,
-}
-
-/// `nails discard` arguments
-#[derive(Args, Debug, Clone, PartialEq, Eq)]
-#[command(after_long_help = "\
-EXAMPLES:
-  nails discard /home             Delete the hidden copy of /home
-  nails discard /nix -y           Delete the hidden /nix without prompting")]
-pub struct DiscardArgs {
-    /// Path whose hidden copy to delete (e.g. /home, /etc, /nix); the decoy's
-    /// own files show through again
-    #[arg(value_hint = ValueHint::DirPath)]
-    pub target: PathBuf,
-
-    /// Proceed without the confirmation prompt
-    ///
-    /// Without this flag discard lists what it would delete and confirms on
-    /// a terminal, refusing to run without one.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
-
-    /// Discard on a hidden root that this computer's own storage seems to hold
-    ///
-    /// Mirrors `activate --allow-decoy-storage`: by default discard refuses a
-    /// root that this computer's own storage holds, or one on a network or
-    /// userspace block device (nbd, ublk), as activation does. Give it for a
-    /// root you activate with that flag. A folder that is no mount point, a
-    /// root with a second filesystem mounted over it and storage that cannot
-    /// be judged (a ZFS volume among it) are still refused.
-    #[arg(long)]
-    pub allow_decoy_storage: bool,
-}
-
 /// `nails completions` arguments
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 #[command(after_long_help = "\
@@ -832,13 +479,7 @@ mod tests {
     #[test]
     fn internal_subcommands_are_hidden_from_help() {
         let command = Cli::command();
-        for name in [
-            "discard",
-            "watch",
-            "sleep-guard",
-            "transition",
-            "guard-device",
-        ] {
+        for name in ["listen", "guard", "refence"] {
             let sub = command
                 .get_subcommands()
                 .find(|cmd| cmd.get_name() == name)
@@ -847,95 +488,60 @@ mod tests {
         }
     }
 
+    /// The soft-reboot commands left the binary with the soft-reboot entry.
     #[test]
-    fn recover_is_a_visible_subcommand() {
+    fn the_soft_reboot_commands_are_gone() {
+        for name in [
+            "recover",
+            "rehearse",
+            "discard",
+            "watch",
+            "sleep-guard",
+            "transition",
+            "guard-device",
+        ] {
+            assert!(parse(&[name]).is_err(), "{name}");
+        }
+    }
+
+    /// Every verb the entry reads has its line in the help, so the help, the
+    /// completions and the reference list them.
+    #[test]
+    fn every_entry_verb_has_a_subcommand() {
         let command = Cli::command();
-        let recover = command
-            .get_subcommands()
-            .find(|cmd| cmd.get_name() == "recover")
-            .expect("recover subcommand exists");
-        assert!(!recover.is_hide_set(), "recover must be visible in help");
-    }
-
-    /// `--allow-discards` is buried: `activate` and `check` list it in their
-    /// long help (`--help`) only, never in the short help (`-h`) beside the
-    /// everyday flags. Being buried is a help-surface property, not a removal:
-    /// both commands still take it.
-    #[test]
-    fn allow_discards_is_listed_only_in_long_help() {
-        let mut command = Cli::command();
-        for name in ["activate", "check"] {
-            let sub = command
-                .find_subcommand_mut(name)
-                .expect("the subcommand exists");
-            let short = sub.render_help().to_string();
-            let long = sub.render_long_help().to_string();
-            assert!(!short.contains("--allow-discards"), "{name} -h:\n{short}");
-            assert!(long.contains("--allow-discards"), "{name} --help:\n{long}");
-            assert!(parse(&[name, "--allow-discards"]).is_ok(), "{name}");
-        }
-    }
-
-    #[test]
-    fn discard_parses_target_and_yes() {
-        let cli = parse(&["discard", "/home", "-y"]).expect("should parse");
-        match cli.command {
-            Commands::Discard(args) => {
-                assert_eq!(args.target, PathBuf::from("/home"));
-                assert!(args.yes);
-            }
-            other => panic!("expected discard, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn discard_requires_a_target() {
-        assert!(parse(&["discard"]).is_err());
-    }
-
-    #[test]
-    fn discard_defaults_to_prompting() {
-        let cli = parse(&["discard", "/nix"]).expect("should parse");
-        match cli.command {
-            Commands::Discard(args) => {
-                assert!(!args.yes);
-                assert!(!args.allow_decoy_storage);
-            }
-            other => panic!("expected discard, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn discard_takes_the_decoy_storage_override_as_activate_does() {
-        let cli =
-            parse(&["discard", "--allow-decoy-storage", "/system-update"]).expect("should parse");
-        match cli.command {
-            Commands::Discard(args) => {
-                assert!(args.allow_decoy_storage);
-                assert_eq!(args.target, PathBuf::from("/system-update"));
-            }
-            other => panic!("expected discard, got {other:?}"),
+        for name in [
+            "activate",
+            "check",
+            "deactivate",
+            "emergency",
+            "status",
+            "init",
+            "media",
+            "unfence",
+            "listen",
+            "guard",
+            "refence",
+        ] {
+            assert!(
+                command.get_subcommands().any(|cmd| cmd.get_name() == name),
+                "{name}"
+            );
         }
     }
 
     #[test]
     fn global_flags_are_accepted_before_and_after_the_subcommand() {
         for (before, after) in [
-            (&["-q", "status"][..], &["status", "-q"][..]),
-            (&["--json", "status"][..], &["status", "--json"][..]),
-            (&["-vv", "activate"][..], &["activate", "-vv"][..]),
+            (&["-q", "verify"][..], &["verify", "-q"][..]),
+            (&["--json", "verify"][..], &["verify", "--json"][..]),
             (&["--ascii", "verify"][..], &["verify", "--ascii"][..]),
             (
-                &["--color", "never", "status"][..],
-                &["status", "--color", "never"][..],
+                &["--color", "never", "verify"][..],
+                &["verify", "--color", "never"][..],
             ),
             (
-                &["--no-log-file", "deactivate"][..],
-                &["deactivate", "--no-log-file"][..],
-            ),
-            (
-                &["-c", "/x.toml", "emergency"][..],
-                &["emergency", "-c", "/x.toml"][..],
+                &["-c", "/x.toml", "config", "path"][..],
+                &["config", "path", "-c", "/x.toml"][..],
             ),
             (
                 &["--json", "config", "path"][..],
@@ -952,10 +558,9 @@ mod tests {
     #[test]
     fn verbose_and_quiet_are_mutually_exclusive_in_any_position() {
         for args in [
-            &["-q", "-v", "status"][..],
-            &["-q", "status", "-v"][..],
-            &["status", "-v", "-q"][..],
-            &["-v", "activate", "--quiet"][..],
+            &["-q", "-v", "verify"][..],
+            &["-q", "verify", "-v"][..],
+            &["verify", "-v", "-q"][..],
         ] {
             let error = parse(args).unwrap_err();
             assert_eq!(
@@ -967,50 +572,15 @@ mod tests {
     }
 
     #[test]
-    fn verbose_count_is_kept_in_either_position() {
-        assert_eq!(parse(&["-vv", "status"]).unwrap().global.verbose, 2);
-        assert_eq!(parse(&["activate", "-vvv"]).unwrap().global.verbose, 3);
-        assert_eq!(parse(&["activate", "-v", "-v"]).unwrap().global.verbose, 2);
-    }
-
-    #[test]
-    fn removed_output_flags_are_rejected() {
-        for args in [
-            &["status", "--plain"][..],
-            &["status", "--no-color"][..],
-            &["--no-logs", "status"][..],
-            &["status", "--verbose-details"][..],
-        ] {
-            assert!(parse(args).is_err(), "{args:?} should be rejected");
-        }
-    }
-
-    #[test]
-    fn status_details_is_its_own_flag() {
-        let cli = parse(&["status", "--details"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Commands::Status(StatusArgs { details: true, .. })
-        ));
-        // -v on status is verbosity, not details.
-        let cli = parse(&["status", "-v"]).unwrap();
-        assert_eq!(cli.global.verbose, 1);
-        assert!(matches!(
-            cli.command,
-            Commands::Status(StatusArgs { details: false, .. })
-        ));
-    }
-
-    #[test]
     fn color_takes_only_known_values() {
         assert_eq!(
-            parse(&["--color", "always", "status"])
+            parse(&["--color", "always", "verify"])
                 .unwrap()
                 .global
                 .color,
             ColorChoice::Always
         );
-        assert!(parse(&["--color", "sometimes", "status"]).is_err());
+        assert!(parse(&["--color", "sometimes", "verify"]).is_err());
     }
 
     /// No subcommand redeclares an output or verbosity option: those are global.
