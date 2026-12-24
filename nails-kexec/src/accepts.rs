@@ -9,9 +9,14 @@
 //! settings once.
 
 use crate::settings::Settings;
+use crate::terminal::{Text, terminal};
 use crate::{Refusal, drives, firmware, header};
-use nails_enter::drive::{Drive, SETTINGS};
+use nails_enter::drive::Drive;
 use std::path::Path;
+
+/// The settings file below the volume's top ([`nails_enter::drive::SETTINGS`]),
+/// as a text for the operator's terminal alone.
+const FILE: Text = terminal!("etc/nails/kexec.conf");
 
 /// The refusals the settings do not lift yet, and the lines that would.
 #[derive(Debug, Default)]
@@ -73,11 +78,11 @@ impl Accepts {
             return None;
         }
         let lines: String = self.lines.iter().map(|line| format!("\n  {line}")).collect();
-        let file = root.join(SETTINGS);
+        let file = root.join(FILE.shown());
         Some(format!(
             "to accept all of this at once, add to {} (make the file and its directory if they \
              are missing):{lines}",
-            file.display()
+            file.display().to_string().escape_debug()
         ))
     }
 

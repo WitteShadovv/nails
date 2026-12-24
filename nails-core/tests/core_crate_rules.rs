@@ -862,8 +862,12 @@ const TERMINAL_NAMES: &[&str] = &[
 ];
 
 /// The files of the decoy side that may take the words out of a text for the
-/// terminal, and how often: its printer, and the readiness report's.
+/// terminal, and how often: its printer, the readiness report's, and the block
+/// of settings lines.
 const TERMINAL_PRINTERS: &[(&str, usize)] = &[
+    // The settings file's name in the block of lines to add, which is said only
+    // after the check that refuses a recorded terminal.
+    ("nails-kexec/src/accepts.rs", 1),
     ("nails-kexec/src/readiness.rs", 1),
     ("nails-kexec/src/terminal.rs", 2),
 ];

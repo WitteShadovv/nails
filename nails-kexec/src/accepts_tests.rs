@@ -111,3 +111,8 @@ fn a_refusal_no_line_lifts_comes_back_alone() {
     let refused = Accepts::judge(&[], &gone, Ok(()), &Settings::default());
     assert_eq!(refused.expect_err("refused").id, "unreadable");
 }
+
+#[test]
+fn the_block_names_the_file_the_entry_reads() {
+    assert_eq!(FILE.shown(), nails_enter::drive::SETTINGS);
+}
