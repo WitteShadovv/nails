@@ -6,7 +6,9 @@
 #
 # - Its layout: the entry is static, the window's loader is the entry's
 #   descriptor, every RUNPATH is $ORIGIN, every DT_NEEDED of every file is a
-#   file of gui/lib, and no file of gui/lib is a link.
+#   file of gui/lib, no file of gui/lib is a link, no file names /nix/store,
+#   glibc's own licence files are there, and libraries.json names the
+#   nixpkgs revision.
 # - `session --version` from the entry, in an empty environment.
 # - The window on X11 (Xvfb) and on Wayland (a headless weston), from the
 #   entry on a socket pair, with the loader's log: every library it maps is
@@ -53,6 +55,20 @@ pkgs.runCommand "gui-bundle-check"
         [ -f "$gui/lib/$needed" ] || fail "$file needs $needed, which the bundle lacks"
       done
     done
+
+    # No path into a store is left: where the operator can write one
+    # (single-user Nix), a library looked up there would run in the window.
+    if stored=$(LC_ALL=C grep -a -r -l /nix/store "$gui"); then
+      fail "these files still name /nix/store: $stored"
+    fi
+    for file in COPYING COPYING.LIB LICENSES; do
+      [ -f "$gui/share/licenses/glibc/$file" ] || fail "glibc's $file is not in the bundle"
+    done
+    rev=$(jq -r .nixpkgs.revision "$gui/share/doc/libraries.json")
+    [ -n "$rev" ] && [ "$rev" != null ] || fail "libraries.json names no nixpkgs revision"
+    # What the bundled glibc reads for locales, for docs/gui.md.
+    echo "glibc's locale paths:"
+    LC_ALL=C grep -a -o '[[:print:]]*locale[[:print:]]*' "$gui/lib/libc.so.6" | grep / | sort -u
 
     env -i "$gui/bin/session" --version | tee version
     grep -q '^nails-gui ' version || fail "session --version printed nothing"

@@ -90,14 +90,15 @@ fn helper_command(mut command: Command, helper_args: &[OsString], operator_uid: 
 }
 
 /// Start the helper (`engine` with `helper_args`) and then `window`, and
-/// return their process ids. The launcher keeps neither end of the pair, so
+/// return the helper's process id and the window's child, which the
+/// launcher watches through its start. The launcher keeps neither end of the pair, so
 /// when one of them ends the other reads the end of its pipe: a window that
 /// fails to start leaves a helper that ends at once.
 pub(super) fn start(
     engine: super::Helper,
     helper_args: &[OsString],
     window: Window,
-) -> std::io::Result<(u32, u32)> {
+) -> std::io::Result<(u32, std::process::Child)> {
     let (helper_end, window_end) = UnixStream::pair()?;
     let stdin = Stdio::from(OwnedFd::from(helper_end.try_clone()?));
     let stdout = Stdio::from(OwnedFd::from(helper_end));
@@ -118,7 +119,7 @@ pub(super) fn start(
     let started = child.spawn();
     drop(child);
     let window = started?;
-    Ok((helper.id(), window.id()))
+    Ok((helper.id(), window))
 }
 
 #[cfg(test)]

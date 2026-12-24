@@ -399,6 +399,7 @@
       nails-gui-bundle = import ./nix/gui-bundle {
         inherit pkgs;
         window = nails-gui;
+        nixpkgsRev = nixpkgs.rev or "unknown";
       };
 
       nails-release =

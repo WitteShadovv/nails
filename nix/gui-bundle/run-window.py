@@ -13,6 +13,8 @@ and waits for the hello. With the loader's log (LD_DEBUG=libs,files) the
 script checks, after a few seconds:
 
 - the window still runs, as `session` with the command line `session`;
+- every place the loader looked for a library is the bundle's gui/lib or a
+  path that cannot resolve (/dev/null//...);
 - every library the loader mapped lies in the bundle's gui/lib (the loader
   itself is named after the descriptor the entry opened it on);
 - every library the window asked for by name was found, apart from the ones
@@ -29,6 +31,11 @@ from pathlib import Path
 
 # FreeType tries HarfBuzz for its auto-hinter and carries on without it.
 ALLOWED_MISSING = {"libharfbuzz.so.0"}
+
+# Where the bundle's build put every store path compiled in.
+UNREACHABLE = "/dev/null//"
+# An absolute dlopen(3), found or not (x11-dl tries its build directories).
+OPENED = re.compile(r"file=(/\S+) \[\d+\];\s+dynamically loaded by")
 
 FIND = re.compile(r"find library=(\S+) \[")
 MAPPED = re.compile(r"file=(\S+) \[\d+\];\s+generating link map")
@@ -80,16 +87,21 @@ def main() -> int:
     asked: set[str] = set()
     mapped: set[str] = set()
     paths: list[str] = []
+    tried: list[str] = []
     for log in sorted(out.glob(f"ld-{name}.*")):
         last_tried = None
         for line in log.read_text(errors="replace").splitlines():
             if m := FIND.search(line):
                 asked.add(m.group(1))
+            elif m := OPENED.search(line):
+                tried.append(m.group(1))
             elif m := TRYING.search(line):
                 last_tried = m.group(1)
+                tried.append(last_tried)
             elif m := MAPPED.search(line):
                 soname = m.group(1)
                 if soname.startswith("/"):
+                    tried.append(soname)
                     paths.append(soname)
                     mapped.add(os.path.basename(soname))
                 else:
@@ -101,6 +113,16 @@ def main() -> int:
                 paths.append(m.group(1))
     if not asked:
         failures.append("the loader's log names no library: did LD_DEBUG work?")
+    # Every place the loader looked, found or not, is the bundle's
+    # gui/lib or a path no lookup can pass (/dev/null// is where the build
+    # put every store path compiled in): a library missing from the bundle
+    # is never looked for anywhere else.
+    for path in sorted(set(tried)):
+        if path.startswith(UNREACHABLE) or path == f"/proc/self/fd/{loader_fd}":
+            continue
+        # glibc-hwcaps/ subdirectories of gui/lib are tried too.
+        if not Path(os.path.normpath(path)).is_relative_to(lib):
+            failures.append(f"looked for outside the bundle: {path}")
     for path in sorted(set(paths)):
         # The loader's own name is the descriptor the entry opened it on.
         if path == f"/proc/self/fd/{loader_fd}":
