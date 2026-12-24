@@ -44,7 +44,7 @@ mapping, which the decoy's udev rules see like any other. The refresh changes th
 live mapping before every check has passed: it keeps the same key and drops the
 discard and performance flags, and a later refusal does not undo it. A refresh
 that fails, as for a LUKS2 header kept apart from its data, refuses with the
-command to run yourself. A layer in LRW mode (an old TrueCrypt volume) refuses (`crypt-cipher`). `init` adds a module that turns off every boot loader, the initrd,
+command to run yourself. A layer in LRW mode (an old TrueCrypt volume) refuses (`crypt-cipher`). `init` adds a module that turns off GRUB, systemd-boot and the extlinux boot loader, the initrd,
 the etc overlay and nixos-init, and replaces the configuration's file systems
 and swap with the volume's root at the highest priority. After the evaluation
 it refuses unless every boot loader, the initrd, the etc overlay and
@@ -191,10 +191,10 @@ On NixOS `init` replaces the old link and the old file. For a copied system,
 Nix runs with the volume as its working directory and with its store,
 evaluation store, state directory, caches and temporary files on the volume,
 and reading the configuration changes no access time. It reads its settings
-from a directory on the volume (`etc/nails/init-state/conf`), empty unless the
-operator puts a `nix.conf` there, so the decoy's `nix.conf` does not apply: its
-substituters, trusted keys, build machines and hooks are not used, and Nix's own
-defaults are (the official binary cache). Its builds run as user ids from Nix's
+from a directory on the volume (`etc/nails/init-state/conf`), where every `init`
+writes a `nix.conf` of its own over whatever is there. So the decoy's `nix.conf`
+does not apply: its substituters, trusted keys, build machines and hooks are not
+used, and Nix's own defaults are (the official binary cache). Its builds run as user ids from Nix's
 own range (`auto-allocate-uids`), locked on the volume, so they never share a
 build user with a build of the decoy's Nix daemon running at the same time. A
 decoy whose daemon also allocates ids from that range should build nothing
@@ -632,11 +632,11 @@ file systems replay their journals at its next start, which dates an abrupt
 stop. Nothing records why the computer went off: no trace may go to the running
 system's disk, and the volume is closed. That is why
 `activate` makes its checks before the question or right after it. And on a computer where a
-network card needs more than the guard's ten seconds to let go, every attempt
+network card needs more than the guard's 30 seconds to let go, every attempt
 ends in a power-off.
 
 A second process, the guard, watches the restart. It stops watching when the
-shutdown that boots the kernel does not come within ten seconds of its start,
+shutdown that boots the kernel does not come within 30 seconds of its start,
 for one because `activate` was killed, when a SIGTERM reaches it before that
 shutdown, and when the shutdown is cancelled after logind took it. Then, with
 the kernel loaded or when it cannot tell, the guard powers the computer off.

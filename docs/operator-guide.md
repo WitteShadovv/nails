@@ -57,11 +57,12 @@ these docs: read them on another device.
    [its distribution's section](kexec-install.md#what-the-decoy-needs) says,
    and restart.
 3. **The volume**, made on another computer. An empty ext4 file system on dm-crypt over a partition or a
-   whole disk ([backends.md](backends.md)). On the decoy, open it with
-   `cryptsetup open --disable-keyring` and mount it.
-4. **The programs.** Also there, unpack `nails` and `nails-init` from one release
-   archive onto the volume ([the command](kexec-install.md#the-programs)).
-5. **The volume's system.** On NixOS, `init /mnt/data/nixos#<name>` builds a
+   whole disk ([backends.md](backends.md)).
+4. **The programs.** On that other computer, unpack `nails` and `nails-init` from one
+   release archive onto the volume ([the command](kexec-install.md#the-programs)).
+   For NixOS, write the volume's flake there too, not in an editor on the decoy.
+5. **The volume's system.** On the decoy, open the volume with
+   `cryptsetup open --disable-keyring` and mount it. On NixOS, `init /mnt/data/nixos#<name>` builds a
    configuration of your own, kept on the volume, into it. On Debian, Ubuntu, Fedora and
    Arch, `init --clone` copies the running decoy. Both ask for new passwords
    and refuse one that opens an account of the decoy.
@@ -131,7 +132,8 @@ journal gets a line.
 - **Sync, backup and remote access.** `activate` and `status` name the services
   they recognise in the volume's system, by name only. What such a client sends
   stays on the other side, and the same account on the decoy can bring it back.
-- **Do not suspend.** The keys and everything you opened stay in RAM.
+- **There is no suspend.** Suspend and hibernation are off in the session, and the
+  suspend key can power the computer off. Leave it alone.
 
 ### Removable media
 
@@ -158,6 +160,12 @@ Every end is a power-off. Pick by urgency:
 | Ctrl+Alt+Backspace twice within two seconds | an immediate power-off, from the desktop, the lock screen or a text console |
 | Closing the lid | the same; a lid that was closed at the start does nothing until it opens and closes |
 | Holding the power button | cuts the power; the firmware may record it |
+
+**Save first, whichever you pick.** An orderly power-off stops the programs and
+unmounts the volume, but it does not wait for ever: a service gets ten seconds
+unless it sets its own time, and after 30 seconds in all the power goes off. The immediate ones
+stop no program and unmount nothing. They write out what is waiting in memory for
+at most a second, so a file you saved just before can be lost too.
 
 If the screen is not dark within three seconds of an emergency, hold the power
 button.

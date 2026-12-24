@@ -120,13 +120,14 @@ builds into the volume's Nix store. The decoy needs a volatile journal, no
 syslog, audit, tuned or locate service, no `swapDevices`, discarded core dumps
 and `intel_iommu=on`.
 
-`init` turns off the configuration's boot loader, initrd, swap, timers and cron
-jobs. It does not remove mount units, automounts, `/etc/crypttab` entries or
+`init` turns off the configuration's initrd, swap, timers, cron jobs and boot
+loader (GRUB, systemd-boot and extlinux; turn off any other yourself). It does not remove mount units, automounts, `/etc/crypttab` entries or
 network mounts: take those out yourself.
 
 Tested by the flow cells (LUKS2 and two VeraCrypt volumes, on virtio, NVMe, USB
-and SATA) and by `kexec-init-n1`, which runs the real `init` and boots what it
-built.
+and SATA) and by `kexec-init-n1`, which runs the real `init` and boots the system
+it installed. The cell puts that system into the volume's Nix store first, so no
+test covers a real build or download.
 
 ### Debian
 

@@ -6,7 +6,7 @@
 //!
 //! 1. the guard starts, a process of its own that powers the machine
 //!    off when a kernel is loaded and the shutdown that boots it is not
-//!    under way within ten seconds, and reports in: `activate` goes on only
+//!    under way within 30 seconds, and reports in: `activate` goes on only
 //!    once it holds the guard's proof of life (running, in a process group
 //!    of its own, with its signal handling in place; see [`crate::guard`]),
 //!    and refuses with nothing loaded when the guard died first, did not

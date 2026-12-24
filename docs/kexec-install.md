@@ -28,7 +28,9 @@ history off (`set +o history` in bash).
 On another computer, or on this one started from a live system:
 
 1. Make the volume ([The volume](#the-volume)).
-2. Get both programs and put them on it ([The programs](#the-programs)).
+2. Get both programs and put them on it ([The programs](#the-programs)). For
+   NixOS, write the volume's flake there too
+   ([The volume's system](#the-volumes-system)).
 
 On the computer you will use:
 
@@ -150,7 +152,8 @@ They must come from one build (`init-version`), and `nails-init` must be beside
 write them or a directory above them: `tar`, run as root, gives them that owner
 and mode.
 
-Then close the volume:
+For a NixOS decoy, write [the volume's flake](#the-volumes-system) now too, while
+the volume is mounted here. Then close the volume:
 
 ```bash
 sudo umount /mnt/data
@@ -215,7 +218,9 @@ distribution sections below give the commands.
   every user may read the kernel log, and no abrt that does not stop
   (`crash-reporter`). Core dumps set to `Storage=none` and `ProcessSizeMax=0`;
   `decoy-persistence` warns otherwise.
-- **No disk swap and no hibernation** (`swap`). zram swap is fine.
+- **No disk swap and no hibernation** (`swap`): no swap on a disk, no `resume=` on
+  the kernel command line and no resume device (`/sys/power/resume` reads
+  `0:0`). zram swap is fine.
 - **No locate database run** (`locate-database`): plocate, mlocate or another
   updatedb removed, or its timer and service masked.
 - **No update at shutdown.** unattended-upgrades must not install at shutdown
@@ -281,6 +286,18 @@ what runs as root in the volume's system. A flake on the decoy serves only to
 reuse the decoy's own ordinary configuration, with nothing in it about NAILS or
 the volume.
 
+**Write it on the other computer**, while the volume is mounted there to receive the
+programs. Change it later in a session, where it is `/nixos/flake.nix`. Do not
+open it with an editor on the decoy: editors and desktops keep the names of the
+files you open, and some keep copies, on the decoy's disk. If you have to write
+it on the decoy, turn the shell's history off, run the two commands below, paste
+the text and press Enter, then Ctrl+D:
+
+```bash
+sudo mkdir -p /mnt/data/nixos
+sudo tee /mnt/data/nixos/flake.nix > /dev/null
+```
+
 A small one to start from, `/mnt/data/nixos/flake.nix`:
 
 ```nix
@@ -293,6 +310,9 @@ A small one to start from, `/mnt/data/nixos/flake.nix`:
         {
           networking.hostName = "laptop";
           networking.networkmanager.enable = true;
+          # Firmware for Wi-Fi and graphics. Without it most Wi-Fi cards do not
+          # work, and with AMD graphics the screen can stay dark.
+          hardware.enableRedistributableFirmware = true;
           users.users.alice = {
             isNormalUser = true;
             extraGroups = [ "wheel" "networkmanager" ];
@@ -316,8 +336,9 @@ name, DHCP identity and IPv6 address on the same network card as the decoy
 ([open finding](threat-model.md#open-findings)). Giving it the decoy's host name
 makes the difference smaller and does not remove it.
 
-- `init` turns off the configuration's boot loader and initrd, and replaces its
-  file systems and swap with the volume's root. It does not remove mount units,
+- `init` turns off GRUB, systemd-boot, the extlinux boot loader and the initrd,
+  and replaces the configuration's file systems and swap with the volume's root.
+  Turn any other boot loader off yourself (`init-option`). It does not remove mount units,
   automounts or `/etc/crypttab` entries, and does not stop network mounts:
   take those out of the configuration.
 - `init` turns off every timer, cron, fcron and at job of the configuration and
@@ -379,6 +400,11 @@ sudo systemctl restart systemd-journald
 sudo mkdir -p /etc/systemd/coredump.conf.d
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
   sudo tee /etc/systemd/coredump.conf.d/50-discard.conf
+# no swap on a disk: also remove its line from /etc/fstab
+sudo swapoff -a
+# no resume device, where /etc/initramfs-tools exists
+echo RESUME=none | sudo tee /etc/initramfs-tools/conf.d/resume
+sudo update-initramfs -u -k all
 ```
 
 python3-gi keeps unattended-upgrades' shutdown helper from writing two lines
@@ -539,11 +565,18 @@ kernel did not start the lockdown module.
 - Home directories start empty but for `/etc/skel`. `/opt`, `/usr/local` and
   `/var/lib/sss` are copied only when you ask: `--with /opt`,
   `--with /usr/local`, `--with /var/lib/sss`.
+- **Most of `/var` starts empty too.** Of `/var/lib` only the package databases,
+  the saved networks, Bluetooth pairings, the login screen's state, flatpak, snapd
+  and a few more are copied ([the list](kexec-preview.md#cloning-a-debian-ubuntu-fedora-or-arch-system)).
+  Containers and images of Docker or Podman, virtual machines of libvirt,
+  databases, mail and the users' crontabs are not in the copy. A service that
+  needs its files there may not start until you set it up again in a session.
 - `/etc` is copied without `fstab` and `crypttab`, so the copy has the decoy's
   host name, network settings and SSH host keys.
 - On GNOME and KDE Plasma the copy shows a locked dark teal pattern on the
-  desktop, the lock screen and the login screen, so you can tell it from the
-  decoy at a glance.
+  desktop and the lock screen, so you can tell it from the decoy at a glance.
+  GNOME's login screen shows only a small tile of it, and KDE Plasma's shows
+  nothing.
 - It boots locked down (`lockdown=integrity`), so modules from outside the
   kernel's package (DKMS, NVIDIA's) do not load in it.
 - When it fails or you stop it after the copy began, make a new file system on

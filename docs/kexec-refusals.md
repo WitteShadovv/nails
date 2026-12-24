@@ -26,7 +26,10 @@ and the volume's disk in one run, but a check of the volume's system that needs
 an earlier one's answer is left out until that one passes. The window's "Enter by Restart" page shows the same identifiers, each with its
 remedy.
 
-Most refusals come while the volume is still open and change nothing. A few
+Most refusals come while the volume is still open, and nothing was entered. By
+then `activate` may have stopped abrt, turned off the kernel's crash store and
+taken the volume's key out of the keyring; the first two last until the decoy
+restarts, the third until you close the volume. A few
 need the change made **before you unlock the volume**: turn the service off,
 restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 `log-audit`, `log-accounting`, `smartd-log`, `fapolicyd`).
@@ -59,7 +62,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | The hardware clock is held open, or set back; or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
 | A program blocks the shutdown, or a shutdown or sleep is under way | `shutdown-blockers`, `shutdown-under-way` | `systemd-inhibit --list` names it: close it, or wait. |
 | `activate` runs in a service: under `systemd-run -t`, under `run0` where it opens no login session, from a desktop's service | `unit` | Run it from a terminal of a local login, a text console or ssh, or with `systemd-run --scope`. |
-| A disk swap | `swap` | `swapoff` it and remove it from `/etc/fstab`. zram without a backing disk is fine. |
+| A disk swap, or a resume device for hibernation | `swap` | `swapoff` it and remove it from `/etc/fstab`. For a resume device, remove `resume=` from the kernel command line; on Debian and Ubuntu with initramfs-tools also put `RESUME=none` in `/etc/initramfs-tools/conf.d/resume` and run `sudo update-initramfs -u -k all`. Then restart: `/sys/power/resume` must read `0:0`. zram without a backing disk is fine. |
 | A shell that writes each command as it starts | `incremental-history-flush` warns | Turn off zsh's `INC_APPEND_HISTORY`, and `history -a` or `history -w` in bash's `PROMPT_COMMAND`. |
 | An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | Under Secure Boot or lockdown, the decoy was updated to a kernel the copy has no modules for | `kernel-modules` | Install that kernel in the volume's system, or start the decoy on a kernel the copy has. |
@@ -150,8 +153,8 @@ also stop:
 ## Every identifier
 
 The tables list every identifier the program prints, by where it comes from.
-A test of the repository keeps this list and the program's identifiers the
-same.
+A test of the repository checks that the list is complete. It does not check
+the advice.
 
 ### Setting up the volume
 
@@ -166,7 +169,7 @@ same.
 | `clone-source` | The system cannot be copied as it is: an automount point where the copy reads, or no systemd or no image and module index of the running kernel. | Mount the automount point; restart into an upgraded kernel. |
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
-| `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. | Remove it from the configuration. |
+| `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. Or Nix could not evaluate the configuration at all (`cannot evaluate`): this is the first time `init` reads it. | Remove the job from the configuration, or correct the error in Nix's output above the line. |
 | `init-link-taken` | Something other than this program or its link is at `<mount>/nails`. | For the engine of a release before 0.4.0 see the [migration guide](migration.md); move anything else aside. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
@@ -183,9 +186,9 @@ same.
 
 | Identifier | When | What to do |
 |---|---|---|
-| `binary-location` | The program does not run from its own file on the volume. | Run it from the mounted volume by its path, with no link on the way. |
+| `binary-location` | Warns: the program does not run from the volume, or a directory of the decoy's `PATH` holds a link to it. | Run it from the mounted volume by its path, `<mount>/nails` (a link inside the volume after `init`), and remove the link on the decoy. |
 | `cancelled` | A signal stopped the run. | Start again when ready. |
-| `copy` | The program could not run from its copy in RAM. | Start it from the volume itself, not through a link. |
+| `copy` | The program could not run from its copy in RAM. | Start it as root from the mounted volume, by its path. |
 | `core-dump` | The program could not turn its core dumps off, so a crash could write its memory to a disk. | Run it as root on the computer itself, not in a container or sandbox. `emergency` and the other verbs that end a session go on. |
 | `journal-write` | The volume is mounted read-only, or does not take the entry's line in its journal. | Mount it read-write; `var/lib/entry/journal` on it must be a file root can write. |
 | `kept-check` | One or more kept checks refused. | Fix each one listed above it. |
@@ -229,7 +232,7 @@ same.
 | `shutdown-under-way` | A shutdown or sleep is under way. | Wait for it, then try again. |
 | `smartd-log` | smartd keeps the drive's counters in files, or would write them when it stops. | Turn its attribute log and saved state off, remove their files and restart. A smartd after 7.5 can also write a JSON state (`-j`): the refusal names that option where your smartd has it; an older one does not start with it. |
 | `suspicious-nails-reference` | On NixOS: a `.nix` file in the decoy's `/etc/nixos` names the volume, its device or mount point, or NAILS. | Take the line out, and keep a configuration of the volume's own on the volume (`<volume>/nixos#<name>`). |
-| `swap` | A swap on a disk. | Turn it off and remove it from `/etc/fstab`; zram without a backing disk is fine. |
+| `swap` | A swap on a disk, or a resume device for hibernation. | Turn the swap off and remove it from `/etc/fstab`; take the resume device out as [Everywhere](#everywhere) says. zram without a backing disk is fine. |
 | `terminal-recorded` | sudo's I/O logging (`log_input`, `log_output`, a `LOG_OUTPUT:` tag) or a program such as `script` or tlog records the terminal, or sudo's settings cannot be told. | Take the setting out of sudoers or end the program, delete the records in `/var/log/sudo-io`, and start again in a new terminal. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
 | `watch-mark` | A program watches the volume's files. | Close the window or end the program. |
@@ -240,11 +243,11 @@ same.
 | Identifier | When | What to do |
 |---|---|---|
 | `kexec-disabled` | Loading a kernel is switched off (`kexec_load_disabled`). | Remove what sets it (the text names it) and restart. |
-| `kexec-limit` | A kexec load limit counts the loads. | Restart to reset it. |
+| `kexec-limit` | A kexec load limit counts the loads. | Remove `kernel.kexec_load_limit_reboot` from `/etc/sysctl.conf` and `/etc/sysctl.d/` if it is set there, then restart. |
 | `kexec-load` | The kernel did not load, as when Secure Boot or lockdown refuse it. | Use a kernel this computer's Secure Boot and lockdown accept. |
 | `kexec-loaded` | A kernel is loaded already. | `activate --cancel`, which unloads it and powers off. |
 | `kexec-target` | `kexec.target` or `systemd-kexec.service` is masked or missing. | Unmask both. |
-| `kexec-unload` | A loaded kernel did not unload. | Switch the computer off by hand. |
+| `kexec-unload` | The kernel of the trial load did not unload. It holds no key. | Save your work, then `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | `load-kexec` | kexec-tools loads a kernel of its own at shutdown (`LOAD_KEXEC`). | Turn it off in `/etc/default/kexec` and its service. |
 | `systemd-version` | The decoy runs a systemd older than 254, or systemd did not tell its version. `init` refuses it too. | Use a release with systemd 254 or newer. |
 | `watchdog` | A watchdog stays armed across the restart. | Remove the setting the text names and restart. |
@@ -308,10 +311,10 @@ by hand now with its power button.
 | Identifier | When | What to do |
 |---|---|---|
 | `cancel` | `activate --cancel` could not power off, or could not tell whether a kernel is loaded. | Power off with the power button, or with `nails emergency`. |
-| `close` | The volume could not be closed. | Close every program that uses it, mount it again and try again. |
+| `close` | The volume could not be closed. | Close every program that uses it. If it is not mounted any more, close what is left with `cryptsetup close`, then [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy) and try again. |
 | `deactivate` | The power-off through systemd did not start. | Switch the computer off by hand. |
 | `emergency` | The immediate power-off did not happen. | Switch the computer off by hand. |
-| `end` | The entry stopped at its end. | Read the text; if it does not say to switch off by hand, the volume is closed: mount it again to try again. |
+| `end` | The entry stopped at its end. | Read the text; if it does not say to switch off by hand, the volume is closed: [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy) to try again. |
 | `ending` | The session's quick power-off did not happen. | Hold the power button until the computer is off. |
 | `guard` | The guard's power-off did not happen. | Switch the computer off by hand. |
 

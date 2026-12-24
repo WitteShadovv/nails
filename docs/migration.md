@@ -78,9 +78,11 @@ session, and take them out of the new one.
 
 ## Path 1: keep the volume (NixOS)
 
-For a NixOS decoy and a volume of the right shape.
+For a NixOS decoy and a volume of the right shape. Do steps 1 to 4 on the other
+computer or live system where you got the programs, not on the decoy: a file or an
+editor's history there can be recovered.
 
-1. Unlock the volume with `cryptsetup open --disable-keyring` and mount it.
+1. Unlock the volume and mount it at `/mnt/data`.
 2. Move the old program and its window out of the way, and put the new
    programs in place:
 
@@ -100,7 +102,9 @@ For a NixOS decoy and a volume of the right shape.
 4. If the volume needs it, write the
    [settings file](kexec-install.md#the-settings-file)
    (`accept-visible-header` for a LUKS volume).
-5. Install the system, check, and enter for the first time:
+5. Close the volume. On the decoy, with the shell's history off,
+   [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy). Install
+   the system, check, and enter for the first time:
 
    ```bash
    sudo /mnt/data/nails init /mnt/data/nixos-new#<name>
@@ -115,7 +119,7 @@ For a NixOS decoy and a volume of the right shape.
    ([Removable media](operator-guide.md#removable-media)).
 7. When everything is there, delete what is left of the old engine: `/old`,
    `/root/upper`, `/root/work`, `/root/mounts`, `/root/cache`, `/config`,
-   `/logs`, `/state.json` and the old flake (`/nixos`).
+   `/logs`, `/reports`, `/state.json` and the old flake (`/nixos`).
 
 No test covers this path from end to end.
 
@@ -127,9 +131,10 @@ always take this path. So does a volume whose shape no longer fits.
 1. Keep the old volume until the new one works.
 2. Make the new volume on another computer
    ([The volume](kexec-install.md#the-volume)).
-3. Unlock and mount it, copy `nails` and `nails-init` onto it, and run
-   `init --clone`, or on NixOS `init /mnt/data/nixos#<name>`. Then run `check` and
-   `activate`.
+3. There, put `nails` and `nails-init` on it, and for NixOS the flake. Then, on
+   the decoy, [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy)
+   and run `init --clone`, or on NixOS `init /mnt/data/nixos#<name>`. Then run
+   `check` and `activate`.
 4. A clone is a copy of the decoy, not of your old hidden system: packages,
    settings and units you added in old sessions are not in it. That includes
    your [panic key](#panic-keys-and-shortcuts): use the session's own endings.

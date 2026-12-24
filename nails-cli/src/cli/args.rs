@@ -320,8 +320,8 @@ pub struct VerifyArgs {
     ///
     /// Mount them so that nothing can write to the disk: a plain `ro` mount
     /// can replay a journal onto it. A device that findmnt shows mounted
-    /// already, as the decoy root is in a hidden session, is mounted again and
-    /// that mount made read-only (`mount -o remount,bind,ro <mount>`), or
+    /// already is mounted again and that mount made read-only
+    /// (`mount -o remount,bind,ro <mount>`), or
     /// mounted with `ro` where its filesystem is read-only already. Any other
     /// device is made read-only first (`blockdev --setro`), then mounted with
     /// `ro,noload` for ext4, `ro,rescue=nologreplay` and the `subvol=` of the
