@@ -274,6 +274,9 @@ impl Watch for World {
         }
         if self.rename_at.get() == n {
             replace(&self.dir.path().join("proc/1/comm"), "systemd-shutdow\n");
+            // systemd-shutdown's first act (257 and later): the kernel
+            // answers Ctrl+Alt+Del itself again, with a restart.
+            replace(&self.dir.path().join(CAD), "1\n");
         }
         if let Some((_, to)) = self.link_at.borrow().as_ref().filter(|(at, _)| *at == n) {
             std::fs::rename(self.dir.path().join("later"), to).unwrap();
@@ -325,6 +328,28 @@ fn a_clean_session_ends_at_sigterm_after_a_last_sample() {
     assert!(notes.contains(&"open true 252:0".to_string()));
     assert!(notes.contains(&"open false 10:236".to_string()));
     assert!(notes.contains(&"open false 21:0".to_string()));
+}
+
+/// The kernel's switch for Ctrl+Alt+Del, below the world's root.
+const CAD: &str = "proc/sys/kernel/ctrl-alt-del";
+
+/// systemd-shutdown turns the kernel's restart at Ctrl+Alt+Del on, then
+/// syncs, then sends SIGTERM. The tripwire turns it off again at its next
+/// second, and at the latest on the second that takes the signal, also when
+/// both come within one second: a restart is no power-off.
+#[test]
+fn the_kernels_ctrl_alt_del_is_off_again_once_systemd_shutdown_has_signalled() {
+    for (renamed, term) in [(3, 5), (4, 4)] {
+        let w = World::new(term, None);
+        std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+        std::fs::write(w.dir.path().join("proc/1/comm"), "systemd\n").unwrap();
+        // systemd stops reading the socket a second before it hands over.
+        w.refuse_from.set(renamed - 1);
+        w.rename_at.set(renamed);
+        assert_eq!(watch(&w), Ok(()), "{renamed} {term}");
+        let cad = std::fs::read_to_string(w.dir.path().join(CAD)).unwrap();
+        assert_eq!(cad, "0", "{renamed} {term}");
+    }
 }
 
 #[test]

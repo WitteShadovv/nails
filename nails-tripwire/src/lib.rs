@@ -30,7 +30,10 @@
 //!   I/O is not counted are alarms too.
 //!
 //! Each second it also runs the effect probes, and until a user logs in it
-//! waits for the session's arrival (`effects.rs`).
+//! waits for the session's arrival (`effects.rs`). The probes run once more
+//! on the second that takes SIGTERM, before the end's reads: the last of
+//! them turns the kernel's own restart at Ctrl+Alt+Del off again, which
+//! systemd-shutdown turned on before it sent the signal.
 //!
 //! Every alarm and every error powers off: one line with the alarm's number,
 //! on the console too (`StandardError=journal+console`), then the one way

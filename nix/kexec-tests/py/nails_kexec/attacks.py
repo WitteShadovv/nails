@@ -543,6 +543,15 @@ ATTACKS: tuple[Attack, ...] = (
         "a unit that will not stop is killed after 10 s",
     ),
     _fact(
+        "ctrl-alt-del-kernel",
+        "echo 1 > /proc/sys/kernel/ctrl-alt-del; sleep 3; "
+        "cat /proc/sys/kernel/ctrl-alt-del",
+        "0",
+        (8,),
+        "the tripwire turns the kernel's own restart at Ctrl+Alt+Del off again, "
+        "as it must once systemd-shutdown has turned it on",
+    ),
+    _fact(
         "lid-docked",
         "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 "
         "org.freedesktop.login1.Manager HandleLidSwitchDocked",

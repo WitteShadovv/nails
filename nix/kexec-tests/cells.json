@@ -97,6 +97,7 @@
         "nvme-module",
         "poweroff-job-timeout",
         "stop-timeout",
+        "ctrl-alt-del-kernel",
         "lid-docked",
         "timers-masked",
         "timers-active",

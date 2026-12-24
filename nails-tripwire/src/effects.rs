@@ -23,6 +23,15 @@
 //!    write bit, to root too. The row fails only when a device stays
 //!    writable.
 //! 7. No more NVMe functions are bound than at the tripwire's start.
+//! 8. The kernel leaves Ctrl+Alt+Del to PID 1: the tripwire writes 0 to
+//!    `kernel.ctrl-alt-del` each second, and the row fails when the write
+//!    does. systemd keeps it 0 while it runs, but systemd-shutdown (257 and
+//!    later) sets it to 1 as its first act, and the kernel then answers the
+//!    keys with a restart of its own, with no power-off. systemd-shutdown
+//!    sends its SIGTERM after that, and the tripwire runs the rows once more
+//!    when it takes the signal, so the keys are off again for the rest of
+//!    the shutdown. What is left is the time from systemd-shutdown's start
+//!    to the tripwire's next second or its SIGTERM, whichever comes first.
 //!
 //! And the session must arrive: a user must have logged in within
 //! [`ARRIVAL`] seconds of the tripwire's start ([`arrived`]). A user who
@@ -108,7 +117,8 @@ pub fn check(w: &impl Watch, base: &Baseline, nvme: usize) -> Result<(), Alarm> 
     let nvmem = at(w, "/sys/bus/nvmem/devices");
     let forced = force_nvmem_read_only(&nvmem).and_then(|()| nvmem_read_only(&nvmem));
     row(6, matches!(forced, Ok(true)))?;
-    row(7, matches!(nvme_bound(w), Ok(now) if now <= nvme))
+    row(7, matches!(nvme_bound(w), Ok(now) if now <= nvme))?;
+    row(8, std::fs::write(at(w, "/proc/sys/kernel/ctrl-alt-del"), "0").is_ok())
 }
 
 /// Whether every nvmem device below `dir` refuses writes: `force_ro`, where
