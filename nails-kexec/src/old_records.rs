@@ -12,21 +12,60 @@
 
 use nails_sys::decoy;
 use nails_sys::mountinfo::{self, MountEntry};
+use nails_sys::nomount;
+use rustix::fs::{CWD, FileType, StatxFlags};
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// Where the loggers keep their files.
 const LOG_DIR: &str = "/var/log";
-/// The files syslog daemons write what sudo and the system log to, as the
-/// distributions name them. A rotated one has an ending after a `.` or a `-`.
-const SYSLOG_FILES: [&str; 4] = ["auth.log", "syslog", "secure", "messages"];
+/// The files right in [`LOG_DIR`] that a syslog daemon writes by the rules it
+/// is installed with, each up to its first `.` or `-` (so `auth` is `auth.log`
+/// and `auth.log.2.gz`): rsyslog's of Debian, Ubuntu and Fedora, syslog-ng's
+/// of Debian and Arch, and NixOS's syslogd and rsyslogd. The kernel's lines
+/// (`kern.log`) date each mount of the volume. Left out is Fedora's
+/// `boot.log`, which plymouth writes on every desktop, without rsyslog too.
+const SYSLOG_FILES: [&str; 25] = [
+    "acpid",
+    "auth",
+    "cron",
+    "crond",
+    "daemon",
+    "debug",
+    "dhcpd",
+    "error",
+    "errors",
+    "everything",
+    "iptables",
+    "kern",
+    "kernel",
+    "lpr",
+    "mail",
+    "maillog",
+    "messages",
+    "news",
+    "ppp",
+    "secure",
+    "spooler",
+    "syslog",
+    "user",
+    "uucp",
+    "warn",
+];
 /// The audit daemon's.
 const AUDIT_FILE: &str = "audit.log";
 
-/// Whether `name` is the log `log` or a rotated one of it.
+/// Whether `name` is `log`, with an ending or rotated.
 fn is_log(name: &str, log: &str) -> bool {
-    name.strip_prefix(log)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.') || rest.starts_with('-'))
+    name.split(['.', '-']).next() == Some(log)
+}
+
+/// Whether `path` is a directory (syslog-ng keeps one of its name). What
+/// cannot be told is none, and stays named.
+fn is_dir(path: &Path) -> bool {
+    decoy::look_kept(path, false, StatxFlags::TYPE)
+        .unwrap_or_else(|| rustix::fs::statx(CWD, path, nomount::flags(false), StatxFlags::TYPE))
+        .is_ok_and(|stat| FileType::from_raw_mode(stat.stx_mode.into()) == FileType::Directory)
 }
 
 /// The names in `dir`, none when it does not exist or is on a file system of
@@ -58,9 +97,11 @@ fn found(mounts: &[MountEntry], log: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     let syslog = |name: &String| SYSLOG_FILES.iter().any(|log| is_log(name, log));
-    found.extend(names(mounts, log)?.iter().filter(|name| syslog(name)).map(|name| log.join(name)));
+    let named = names(mounts, log)?;
+    let files = named.iter().filter(|name| syslog(name)).map(|name| log.join(name));
+    found.extend(files.filter(|path| !is_dir(path)));
     let audit = log.join("audit");
-    if names(mounts, &audit)?.iter().any(|name| is_log(name, AUDIT_FILE)) {
+    if names(mounts, &audit)?.iter().any(|name| name.starts_with(AUDIT_FILE)) {
         found.push(audit);
     }
     Ok(found)
@@ -106,11 +147,30 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let log = dir.path();
         assert_eq!(note(&found(&[], log).expect("read")), None);
-        for name in ["dpkg.log", "syslogs", "authority", "journal/ab/notes", "audit/other"] {
+        for name in [
+            "dpkg.log",
+            "syslogs",
+            "authority",
+            "boot.log",
+            "journal/ab/notes",
+            "audit/other",
+            "syslog-ng/notes",
+        ] {
             write(log, name);
         }
         assert_eq!(note(&found(&[], log).expect("read")), None, "none is a log of these");
-        let logs = ["auth.log", "auth.log.2.gz", "messages", "secure-20261201", "syslog.1"];
+        let logs = [
+            "auth.log",
+            "auth.log.2.gz",
+            "everything.log",
+            "kern.log",
+            "kern.log.1",
+            "mail.err",
+            "messages",
+            "secure-20261201",
+            "syslog.1",
+            "warn",
+        ];
         logs.iter().for_each(|name| write(log, name));
         write(log, "journal/ab/system.journal");
         write(log, "audit/audit.log.1");
@@ -122,6 +182,14 @@ mod tests {
         let note = note(&found).expect("a note");
         assert!(note.contains("auth.log.2.gz") && note.contains("sudo rm -r"), "{note}");
         assert!(note.contains("SSD"), "{note}");
+    }
+
+    /// The command that deletes them in the guide takes the same files.
+    #[test]
+    fn the_guides_command_names_the_same_files() {
+        let guide = include_str!("../../docs/kexec-refusals.md");
+        let names = SYSLOG_FILES.join("|");
+        assert!(guide.contains(&format!("-regex '/var/log/({names})([.-].*)?'")), "{names}");
     }
 
     #[test]

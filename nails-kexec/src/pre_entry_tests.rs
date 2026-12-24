@@ -1012,3 +1012,33 @@ fn a_name_from_another_user_is_shown_escaped() {
         assert!(refusal.text.contains("\\u{1b}[2Kx"), "{:?}", refusal.text);
     }
 }
+
+/// Turned off, a logger leaves what it wrote: each fix says so, names it and
+/// says that a deletion is not sure on an SSD.
+#[test]
+fn the_fix_of_each_logger_names_the_records_it_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let refused = check_at(&tripping_system(dir.path()), TARGET).unwrap();
+    for (id, kept) in [
+        ("log-journal", &["sudo rm -r /var/log/journal"][..]),
+        ("log-syslog", &["auth.log", "kern.log", "the others that `check` names"]),
+        ("log-audit", &["sudo rm -r /var/log/audit"]),
+    ] {
+        let text = &refused.iter().find(|refusal| refusal.id == id).expect(id).text;
+        for piece in kept.iter().chain(&["delete what it kept so far", "on an SSD"]) {
+            assert!(text.contains(piece), "{id}: {text}");
+        }
+    }
+}
+
+/// Both looks, before the question and right before the close, ask for the
+/// programs that hold the volume.
+#[test]
+fn both_looks_ask_what_holds_the_volume() {
+    let source = include_str!("pre_entry.rs");
+    for look in ["pub fn marks_at(", "pub fn check_at("] {
+        let body = source.split_once(look).expect(look).1;
+        let body = body.split_once("\n}").expect("its end").0;
+        assert!(body.contains("holders::check(&places.proc, &processes, target.dev)"), "{look}");
+    }
+}

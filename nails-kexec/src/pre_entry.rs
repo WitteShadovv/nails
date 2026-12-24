@@ -379,7 +379,8 @@ pub fn judge_logs(processes: &[Process], inputs: &Inputs) -> Vec<Refusal> {
     );
     let syslog_fix = fix(
         "stop and disable that program and its socket",
-        "its files in /var/log: auth.log, syslog, secure and messages, the rotated ones too",
+        "its files in /var/log, the rotated ones too: auth.log, syslog, kern.log, messages, secure \
+         and the others that `check` names",
     );
     let audit_fix = fix("stop and disable the audit daemon", "sudo rm -r /var/log/audit");
     let mut refused = Vec::new();

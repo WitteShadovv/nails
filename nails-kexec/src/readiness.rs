@@ -439,7 +439,7 @@ fn system_remedy(id: &str) -> Option<Text> {
             "install the kernel and its modules the text names into the volume's system"
         )),
         "kernel-hook" => Some(terminal!(
-            "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files"
+            "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says, but only if you entered that copy before: one whose `init --clone` was stopped must be made again on a new file system. Do not empty the volume for this: that erases its files"
         )),
         "init-evaluate" => Some(terminal!(
             "correct the configuration where Nix's output above names the error (or, when Nix did not start, what the text gives as the reason), then run `init` again"
@@ -710,7 +710,7 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
     }
     match crate::old_records::check() {
         Some(note) => report.warn("old-records", &note),
-        None => report.ready("old-records", "no log from before is on this system's disk"),
+        None => report.ready("old-records", "no journal file, no audit log and no syslog file of a name this check knows is on this system's disk"),
     }
     let read = clock::read(Path::new(clock::RTC)).map_err(|e| activate::clock_unread(&e));
     report.step("clock", "the hardware clock reads", read);

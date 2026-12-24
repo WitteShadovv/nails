@@ -113,6 +113,10 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/media.rs": (9, "/proc, /sys, /run and /dev in the session"),
     "nails-kexec/src/network.rs": (1, "the session's own marker"),
     "nails-kexec/src/platform.rs": (1, KERNEL),
+    "nails-kexec/src/old_records.rs": (
+        1,
+        "the kind of a file through the kept copy, or by a statx",
+    ),
     "nails-kexec/src/power.rs": (2, KERNEL),
     "nails-kexec/src/pre_entry.rs": (
         15,

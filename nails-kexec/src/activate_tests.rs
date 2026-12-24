@@ -1368,6 +1368,16 @@ fn the_window_before_the_entry_is_judged_in_the_checks_and_the_marks_again_befor
     assert!(marks < at("close::close("), "and before the close");
 }
 
+/// A close that fails takes the attempt back, which was made before it.
+#[test]
+fn a_close_that_fails_takes_the_attempt_back() {
+    let body = include_str!("activate.rs").split_once("\nfn enter(").expect("enter").1;
+    let line = body.lines().find(|line| line.contains("close::close(")).expect("the close");
+    assert!(line.contains(".map_err(|e| journal::take_back(&volume, e))?;"), "{line}");
+    let at = |piece: &str| body.find(piece).unwrap_or_else(|| panic!("no {piece}"));
+    assert!(at("write_attempt(root.as_fd(), &key)?") < at("close::close("));
+}
+
 /// The copy of the mounts every read before the close goes through holds the
 /// volume's mount too: it is taken before the first look at this system, and
 /// gone before the close, whose device would stay in use otherwise.

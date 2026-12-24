@@ -1116,8 +1116,8 @@ impl Blockers {
         if !self.logs.is_empty() || self.auditd.is_some() {
             fixes.push(
                 "delete what those kept so far once they are off (/var/log/journal, \
-                 /var/log/audit, and auth.log, syslog, secure and messages in /var/log with the \
-                 rotated ones): it holds the commands you ran with sudo, and on an SSD deleted \
+                 /var/log/audit, and in /var/log auth.log, syslog, kern.log, messages, secure and \
+                 the others that `check` names, with the rotated ones): it holds the commands you ran with sudo, and on an SSD deleted \
                  data can stay readable"
                     .to_string(),
             );
