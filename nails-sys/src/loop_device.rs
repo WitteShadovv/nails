@@ -91,4 +91,15 @@ mod tests {
         assert!(record(Path::new("/dev/null")).is_err());
         assert!(record(Path::new("/dev/nails-no-such-loop")).is_err());
     }
+
+    /// A pipe in the node's place is an error, and the open does not wait
+    /// for a writer.
+    #[test]
+    fn a_pipe_has_no_record_and_does_not_block() {
+        use rustix::fs::{CWD, FileType, Mode, mknodat};
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("pipe");
+        mknodat(CWD, &pipe, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+        assert!(record(&pipe).is_err());
+    }
 }

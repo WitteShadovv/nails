@@ -267,6 +267,27 @@ mod tests {
         );
     }
 
+    /// A failed run's text is never taken for an answer, and an overrun is
+    /// told from a failure; only the run of any status keeps the text.
+    #[test]
+    fn a_tools_output_is_kept_with_how_its_run_ended() {
+        let sh = find(None, "sh").expect("a shell");
+        let short = Duration::from_millis(100);
+        let within = |script, budget| run_output_within(&sh, &["-c", script], budget);
+        assert_eq!(within("echo yes", TOOL_BUDGET), Ok("yes\n".to_string()));
+        assert_eq!(
+            within("echo no; exit 3", TOOL_BUDGET),
+            Err(NoOutput::Failed)
+        );
+        assert_eq!(within("exec sleep 5", short), Err(NoOutput::Overran));
+        let any = |script, budget| run_output_any_status(&sh, &["-c", script], budget);
+        let degraded = any("echo degraded; exit 3", TOOL_BUDGET);
+        assert_eq!(degraded.as_deref(), Some("degraded\n"));
+        assert_eq!(any("exec sleep 5", short), None);
+        let missing = Path::new("/nonexistent/tool");
+        assert_eq!(run_output_any_status(missing, &[], short), None);
+    }
+
     #[test]
     fn a_tool_killed_by_a_signal_has_an_unknown_outcome_and_ignores_sigterm() {
         let sh = find(None, "sh").expect("a shell");

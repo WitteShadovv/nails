@@ -262,6 +262,17 @@ exclude_re = [
     'nails-sys/src/decoy\.rs:\d+:\d+: replace \| with \^ in (read|names|read_link|read_link_kept|look_kept)$',
     'nails-sys/src/in_root\.rs:\d+:\d+: replace \| with \^ in (open_root|resolve_in_root|read_in_root)$',
 
+    # loop_device's record opens with NONBLOCK and CLOEXEC, two distinct bits.
+    'nails-sys/src/loop_device\.rs:\d+:\d+: replace \| with \^ in record$',
+
+    # open_flags_noatime adds O_NOATIME to a caller's flags, and no caller, all
+    # in this module's parent, passes that bit itself.
+    'nails-base/src/filesystem/real/noatime\.rs:\d+:\d+: replace \| with \^ in open_flags_noatime$',
+
+    # unmangle takes the first octal digit times 64 in a byte: `a + b'0'` in
+    # place of `a - b'0'` adds 96 * 64, a multiple of 256, so nothing.
+    'nails-base/src/fstab\.rs:\d+:31: replace - with \+ in unmangle$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
@@ -393,4 +404,10 @@ exclude_re = [
     # within the read would hold it. The other `|`, which carries O_NOATIME,
     # is column 25, and a test catches it.
     'nails-sys/src/in_root\.rs:\d+:42: replace \| with & in read_in_root$',
+
+    # record_lock_holder's `NOCTTY & CLOEXEC` loses both flags. The descriptor
+    # closes before the function returns, and NOCTTY matters only for a
+    # terminal put in the file's place while NAILS leads a session that has
+    # none.
+    'nails-base/src/filesystem/real/file_ops/record_lock\.rs:\d+:79: replace \| with & in record_lock_holder$',
 ]
