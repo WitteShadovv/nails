@@ -220,7 +220,6 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # the decoy's images and the volume above leave none.
         "! pgrep -x ext4lazyinit",
         f"{GROUPS} >/dev/null",
-        f"touch {STAMP}",
         "sync",
     )
 
@@ -300,6 +299,8 @@ def setup(
     failures: list[str] = []
     _prepare(machine, layout, init)
     failures += decoy_flake(machine, init)
+    # After the flake's own setup, or the list of changed files below names it.
+    machine.succeed(f"touch {STAMP}", "sync")
     before = machine.succeed(GROUPS).splitlines()
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
