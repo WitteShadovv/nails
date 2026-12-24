@@ -43,7 +43,7 @@ pub enum NextStep {
     Init,
     /// `config show --example`: print a commented configuration to start from.
     ConfigExample,
-    /// `config unset`: take keys out of the configuration file.
+    /// `config unset <key>`: take keys out of the configuration file.
     ConfigUnset,
 }
 
@@ -74,7 +74,7 @@ impl NextStep {
             NextStep::Emergency => "emergency",
             NextStep::Init => "init <flake>#<configuration>",
             NextStep::ConfigExample => "config show --example",
-            NextStep::ConfigUnset => "config unset",
+            NextStep::ConfigUnset => "config unset <key>",
         }
     }
 }

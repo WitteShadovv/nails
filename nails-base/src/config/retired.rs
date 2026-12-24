@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::next_step::{NextStep, shell_word, sudo_line};
+use crate::next_step::{NextStep, shell_word, sudo_line_for};
 use toml::de::{DeTable, DeValue};
 
 /// The tables every key of which is retired.
@@ -66,14 +66,11 @@ pub(super) fn warning(path: &Path, keys: &[String]) -> String {
 /// unless that is the one the command changes by itself, so that the line
 /// never changes another file than the one the message is about.
 pub(super) fn unset_line(path: &Path, keys: &[String]) -> String {
-    let mut line = sudo_line(NextStep::ConfigUnset);
+    let mut words = Vec::new();
     if path != super::discover_config_path(None) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        line.push_str(&format!(" --config {}", shell_word(path.as_os_str())));
+        words.push(format!("--config {}", shell_word(path.as_os_str())));
     }
-    for key in keys {
-        line.push(' ');
-        line.push_str(&shell_word(key.as_ref()));
-    }
-    line
+    words.extend(keys.iter().map(|key| shell_word(key.as_ref())));
+    sudo_line_for(NextStep::ConfigUnset, &words.join(" "))
 }

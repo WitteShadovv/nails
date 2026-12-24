@@ -414,6 +414,7 @@ fn filled(line: &str) -> String {
         .replace("<mount>", "/mnt")
         .replace("<image>", "/mnt")
         .replace("<directory>", "/srv")
+        .replace("<key>", "window.emergency")
 }
 
 /// The command lines of the program that `text` names in backticks: the words
