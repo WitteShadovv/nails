@@ -163,6 +163,7 @@ fn the_crash_stores_are_judged_as_the_mute_leaves_them() {
         backend: backend.map(String::from),
         console_size: Some("4096".into()),
         efi_disable: efi.map(String::from),
+        erst_open: false,
     };
     let muted = as_muted(store(Some("efi_pstore"), Some("N")), "0\n".into());
     assert_eq!(muted.kmsg_bytes.as_deref(), Some("0"));

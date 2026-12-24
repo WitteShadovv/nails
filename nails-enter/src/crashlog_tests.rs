@@ -9,6 +9,7 @@ fn muted(backend: &str) -> Facts {
         backend: Some(format!("{backend}\n")),
         console_size: None,
         efi_disable: None,
+        erst_open: false,
         tainted: "0\n".into(),
     }
 }

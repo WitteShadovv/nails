@@ -13,7 +13,7 @@
 //! it is set and read back. Then the backend must be none (by name too), efi_pstore
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
-//! backend refuse. The mute and that rule are nails-teardown's
+//! backend refuse, as does an ACPI ERST table without `erst_disable`. The mute and that rule are nails-teardown's
 //! `crash_store`, which the soft-reboot entry's write fence shares. A
 //! kernel already tainted by an oops (`D`) refuses: the oops wrote a crash
 //! record before the mute, which systemd-pstore copies to the disk at the
@@ -47,6 +47,8 @@ pub struct Facts {
     pub console_size: Option<String>,
     /// `efi_pstore`'s `pstore_disable`, `None` without the switch.
     pub efi_disable: Option<String>,
+    /// An ACPI ERST table without `erst_disable` on the command line.
+    pub erst_open: bool,
     /// `/proc/sys/kernel/tainted`.
     pub tainted: String,
 }
@@ -70,6 +72,7 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         backend: facts.backend.clone(),
         console_size: facts.console_size.clone(),
         efi_disable: facts.efi_disable.clone(),
+        erst_open: facts.erst_open,
     };
     match crash_store::keeps(&store) {
         // Bit 9 is a warning (`W`).
@@ -94,12 +97,13 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
 /// `proc` (`/sys`, `/proc`; nails-teardown's `crash_store::mute`), then read
 /// the facts back.
 pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
-    let store = crash_store::mute(sys)?;
+    let store = crash_store::mute(sys, proc)?;
     Ok(Facts {
         kmsg_bytes: store.kmsg_bytes,
         backend: store.backend,
         console_size: store.console_size,
         efi_disable: store.efi_disable,
+        erst_open: store.erst_open,
         tainted: std::fs::read_to_string(proc.join("sys/kernel/tainted"))?,
     })
 }
