@@ -18,9 +18,10 @@ use super::automount_fixture::{ROOT_MOUNT, direct, reached};
 use crate::TargetUser;
 use crate::filesystem::MockFilesystem;
 use crate::preflight::{
-    BackendDetectCheck, BinaryLocationCheck, CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck,
-    IncrementalHistoryFlushCheck, InspectedShell, LocateDatabaseCheck, OuterVolumeCheck,
-    PreFlightCheck, PreFlightRegistry, SwapCheck, UpgradeRunCheck,
+    BackendDetectCheck, BackendEntriesCheck, BackendPartitionTypeCheck, BinaryLocationCheck,
+    CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck, IncrementalHistoryFlushCheck,
+    InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
+    SwapCheck, UpgradeRunCheck,
 };
 use std::path::PathBuf;
 
@@ -53,7 +54,7 @@ const HIDDEN_MOUNT: &str = "25 1 8:17 / /mnt/data rw,relatime - ext4 /dev/sdb1 r
 
 /// The kept checks that need the hidden volume, which the runner skips where
 /// `hidden-volume` refuses it.
-const ON_THE_VOLUME: &[&str] = &["outer-volume"];
+const ON_THE_VOLUME: &[&str] = &["backend-entries", "outer-volume", "backend-partition-type"];
 
 /// bob, the operator, whose home is a name of the indirect map.
 fn bob() -> TargetUser {
@@ -108,8 +109,10 @@ fn checks(fs: &MockFilesystem) -> Vec<(String, CheckResult)> {
     let hidden = PathBuf::from(HIDDEN);
     let mut registry = PreFlightRegistry::new();
     registry.add_check(Box::new(HiddenVolumeCheck::new(hidden.clone())));
+    registry.add_check(Box::new(BackendEntriesCheck::new(hidden.clone())));
     registry.add_check(Box::new(BackendDetectCheck::new(hidden.clone())));
     registry.add_check(Box::new(OuterVolumeCheck::new(hidden.clone())));
+    registry.add_check(Box::new(BackendPartitionTypeCheck::new(hidden.clone())));
     registry.add_check(Box::new(
         DecoyPersistenceCheck::new(false, false).with_hidden_root(hidden.clone()),
     ));
