@@ -287,6 +287,7 @@ jobs:
     name: Window trace
     needs: [version, sbom]
     permissions:
+      actions: read # declared by kexec.yml's plan job, used on next alone
       contents: read
       issues: write # declared by kexec.yml's report-status job, unused here
     uses: ./.github/workflows/kexec.yml
