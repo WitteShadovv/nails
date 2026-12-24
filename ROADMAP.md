@@ -2,7 +2,7 @@
 
 NAILS is in **alpha**. This roadmap is a Now / Next / Later view of where the project is going. It
 is about direction, not dates. If you are new to NAILS, start with the [README](README.md): it says
-what NAILS is, and its [Quick start](README.md#quick-start) walks through a first session.
+what NAILS is, and the [Quick start](docs/using-nails.md#quick-start) walks through a first session.
 
 > [!NOTE]
 > Roadmap items describe current priorities, not release commitments. Ordering may change as the
@@ -29,13 +29,13 @@ decoy: it ends in a power-off, or a full reboot with `emergency --reboot`.
 | NixOS | Supported. The hidden NixOS configuration is built and entered in the same step. |
 | Debian 13, Ubuntu 24.04 and 26.04 | Supported. The same session, with the hidden configuration kept on the hidden volume. On Ubuntu 26.04, chrony and CUPS fail in the hidden session. |
 | Fedora 44 and 45, Cloud edition | Provisional, with SELinux enforcing. The Workstation and KDE Plasma Desktop editions run with a warning that NAILS has not been tested on them. Other editions also warn, and a permissive SELinux warns. |
-| Later releases and some derivatives | Run with a warning that NAILS has not tested them. See the README matrix. |
+| Later releases and some derivatives | Run with a warning that NAILS has not tested them. See the platform matrix in [Using NAILS](docs/using-nails.md#platform-matrix-and-refused-setups). |
 | Arch and its derivatives | Refused until Arch's test gate has passed. |
 | ostree and image-based hosts, non-systemd hosts | Refused. |
 
-The [README](README.md#requirements) has the full platform matrix. The support table is
-`nails-platform/src/platform/family.rs`. The VM tests that run on each host are listed in
-[docs/ci.md](docs/ci.md).
+[Using NAILS](docs/using-nails.md#platform-matrix-and-refused-setups) has the full platform matrix.
+The support table is `nails-platform/src/platform/family.rs`. The VM tests that run on each host
+are listed in [docs/ci.md](docs/ci.md).
 
 ### The kexec entry (preview)
 
