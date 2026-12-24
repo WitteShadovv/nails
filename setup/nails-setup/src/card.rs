@@ -25,7 +25,7 @@ pub const STEPS: &[Step] = &[
     Step {
         what: "Make the journal volatile: Storage=volatile under [Journal] in \
                /etc/systemd/journald.conf.d/50-volatile.conf (on NixOS \
-               services.journald.extraConfig)",
+               services.journald.storage = \"volatile\";)",
         refusal: "log-journal",
     },
     Step {
@@ -116,6 +116,18 @@ mod tests {
                 step.refusal
             );
         }
+    }
+
+    /// NixOS 26.05 has no `services.journald.settings`, and 26.11 removed
+    /// `extraConfig`: `storage` is the one name both releases take.
+    #[test]
+    fn the_journal_step_names_an_option_every_supported_nixos_has() {
+        let text = render();
+        assert!(
+            text.contains("services.journald.storage = \"volatile\";"),
+            "{text}"
+        );
+        assert!(!text.contains("journald.extraConfig"), "{text}");
     }
 
     #[test]
