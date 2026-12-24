@@ -552,10 +552,9 @@ pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
     // the decoy's terminal. docs/kexec-preview.md names both under this id.
     Err(Refusal::new(
         "init-link-taken",
-        "the volume's top already holds something under the name of this program's link, \
-         which init would replace: another program, a directory, a FIFO or another link.\n\
-         Keep that program in a folder of its own on the volume, or remove it yourself, \
-         then run init again",
+        "the volume's top already holds something else under the name of this program's link: \
+         another program, a directory, a FIFO or another link.\n\
+         Move it aside, or copy this program over it, then run init from there again",
     ))
 }
 
@@ -563,11 +562,10 @@ pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
 /// [`SBIN`]. A free name is made with symlink(2), which never replaces. A link
 /// of an earlier preview, or the running program's own file, is swapped out
 /// and removed only when it is still what [`link_slot`] accepted
-/// ([`Top::swap_link`]). The start program beside a program run from the top
-/// goes with it: both lie in [`SBIN`] now.
+/// ([`Top::swap_link`]). What is left at the top of both programs, or of
+/// an `init` killed in its swap, goes too ([`crate::installed::tidy`]).
 pub(crate) fn put_nails_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
-    let slot = link_slot(volume, program)?;
-    match slot {
+    match link_slot(volume, program)? {
         Slot::Ours => {}
         Slot::Free => create_link(volume, program)?,
         Slot::Old | Slot::Program => {
@@ -579,10 +577,7 @@ pub(crate) fn put_nails_link(volume: &Top, program: FileId) -> Result<(), Refusa
             volume.swap_link("", LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
         }
     }
-    if slot == Slot::Program {
-        volume.remove("", "nails-init").map_err(install_failed)?;
-    }
-    Ok(())
+    crate::installed::tidy(volume).map_err(install_failed)
 }
 
 /// The write of [`put_nails_link`] after its look found the name free.

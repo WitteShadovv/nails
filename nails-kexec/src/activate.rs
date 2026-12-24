@@ -46,8 +46,7 @@ pub fn say(text: &str) {
     }
 }
 
-/// Refuse, while the volume is still open, a volume whose system holds no
-/// executable copy of this program at its one place, or whose copy of
+/// Refuse, while the volume is still open, a volume whose copy of
 /// nails-init or power-off hook is not an executable file holding the
 /// bytes of the `init` this entry boots: nails-init compares them after the
 /// switch, and systemd-shutdown runs only an executable hook.
@@ -56,15 +55,6 @@ pub fn check_hook(
     init: &[u8],
     hook: &str,
 ) -> Result<(), Refusal> {
-    // The session's units run this program at its one place: a volume that an
-    // earlier preview set up holds it under another name, and its chord, its
-    // lid and its closing of removed disks would all fail in the session.
-    if !matches!(kernel::executable(root, crate::init_nixos::LINK_TARGET), Ok(true)) {
-        return Err(Refusal::new(
-            "kernel-hook",
-            "the volume's system has no executable copy of this program where its units run it",
-        ));
-    }
     for path in [NAILS_INIT, hook] {
         let same = (|| -> io::Result<bool> {
             if !kernel::executable(root, path)? {
@@ -999,6 +989,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     }
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
+    crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
     let clock = clock_for(&start, decoy_clock)?;
     let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed

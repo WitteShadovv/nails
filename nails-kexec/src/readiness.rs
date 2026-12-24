@@ -365,7 +365,9 @@ fn volume_checks(
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
-    report.ready("kernel-hook", "the volume's start program and power-off hook match");
+    let running = Path::new(nails_enter::memfd::SELF_EXE);
+    crate::installed::check_program(rustix::fd::AsFd::as_fd(&root), running)?;
+    report.ready("kernel-hook", "the volume's programs and power-off hook match");
     let clock = activate::clock_for(&start, activate::decoy_clock)?;
     let mut found =
         activate::resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
