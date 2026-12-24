@@ -344,14 +344,14 @@ SPEC_KEYS = {
 #: names the newest build, whole or in parts.
 TEST_IMAGES = "https://github.com/WitteShadovv/nails-test-images/releases/download"
 
-#: What ``nails-kexec`` writes to the kernel's log, which reaches the serial
-#: console, when a quick ending cleared the wake alarm the session set
+#: What ``nails-kexec`` writes to the kernel's log, which reaches the
+#: session's screen, when a quick ending cleared the wake alarm the session set
 #: (nails-kexec's ``power::ALARM_CLEARED``).
 KEXEC_ALARM_CLEARED = "quick ending: wake alarm cleared"
-#: The kernel's line at the power-off itself.
-POWER_DOWN = "reboot: Power down"
+#: The name systemd's orderly shutdown logs under.
+ORDERLY = "systemd-shutdown["
 #: How long an ending may take, from the probe's ``ready-ending`` to the
-#: kernel's power-off line: the lid closes right after it, the chord comes
+#: machine's power-off: the lid closes right after it, the chord comes
 #: 1.5 s after it, and the listener's sync waits at most a second.
 ENDING_WITHIN = 20.0
 
@@ -372,6 +372,8 @@ POSTURE_TMPFS = (
 #: session's screen, when it cleared a wake alarm the session set
 #: (nails-init's ``hook::ALARM_CLEARED``).
 ALARM_CLEARED = "nails-init: wake alarm cleared"
+#: What the cells look for on the session's screen at its power-off.
+SCREEN_WORDS = (ALARM_CLEARED, KEXEC_ALARM_CLEARED, ORDERLY)
 
 #: The distributions' periodic jobs, each the stem of a timer and its
 #: service, with what it writes. One that fires while ``init --clone`` runs
@@ -908,6 +910,9 @@ class Qmp:
                 time.sleep(0.05)
         self.file = self.sock.makefile("rw", encoding="utf-8")
         self.lock = threading.Lock()
+        #: The host's time of the guest's power-off (QEMU's SHUTDOWN event,
+        #: read with the next command's reply).
+        self.off: float | None = None
         self.file.readline()  # the greeting
         self.call("qmp_capabilities")
 
@@ -921,6 +926,9 @@ class Qmp:
                 self.file.flush()
                 while line := self.file.readline():
                     reply = json.loads(line)
+                    if reply.get("event") == "SHUTDOWN":
+                        at = reply["timestamp"]
+                        self.off = at["seconds"] + at["microseconds"] / 1e6
                     if "return" in reply:
                         return reply["return"]
                     if "error" in reply:
@@ -1214,13 +1222,16 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def ending_wrong(lines: list[str], ready: float | None, off: float | None) -> list[str]:
-    """What an ending cell's serial lines fail on: the power-off must come
-    within :data:`ENDING_WITHIN` of the probe's ``ready-ending`` (``ready``
-    and ``off`` are the host's times of that line and of the kernel's
-    power-off line), through the listener, which clears the probe's wake
-    alarm and runs no systemd-shutdown, and never by the probe's own
-    fallback."""
+def ending_wrong(
+    lines: list[str], screen: set[str], ready: float | None, off: float | None
+) -> list[str]:
+    """What an ending cell fails on: the power-off must come within
+    :data:`ENDING_WITHIN` of the probe's ``ready-ending`` (``ready`` and
+    ``off`` are the host's times of that line and of QEMU's shutdown event),
+    through the listener, which clears the probe's wake alarm and runs no
+    systemd-shutdown, and never by the probe's own fallback. ``lines`` are the
+    probe's serial lines, ``screen`` which of :data:`SCREEN_WORDS` the
+    session's screen shows at the power-off."""
     marks = [
         i
         for i, line in enumerate(lines)
@@ -1231,16 +1242,16 @@ def ending_wrong(lines: list[str], ready: float | None, off: float | None) -> li
     after = lines[marks[-1] :]
     wrong = []
     if off is None:
-        wrong.append("no power-off line after the ending")
+        wrong.append("no power-off after the ending")
     elif off - ready > ENDING_WITHIN:
         wrong.append(
             f"the power-off came {off - ready:.1f} s after the ending was ready"
         )
     if any(line.rstrip().endswith("PROBE ending-missed") for line in after):
         wrong.append("the ending ended nothing: the probe's fallback powered off")
-    if any("systemd-shutdown" in line for line in after):
+    if ORDERLY in screen:
         wrong.append("an orderly shutdown ran: the power-off was not the listener's")
-    if not any(KEXEC_ALARM_CLEARED in line for line in after):
+    if KEXEC_ALARM_CLEARED not in screen:
         wrong.append("the ending's power-off did not clear the wake alarm")
     return wrong
 
@@ -1258,10 +1269,15 @@ def on_screen(memory: Path, words: str) -> bool:
         return re.search(b"(?s)" + cells, held) is not None
 
 
-def alarm_wrong(memory: Path) -> list[str]:
-    """What a posture cell's memory at the power-off fails on: the power-off
+def screen_words(memory: Path) -> set[str]:
+    """Which of :data:`SCREEN_WORDS` the screen in the dump ``memory`` shows."""
+    return {words for words in SCREEN_WORDS if on_screen(memory, words)}
+
+
+def alarm_wrong(screen: set[str]) -> list[str]:
+    """What a posture cell's screen at the power-off fails on: the power-off
     hook must say it cleared the wake alarm the probe set."""
-    if on_screen(memory, ALARM_CLEARED):
+    if ALARM_CLEARED in screen:
         return []
     return ["the wake alarm the session set was not cleared at the power-off"]
 
@@ -1569,8 +1585,8 @@ def cell(name: str, bins: Path, work: Path) -> None:
             opened.append(f"{time.time():.3f} {line.strip()}")
 
     vm.on_line.append(at_kexec)
-    # The ending: the host's times of the probe's ready line and of the
-    # kernel's power-off line, and for the chord the keys, twice 0.5 s apart.
+    # The ending: the host's time of the probe's ready line, and for the
+    # chord the keys, twice 0.5 s apart.
     times: dict[str, float] = {}
 
     def press() -> None:
@@ -1586,8 +1602,6 @@ def cell(name: str, bins: Path, work: Path) -> None:
             times["ready"] = time.time()
             if spec.get("ending") == "chord":
                 threading.Thread(target=press, daemon=True).start()
-        if "ready" in times and "off" not in times and POWER_DOWN in line:
-            times["off"] = time.time()
 
     if spec.get("ending"):
         vm.on_line.append(at_ending)
@@ -1629,12 +1643,12 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"opened {opened[0] if opened else None}, "
         f"closed {time.time():.3f} at the power-off, {session} bytes",
     )
-    alarm: list[str] = []
-    if spec.get("posture"):
+    screen: set[str] = set()
+    if spec.get("posture") or spec.get("ending"):
         memory = work / "memory.elf"
         dump = {"paging": False, "protocol": f"file:{memory}"}
         qmp.call("dump-guest-memory", **dump)
-        alarm = alarm_wrong(memory)
+        screen = screen_words(memory)
         memory.unlink()
     qmp.call("quit")
     found = probe_results(vm.lines[started:])
@@ -1650,9 +1664,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
         + store_verdict(store, vm.vars.read_bytes())
-        + alarm
+        + (alarm_wrong(screen) if spec.get("posture") else [])
         + (
-            ending_wrong(vm.lines[started:], times.get("ready"), times.get("off"))
+            ending_wrong(vm.lines[started:], screen, times.get("ready"), qmp.off)
             if spec.get("ending")
             else []
         )
