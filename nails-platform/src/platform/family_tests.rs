@@ -352,6 +352,7 @@ fn fedora_workstation_and_kde_warn_as_untested_editions_once_admitted() {
             "{warning}"
         );
         assert!(warning.contains(&scan_line()), "{warning}");
+        assert!(warning.contains("verify --offline"), "{warning}");
     }
 }
 

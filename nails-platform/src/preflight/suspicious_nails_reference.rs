@@ -309,6 +309,7 @@ mod tests {
         )]);
         assert!(one.is_pass());
         assert!(one.message().contains("one .nix file"), "{one:?}");
+        assert!(!one.message().contains("not followed"), "{one:?}");
 
         let two = run_on(&[
             ("/etc/nixos/configuration.nix", "{ }"),
@@ -473,6 +474,41 @@ mod tests {
         let fs = decoy();
         fs.mock_set_lookup_error("/etc/nixos/hosts", std::io::ErrorKind::NotFound);
         assert!(check.run(&fs).unwrap().is_pass());
+    }
+
+    /// The walk reads no deeper than [`MAX_DEPTH`] directories and says so.
+    #[test]
+    fn a_directory_deeper_than_the_walk_reads_refuses() {
+        use crate::filesystem::PathKind;
+        let fs = decoy();
+        let mut dir = PathBuf::from("/etc/nixos");
+        fs.mock_set_path_type("/etc/nixos", PathKind::Dir);
+        for _ in 0..=MAX_DEPTH {
+            let below = dir.join("d");
+            fs.mock_set_path_type(below.to_str().unwrap(), PathKind::Dir);
+            fs.mock_set_directory_contents(&dir, vec![below.clone()]);
+            dir = below;
+        }
+        let result = SuspiciousNailsReferenceCheck::new(PathBuf::from("/mnt/hidden"))
+            .run(&fs)
+            .unwrap();
+        assert!(result.is_fail(), "{result:?}");
+        let deeper = format!("more than {MAX_DEPTH} directories deep");
+        assert!(result.message().contains(&deeper), "{result:?}");
+    }
+
+    /// A directory that goes between the lookup that found it and its listing
+    /// holds nothing to read.
+    #[test]
+    fn a_directory_gone_before_its_listing_is_no_doubt() {
+        use crate::filesystem::PathKind;
+        let fs = decoy();
+        // The mock answers NotFound for a listing that was never set.
+        fs.mock_set_path_type("/etc/nixos", PathKind::Dir);
+        let result = SuspiciousNailsReferenceCheck::new(PathBuf::from("/mnt/hidden"))
+            .run(&fs)
+            .unwrap();
+        assert!(result.is_pass(), "{result:?}");
     }
 
     /// A place that gives a name of the hidden volume's storage, which the
