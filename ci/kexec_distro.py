@@ -85,7 +85,8 @@ from ci import kexec_decoy
 #: running kernel), ``ubuntu`` (AppArmor and netplan judged too),
 #: ``upgrade`` (run after the clone, then a restart into the decoy's new
 #: kernel), ``setup`` (run after the clone) and ``refuse`` (the refusal
-#: ``activate`` must end with, the decoy staying up). The Ubuntu images and
+#: ``activate`` must name, or several with a space between, the decoy
+#: staying up). The Ubuntu images and
 #: Debian's generic one carry the generic kernel, with the NVMe driver as a
 #: module (the cloud flavours build it in, which ``activate`` refuses).
 #: kexec-tools is installed to show that it loads nothing at shutdown on
@@ -296,13 +297,16 @@ DISTROS: dict[str, dict[str, object]] = {
         "refuse": "kernel-modules",
     },
     # EN-3: an old kexec-tools' LOAD_KEXEC=true would load a kernel of its
-    # own at shutdown; activate refuses it.
+    # own at shutdown; activate refuses it. So does Ubuntu's acct package,
+    # whose unit turns process accounting on as it is installed.
     "kexec-clone-u2604-load-kexec": {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
-        "setup": "echo LOAD_KEXEC=true >> /etc/default/kexec",
-        "refuse": "load-kexec",
+        "setup": "set -e; echo LOAD_KEXEC=true >> /etc/default/kexec; "
+        "DEBIAN_FRONTEND=noninteractive apt-get -q install -y acct; "
+        "systemctl is-active acct.service",
+        "refuse": "load-kexec log-accounting",
     },
 }
 
@@ -637,8 +641,7 @@ def quiet_command() -> str:
     units = " ".join(f"{job}.timer {job}.service" for job in PERIODIC)
     # stop fails on a unit the family does not ship: still_active judges.
     return (
-        f"systemctl stop {units} 2>/dev/null; "
-        f"systemctl mask --runtime --quiet {units}"
+        f"systemctl stop {units} 2>/dev/null; systemctl mask --runtime --quiet {units}"
     )
 
 
@@ -1294,10 +1297,10 @@ def store_verdict(before: bytes, after: bytes) -> list[str]:
 
 def refusal_wrong(output: str, refusal: str) -> list[str]:
     """What a refusal cell's ``activate`` output fails on: it must name
-    ``refusal`` and end with a status other than 0."""
-    wrong = []
-    if f"({refusal})" not in output:
-        wrong.append(f"no refusal ({refusal})")
+    each refusal of ``refusal`` and end with a status other than 0."""
+    wrong = [
+        f"no refusal ({name})" for name in refusal.split() if f"({name})" not in output
+    ]
     ended = re.findall(r"^activate-ended=(\d+)$", output, re.M)
     if not ended or ended[-1] == "0":
         wrong.append(f"activate-ended={ended} (want a failure)")

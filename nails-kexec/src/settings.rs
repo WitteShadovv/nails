@@ -7,7 +7,10 @@
 //! read:
 //!
 //! - `accept-drive-log <serial>`: the drive with that serial number may keep
-//!   its persistent event log ([`nails_enter::drive`]);
+//!   its persistent event log ([`crate::drives`]);
+//! - `accept-controller-log <uuid>`: the computer with that system UUID may
+//!   have a management controller that logs its power
+//!   ([`crate::firmware::management`]);
 //! - `network tor`: the volume's system runs the network mode its module
 //!   ([`crate::init_nixos::TOR_MODULE`]) sets up. `init` builds the system
 //!   with it, and `activate` refuses a system built without it.
@@ -39,6 +42,8 @@ impl Network {
 pub struct Settings {
     /// The serial numbers whose drive-log record is accepted.
     pub serials: Vec<String>,
+    /// The system UUIDs whose management controller's log is accepted.
+    pub controllers: Vec<String>,
     /// The network mode.
     pub network: Network,
 }
@@ -51,6 +56,9 @@ pub fn read(text: &str) -> Result<Settings, Refusal> {
     {
         match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
             ["accept-drive-log", serial] => settings.serials.push((*serial).to_string()),
+            ["accept-controller-log", uuid] => {
+                settings.controllers.push(uuid.to_ascii_lowercase());
+            }
             ["network", "tor"] => settings.network = Network::Tor,
             // Read by `header::check` from the whole text.
             [crate::header::ACCEPT] => {}

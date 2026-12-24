@@ -29,7 +29,7 @@ remedy.
 Most refusals come while the volume is still open and change nothing. A few
 need the change made **before you unlock the volume**: turn the service off,
 restart the computer, and only then unlock (`log-journal`, `log-syslog`,
-`log-audit`, `fapolicyd`).
+`log-audit`, `log-accounting`, `smartd-log`, `fapolicyd`).
 
 ## Stock setups, by distribution
 
@@ -44,14 +44,16 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | The system runs under Hyper-V, which reports every panic to the host | `crash-collector` | Use NAILS on hardware or under another hypervisor. |
 | The volume was opened with its key in the kernel keyring, the default of `cryptsetup open` and of desktop disk tools | `crypt-keyring` | Open it with `cryptsetup open --disable-keyring`. On a terminal `activate` runs `cryptsetup refresh --disable-keyring` itself and asks for the passphrase; from a pipe it cannot, and refuses. |
 | A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
-| The volume's NVMe drive keeps a persistent event log | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints to the settings file, or use another disk. |
+| An NVMe drive of the computer keeps a persistent event log, the volume's or another | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints for each drive to the settings file, or use a computer whose drives keep none. |
+| A server's management controller (IPMI), which logs every start and power-off | `management-log` | Add the `accept-controller-log <uuid>` line the refusal prints to the settings file, or use a computer without one. |
+| atop's daemon, installed and running, keeps lists of the running programs | `log-accounting` | `sudo systemctl mask --now atop.service atopacct.service`, then restart. On NixOS `programs.atop.enable = false`. |
 | A USB stick, memory card, disc or virtual CD is attached | `storage-attached` | Unplug it, or eject the disc. |
 | The volume's disk is behind Thunderbolt or USB4 | `disk-tunnel` | Plug it into a USB port on another controller. |
 | Only the NVIDIA GPU drives a connected display | `display-nvidia-only` | Set the firmware to hybrid or integrated graphics, or connect the display to the other graphics. |
 | An AMD Raven, Raven2, Dali or Picasso APU (Ryzen 2000 and 3000) | `display-no-reset` | None: this graphics cannot start again warm. Use another computer. |
 | A hardware watchdog runs (the chipset's `iTCO_wdt`, systemd's `RuntimeWatchdogSec=`) | `hardware-watchdog` | `RuntimeWatchdogSec=off`, or stop the program that holds `/dev/watchdog`, or disable it in the firmware. |
 | A watchdog kept armed across the restart (`systemd.watchdog_sec=`, `KExecWatchdogSec=`) | `watchdog` | Remove the setting the text names and restart. |
-| smartd's attribute log (`attrlog.*` in `/var/lib/smartmontools`, or a smartd started with `-A`) | `smartd-log` | Turn the attribute log off, remove its files and restart. |
+| smartd's attribute log, saved state or JSON state: files in `/var/lib/smartmontools`, a smartd started with `-A`, `-s` or `-j`, or one built with a default place for them (Debian, Ubuntu) | `smartd-log` | Start smartd with `-A -` and `-s -` (Debian, Ubuntu: `smartd_opts="-A - -s -"` in `/etc/default/smartmontools`; Fedora: `smartd_opts` in `/etc/sysconfig/smartmontools`; NixOS: `services.smartd.extraOptions`) or disable it, remove those files and restart. |
 | The desktop saved the volume's passphrase in a GNOME keyring or KWallet | `secret-store` | Remove the saved passphrase from the keyring. |
 | A file manager window, an indexer or another program watches the volume's files | `watch-mark` | Close the window or end the program. |
 | The hardware clock is held open, or set back; or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
@@ -69,6 +71,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | The journal kept on disk | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart. |
 | A syslog daemon (rsyslog, syslog-ng, a syslogd) | `decoy-persistence`, `log-syslog` | `sudo systemctl mask --now syslog.socket rsyslog.service`, or remove the package; then restart. |
 | auditd | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart. |
+| The `acct` package, whose unit turns process accounting on when it is installed | `log-accounting` | `sudo systemctl mask --now acct.service`, or remove the package; then restart. |
 | kdump-tools armed, or a crash kernel loaded | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
 | plocate | `locate-database` | `sudo apt purge plocate`, or mask `plocate-updatedb.timer` and `plocate-updatedb.service` and remove `/etc/cron.daily/plocate`. |
 | unattended-upgrades with `Unattended-Upgrade::InstallOnShutdown` on | `decoy-persistence` | Set it to `false`, or leave it unset. |
@@ -98,6 +101,7 @@ Everything in the Debian table, and:
 |---|---|---|
 | The journal kept on disk, Fedora's default | `decoy-persistence`, `log-journal` | `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`, then restart. |
 | auditd, Fedora's default; its unit refuses a plain `systemctl stop` | `decoy-persistence`, `log-audit` | `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service`, `sudo auditctl --signal stop`; then restart. |
+| psacct, where installed and enabled | `log-accounting` | `sudo systemctl mask --now psacct.service`, then restart. |
 | kdump armed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump`, then restart. |
 | tuned started with its log file (`tuned -l`, as Fedora's unit starts it) | `decoy-persistence` | A drop-in that starts it without `-l`: see [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |
 | abrt runs | `crash-reporter` | `activate` stops it, and refuses only when it does not stop; `sudo systemctl disable --now abrtd.service` keeps it off. |
@@ -210,6 +214,7 @@ same.
 | `hidden-volume` | The volume is mounted a second time. | Unmount the other mount. |
 | `incremental-history-flush` | The shell writes each command as it starts it. | Turn that option off for the shell you type into. |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
+| `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. | Turn it off for good, restart, and unlock the volume only after that. |
 | `log-audit` | An audit daemon writes its records to a disk. | Turn it off, restart, and unlock the volume only after that. |
 | `log-journal` | The journal is kept on a disk. | Make it volatile, restart, and unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart, and unlock the volume only after that. |
@@ -218,7 +223,7 @@ same.
 | `secret-store` | A keyring holds a saved disk passphrase. | Remove it from the keyring. |
 | `shutdown-blockers` | A program blocks the shutdown. | Close it (`systemd-inhibit --list` names it). |
 | `shutdown-under-way` | A shutdown or sleep is under way. | Wait for it, then try again. |
-| `smartd-log` | smartd keeps a log of the drive's counters. | Turn that log off, remove its files and restart. |
+| `smartd-log` | smartd keeps the drive's counters in files, or would write them when it stops. | Turn its attribute log and saved state off, remove their files and restart. |
 | `suspicious-nails-reference` | On NixOS: a `.nix` file in the decoy's `/etc/nixos` names the volume, its device or mount point, or NAILS. | Take the line out, and keep a configuration of the volume's own on the volume (`<volume>/nixos#<name>`). |
 | `swap` | A swap on a disk. | Turn it off and remove it from `/etc/fstab`; zram without a backing disk is fine. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
@@ -252,9 +257,10 @@ same.
 | `disk-tunnel` | The volume's disk is behind Thunderbolt or USB4. | Plug it into a USB port on another controller. |
 | `display-no-reset` | AMD Raven, Raven2, Dali or Picasso graphics. | None: use another computer. |
 | `display-nvidia-only` | No connected display is on graphics other than NVIDIA. | Hybrid or integrated graphics in the firmware. |
-| `drive` | The volume's NVMe drive could not be told, opened or asked for its identity. | Read the text; use another disk if the drive does not answer. |
-| `drive-log` | The NVMe drive keeps a persistent event log the settings do not accept. | `accept-drive-log <serial>` in the settings file, or another disk. |
+| `drive` | The volume's drive could not be told, or an NVMe drive of the computer could not be opened or asked for its identity. | Read the text; use a computer whose drives answer. |
+| `drive-log` | An NVMe drive of the computer keeps a persistent event log the settings do not accept. | One `accept-drive-log <serial>` line for each drive in the settings file, or another computer. |
 | `firmware-log` | The firmware keeps an event log in flash of every start. | None: use another computer. |
+| `management-log` | The computer has a management controller (IPMI), whose log the settings do not accept. | `accept-controller-log <uuid>` in the settings file, or another computer. |
 | `iommu-off` | No working IOMMU guards the disk. | Turn it on in the firmware and on the kernel command line. |
 | `nvme-other` | Another NVMe controller cannot be kept from its driver (behind VMD, not a PCI function, two on one function). | Unplug it, or put the volume on the only one. |
 | `stack-disk` | The volume's disk could not be told. | Read the text. |

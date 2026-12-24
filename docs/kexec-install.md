@@ -69,11 +69,16 @@ it needs; the identifier is what it prints when one is missing.
   logs every boot to flash (coreboot's event log, Google's GSMI) are not
   supported. On Dell, HP, Lenovo and Chrome OS machines `activate` adds a note
   that the firmware may keep its own record.
+- **No management controller** (`management-log`), or one whose log you accept in
+  the settings file. Servers have one (IPMI), and it logs every start and
+  power-off with the time.
 - **No other removable media** at the entry (`storage-attached`): unplug USB
   sticks, memory cards and other disks, and eject discs. The volume's own disk
   may be a USB disk, but not one behind Thunderbolt or USB4 (`disk-tunnel`).
-- **An NVMe drive without a persistent event log**, or one whose log you accept
-  (`drive-log`, see [The settings file](#the-settings-file)). Other NVMe drives
+- **NVMe drives without a persistent event log**, or whose log you accept
+  (`drive-log`, see [The settings file](#the-settings-file)). Every NVMe drive
+  in the computer counts, not only the volume's: each logs the power cycles of
+  a session. Other NVMe drives
   beside the volume's are kept from every driver in the session; one that
   cannot be kept apart, such as one behind VMD, is refused (`nvme-other`).
 
@@ -156,9 +161,10 @@ distribution sections below give the commands.
 
 - **No log on a disk.** journald keeps its journal in RAM
   (`Storage=volatile`; `log-journal`). No syslog daemon and none of its sockets
-  (`log-syslog`), no audit daemon (`log-audit`), and no tuned that writes its own
-  log file (`decoy-persistence`). The journal, the syslog daemon and the audit
-  daemon must be set so before you unlock the volume: change them, restart, and
+  (`log-syslog`), no audit daemon (`log-audit`), no process accounting and no
+  atop daemon (`log-accounting`), and no tuned that writes its own
+  log file (`decoy-persistence`). The journal, the syslog daemon, the audit
+  daemon and the accounting must be set so before you unlock the volume: change them, restart, and
   unlock only after that.
 - **No crash dump on a disk.** kdump off and no crash kernel loaded
   (`decoy-persistence`, `crash-kernel`). No apport running, no kerneloops while
@@ -175,8 +181,10 @@ distribution sections below give the commands.
   (`load-kexec`), no `kexec_load_disabled` and no load limit (`kexec-disabled`,
   `kexec-limit`), and systemd's `kexec.target` and `systemd-kexec.service` not
   masked (`kexec-target`).
-- **No smartd attribute log** (`smartd-log`): no `attrlog.*` files in
-  `/var/lib/smartmontools`, and no running smartd started with `-A`.
+- **No record of smartd's** (`smartd-log`): no attribute log, saved state or
+  JSON state in `/var/lib/smartmontools`, and no running smartd that writes one.
+  Debian's and Ubuntu's smartd writes both by default: start it with `-A -` and
+  `-s -`, or disable it.
 - **No fapolicyd** (`fapolicyd`), off for good before you unlock the volume.
 - **Nothing that watches the volume's files** (`watch-mark`): close file manager
   windows on the volume and stop indexers that look into it.
@@ -442,7 +450,8 @@ line. A line the program does not read is refused (`settings-line`).
 | Line | When you need it |
 |---|---|
 | `accept-visible-header` | The volume is LUKS (or BitLocker) with its header on the disk (`visible-header`). |
-| `accept-drive-log <serial>` | The volume's NVMe drive keeps a persistent event log (`drive-log`); the refusal prints the line with the serial. |
+| `accept-drive-log <serial>` | An NVMe drive of the computer, the volume's or another, keeps a persistent event log (`drive-log`); the refusal prints the line with the serial, one for each drive. |
+| `accept-controller-log <uuid>` | The computer has a management controller, as servers do (`management-log`); the refusal prints the line with the computer's UUID. |
 | `network tor` | A NixOS volume's system whose every connection goes through Tor ([the Tor mode](kexec-preview.md#the-tor-mode)); write it before `init`. |
 
 On NixOS write the file before `init`. For a clone write it **after**

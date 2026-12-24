@@ -10,8 +10,8 @@ pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, firmware, guard, header, iommu, journal, network, offer, platform, pre_entry,
-    report, settings, volume,
+    Cancel, Refusal, drives, firmware, guard, header, iommu, journal, network, offer, platform,
+    pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -554,27 +554,37 @@ pub fn nvidia(sys: &Path) -> Result<Vec<String>, Refusal> {
     Ok(lines)
 }
 
-/// Refuse a drive that keeps the event log unless the volume's settings
-/// accept it; the other NVMe drives' `nobind` lines ([`others`]).
+/// Refuse what keeps a dated record of the session's power cycles out of
+/// this program's reach, unless the volume's settings accept it: an NVMe
+/// drive's event log, on every drive of the computer ([`drives::drives`]),
+/// and a management controller's ([`firmware::management`]). Returns the
+/// `nobind` lines of the NVMe drives beside the volume's ([`others`]).
 pub(crate) fn check_drive(
     sys: &Sysfs,
     disk: nails_fence::sysfs::DevNum,
     root: &File,
 ) -> Result<Vec<String>, Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
+    let class = sys.root.join("class/nvme");
     let controller = drive::controller(sys, disk)
         .map_err(|e| refused(format!("cannot tell the disk's drive: {e}")))?;
-    let Some((node, _)) = controller else { return Ok(Vec::new()) };
-    let own = node.file_name().and_then(|n| n.to_str());
-    let own = own.ok_or_else(|| refused("the drive has no name".into()))?;
-    let nobind = others(Path::new("/sys/class/nvme"), own)?;
-    let open = File::open(&node).map_err(|e| refused(format!("cannot open the drive: {e}")))?;
-    let page = sys::nvme_identify_controller(open.as_fd())
-        .map_err(|e| refused(format!("the drive did not answer: {e}")))?;
-    let found = drive::parse_identify(&page)
-        .ok_or_else(|| refused("the drive's answer does not read".into()))?;
-    let accepted = settings::read(&volume::settings(root.as_fd())?)?.serials;
-    drive::check(Some(&found), &accepted)?;
+    let nobind = match controller {
+        Some((node, _)) => {
+            let own = node.file_name().and_then(|n| n.to_str());
+            others(&class, own.ok_or_else(|| refused("the drive has no name".into()))?)?
+        }
+        // No NVMe driver loads in the session, so none needs a line.
+        None => Vec::new(),
+    };
+    let accepted = settings::read(&volume::settings(root.as_fd())?)?;
+    let identify = |name: &str| -> io::Result<Vec<u8>> {
+        let open = File::open(Path::new("/dev").join(name))?;
+        sys::nvme_identify_controller(open.as_fd())
+    };
+    let found = drives::drives(&class, identify)
+        .map_err(|e| refused(format!("an NVMe drive did not answer: {e}")))?;
+    drives::check(&found, &accepted.serials)?;
+    firmware::management(&sys.root, &accepted.controllers)?;
     Ok(nobind)
 }
 

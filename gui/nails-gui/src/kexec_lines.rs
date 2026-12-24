@@ -163,11 +163,11 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "drive",
-        "The volume's NVMe drive could not be identified, could not be opened, or did not answer. See the text, then try again.",
+        "An NVMe drive could not be identified, could not be opened, or did not answer. See the text, then try again.",
     ),
     (
         "drive-log",
-        "The drive keeps an event log the volume's settings do not accept. See the text.",
+        "An NVMe drive of this computer keeps an event log the volume's settings do not accept. See the text.",
     ),
     (
         "emergency",
@@ -430,6 +430,14 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "fapolicyd",
         "fapolicyd runs or starts at boot. Turn it off for good, restart, and unlock the volume only after that.",
+    ),
+    (
+        "log-accounting",
+        "This system keeps a record of every program that runs. Turn the process accounting or atop off for good, restart, and unlock the volume only after that.",
+    ),
+    (
+        "management-log",
+        "This computer has a management controller, which logs every start, and the volume's settings do not accept that. See the text.",
     ),
     (
         "log-audit",
