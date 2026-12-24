@@ -265,6 +265,13 @@ fn mine() -> (u32, u32) {
     (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw())
 }
 
+/// [`settle`] as `init_by` runs it: the program is told by its file as it
+/// was at the start.
+fn settled(volume: &Path, origin: &Path) -> Result<(), Refusal> {
+    let top = crate::volume_files::Top::open(volume).expect("the top");
+    settle(volume, &top, crate::init_nixos::program_id(origin).expect("the program"))
+}
+
 #[test]
 fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
     use std::os::unix::fs::PermissionsExt;
@@ -277,6 +284,8 @@ fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
     let hook = hooks.join("nails-power-off");
     assert_eq!(std::fs::read(&hook).expect("the hook"), b"init bytes");
     assert_eq!(std::fs::metadata(&hook).expect("its mode").permissions().mode() & 0o777, 0o755);
+    assert!(check(volume.path(), b"init bytes").is_ok(), "the check needs no link");
+    settled(volume.path(), &origin).expect("settled");
     let sbin = volume.path().join("usr/local/sbin");
     assert_eq!(std::fs::read(sbin.join("nails-init")).expect("nails-init"), b"init bytes");
     assert_eq!(std::fs::read(sbin.join("nails")).expect("the program"), b"program");
@@ -1380,7 +1389,8 @@ fn a_clone_never_replaces_what_sits_at_nails() {
         );
         let origin = volume.path().join("new/nails");
         place(&origin);
-        let refused = install_as(volume.path(), &origin, b"init", mine()).expect_err("refused");
+        install_as(volume.path(), &origin, b"init", mine()).expect("the copy's own files");
+        let refused = settled(volume.path(), &origin).expect_err("refused");
         assert_eq!(refused.id, "init-link-taken", "{what}");
         let after = std::fs::symlink_metadata(&nails).expect("still there");
         assert_eq!(
@@ -1393,7 +1403,8 @@ fn a_clone_never_replaces_what_sits_at_nails() {
     symlink("usr/local/sbin/nails", volume.path().join("nails")).expect("its own link");
     let origin = volume.path().join("new/nails");
     place(&origin);
-    install_as(volume.path(), &origin, b"init", mine()).expect("its own link passes");
+    install_as(volume.path(), &origin, b"init", mine()).expect("installed");
+    settled(volume.path(), &origin).expect("its own link passes");
 }
 
 /// The documented first run: the program lies at the volume's `nails` with
@@ -1406,6 +1417,12 @@ fn a_clone_run_from_the_volumes_top_moves_both_programs_into_place() {
     place(&origin);
     std::fs::write(volume.path().join("nails-init"), b"init").expect("write");
     install_as(volume.path(), &origin, b"init", mine()).expect("installed");
+    // Until the copy has passed every check, both stay where they were put: a
+    // clone that refuses here leaves the operator's files.
+    assert_eq!(std::fs::read(&origin).expect("the program"), b"program");
+    assert!(!std::fs::symlink_metadata(&origin).expect("lstat").is_symlink());
+    assert_eq!(std::fs::read(volume.path().join("nails-init")).expect("still there"), b"init");
+    settled(volume.path(), &origin).expect("settled");
     assert_eq!(std::fs::read_link(&origin).expect("a link"), Path::new("usr/local/sbin/nails"));
     assert_eq!(std::fs::read(&origin).expect("through the link"), b"program");
     let sbin = volume.path().join("usr/local/sbin");
@@ -1417,11 +1434,21 @@ fn a_clone_run_from_the_volumes_top_moves_both_programs_into_place() {
 fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let source = include_str!("clone.rs");
     let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
-    let slot = at("crate::init_nixos::link_slot(&top, crate::init_nixos::program_id(origin)?)?;");
+    let slot = at("crate::init_nixos::link_slot(&top, program)?;");
     assert!(at("check_empty(&root)?;") < slot);
     assert!(slot < at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)"));
     assert!(slot < at("new_password(&shadow, ask)?;"));
     assert!(!source.contains("unlinkat(&self.root"), "no link is made by removing a name");
+    // The operator's two files are touched last, after every refusal.
+    let settled = at("    settle(&root, &top, program)?;\n");
+    for step in [
+        "    install(&root, origin, &init)?;\n",
+        "    crate::selinux::relabel(&root)?;\n",
+        "    check(&root, &init)?;\n",
+    ] {
+        assert!(at(step) < settled, "{step}");
+    }
+    assert!(settled < at("say(\"done: "), "nothing is done before it");
 }
 
 /// The directories the programs and the hook go into, and the files, are

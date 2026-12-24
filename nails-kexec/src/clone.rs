@@ -816,7 +816,8 @@ fn init_by(
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).
     let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
-    crate::init_nixos::link_slot(&top, crate::init_nixos::program_id(origin)?)?;
+    let program = crate::init_nixos::program_id(origin)?;
+    crate::init_nixos::link_slot(&top, program)?;
     // A disk swap could take the pages that hold the new password (here and
     // in chpasswd): refused as activate refuses it, before anything is written.
     crate::checks::swap_on(&nails_core::RealFilesystem)?;
@@ -874,6 +875,7 @@ fn init_by(
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
     crate::selinux::relabel(&root)?;
     check(&root, &init)?;
+    settle(&root, &top, program)?;
     say("done: the volume holds a copy of this system");
     if kind.is_some() && !accept {
         crate::terminal::say(crate::terminal::terminal!(
@@ -1021,7 +1023,6 @@ fn install_as(
     (uid, gid): (u32, u32),
 ) -> Result<(), Refusal> {
     let write = refused("init-install");
-    let id = crate::init_nixos::program_id(origin)?;
     let program = std::fs::read(origin).map_err(&write)?;
     let copy = InRoot::open(root).map_err(&write)?;
     let hooks =
@@ -1067,10 +1068,22 @@ fn install_as(
     copy.write_owned(crate::init_nixos::LINK_TARGET, &program, 0o755, owner).map_err(&write)?;
     copy.write_owned(&[sbin, "nails-init"].join("/"), init, 0o755, owner).map_err(&write)?;
     let hook = kernel::FHS_HOOK.trim_start_matches('/');
-    copy.write_owned(hook, init, 0o755, owner).map_err(&write)?;
-    // Never over anything but init's own link and this program (init-link-taken).
-    let top = crate::volume_files::Top::open(root).map_err(&write)?;
-    crate::init_nixos::put_nails_link(&top, id)
+    copy.write_owned(hook, init, 0o755, owner).map_err(&write)
+}
+
+/// The clone's last step, once every check of the copy has passed: the link
+/// at the volume's top takes the program's name, and the start program beside
+/// it goes, since both lie in the copy now. Before it, a clone that refuses
+/// leaves both where the operator put them. The link is made after the copy
+/// was labelled, so it gets its label here. It never replaces anything but
+/// init's own link and the running program (init-link-taken).
+fn settle(
+    root: &Path,
+    top: &crate::volume_files::Top,
+    program: crate::init_nixos::FileId,
+) -> Result<(), Refusal> {
+    crate::init_nixos::put_nails_link(top, program)?;
+    crate::selinux::relabel_one(root, crate::init_nixos::LINK)
 }
 
 /// What `activate` will ask of the copy, its kernel's lockdown module
