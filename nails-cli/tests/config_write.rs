@@ -313,6 +313,51 @@ mod kernel_tests {
         );
     }
 
+    /// The line the warning prints, run by a shell as it stands: it takes every
+    /// key the warning names out of the file it is about, and that file then
+    /// loads without a warning.
+    #[test]
+    fn the_printed_unset_line_cleans_the_file_it_is_about() {
+        in_namespace(
+            test_path!(the_printed_unset_line_cleans_the_file_it_is_about),
+            || {
+                let volume = Volume::new();
+                let old = "minimum_space_mb = 750\nsession_mounts.read_only = true  # keep\n\
+                           [persona]\nmode = \"fresh-home\"\nfoo = 1\n\"a b\" = 2\n\
+                           [persona.tone]\nx = 1\n";
+                let other = volume.root.join("config").join("my other's.toml");
+                std::fs::write(volume.config(), old).unwrap();
+                std::fs::write(&other, old).unwrap();
+
+                let clean = |given: &[&str], names_file: bool| {
+                    let mut validate = given.to_vec();
+                    validate.extend(["config", "validate"]);
+                    let output = volume.run(&validate);
+                    assert_eq!(output.status.code(), Some(0), "{output:?}");
+                    let said = String::from_utf8(output.stderr).unwrap();
+                    let line = said
+                        .split_once("to clean the file: `sudo ")
+                        .and_then(|(_, rest)| rest.rsplit_once('`'))
+                        .map(|(line, _)| line.to_string())
+                        .unwrap_or_else(|| panic!("no line in {said}"));
+                    assert!(line.contains(" persona.foo "), "{line}");
+                    assert_eq!(line.contains(" --config "), names_file, "{line}");
+                    let ran = Command::new("sh").args(["-c", &line]).output().unwrap();
+                    assert_eq!(ran.status.code(), Some(0), "{line}: {ran:?}");
+                    let output = volume.run(&validate);
+                    assert_eq!(output.status.code(), Some(0), "{output:?}");
+                    assert!(output.stderr.is_empty(), "{output:?}");
+                };
+                clean(&["-c", other.to_str().unwrap()], true);
+                assert_eq!(volume.text(), old, "the other file is not touched");
+                clean(&[], false);
+                for text in [volume.text(), std::fs::read_to_string(&other).unwrap()] {
+                    assert!(text.contains("read_only = true  # keep\n"), "{text}");
+                }
+            },
+        );
+    }
+
     /// A relative `--config` is judged from the working directory, and both
     /// outputs name the file by the absolute path the writer judged, as the
     /// schema's data asks.

@@ -10,17 +10,15 @@
 
 use toml_edit::{DocumentMut, InlineTable, Item, Key, KeyMut, Value as TomlValue};
 
-use super::Setting;
 use super::document::{
     inner_comments, raw, raw_comments, raw_or, rendered_tables, split_indent, table_at,
     table_at_mut,
 };
 
-/// Remove the setting's key and value, keeping their comments on the lines
-/// where what follows them starts.
-pub(super) fn remove(doc: &mut DocumentMut, setting: &Setting) {
-    let name = setting.name();
-    let Some(table) = setting.table() else {
+/// Remove the key `name` of `table`, or of the top of the file, and its value,
+/// keeping their comments on the lines where what follows them starts.
+pub(super) fn remove(doc: &mut DocumentMut, table: Option<&str>, name: &str) {
+    let Some(table) = table else {
         remove_value(doc, &[], &[name]);
         return;
     };

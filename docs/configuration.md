@@ -178,7 +178,13 @@ the tables `persona`, `backend_watch` and `sleep_policy`.
 A file that still has one is valid. The key has no effect, whatever its value,
 and each command that reads the file names it in a warning on stderr;
 `nails config validate --json` lists it under `retired`. `nails config unset
-KEY` takes it out of the file. `nails config set` refuses it.
+KEY` takes it out of the file, and the warning prints that line ready to run,
+with `--config` when the file is not the one beside `nails`. It also takes a key
+of those tables that no release had, or a whole table (`persona`). `nails config
+set` refuses all of them.
+
+The window shows no such warning: it asks `nails` for no setting. Run `nails
+config validate` to see whether a file still has one.
 
 ## What the session covers
 

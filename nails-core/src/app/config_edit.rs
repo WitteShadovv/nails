@@ -52,7 +52,7 @@ use crate::hidden_root::{
 use crate::{Filesystem, LoadedConfig, NailsError, RealFilesystem};
 
 pub use crate::config::edit::{
-    Edit, Kind, RETIRED, SETTINGS, Setting, Value, retired, setting, unknown_key,
+    Edit, Kind, RETIRED, SETTINGS, Setting, Value, retired, setting, unknown_key, unset,
 };
 
 /// The largest `nails.toml` an edit reads.
@@ -469,7 +469,7 @@ pub struct EditData {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChangeData {
     /// The key.
-    pub key: &'static str,
+    pub key: String,
     /// The value the file held; `null` where it did not set the key.
     pub before: Option<serde_json::Value>,
     /// The value the file holds; `null` where it does not set the key.
@@ -480,7 +480,7 @@ impl ChangeData {
     fn from_change(change: &Change) -> Self {
         let json = |value: &toml::Value| serde_json::to_value(value).ok();
         Self {
-            key: change.key,
+            key: change.key.clone(),
             before: change.before.as_ref().and_then(json),
             after: change.after.as_ref().and_then(json),
         }

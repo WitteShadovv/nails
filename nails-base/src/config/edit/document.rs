@@ -18,37 +18,89 @@ use super::{Change, Edit, EditError, Setting, Value};
 
 /// Make `edit` on `doc` and say what it changed.
 pub(super) fn make(doc: &mut DocumentMut, edit: &Edit) -> Result<Change, EditError> {
-    let setting = edit.setting();
+    let (setting, value) = match edit {
+        Edit::Set(setting, value) => (*setting, Some(value)),
+        Edit::Unset(setting) => (*setting, None),
+        Edit::Drop(key) => return Ok(drop_key(doc, key)),
+    };
     let before = match find(doc, setting) {
         Found::Value(value) => Some(value.clone()),
         Found::Absent => None,
         // Nothing of the setting is in a file whose table is something else.
-        Found::NotATable(_) if matches!(edit, Edit::Unset(_)) => None,
+        Found::NotATable(_) if value.is_none() => None,
         Found::NotATable(found) => {
             let at = setting.table().unwrap_or(setting.key);
             return Err(blocked(setting, at, found));
         }
         Found::NotAValue(found) => return Err(blocked(setting, setting.key, found)),
     };
-    match edit {
-        Edit::Set(_, value) => match &before {
-            // Already so: keep the file's own spelling of it.
-            Some(old) if shown(old) == value.to_toml() => {}
-            Some(_) => replace(doc, setting, edit_value(value)),
-            None => insert(doc, setting, edit_value(value)),
-        },
-        Edit::Unset(_) if before.is_some() => super::removal::remove(doc, setting),
-        Edit::Unset(_) => {}
+    match (value, &before) {
+        // Already so: keep the file's own spelling of it.
+        (Some(value), Some(old)) if shown(old) == value.to_toml() => {}
+        (Some(value), Some(_)) => replace(doc, setting, edit_value(value)),
+        (Some(value), None) => insert(doc, setting, edit_value(value)),
+        (None, Some(_)) => super::removal::remove(doc, setting.table(), setting.name()),
+        (None, None) => {}
     }
     let after = match find(doc, setting) {
         Found::Value(value) => Some(shown(value)),
         _ => None,
     };
     Ok(Change {
-        key: setting.key,
+        key: setting.key.to_string(),
         before: before.as_ref().map(shown),
         after,
     })
+}
+
+/// Remove `key`, whatever the file has there. The comments of a value go where
+/// those of a setting go, and the comments of a table to the end of the file.
+fn drop_key(doc: &mut DocumentMut, key: &str) -> Change {
+    let (table, name) = match key.split_once('.') {
+        Some((table, name)) => (Some(table), name),
+        None => (None, key),
+    };
+    let held = |doc: &DocumentMut| {
+        let file: toml::Table = doc.to_string().parse().ok()?;
+        match table {
+            None => file.get(name).cloned(),
+            Some(table) => file.get(table)?.as_table()?.get(name).cloned(),
+        }
+    };
+    let before = held(doc);
+    let root: &mut dyn TableLike = doc.as_table_mut();
+    let holder = match table {
+        None => Some(root),
+        Some(table) => root.get_mut(table).and_then(Item::as_table_like_mut),
+    };
+    if let Some(holder) = holder {
+        match holder.get(name) {
+            None => {}
+            Some(Item::Value(_)) => super::removal::remove(doc, table, name),
+            Some(_) => {
+                let mut lines = Vec::new();
+                if let Some(item) = holder.remove(name) {
+                    item_comments(&item, &mut lines);
+                }
+                if !lines.is_empty() {
+                    let mut text = raw(Some(doc.trailing()));
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    for line in lines {
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                    doc.set_trailing(text);
+                }
+            }
+        }
+    }
+    Change {
+        key: key.to_string(),
+        before,
+        after: held(doc),
+    }
 }
 
 fn blocked(setting: &Setting, at: &'static str, found: &str) -> EditError {
@@ -463,29 +515,33 @@ pub(super) fn inner_comments(value: &TomlValue, out: &mut Vec<String>) {
     }
 }
 
+/// The comments of a table and of everything in it.
+fn table_comments(table: &Table, out: &mut Vec<String>) {
+    decor_comments(table.decor(), out);
+    for (name, item) in table.iter() {
+        if let Some(key) = table.key(name) {
+            decor_comments(key.leaf_decor(), out);
+            decor_comments(key.dotted_decor(), out);
+        }
+        item_comments(item, out);
+    }
+}
+
+fn item_comments(item: &Item, out: &mut Vec<String>) {
+    match item {
+        Item::Value(value) => {
+            decor_comments(value.decor(), out);
+            inner_comments(value, out);
+        }
+        Item::Table(child) => table_comments(child, out),
+        Item::ArrayOfTables(array) => array.iter().for_each(|child| table_comments(child, out)),
+        Item::None => {}
+    }
+}
+
 /// Every comment of the document.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn comments(doc: &DocumentMut) -> Vec<String> {
-    fn table_comments(table: &Table, out: &mut Vec<String>) {
-        decor_comments(table.decor(), out);
-        for (name, item) in table.iter() {
-            if let Some(key) = table.key(name) {
-                decor_comments(key.leaf_decor(), out);
-                decor_comments(key.dotted_decor(), out);
-            }
-            match item {
-                Item::Value(value) => {
-                    decor_comments(value.decor(), out);
-                    inner_comments(value, out);
-                }
-                Item::Table(child) => table_comments(child, out),
-                Item::ArrayOfTables(array) => {
-                    array.iter().for_each(|child| table_comments(child, out));
-                }
-                Item::None => {}
-            }
-        }
-    }
     let mut out = Vec::new();
     table_comments(doc.as_table(), &mut out);
     raw_comments(Some(doc.trailing()), &mut out);
