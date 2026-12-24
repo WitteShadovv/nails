@@ -142,8 +142,7 @@ in a folder of their own, such as `<mount>/engine/`, before you run `init`:
    `nails gui` looks for it beside the engine.
 2. The engine reads its configuration beside its own file, so move
    `<mount>/config/nails.toml` to `<mount>/engine/config/nails.toml` and set
-   `hidden_volume_root` to the mount point in it. Without that setting the
-   engine takes `<mount>/engine` for the volume and refuses it as a folder.
+   `hidden_volume_root` to the mount point in it.
    The engine's own `init` still writes `<mount>/config/nails.toml` and names
    `<mount>/nails` in the steps it prints: use the moved file and
    `<mount>/engine/nails` instead. `config set` from the folder writes
