@@ -1128,6 +1128,39 @@ fn test_block_device_scan_flags_foreign_crypt_and_reports_own_as_info() {
     assert!(foreign_loop.message.contains("other.img"));
 }
 
+/// The VeraCrypt application gives its mapping no uuid up to 1.26.29 and one
+/// of its own from 1.26.30 on. Both are open encrypted volumes. A mapping
+/// without a uuid under another name is not taken for one.
+#[test]
+fn test_block_device_scan_reports_a_volume_the_veracrypt_application_opened() {
+    let fs = MockFilesystem::new();
+    fs.mock_set_directory_contents(
+        std::path::Path::new("/sys/block"),
+        ["dm-0", "dm-1", "dm-2"]
+            .map(|name| std::path::PathBuf::from(format!("/sys/block/{name}")))
+            .to_vec(),
+    );
+    for (dm, uuid, name) in [
+        ("dm-0", "\n", "veracrypt1\n"),
+        ("dm-1", "VERACRYPT-7-veracrypt2\n", "veracrypt2\n"),
+        ("dm-2", "\n", "other\n"),
+    ] {
+        fs.mock_set_file_content(&format!("/sys/block/{dm}/dm/uuid"), uuid);
+        fs.mock_set_file_content(&format!("/sys/block/{dm}/dm/name"), name);
+    }
+
+    let result = Verifier::new(fs).run(false).unwrap();
+    let block = block_device_findings(&result);
+    assert_eq!(block.len(), 2, "{block:?}");
+    for name in ["veracrypt1", "veracrypt2"] {
+        let found = block
+            .iter()
+            .find(|f| f.message.contains(&format!("/dev/mapper/{name}")))
+            .expect("the open volume is reported");
+        assert_eq!(found.severity, Severity::Warn, "{found:?}");
+    }
+}
+
 /// A hidden volume in a LUKS file container, as `cryptsetup open` attaches
 /// one: the mapping `data` (dm-0) reads from the loop device loop0 over the
 /// container file, which sysfs shows in dm-0's `slaves/`. loop1 is a second
