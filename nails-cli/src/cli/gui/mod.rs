@@ -72,6 +72,16 @@ const BUNDLE_PROGRAM: &str = "libexec/session";
 /// its `gui/` directory.
 const BUNDLE_LIBRARIES: &str = "lib";
 
+/// The group the window runs in: `nogroup`, which no program of the operator
+/// is in. The kernel lets a process attach to another, or take a descriptor
+/// from it, only where all their user and group ids match, and it asks that
+/// before anything else. An unreadable program alone is not enough: a process
+/// that ends has given up its memory, and with it the mark that it may not be
+/// attached to, a moment before its descriptors close, and kernels before the
+/// fix of CVE-2026-46333 then let its account take the root helper's pipe.
+/// The window needs no group: what it opens is the operator's by uid.
+const WINDOW_GID: u32 = 65534;
+
 /// Why the window did not open: the exit status and the error to report.
 #[derive(Debug)]
 pub(crate) struct Refusal {
@@ -153,7 +163,13 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         program,
         account: nails_core::process::run::Account {
             uid: operator.uid,
-            gid: operator.gid,
+            // A test's readable window has to stay open to its account, as
+            // the control of the attach test.
+            gid: if trust_waived(env) {
+                operator.gid
+            } else {
+                WINDOW_GID
+            },
         },
         vars: nails_api::window_env::vars(
             env.inherited

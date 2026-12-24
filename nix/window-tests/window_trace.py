@@ -27,7 +27,7 @@ of the decoy disk read (its access time moved, its change time not) or changed
 session bus and on the system bus, the session bus names acquired, and who
 wrote what (fanotify). What the window phase has and neither control has is
 the window's own trace; :meth:`Trace.verdict` lists it, and each item fails
-the test unless :data:`EXPLAINED_CALLS` explains it.
+the test unless :data:`EXPLAINED_CALLS` or :data:`EXPLAINED_JOURNAL` explains it.
 
 Until ADMITTED_DESKTOPS names the desktop, the gate is asked first, with no
 hook: the decoy's posture must be clean, and the desktop the one thing the
@@ -41,10 +41,10 @@ window before the phases, and the window phase goes through the gate itself.
 Every phase proves its probes live: the walk must report a read and a write
 canary made from a plain process, on mounts that keep access times; fanotify
 must report the write canary; the journal read must hold the entry of the sudo
-the phase ran; both bus monitors must see traffic; the aging must have reached
-every entry; the window must run in a mount namespace of its own
-whose every disk mount is noatime, hold a session bus name, and be seen saying
-Hello and asking for the accessibility bus.
+the phase ran; both bus monitors must report a call the phase makes on each;
+the aging must have reached every entry; the window must run in a mount
+namespace of its own whose every disk mount is noatime, hold a session bus
+name, and be seen saying Hello and asking for the accessibility bus.
 """
 
 from __future__ import annotations
@@ -81,6 +81,9 @@ ATTACH_SECONDS = 40
 PAGE_SECONDS = 240
 #: What the decoy's page says and nothing else on the screen does.
 PAGE_TEXT = re.compile(r"(?i)hidden session")
+#: How long PackageKit's daemon may take to end after a refresh: it ends five
+#: minutes after its last use.
+REFRESH_SECONDS = 1200
 #: How long what the aging woke (indexers, watchers) gets to settle.
 SETTLE_SECONDS = 30
 
@@ -125,6 +128,8 @@ EXPLAINED_CALLS = {
 CANARY_DIR = "/var/lib/window-trace-canary"
 CANARY_READ = f"{CANARY_DIR}/read"
 CANARY_WRITE = f"{CANARY_DIR}/written"
+#: The call every phase makes on each bus, which the monitors must report.
+BUS_CANARY = "org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetId"
 #: What the keyboard phase types into the window and copies: no file of the
 #: decoy disk may hold it.
 CLIP_CANARY = "nailstraceclip7f2e"
@@ -191,6 +196,20 @@ def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
         if m:
             events.setdefault(m.group(2), []).append(float(m.group(1)) - ref)
     return events
+
+
+#: Journal entries of the window phase that are no trace, by journal_key, each
+#: with why.
+EXPLAINED_JOURNAL = {
+    "systemd: session-cN.scope: Consumed ...": (
+        "systemd's line on the CPU time and memory of the operator's login "
+        "scope when it ends, written where they pass a threshold: the window "
+        "runs in the scope of the shell that started it, here one su opened "
+        "for the command. It names no program and no path, and the gate lets "
+        "the window open only where the journal is in RAM, which also holds "
+        "sudo's line with the whole command"
+    ),
+}
 
 
 def scan(image: Path, tokens: Iterable[str]) -> set[str]:
@@ -260,8 +279,13 @@ class Trace:
     #: decoy, which the control phases then run through sudo too: none, as the
     #: decoy's page asks for nothing until a link of it opens.
     start_commands: tuple[str, ...] = ()
+    #: pgrep -f patterns of what a default installation of the desktop runs in
+    #: the background: an admission stands for such an installation, so the
+    #: verdict fails where one of them did not run in the phases.
+    background: list[str] = field(default_factory=list)
     dbus_monitor: str = "dbus-monitor"
-    fatrace: str = "fatrace"
+    #: What records who wrote what, up to the file it writes to.
+    fatrace: str = "fatrace -t -t -f '+WD<>' -o"
     user: str = "testuser"
     work: str = "/run/window-trace"
     report: dict[str, Any] = field(default_factory=dict)
@@ -526,8 +550,8 @@ class Trace:
         )
         m.succeed(
             self.quiet(
-                f"setsid {self.fatrace} -t -t -f '+WD<>' -o {files['fatrace']}"
-                " < /dev/null > /dev/null 2>&1 &"
+                f"setsid {self.fatrace} {files['fatrace']}"
+                f" < /dev/null > {files['fatrace']}.err 2>&1 &"
             )
         )
         m.wait_until_succeeds(
@@ -537,10 +561,9 @@ class Trace:
         return files
 
     def _stop_monitors(self) -> None:
-        self.machine.succeed("pkill -x dbus-monitor; pkill -x fatrace; true")
-        self.machine.wait_until_fails(
-            "pgrep -x dbus-monitor || pgrep -x fatrace", timeout=60
-        )
+        names = "'dbus-monitor|fatrace|writes'"
+        self.machine.succeed(f"pkill -x {names}; true")
+        self.machine.wait_until_fails(f"pgrep -x {names}", timeout=60)
 
     def _acquired(self) -> list[str]:
         return self.machine.succeed(
@@ -591,6 +614,9 @@ class Trace:
         start = time.monotonic()
         # The canaries, from a plain process with access times on.
         m.succeed(f"cat {CANARY_READ} > /dev/null && echo canary > {CANARY_WRITE}")
+        # A call on each bus, which a quiet desktop may not make in a phase.
+        for prefix, bus in (("", "system"), (self.as_user + " ", "user")):
+            m.succeed(self.quiet(f"{prefix}busctl --{bus} call {BUS_CANARY}"))
         neutral = self._open_neutral()
         found = action(neutral)
         self._close_neutral(neutral)
@@ -669,8 +695,8 @@ class Trace:
                 f"{label}: {mount} keeps no access times: {options}"
             )
         for bus in ("session_bus", "system_bus"):
-            assert "method call" in result[bus], (
-                f"{label}: the {bus.replace('_', ' ')} monitor saw no traffic"
+            assert any(m["member"] == "GetId" for m in messages(result[bus])), (
+                f"{label}: the {bus.replace('_', ' ')} monitor missed the bus canary"
             )
         for kind in ("reads", "changes"):
             result[kind] = [
@@ -879,6 +905,32 @@ class Trace:
                 f"a disk mount of the window keeps access times: {line}"
             )
 
+    def refresh_packages(self) -> None:
+        """Refresh PackageKit's metadata now and wait until its daemon has
+        been gone for a minute. The software centre refreshes once a day on
+        its own, which would land in one phase and not the others."""
+        m = self.machine
+        m.succeed("pkcon refresh force --plain --noninteractive", timeout=900)
+        quiet = 0
+        deadline = time.monotonic() + REFRESH_SECONDS
+        while quiet < 6:
+            active, _ = m.execute("systemctl is-active --quiet packagekit.service")
+            quiet = 0 if active == 0 else quiet + 1
+            assert time.monotonic() < deadline, "PackageKit does not come to rest"
+            time.sleep(10)
+
+    def _running(self, label: str) -> None:
+        """Record what runs, and which of the background programs do not."""
+        m = self.machine
+        self.report.setdefault("processes", {})[label] = sorted(
+            set(m.succeed(self.quiet("ps -eo user:32=,comm=")).splitlines())
+        )
+        absent = self.report.setdefault("background_absent", [])
+        for pattern in self.background:
+            status, _ = m.execute(self.quiet(f"pgrep -f {shlex.quote(pattern)}"))
+            if status != 0:
+                absent.append(f"{label}: {pattern}")
+
     def run_phases(self) -> None:
         self.report["phases"] = {}
         # With the volume mounted: what is written on it is not the decoy's.
@@ -894,6 +946,7 @@ class Trace:
             ("control2", self.control_action),
             ("unfocused", self.unfocused_action),
         ):
+            self._running(label)
             self.phases[label] = self.phase(label, action)
             self.report["phases"][label] = {
                 k: v
@@ -975,6 +1028,10 @@ class Trace:
             for e in window["journal"]
             if journal_key(e) not in background_journal
         ]
+        self.report["window_explained_journal"] = [
+            e for e in only_journal if e["key"] in EXPLAINED_JOURNAL
+        ]
+        only_journal = [e for e in only_journal if e["key"] not in EXPLAINED_JOURNAL]
         self.report["window_only_journal"] = only_journal
         print(
             "FINDING: the window phase's journal entries no control has: "
@@ -1093,6 +1150,7 @@ class Trace:
             "bus messages from the helper": r["helper_bus"],
             "services started": r["window_only_services_started"],
             "entries whose reads would not show": r["not_aged"],
+            "default background programs that did not run": r["background_absent"],
             "gate without the desktop's name": (
                 [] if r.get("gate_names_desktop", True) else [r["gate"]]
             ),

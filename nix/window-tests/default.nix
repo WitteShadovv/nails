@@ -65,6 +65,11 @@ let
       mkdir -p $out/bin
       $CC -static -O2 -Wall -Werror -o $out/bin/attach ${./attach.c}
     '';
+    # What wrote what on btrfs, where fatrace sees nothing.
+    writes = pkgs.pkgsCross.musl64.runCommandCC "writes" { } ''
+      mkdir -p $out/bin
+      $CC -static -O2 -Wall -Werror -o $out/bin/writes ${./writes.c}
+    '';
     walk = "${pkgs.python3}/bin/python3 -I ${./window_trace_walk.py}";
     # An ordinary Wayland window, the operator's terminal in every phase.
     neutral = "${pkgs.weston}/bin/weston-presentation-shm";
