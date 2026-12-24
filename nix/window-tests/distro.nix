@@ -127,6 +127,8 @@ let
         trace = window_trace.Trace(
             machine=vm,
             desktop="${(cellOf name).xdg}",
+            distribution="${(cellOf name).distribution}",
+            release="${(cellOf name).release}",
             shell="${desktop.shell}",
             admitted=${(cellOf name).admitted},
             quiet_bin="${parts.noatimeRun}/bin/noatime-run",

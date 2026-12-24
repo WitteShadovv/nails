@@ -9,7 +9,11 @@
 # window-trace.json in NAILS_GATE_OUT, is kept when the test fails, and no run
 # is a cached one. window_trace.py runs the phases and judges them.
 #
-#   window-trace-nixos-<desktop>   nixos.nix, a NixOS VM: its libraries and
+#   window-trace-nixos-<release>-<desktop>
+#                                  nixos.nix, a VM of that stable NixOS
+#                                  release (the flake's nixpkgs-stable; an
+#                                  unstable snapshot is no release, and none
+#                                  is admitted): its libraries and
 #                                  fonts lie in the store, which is no part of
 #                                  the decoy disk there; its decoy disk image is
 #                                  also scanned for the launcher's text;
@@ -19,11 +23,14 @@
 #                                  program could read lies on the decoy disk.
 #
 # cells.json names each cell's desktop as XDG_CURRENT_DESKTOP does, its
-# os-release ID, and in `admitted` whether ADMITTED_DESKTOPS names both: the
-# test then goes through the gate, with no hook. ci/tests/test_window_trace.py
-# holds the two files together.
+# os-release ID and whole VERSION_ID, which the test checks in the guest, and
+# in `admitted` whether ADMITTED_DESKTOPS names all three: the test then goes
+# through the gate, with no hook. ci/tests/test_window_trace.py holds the two
+# files together.
 {
   pkgs,
+  # The current stable NixOS release, which the NixOS cells run.
+  pkgsStable,
   nix-vm-test,
   # The engine with the window's launcher, and the window as the release
   # ships it (nix/gui-bundle).
@@ -72,11 +79,17 @@ let
     in
     {
       xdg = cell.desktop;
+      inherit (cell) distribution release;
       admitted = if cell.admitted then "True" else "False";
     };
   prefixed = lib.mapAttrs' (name: lib.nameValuePair "window-trace-${name}");
   drivers =
-    prefixed (import ./nixos.nix { inherit pkgs parts cellOf; })
+    prefixed (
+      import ./nixos.nix {
+        pkgs = pkgsStable;
+        inherit parts cellOf;
+      }
+    )
     // prefixed (
       import ./distro.nix {
         inherit

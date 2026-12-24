@@ -39,8 +39,10 @@ descriptor. Once the desktop is admitted (``admitted``), nothing opens the
 window before the phases, and the window phase goes through the gate itself.
 
 Every phase proves its probes live: the walk must report a read and a write
-canary made from a plain process, on mounts that keep access times; both bus
-monitors must see traffic; the window must run in a mount namespace of its own
+canary made from a plain process, on mounts that keep access times; fanotify
+must report the write canary; the journal read must hold the entry of the sudo
+the phase ran; both bus monitors must see traffic; the aging must have reached
+every entry; the window must run in a mount namespace of its own
 whose every disk mount is noatime, hold a session bus name, and be seen saying
 Hello and asking for the accessibility bus.
 """
@@ -226,6 +228,10 @@ class Trace:
     machine: Any
     #: XDG_CURRENT_DESKTOP's name of the desktop.
     desktop: str
+    #: The os-release ID and the whole VERSION_ID the cell stands for, as
+    #: cells.json and ADMITTED_DESKTOPS name them.
+    distribution: str
+    release: str
     #: A pgrep -f pattern of the process that shows the desktop runs.
     shell: str
     #: Whether ADMITTED_DESKTOPS names the desktop.
@@ -327,6 +333,14 @@ class Trace:
     def login(self) -> None:
         """Wait for the desktop session and read its environment."""
         m = self.machine
+        # An admission names one release: the guest must be that one.
+        here = m.succeed(
+            self.quiet('. /etc/os-release && echo "$ID" "$VERSION_ID"')
+        ).split()
+        self.report["os_release"] = here
+        assert here == [self.distribution, self.release], (
+            f"the cell stands for {self.distribution} {self.release}, not {here}"
+        )
         m.wait_until_succeeds(
             f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=900
         )
@@ -576,7 +590,7 @@ class Trace:
         ref = self.now_ns()
         start = time.monotonic()
         # The canaries, from a plain process with access times on.
-        m.succeed(f"cat {CANARY_READ} > /dev/null && touch {CANARY_WRITE}")
+        m.succeed(f"cat {CANARY_READ} > /dev/null && echo canary > {CANARY_WRITE}")
         neutral = self._open_neutral()
         found = action(neutral)
         self._close_neutral(neutral)
@@ -595,6 +609,7 @@ class Trace:
                 f" > {self.work}/{label}-journal.jsonl"
             )
         )
+        aged = self.guest_json(f"{self.work}/{label}-aged.json")
         listing = self.guest_json(f"{self.work}/{label}-listing.json")
         journal = [
             json.loads(line)
@@ -607,6 +622,8 @@ class Trace:
             "ref": ref,
             "mounts": listing["mounts"],
             "walked": listing["walked"],
+            "aged": aged["aged"],
+            "not_aged": aged["failed"],
             "reads": sorted(
                 e["path"] for e in listing["entries"] if e["read"] and not e["changed"]
             ),
@@ -622,13 +639,15 @@ class Trace:
         assert result["walked"] > 300, (
             f"{label}: only {result['walked']} entries walked"
         )
+        assert result["aged"] > 300, f"{label}: only {result['aged']} entries aged"
         self._assert_probes_live(label, result)
         return result
 
     def _assert_probes_live(self, label: str, result: dict[str, Any]) -> None:
         """Every probe of the phase saw something, or the phase proves
-        nothing: the walk the canaries, on mounts that keep access times, and
-        both bus monitors traffic."""
+        nothing: the walk the canaries, on mounts that keep access times,
+        fanotify the write canary, the journal the phase's own sudo, and both
+        bus monitors traffic."""
         m = self.machine
         assert CANARY_READ in result["read_any"], (
             f"{label}: the walk missed the read canary"
@@ -636,6 +655,14 @@ class Trace:
         assert CANARY_WRITE in result["changes"], (
             f"{label}: the walk missed the write canary"
         )
+        assert CANARY_WRITE in fatrace_events(result), (
+            f"{label}: fanotify missed the write canary"
+        )
+        # sudo, or sudo-rs, by the name it logs under.
+        assert any(
+            str(entry.get("SYSLOG_IDENTIFIER") or entry.get("_COMM")).startswith("sudo")
+            for entry in result["journal"]
+        ), f"{label}: the journal read holds no entry of the phase's sudo"
         for mount in result["mounts"]:
             options = m.succeed(f"findmnt -no OPTIONS --target {shlex.quote(mount)}")
             assert "noatime" not in options.split(","), (
@@ -687,8 +714,14 @@ class Trace:
         assert opened["ok"] is True, opened
         window_pid = opened["data"]["window_pid"]
         helper_pid = opened["data"]["helper_pid"]
-        # The window draws its first page.
-        time.sleep(10)
+        # The window and the helper's bus names, looked up from the start on
+        # while the window draws its first page.
+        bus_names: dict[str, dict[str, set[str]]] = {
+            bus: {"window": set(), "helper": set()} for bus in ("user", "system")
+        }
+        for _ in range(10):
+            self._bus_names(bus_names, window_pid, helper_pid)
+            time.sleep(1)
         m.succeed(f"kill -0 {window_pid}")
         self._wait_for_page()
         m.screenshot(self.shot)
@@ -704,10 +737,7 @@ class Trace:
             self._keyboard(CLIP_CANARY)
         else:
             self._keyboard(UNFOCUSED_CANARY)
-        bus_names: dict[str, dict[str, set[str]]] = {
-            bus: {"window": set(), "helper": set()} for bus in ("user", "system")
-        }
-        # The window's bus names, looked up each few seconds while it is
+        # Looked up again each few seconds while the window is
         # open: a connection it makes later is attributed too.
         for _ in range(OPEN_SECONDS // BUS_POLL_SECONDS):
             self._bus_names(bus_names, window_pid, helper_pid)
@@ -993,6 +1023,17 @@ class Trace:
             for m in messages(window["system_bus"])
             if m["sender"] in names["system"]["window"]
         ]
+        # The helper needs no bus for the decoy's page: whatever it says on
+        # either is its trace.
+        self.report["helper_bus"] = [
+            [bus, m["type"], m["destination"], m["interface"], m["member"]]
+            for bus, log in (("user", "session_bus"), ("system", "system_bus"))
+            for m in messages(window[log])
+            if m["sender"] in names[bus]["helper"]
+        ]
+        self.report["not_aged"] = sorted(
+            {path for phase in self.phases.values() for path in phase["not_aged"]}
+        )
         started: set[str] = set().union(*(set(c["names_started"]) for c in controls))
         self.report["window_only_services_started"] = sorted(
             set(window["names_started"]) - started
@@ -1049,7 +1090,9 @@ class Trace:
             "journal entries": r["window_only_journal"],
             "session bus calls": r["window_unexplained_calls"],
             "system bus messages from the window": r["window_system_bus"],
+            "bus messages from the helper": r["helper_bus"],
             "services started": r["window_only_services_started"],
+            "entries whose reads would not show": r["not_aged"],
             "gate without the desktop's name": (
                 [] if r.get("gate_names_desktop", True) else [r["gate"]]
             ),

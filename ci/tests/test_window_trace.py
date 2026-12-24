@@ -64,6 +64,11 @@ BUS = (
     "method call time=1.2 sender=:1.5 -> destination=org.a11y.Bus serial=2 "
     "path=/org/a11y/bus; interface=org.a11y.Bus; member=GetAddress\n"
 )
+JOURNAL = (
+    '{"SYSLOG_IDENTIFIER": "x", "MESSAGE": "a line 1"}\n'
+    '{"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "testuser : COMMAND=/mnt/data/nails"}\n'
+)
+FATRACE = "0.5 sh(77): CW /var/lib/window-trace-canary/written\n"
 
 
 def load() -> ModuleType:
@@ -108,16 +113,23 @@ class StubMachine:
         self.out_dir = out_dir
         self.commands: list[str] = []
         self.files: dict[str, bytes] = {}
+        self.aged: dict[str, Any] = {"aged": 1000, "failed": []}
 
     def _file(self, path: str) -> bytes:
         if path.endswith("-listing.json"):
             return json.dumps(LISTING).encode()
         if path.endswith("-journal.jsonl"):
-            return b'{"SYSLOG_IDENTIFIER": "x", "MESSAGE": "a line 1"}\n'
+            return JOURNAL.encode()
+        if path.endswith("-aged.json"):
+            return json.dumps(self.aged).encode()
+        if path.endswith("-fatrace.txt"):
+            return FATRACE.encode()
         return BUS.encode()
 
     def _answer(self, command: str) -> tuple[int, str]:
         self.commands.append(command)
+        if "/etc/os-release" in command:
+            return 0, "nixos 26.11\n"
         if command.startswith("id -u"):
             return 0, "1000\n"
         if "show-environment" in command:
@@ -231,6 +243,8 @@ class TraceTest(unittest.TestCase):
         self.trace = self.module.Trace(
             machine=self.machine,
             desktop="KDE",
+            distribution="nixos",
+            release="26.11",
             shell="[p]lasmashell",
             admitted=False,
             quiet_bin="/nix/store/x-noatime-run/bin/noatime-run",
@@ -312,6 +326,40 @@ class TraceTest(unittest.TestCase):
             any("NAILS_TEST_ADMIT_WINDOW" in c for c in self.machine.commands)
         )
 
+    def test_a_guest_of_another_release_is_not_the_cells(self) -> None:
+        self.trace.release = "26.05"
+        with self.assertRaisesRegex(AssertionError, "stands for nixos 26.05"):
+            self.trace.login()
+
+    def test_a_dead_fanotify_or_journal_reader_fails_the_phase(self) -> None:
+        self.trace.login()
+        for name, dead, why in (
+            ("FATRACE", "", "fanotify missed the write canary"),
+            ("JOURNAL", '{"_COMM": "x"}\n', "no entry of the phase's sudo"),
+        ):
+            with (
+                self.subTest(name),
+                mock.patch.dict(globals(), {name: dead}),
+                self.assertRaisesRegex(AssertionError, why),
+            ):
+                self.trace.phase("control", self.trace.control_action)
+
+    def test_what_the_helper_says_on_a_bus_fails_the_verdict(self) -> None:
+        said = BUS + (
+            "method call time=1.3 sender=:1.6 -> destination=org.example serial=3 "
+            "path=/; interface=org.example; member=Ask\n"
+        )
+        with mock.patch.dict(globals(), {"BUS": said}):
+            self.run_all()
+        with self.assertRaisesRegex(AssertionError, "messages from the helper"):
+            self.trace.verdict()
+
+    def test_an_entry_that_could_not_be_aged_fails_the_verdict(self) -> None:
+        self.machine.aged = {"aged": 1000, "failed": ["/etc/immutable"]}
+        self.run_all()
+        with self.assertRaisesRegex(AssertionError, "/etc/immutable"):
+            self.trace.verdict()
+
     def test_a_write_on_the_volume_is_not_the_decoys(self) -> None:
         self.trace.login()
         self.trace.run_phases()
@@ -376,18 +424,33 @@ class AdmissionTest(unittest.TestCase):
         table = re.search(r"ADMITTED_DESKTOPS: &\[Admitted\] = &\[(.*?)\];", gate, re.S)
         assert table is not None
         admitted = re.findall(
-            r'desktop: "([^"]+)",\s*distribution: "([^"]+)"', table.group(1)
+            r'desktop: "([^"]+)",\s*distribution: "([^"]+)",\s*release: "([^"]+)"',
+            table.group(1),
         )
+        self.assertEqual(len(admitted), table.group(1).count("Admitted {"))
         cells = json.loads(
             (root / "nix/window-tests/cells.json").read_text(encoding="utf-8")
         )
         self.assertEqual(
             sorted(admitted),
             sorted(
-                (cell["desktop"], cell["distribution"])
+                (cell["desktop"], cell["distribution"], cell["release"])
                 for cell in cells.values()
                 if cell["admitted"]
             ),
+        )
+
+    def test_the_nixos_cells_stand_for_the_stable_release_they_boot(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        flake = (root / "flake.nix").read_text(encoding="utf-8")
+        branch = re.search(r'nixpkgs-stable\.url = "[^"]*/nixos-([0-9.]+)";', flake)
+        assert branch is not None
+        cells = json.loads(
+            (root / "nix/window-tests/cells.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            {c["release"] for c in cells.values() if c["distribution"] == "nixos"},
+            {branch.group(1)},
         )
 
 

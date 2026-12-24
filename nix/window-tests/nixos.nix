@@ -1,9 +1,10 @@
-# The window's trace test on a NixOS decoy (window_trace.py runs and judges
-# it): the desktop logged in by autologin on Wayland, a volatile journal, no
+# The window's trace test on a decoy of the current stable NixOS release
+# (window_trace.py runs and judges it): the desktop logged in by autologin on Wayland, a volatile journal, no
 # syslog or audit daemon, no swap, and the hidden volume at /mnt/data with the
 # engine and the window on it. Last, the decoy disk image, read on the host
 # after a shutdown, must hold none of the window's or the launcher's text.
 {
+  # The stable release's nixpkgs, not the one the engine is built from.
   pkgs,
   parts,
   # A cell's desktop and whether the gate admits it (default.nix).
@@ -13,7 +14,7 @@ let
   inherit (pkgs) lib;
 
   desktops = {
-    nixos-gnome = {
+    nixos-26-11-gnome = {
       # A pgrep -f pattern of the process that shows the desktop runs.
       shell = "[g]nome-shell";
       focus = "gnome";
@@ -47,7 +48,7 @@ let
         };
       };
     };
-    nixos-plasma = {
+    nixos-26-11-plasma = {
       shell = "[p]lasmashell";
       focus = "kde";
       module = {
@@ -157,6 +158,8 @@ let
         trace = window_trace.Trace(
             machine=machine,
             desktop="${(cellOf name).xdg}",
+            distribution="${(cellOf name).distribution}",
+            release="${(cellOf name).release}",
             shell="${desktop.shell}",
             admitted=${(cellOf name).admitted},
             quiet_bin="${parts.noatimeRun}/bin/noatime-run",

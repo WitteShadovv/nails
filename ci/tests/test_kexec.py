@@ -308,6 +308,34 @@ class RequiredChecksTest(unittest.TestCase):
                 self.assertIn('if [ "$CELLS_RESULT" != success ]; then', text)
 
 
+class WindowRunsTest(unittest.TestCase):
+    """The window's trace cells run every night on next and before a release,
+    and no pull request starts them."""
+
+    def test_the_nightly_and_the_release_run_every_window_cell(self) -> None:
+        workflows = kexec.REPO_ROOT / ".github" / "workflows"
+        nightly = (workflows / "next-nightly.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "gh workflow run kexec.yml --ref next -f cells=all -f group=window\n",
+            nightly,
+        )
+        release = (workflows / "release.yml").read_text(encoding="utf-8")
+        self.assertRegex(
+            release,
+            r"(?ms)^  window:\n.*?^    uses: \./\.github/workflows/kexec\.yml\n"
+            r"    with:\n      group: window\n      cells: all\n",
+        )
+        attest = release.partition("\n  attest:\n")[2]
+        self.assertRegex(attest, r"\A.*\n    needs: \[[^\]]*\bwindow\b")
+
+    def test_a_red_night_opens_an_issue(self) -> None:
+        report = WORKFLOW.read_text(encoding="utf-8").partition("\n  report-status:\n")
+        self.assertIn(
+            "inputs.group == 'window' && github.ref == 'refs/heads/next'", report[2]
+        )
+        self.assertIn("'CI red: Window trace'", report[2])
+
+
 class SecureBootTest(unittest.TestCase):
     """The cells that boot with Secure Boot on, for the weekly run."""
 

@@ -18,6 +18,8 @@ name: Release
 #                  boots instead of reusing a pass from an earlier run
 #   fence, clone   every fence and clone cell of the kexec harness
 #                  (kexec.yml), the clone cells from this run's archive
+#   window         the window's trace test on every desktop (kexec.yml, group
+#                  window) on the tagged commit, beside e2e
 #   attest         build provenance for the archive and the two programs, and the
 #                  SBOM as an attestation of its own
 #   verify-attestations
@@ -254,11 +256,25 @@ jobs:
       cache: false
       release-artifact: release-bundle
 
+  # What opening the window leaves on a decoy, per desktop: the launcher
+  # admits a desktop by this test, so a release runs it on its own commit.
+  window:
+    name: Window trace
+    needs: [version, sbom]
+    permissions:
+      contents: read
+      issues: write # declared by kexec.yml's report-status job, unused here
+    uses: ./.github/workflows/kexec.yml
+    with:
+      group: window
+      cells: all
+      cache: false
+
   # Only a bundle that passed every gate is attested: an attestation is a
   # public statement, and it outlives a deleted draft.
   attest:
     name: Attest
-    needs: [version, build, rebuild, e2e, fence, clone, sbom]
+    needs: [version, build, rebuild, e2e, fence, clone, window, sbom]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -497,7 +513,7 @@ jobs:
   # 'CI red: Release' issue, and the next successful release closes it.
   report-status:
     name: Report status
-    needs: [version, build, rebuild, e2e, fence, clone, sbom, attest, verify-attestations, draft-release]
+    needs: [version, build, rebuild, e2e, fence, clone, window, sbom, attest, verify-attestations, draft-release]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

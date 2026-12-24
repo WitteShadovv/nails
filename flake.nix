@@ -7,6 +7,9 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # The current stable NixOS release, which the NixOS cells of the window's
+    # trace test boot (nix/window-tests); nothing else is built from it.
+    nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Boots the desktop test images on the NixOS test driver, for the window's
     # trace test (nix/window-tests). It keeps its own nixpkgs: it drives the
     # test driver with a command line that newer drivers reject.
@@ -19,6 +22,7 @@
       nixpkgs,
       rust-overlay,
       nix-vm-test,
+      nixpkgs-stable,
       ...
     }:
     let
@@ -475,6 +479,7 @@
         # The window's trace test, one host driver per desktop.
         window-trace = import ./nix/window-tests {
           inherit pkgs nix-vm-test nails;
+          pkgsStable = import nixpkgs-stable { inherit system; };
           bundle = nails-gui-bundle;
         };
         # The program that builds the archinstall test image, which the

@@ -15,7 +15,8 @@ other pushes, in jobs of at most :data:`CELLS_PER_JOB` cells:
 fence and network cells, kexec.yml's own runs), ``flow`` (the NixOS entry's
 flow and init cells, which e2e.yml runs), ``clone`` (the distribution
 cells, which distro-e2e.yml runs) or ``window`` (the window's trace test per
-desktop, nix/window-tests, which only a dispatch runs); without it the plan
+desktop, nix/window-tests, nightly on next, before a release and by
+dispatch); without it the plan
 takes every group.
 ``secure-boot`` takes every cell that boots with Secure Boot on (a cell of
 ``cells.json`` or a distribution cell marked ``secure_boot``), the set a

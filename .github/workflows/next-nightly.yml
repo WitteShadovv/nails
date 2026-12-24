@@ -3,7 +3,8 @@ name: Next nightly
 # The nightly runs of next, the integration branch. GitHub runs a schedule
 # only on the default branch, so this workflow on main starts them: it
 # dispatches the three groups of the kexec harness (e2e.yml the flow cells,
-# distro-e2e.yml the clone cells, kexec.yml the fence cells), the batch run of
+# distro-e2e.yml the clone cells, kexec.yml the fence cells) and the window's
+# trace cells (kexec.yml, group window), the batch run of
 # fuzz.yml and oracle-real-nightly.yml on next, and on
 # Mondays every weekly task of scheduled.yml (Kani, the mutation sweep, the
 # full-graph advisories and the rest). They run with next's own workflow
@@ -76,10 +77,11 @@ jobs:
           gh workflow run e2e.yml --ref next -f cells=all -f report-status=true
           gh workflow run distro-e2e.yml --ref next -f cells=all
           gh workflow run kexec.yml --ref next -f cells=all -f group=fence
+          gh workflow run kexec.yml --ref next -f cells=all -f group=window
           gh workflow run fuzz.yml --ref next
           gh workflow run oracle-real-nightly.yml --ref next
           # shellcheck disable=SC2016 # the backquotes are Markdown
-          started='`e2e.yml` (the flow cells), `distro-e2e.yml` (the clone cells), `kexec.yml` (the fence cells), the `fuzz.yml` batch and `oracle-real-nightly.yml`'
+          started='`e2e.yml` (the flow cells), `distro-e2e.yml` (the clone cells), `kexec.yml` (the fence cells, and the window cells), the `fuzz.yml` batch and `oracle-real-nightly.yml`'
           # The weekly tasks, on main's weekly day (scheduled.yml: Mondays).
           if [ "$(date -u +%u)" = 1 ]; then
             gh workflow run scheduled.yml --ref next -f task=all
