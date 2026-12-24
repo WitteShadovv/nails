@@ -9,8 +9,9 @@ window is open it holds nothing of the volume. The first answer meets a program
 that keeps the volume busy, so the close fails after the question: the window
 must still be there and say that the volume is open. The second one arrives.
 In the hidden system a stick can then be unmounted while the window is open.
-There the window opens on the session's own desktop, shows its status with no
-error, and ends the session: by End Session or by Emergency. The computer must
+With a desktop in the hidden system the window then opens there, shows its
+status with no error, and ends the session: by End Session or by Emergency. The
+computer must
 power off as the page says, with nothing written to the decoy's disk since the
 arrival.
 
@@ -498,12 +499,13 @@ class Restart:
                 return str(event["data"]["reason"])
         return "no SHUTDOWN event"
 
-    def run(self, hidden: Any, end: str) -> None:
+    def run(self, hidden: Any, end: str | None) -> None:
         self.open_volume()
         self.check()
         self.open_window()
         self.refused_late()
         self.arrive()
         self.unplug()
-        self.session(hidden, end)
+        if end is not None:
+            self.session(hidden, end)
         print(f"FINDING: {json.dumps(self.report)}")

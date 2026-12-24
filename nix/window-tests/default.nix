@@ -24,6 +24,8 @@
 #   <a cell>-restart               the same desktop, and Enter by Restart
 #                                  clicked in its window until the hidden system
 #                                  runs (window_restart.py).
+#   <a cell>-session               that, with the same desktop in the hidden
+#                                  system, whose window then ends the session.
 #
 # cells.json names each cell's desktop as XDG_CURRENT_DESKTOP does, its
 # os-release ID and whole VERSION_ID, which the test checks in the guest, and
@@ -102,8 +104,8 @@ let
 
   # The hidden system of the entry's harness on a disk of its own, with the
   # cells' engine as the program `init` installs.
-  # `desktop`, a NixOS module, logs the operator in to a desktop there, from
-  # the same release as the decoy's.
+  # `desktop`, a NixOS module or null, logs the operator in to a desktop
+  # there, from the same release as the decoy's.
   volume =
     desktop:
     (import ../kexec-tests {
@@ -112,8 +114,8 @@ let
       init = nails-init;
       kexec = parts.engine;
       inherit desktop;
-      # 16 GiB.
-      wholeSectors = 33554432;
+      # 16 GiB for a desktop.
+      wholeSectors = if desktop == null then null else 33554432;
     }).disks.disk
       { name = "whole"; };
 

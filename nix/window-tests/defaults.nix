@@ -97,7 +97,7 @@ in
   fedora-44-kde = ''
     set -eu
     touch /etc/plasma-setup-done
-    dnf -y --disablerepo='*' --no-gpgchecks --allowerasing install ${toString rpms}
+    dnf -y --disablerepo='*' --no-gpgchecks install --allowerasing ${toString rpms}
     grep -qx 'VARIANT_ID=kde' /etc/os-release
     systemctl preset sshd.socket sshd.service cups.socket cups.path cups.service
   '';
