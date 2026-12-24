@@ -31,6 +31,28 @@ pub const WINDOW_TITLE: &str = "Session";
 /// process list shows and an accessibility tool names the application by.
 pub const APP_ID: &str = "session";
 
+/// The window's app id beside a decoy's Plasma: Konsole's, the terminal the
+/// launcher was typed in.
+///
+/// At a logout, restart or power-off Plasma before 6.8 writes the app id of
+/// every open window to the operator's home once, to start those programs
+/// again at the next login (`plasma-fallback-session-save`). An open Konsole
+/// is in that list anyway, so the window adds nothing to it. `session` would
+/// be a program this computer does not have.
+pub const PLASMA_TERMINAL: &str = "org.kde.konsole";
+
+/// The window's app id: [`APP_ID`], but [`PLASMA_TERMINAL`] outside a hidden
+/// session (`kexec_session`) on a desktop whose `XDG_CURRENT_DESKTOP` names
+/// KDE.
+#[must_use]
+pub fn app_id(kexec_session: bool, desktop: &str) -> &'static str {
+    if !kexec_session && desktop.split(':').any(|name| name == "KDE") {
+        PLASMA_TERMINAL
+    } else {
+        APP_ID
+    }
+}
+
 /// While the handshake runs.
 pub const STARTING: &str = "Starting";
 /// The heading of the decoy's main page.

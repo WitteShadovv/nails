@@ -91,6 +91,10 @@ LOAD = (200, 1500)
 STANDS_OUT = 2.0
 #: How long the window's page may take to show on the screen.
 PAGE_SECONDS = 240
+#: How long a phase watches the desktop at least after the window closed.
+REST_SECONDS = 20
+#: A file as old as the logout.
+LOGOUT_MARK = "/run/window-trace-logout"
 #: What the decoy's page says and nothing else on the screen does.
 PAGE_TEXT = re.compile(r"(?i)hidden session")
 #: How long PackageKit's daemon may take to end after a refresh: it ends five
@@ -770,7 +774,9 @@ class Trace:
         found = action(neutral)
         self._close_neutral(neutral)
         rest = PHASE_SECONDS - (time.monotonic() - start)
-        assert rest > 0, f"{label}: the action took longer than the phase"
+        assert rest >= REST_SECONDS, (
+            f"{label}: only {rest:.0f} s of the phase left after the action"
+        )
         # Every phase lasts as long, so the three compare
         time.sleep(rest)
         after = self._acquired()
@@ -904,6 +910,11 @@ class Trace:
         self._wait_for_page()
         m.screenshot(self.shot)
         m.succeed(f"kill -0 {window_pid} && kill -0 {helper_pid}")
+        groups = m.succeed(f"grep -E '^(Gid|Groups):' /proc/{window_pid}/status")
+        assert [line.split()[1:] for line in groups.splitlines()] == [
+            [str(WINDOW_GID)] * 4,
+            [],
+        ], f"the window's groups are {groups!r}"
         mounts = m.succeed(self.quiet(f"cat /proc/{window_pid}/mountinfo"))
         self._assert_noatime_namespace(window_pid, mounts)
         # The keyboard, as a person uses it: to a field, a value typed, all
@@ -1281,30 +1292,71 @@ class Trace:
         self.keep()
 
     def end_session(self) -> None:
-        """End the operator's desktop session the normal way, so that a
+        """Log out of the desktop as its menu does, with the window open: a
         clipboard manager that saves its history only when it quits (Klipper,
-        in plasmashell or on its own; a GNOME Shell extension) has saved it."""
+        in plasmashell or on its own; a GNOME Shell extension) has then saved
+        it, and the desktop has saved what it keeps of the open windows. On
+        KDE a Konsole is open beside it, which Plasma must have saved."""
         m = self.machine
-        m.execute(
-            self.quiet(
-                f"{self.as_user} systemctl --user stop plasma-plasmashell.service "
-                "plasma-klipper.service app-org.kde.klipper@autostart.service; "
-                f"{self.as_user} sh -c 'command -v gnome-session-quit >/dev/null && "
-                "gnome-session-quit --logout --no-prompt'; "
-                f"pkill -TERM -u {self.user} -x klipper; true"
-            )
+        if self.focus == "kde":
+            m.succeed(self.operator("setsid konsole >/dev/null 2>&1 &"))
+            m.wait_until_succeeds(f"pgrep -u {self.user} -f '[k]onsole'", timeout=60)
+        opened = json.loads(m.succeed(self._gui_command("")).strip().splitlines()[-1])
+        self._wait_for_page()
+        pid = opened["data"]["window_pid"]
+        m.succeed(f"kill -0 {pid} && touch {LOGOUT_MARK}")
+        logout = (
+            "gnome-session-quit --logout --no-prompt"
+            if self.focus == "gnome"
+            else "dbus-send --session --type=method_call --dest=org.kde.Shutdown"
+            " /Shutdown org.kde.Shutdown.logout"
         )
+        m.succeed(self.operator(logout))
         m.wait_until_fails(
             f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=120
         )
         m.execute(f"loginctl terminate-user {self.user}; true")
         m.wait_until_fails(f"pgrep -u {self.user} -x klipper", timeout=120)
+        m.wait_until_fails(f"kill -0 {pid}", timeout=60)
+
+    def kept_at_logout(self) -> list[str]:
+        """The lines the desktop wrote to the decoy's disk since the logout
+        that name the window (see :meth:`end_session`). On KDE the saved
+        windows must hold the Konsole, so that an empty answer means
+        something."""
+        self.end_session()
+        saved = self.machine.succeed(
+            self.quiet(
+                f"cat /home/{self.user}/.local/state/plasmasessionrestorestaterc"
+                " 2>/dev/null || true"
+            )
+        )
+        print(f"FINDING: the windows Plasma saved at the logout: {saved.split()}")
+        self.report["saved_windows"] = saved.split()
+        self.keep()
+        if self.focus == "kde":
+            assert "org.kde.konsole" in saved, f"Plasma saved no Konsole: {saved!r}"
+        names = "|".join(
+            [r"(app_?id|wm_?class|resource_?class)[^a-z]{1,6}session\b"]
+            + [
+                r"(^|[^-.a-z])session\.desktop",
+                re.escape(self.engine),
+                "gui/bin/session",
+            ]
+        )
+        out = self.machine.succeed(
+            self.quiet(
+                f"find /home /root /var /etc -xdev -type f -newer {LOGOUT_MARK}"
+                " -not -path '/var/log/journal/*' -print0 2>/dev/null"
+                f" | xargs -0r grep -aHioE {shlex.quote(names)} || true"
+            )
+        )
+        return sorted(set(out.splitlines()))
 
     def files_holding_the_clip_canary(self) -> list[str]:
         """The files of the decoy disk's home, state and configuration that
         hold what the keyboard phase copied, once the session ended (see
-        :meth:`end_session`), read with every mount noatime."""
-        self.end_session()
+        :meth:`kept_at_logout`), read with every mount noatime."""
         out = self.machine.succeed(
             self.quiet(
                 f"grep -rlsF {CLIP_CANARY} -- /home /root /var /etc 2>/dev/null"

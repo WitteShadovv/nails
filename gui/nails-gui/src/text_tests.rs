@@ -117,3 +117,19 @@ fn the_window_title_and_app_id_name_nothing_about_the_tool_or_the_storage() {
         "the menu entry of a hidden session is session.desktop"
     );
 }
+
+/// Plasma keeps the app ids of a decoy's open windows at a logout, so the
+/// window has one there that an open terminal has too.
+#[test]
+fn only_beside_a_decoys_plasma_the_window_has_the_terminals_app_id() {
+    assert_eq!(app_id(false, "KDE"), PLASMA_TERMINAL);
+    assert_eq!(app_id(false, "X-Vendor:KDE"), PLASMA_TERMINAL);
+    for (kexec_session, desktop) in [
+        (true, "KDE"),
+        (false, "GNOME"),
+        (false, "XKDE"),
+        (false, ""),
+    ] {
+        assert_eq!(app_id(kexec_session, desktop), APP_ID, "{desktop}");
+    }
+}
