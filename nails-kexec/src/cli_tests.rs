@@ -67,6 +67,21 @@ fn clone_takes_with_pairs_only() {
 }
 
 #[test]
+fn a_line_that_stops_short_says_what_it_needs() {
+    for (line, needs) in [
+        ("init", "init --clone"),
+        ("init --clone --with", "/usr/local"),
+        ("init --clone --with /opt --with", "/usr/local"),
+        ("activate --kernel", "release"),
+        ("unfence", "`media`"),
+    ] {
+        let words: Vec<OsString> = line.split(' ').map(OsString::from).collect();
+        let text = retired(&words).expect(line);
+        assert!(text.contains(needs) && !text.contains(MIGRATION), "{line}: {text}");
+    }
+}
+
+#[test]
 fn a_line_of_the_soft_reboot_engine_names_the_migration_guide() {
     let said = |words: &[&str]| retired(&words.iter().map(OsString::from).collect::<Vec<_>>());
     for gone in GONE {

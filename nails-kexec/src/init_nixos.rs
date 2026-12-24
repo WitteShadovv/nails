@@ -887,8 +887,14 @@ fn init_on(
     let mut nix = Nix::new(root)?;
     nix.isolate = sys.isolate;
     let path = sys.path.clone();
-    let program = sys.nix.as_deref();
-    let program = program.ok_or_else(|| Refusal::new("tools", "this system has no nix"))?;
+    // Before anything is written: a system without Nix is one to copy, and
+    // `init --clone` takes only an empty volume.
+    let program = sys.nix.as_deref().ok_or_else(|| {
+        Refusal::new(
+            "init-source",
+            "no nix in root's PATH: a NixOS configuration needs it; to copy this Debian, Ubuntu, Fedora or Arch system instead, run `init --clone`",
+        )
+    })?;
     let init = crate::volume::init_beside(origin)?;
     // The volume's top, held open from here on. Every write of init goes
     // through it, and every Nix run refuses unless the mount point still
@@ -965,6 +971,7 @@ fn init_on(
     say("3/3 Installing the start files");
     install(&volume, origin, &init, &top)?;
     say("Done.");
+    say("Next: run `check` from the volume.");
     Ok(())
 }
 

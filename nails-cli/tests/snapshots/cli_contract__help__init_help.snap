@@ -28,7 +28,7 @@ Options:
           More diagnostics on stderr: -v for debug, -vv for trace
 
       --with <DIRECTORY>
-          A directory the copy adds (repeat for more)
+          A directory the copy adds: /opt, /usr/local or /var/lib/sss (repeat for more)
 
   -q, --quiet
           Print only errors and the final result
@@ -58,6 +58,6 @@ Options:
 EXAMPLES:
   sudo /mnt/data/nails init /mnt/data/nixos#laptop   Install this NixOS configuration
   sudo /mnt/data/nails init --clone             Copy the running system
-  sudo /mnt/data/nails init --clone --with /srv Copy it with /srv
+  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt
 
 ----- stderr -----

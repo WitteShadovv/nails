@@ -9,7 +9,7 @@ info:
 success: true
 exit_code: 0
 ----- stdout -----
-Power off at once
+Power off at once: unsaved work is lost
 
 Usage: nails emergency [OPTIONS]
 
@@ -46,6 +46,6 @@ Options:
           Print help (see a summary with '-h')
 
 EXAMPLES:
-  sudo nails emergency                Power off now, no questions
+  sudo /nails emergency               Power off now, no questions
 
 ----- stderr -----

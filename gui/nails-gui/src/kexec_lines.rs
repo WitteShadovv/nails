@@ -91,7 +91,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "clone-not-empty",
-        "The volume already holds other files where the copy would go. See the text.",
+        "The volume already holds other files where the copy would go, and a copy needs an empty one. See the text. Emptying the volume erases its files.",
     ),
     (
         "clone-password",
@@ -255,11 +255,11 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-hook",
-        "The volume's power-off hook is not the nails-init this entry boots. Set the volume up again.",
+        "The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put the new nails-init over usr/local/sbin/nails-init and usr/lib/systemd/system-shutdown/nails-power-off on the volume with cp. Do not empty the volume for this: that erases its files.",
     ),
     (
         "kernel-init",
-        "The volume's system has no init the entry can start. Set the volume up again.",
+        "The volume's system has no init the entry can start. If the volume holds no system yet, install one. Emptying a volume erases its files.",
     ),
     (
         "kernel-lockdown",
@@ -275,7 +275,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-none",
-        "No kernel was found on the volume. Set the volume up again.",
+        "No kernel was found on the volume. If it holds no system yet, install one; otherwise install a kernel in its system. Emptying a volume erases its files.",
     ),
     (
         "kernel-pci-stub",
@@ -408,7 +408,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "unit",
-        "The window runs in a unit that stops when the terminal closes. Start it with systemd-run --scope sudo nails gui, or from a console or ssh login.",
+        "The window runs in a unit that stops when the terminal closes. Start it by its full path on the volume, as systemd-run --scope sudo <path>/nails gui, or from a console or ssh login.",
     ),
     (
         "unreadable",
@@ -416,7 +416,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "visible-header",
-        "The volume has a header that shows it is encrypted. See the text for the line that accepts this.",
+        "The volume has a header that shows it is encrypted. To accept this, add the line accept-visible-header to etc/nails/kexec.conf on the volume, after a system is copied onto it.",
     ),
     (
         "vmd",

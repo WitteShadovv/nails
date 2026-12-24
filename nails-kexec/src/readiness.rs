@@ -150,7 +150,7 @@ impl Report {
         } else {
             let (refused, skipped) = (count(Mark::Refused), count(Mark::Skipped));
             out.push_str(&format!(
-                "Not ready: {refused} refused, {skipped} not checked. Fix the first refusal, then check again.\n"
+                "Not ready: {refused} refused, {skipped} not checked. Fix what is refused, then check again.\n"
             ));
         }
         out
@@ -184,15 +184,14 @@ pub fn remedy(id: &str) -> &'static str {
             "remove what switches kexec off (the text names it) and restart this computer"
         }
         "kexec-loaded" | "kexec-unload" => {
-            "run `activate --cancel`, which unloads the kernel and powers off, then start again"
+            "save your work, then run `activate --cancel`: it unloads the kernel and powers this computer off at once; then start again"
         }
         "crash-kernel" => {
             "turn kdump off (unload its kernel and disable its service), then restart"
         }
         "kexec-limit" => "a kexec count limit is set: restart this computer to reset it",
-        "load-kexec" | "kexec-target" => {
-            "turn off the system's own kexec on reboot (its service and /etc/default/kexec)"
-        }
+        "load-kexec" => "set LOAD_KEXEC=false in /etc/default/kexec",
+        "kexec-target" => "unmask both units: systemctl unmask kexec.target systemd-kexec.service",
         "watchdog" => "remove the systemd watchdog setting the text names and restart",
         "hardware-watchdog" => {
             "stop the hardware watchdog's service, or disable the watchdog in the firmware"
@@ -221,32 +220,44 @@ pub fn remedy(id: &str) -> &'static str {
             "see why the NVMe drive the text names could not be identified or opened, or did not answer, and check again"
         }
         "drive-log" => {
-            "accept each drive's event log in the volume's settings as the text says, or use a computer whose drives keep none"
+            "accept each drive's event log: add the `accept-drive-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer whose drives keep none"
         }
         "management-log" => {
-            "accept the controller's log in the volume's settings as the text says, or use a computer without one"
+            "accept the controller's log: add the `accept-controller-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer without one"
         }
-        "settings-line" => "correct the line of the volume's settings the text names",
+        "settings-line" => {
+            "correct the line the text names in etc/nails/kexec.conf on the volume, or remove it"
+        }
         "nvme-other" => "unplug the other NVMe drive, or put the volume on the only one",
-        "storage-attached" | "disk-tunnel" => {
-            "unplug every other disk and stick, and dock the volume's disk directly"
+        "storage-attached" => {
+            "unplug every other disk, stick and memory card, and eject discs; the volume's own disk stays"
+        }
+        "disk-tunnel" => {
+            "plug the volume's disk into a USB port that is not on a Thunderbolt or USB4 controller"
         }
         "iommu-off" => "turn the IOMMU on as the text says, and restart",
-        "display-no-reset" | "display-nvidia-only" => {
-            "this display hardware cannot start again warm: use another computer"
+        "display-no-reset" => "this display hardware cannot start again warm: use another computer",
+        "display-nvidia-only" => {
+            "set the firmware to hybrid or integrated graphics, or connect the display to graphics other than the NVIDIA GPU"
         }
-        "kernel-lockdown" | "kernel-release" | "kernel-none" | "kernel-header"
-        | "kernel-modules" | "kernel-init" => {
+        "kernel-none" | "kernel-init" => {
+            "if the volume holds no system yet, install one with `init`; otherwise install a kernel with its modules in the volume's system"
+        }
+        "kernel-lockdown" => {
+            "mount securityfs at /sys/kernel/security if it is not, or start this computer on its distribution's own kernel, then check again"
+        }
+        "kernel-release" | "kernel-header" | "kernel-modules" => {
             "install the kernel and its modules the text names into the volume's system"
         }
         "kernel-hook" => {
-            "run `init` again so the volume holds copies of this program and its start program; for a copied system, docs/kexec-install.md says how to put them there"
+            "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files"
         }
         "module-missing" => {
             "install the distribution's extra kernel modules for that kernel (on Ubuntu \
              linux-modules-extra-<kernel version>), then check again"
         }
-        "kernel-storage" | "disk-driver" | "module-name" | "vmd" => {
+        "vmd" => "turn Intel VMD off in the firmware",
+        "kernel-storage" | "disk-driver" | "module-name" => {
             "build the volume's kernel with the drivers the text names as modules"
         }
         "kexec-load" => "use a kernel this computer's Secure Boot and lockdown accept",
@@ -274,7 +285,7 @@ pub fn remedy(id: &str) -> &'static str {
         }
         "watch-mark" => "close the window or end the program that watches the volume's files",
         "visible-header" => {
-            "accept the header in the volume's settings as the text says, or use a volume with no header on the disk"
+            "add the line `accept-visible-header` to etc/nails/kexec.conf on the volume (after `init --clone`, which needs an empty volume), or use a volume with no header on the disk"
         }
         "kernel-lockdown-lsm" => {
             "install a kernel in the volume's system that starts the lockdown module"
@@ -325,8 +336,37 @@ fn crashes(report: &mut Report) {
     }
 }
 
+/// The checks of this computer and the volume's disk that need no system on
+/// the volume, in `activate`'s order. None needs another's answer, so each is
+/// made and shown: one run, before the first `init` too, tells everything the
+/// hardware refuses.
+fn computer_checks(
+    report: &mut Report,
+    sys: &Sysfs,
+    (disk, partition): (nails_fence::sysfs::DevNum, u32),
+    root: &File,
+) {
+    let drive = activate::check_drive(sys, disk, root);
+    let text = "no NVMe drive or management controller keeps a log the settings do not accept";
+    report.step("drive", text, drive);
+    let header = volume::settings(rustix::fd::AsFd::as_fd(root))
+        .and_then(|text| header::check(sys, disk, partition, &text, close::read_first));
+    let text = "the volume's partition starts with no header the settings do not accept";
+    report.step("header", text, header);
+    let attached = attached::check(sys, disk);
+    report.step("storage-attached", "no other disk or stick is attached", attached);
+    let guarded = sys
+        .dir(disk)
+        .map_err(unreadable("the disk's devices"))
+        .and_then(|dir| iommu::check(&sys.root, &dir));
+    report.step("iommu-off", "the IOMMU guards the disk", guarded);
+    let display = gpu::check(&sys.root).and_then(|()| activate::nvidia(&sys.root).map(drop));
+    report.step("display", "the display can start again warm", display);
+}
+
 /// The checks of the volume's stack, its disk and its kernel, in
-/// `activate`'s order; the first refusal ends them.
+/// `activate`'s order. A refusal of [`computer_checks`] does not end them;
+/// the first other one does, since the steps after it need its answer.
 fn volume_checks(
     report: &mut Report,
     root_dir: &Path,
@@ -343,22 +383,8 @@ fn volume_checks(
     let stack = stack::read(&sys, table, dev)?;
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
-    activate::check_drive(&sys, stack.disk, &root)?;
-    report.ready(
-        "drive",
-        "no NVMe drive or management controller keeps a log the settings do not accept",
-    );
+    computer_checks(report, &sys, (stack.disk, stack.range.partition), &root);
     let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
-    header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
-    report
-        .ready("header", "the volume's partition starts with no header the settings do not accept");
-    attached::check(&sys, stack.disk)?;
-    report.ready("storage-attached", "no other disk or stick is attached");
-    iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
-    report.ready("iommu-off", "the IOMMU guards the disk");
-    gpu::check(&sys.root)?;
-    activate::nvidia(&sys.root)?;
-    report.ready("display", "the display can start again warm");
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;

@@ -435,6 +435,17 @@ fn a_failing_tar_fails_the_copy() {
 }
 
 #[test]
+fn a_nixos_system_is_told_to_install_a_configuration() {
+    let from = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let plan = plan_with(&from, &[]);
+    std::fs::write(from.path().join("etc/NIXOS"), "").expect("write");
+    let refused = check_source(from.path(), RELEASE, &plan).expect_err("NixOS");
+    assert_eq!(refused.id, "clone-source");
+    assert!(refused.text.contains("`init <flake directory>#<configuration>`"), "{}", refused.text);
+}
+
+#[test]
 fn the_source_must_be_able_to_start_its_copy() {
     use std::os::unix::fs::PermissionsExt;
     let from = tempfile::tempdir().expect("a directory");

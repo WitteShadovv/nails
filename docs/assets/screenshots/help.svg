@@ -17,7 +17,7 @@
 <tspan x="16" y="165">  activate     Enter the hidden system: check the decoy, then start the volume's kernel</tspan>
 <tspan x="16" y="183">  check        The readiness report: activate's checks, entering nothing</tspan>
 <tspan x="16" y="201">  deactivate   End the hidden session and power off</tspan>
-<tspan x="16" y="219">  emergency    Power off at once</tspan>
+<tspan x="16" y="219">  emergency    Power off at once: unsaved work is lost</tspan>
 <tspan x="16" y="237">  status       Show the last entry and whether a kernel is loaded</tspan>
 <tspan x="16" y="255">  init         Install the hidden system onto the volume</tspan>
 <tspan x="16" y="273">  media        In a hidden session: list the disks and whether each is open</tspan>

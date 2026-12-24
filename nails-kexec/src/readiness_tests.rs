@@ -101,7 +101,7 @@ fn a_refusal_carries_its_id_text_and_remedy() {
     assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel"))), "{shown}");
     assert!(
         shown.ends_with(
-            "Not ready: 1 refused, 0 not checked. Fix the first refusal, then check again.\n"
+            "Not ready: 1 refused, 0 not checked. Fix what is refused, then check again.\n"
         ),
         "{shown}"
     );
@@ -135,6 +135,36 @@ fn a_step_is_ready_with_its_text_or_the_refusal() {
     assert_eq!(report.step::<u8>("clock", "reads", Err(Refusal::new("clock", "busy"))), None);
     let marks: Vec<_> = report.0.iter().map(|l| (l.mark, l.text.as_str())).collect();
     assert_eq!(marks, [(Mark::Ready, "reads"), (Mark::Refused, "busy")]);
+}
+
+/// A sysfs that holds nothing: each check that cannot read refuses on its
+/// own, and all are in one report.
+#[test]
+fn a_refusal_of_the_hardware_hides_no_other() {
+    let empty = tempfile::tempdir().expect("a directory");
+    let sys = Sysfs { root: empty.path().to_path_buf() };
+    let root = File::open(empty.path()).expect("open the volume");
+    let mut report = Report::default();
+    let disk = nails_fence::sysfs::DevNum { major: 8, minor: 0 };
+    computer_checks(&mut report, &sys, (disk, 1), &root);
+    assert_eq!(report.0.len(), 5, "{report:?}");
+    let refused = report.0.iter().filter(|line| line.mark == Mark::Refused).count();
+    assert!(refused >= 4, "{report:?}");
+    assert!(!report.is_ready());
+}
+
+/// A remedy that does the opposite, or gives up a computer that can be used,
+/// is worse than none.
+#[test]
+fn the_remedies_name_the_step_that_helps() {
+    assert!(remedy("kexec-target").contains("unmask"));
+    assert!(remedy("vmd").contains("firmware"));
+    assert!(remedy("display-nvidia-only").contains("hybrid"));
+    assert!(remedy("kernel-none").contains("`init`"));
+    assert!(remedy("kernel-hook").contains("Do not empty the volume"));
+    for id in ["drive-log", "settings-line", "visible-header"] {
+        assert!(remedy(id).contains(nails_enter::drive::SETTINGS), "{id}: {}", remedy(id));
+    }
 }
 
 #[test]

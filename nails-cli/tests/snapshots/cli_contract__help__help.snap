@@ -11,9 +11,10 @@ exit_code: 0
 Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
-checks the decoy, then starts the volume's own kernel with kexec, so the decoy
-system is gone from memory and its disks stay closed while the hidden system
-runs. A hidden session never goes back to the decoy: it ends in a power-off.
+checks the decoy, shuts it down and starts the volume's own kernel with kexec.
+The decoy's disks stay closed while the hidden system runs; what the decoy held
+in memory stays there until it is overwritten or the power is off. A hidden
+session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
 mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
 decoy disk.
@@ -33,7 +34,7 @@ Commands:
   activate     Enter the hidden system: check the decoy, then start the volume's kernel
   check        The readiness report: activate's checks, entering nothing
   deactivate   End the hidden session and power off
-  emergency    Power off at once
+  emergency    Power off at once: unsaved work is lost
   status       Show the last entry and whether a kernel is loaded
   init         Install the hidden system onto the volume
   media        In a hidden session: list the disks and whether each is open
@@ -80,12 +81,13 @@ Options:
 
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.
+  # In the hidden session the volume is /, so the program is /nails.
   sudo /mnt/data/nails init --clone     Copy this system onto the volume (once)
   sudo /mnt/data/nails check            The readiness report, entering nothing
   sudo /mnt/data/nails activate         Enter the hidden system
-  sudo nails deactivate                 End the hidden session and power off
-  sudo nails emergency                  Power off at once
-  source <(/mnt/data/nails completions bash)   Load completions in the session
+  sudo /nails deactivate                End the hidden session and power off
+  sudo /nails emergency                 Power off at once
+  source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:
   0    success
