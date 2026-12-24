@@ -39,6 +39,7 @@ const CHECKED: &[&str] = &[
     "drive-log",
     "management-log",
     "log-accounting",
+    "core-dump",
     "terminal-recorded",
     "settings-line",
     "settings-unreadable",

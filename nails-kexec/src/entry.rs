@@ -24,12 +24,18 @@ pub fn is_entry_line(rest: &[OsString]) -> bool {
 }
 
 /// Run the line `rest` of the program started as `arg0`. A line that is no
-/// verb of the entry gets the usage and exit status 2.
-pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
+/// verb of the entry gets the usage and exit status 2. `core_dumps` is why
+/// core dumps could not be turned off, where they could not
+/// ([`dump_refusal`]).
+pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error>) -> ExitCode {
     let Some(verb) = cli::parse(rest) else {
         say(cli::USAGE);
         return ExitCode::from(2);
     };
+    if let Some(refusal) = core_dumps.and_then(|error| dump_refusal(&verb, &error)) {
+        say(&refusal.to_string());
+        return ExitCode::FAILURE;
+    }
     let done = match verb {
         Verb::Activate { kernel } => return activate(arg0, rest, kernel.as_deref()),
         Verb::Cancel => root().and_then(|()| {
@@ -115,6 +121,30 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
             crate::readiness::say_refused(&refusal);
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The refusal of `verb` where core dumps stay on for `error`: a crash could
+/// write this program's memory to a disk. The verbs that end a session or
+/// guard it go on, since stopping them would be worse.
+fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
+    match verb {
+        Verb::Cancel
+        | Verb::Deactivate
+        | Verb::Emergency
+        | Verb::Listen
+        | Verb::Guard
+        | Verb::Refence => None,
+        Verb::Activate { .. }
+        | Verb::Check
+        | Verb::Status
+        | Verb::Media
+        | Verb::Unfence { .. }
+        | Verb::Init { .. }
+        | Verb::Clone { .. } => Some(Refusal::new(
+            "core-dump",
+            format!("cannot turn core dumps off for this program: {error}"),
+        )),
     }
 }
 

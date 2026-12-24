@@ -462,6 +462,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere", "nails-kexec/src/firmware_tests.rs::facts_are_read_from_the_raw_table", "nails-kexec/src/activate_tests.rs::the_firmware_is_judged_before_the_question_and_the_close"]
 
 [[claim]]
+id = "kx-setup-warns-to-accept"
+doc = "docs/kexec-preview.md"
+anchor = "both warn of what `activate` will refuse until the volume's settings file"
+kind = "rust-test"
+proof = ["nails-kexec/src/accepts_tests.rs::the_refusals_and_one_block_are_said_before_the_first_refuses", "nails-kexec/src/accepts_tests.rs::one_run_names_every_refusal_and_its_lines_lift_them_all"]
+
+[[claim]]
 id = "kx-firmware-log-other-unreadable"
 doc = "docs/kexec-preview.md"
 anchor = "A type 15 log of other firmware refuses nothing, and a table that cannot be read or parsed refuses (`unreadable`)"

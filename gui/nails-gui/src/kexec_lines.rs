@@ -114,6 +114,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The program could not run from a copy in memory. Start it from the volume itself, not through a link.",
     ),
     (
+        "core-dump",
+        "The program could not turn its core dumps off, so a crash could leave its memory on a disk. See the text.",
+    ),
+    (
         "crash-collector",
         "A crash collector would keep a report on this system's disk. Turn it off and try again. For ACPI ERST, add erst_disable to the kernel command line and restart (see the install guide).",
     ),
@@ -441,7 +445,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "log-accounting",
-        "This system keeps a record of every program that runs. Turn the process accounting or atop off for good, restart, and unlock the volume only after that.",
+        "This system keeps a record of every program that runs. Turn the process accounting or atop off for good, delete the records it kept, restart, and unlock the volume only after that.",
     ),
     (
         "management-log",

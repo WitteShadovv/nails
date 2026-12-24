@@ -42,7 +42,7 @@ computer afterwards.
 | A daily unattended-upgrades run in progress | `unattended-upgrade-run` | The shutdown makes it stop and log that. |
 | Swap on a disk | `swap` | It can take the pages that hold the keys. zram without a backing disk passes. |
 | An updatedb that runs or that something can start | `locate-database` | It writes the names of the volume's files to the decoy. |
-| smartd's attribute log, saved state or JSON state | `smartd-log` | They date the drive's power-on hours. |
+| smartd's attribute log or saved state | `smartd-log` | They date the drive's power-on hours. |
 | fapolicyd | `fapolicyd` | It sees and may log every file you open. |
 | A program that watches the volume's files | `watch-mark` | It may note their names on the decoy. |
 | A saved disk passphrase in a GNOME keyring or KWallet | `secret-store` | Whoever unlocks the decoy could read it. |
