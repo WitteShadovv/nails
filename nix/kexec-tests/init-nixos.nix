@@ -28,7 +28,10 @@ let
   decoyHash = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
   operator = pkgs.runCommand "kexec-init-operator" { } ''
     mkdir $out
-    cp ${./init-operator.nix} $out/configuration.nix
+    # Without the file's header, which names NAILS: the entry refuses a decoy
+    # whose /etc/nixos does.
+    sed '/^#/d' ${./init-operator.nix} > $out/configuration.nix
+    ! grep -iw nails $out/configuration.nix
     cat > $out/flake.nix <<'END'
     {
       inputs.nixpkgs = {
