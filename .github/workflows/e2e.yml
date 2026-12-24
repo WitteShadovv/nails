@@ -84,6 +84,7 @@ jobs:
     # workflow declares; kexec.yml's report-status job (the weekly Secure
     # Boot run's alone) declares issues: write.
     permissions:
+      actions: read
       contents: read
       issues: write
     uses: ./.github/workflows/kexec.yml

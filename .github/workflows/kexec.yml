@@ -141,6 +141,9 @@ jobs:
     name: Plan
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # find the run that already tested a pushed tree
     outputs:
       run: ${{ steps.select.outputs.run }}
       matrix: ${{ steps.select.outputs.matrix }}
@@ -169,6 +172,10 @@ jobs:
           GROUP_INPUT: ${{ inputs.group }}
           RUN_NUMBER: ${{ github.run_number }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # A run of this workflow's own triggers takes the fence group, a
@@ -222,6 +229,20 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "No change under the paths of the ${group:-whole} lane and no 'kexec' label: no cell has to run."
             exit 0
+          fi
+          # A push to next whose tree a successful run of this workflow has
+          # tested boots nothing (ci/tree_skip.py). Nothing else skips: not
+          # main, a tag, a dispatch or the nightly.
+          if [ "$EVENT_NAME" = push ] && [ "${REF:-}" = refs/heads/next ]; then
+            if tree=$(git rev-parse 'HEAD^{tree}') &&
+              proof=$(python3 -m ci.tree_skip --repo "$GITHUB_REPOSITORY" \
+                --workflow-ref "$WORKFLOW_REF" --tree "$tree" --before "$BEFORE"); then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$proof"
+              echo "::notice::Run $proof already passed this tree ($tree): no cell runs. $url"
+              echo "Run [$proof]($url) already passed this tree (\`$tree\`): no cell runs." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
           read -ra spec <<< "$cells"
           matrix=$(python3 -m ci.kexec plan "${spec[@]}" ${group:+--group "$group"} --key "$RUN_NUMBER" --format github-matrix)
@@ -404,7 +425,7 @@ jobs:
             exit 1
           fi
           if [ "$RUN" != true ]; then
-            echo "No cell had to run: the change touches no kexec path."
+            echo "No cell had to run (see the plan job)."
             exit 0
           fi
           if [ "$ARCHIVE_RESULT" != success ] && [ "$ARCHIVE_RESULT" != skipped ]; then
