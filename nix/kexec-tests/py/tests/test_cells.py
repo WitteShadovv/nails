@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 22)
+        self.assertEqual(kinds.count("end"), 23)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -202,6 +202,10 @@ class NewCellsTest(unittest.TestCase):
         self.assertEqual(lane.cells["kexec-fence-e21"].unplug, "late")
         self.assertEqual(lane.cells["kexec-fence-e22"].unplug, "swap")
         self.assertEqual(lane.cells["kexec-fence-e1"].unplug, "")
+        e23 = lane.cells["kexec-fence-e23"]
+        self.assertTrue(e23.update)
+        self.assertEqual(e23.end_row, "end-reboot")
+        self.assertFalse(lane.cells["kexec-fence-e2"].update)
 
     def test_an_unplug_cell_gets_only_what_its_steps_plug_into(self) -> None:
         lane = cells.load(LAYOUT)

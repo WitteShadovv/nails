@@ -441,6 +441,7 @@ in
       ./kexec-tests/py
       ./kexec-tests/layout.json
       ./kexec-tests/cells.json
+      ./kexec-tests/hidden-system.nix
       ./e2e-tests/py
       ../nails-fence/tests/fixtures/nails.conf
       ../nails-fence/tests/fixtures/crypt-params.txt

@@ -38,6 +38,30 @@ fn the_last_entry_is_read_from_the_lines_after_its_attempt() {
 }
 
 #[test]
+fn a_start_into_an_offline_update_is_no_failed_start() {
+    let arrived = format!("{}arrived display=1 wifi=1\n", attempted("6.18.2"));
+    let update = format!("{arrived}{}\nupdate\n", attempted("6.19.0"));
+    assert_eq!(last(&update), Last::Update);
+    // Its kernel is not blamed, and no older one is offered in its place.
+    assert!(!failed(&update, "6.19.0"));
+    assert_eq!(offer(&update, "6.19.0"), None);
+    assert_eq!(about_last(&update).as_deref(), Some(UPDATED));
+    assert_eq!(status(&update, false)[0], UPDATED);
+    // Nor does it count as an arrival.
+    assert!(!known(&update, &key("6.19.0")));
+    assert_eq!(last_arrived_kernel(&update).as_deref(), Some("6.18.2"));
+    // One that ran into its limit did not finish, and a login still counts.
+    let hung = format!("{update}\nno-arrival\n");
+    assert_eq!(last(&hung), Last::NoArrival);
+    assert!(failed(&hung, "6.19.0"));
+    let login = format!("{update}arrived display=1 wifi=1\n");
+    assert_eq!(last(&login), Last::Arrived("display=1 wifi=1".into()));
+    // After a settled entry, or with no attempt, the line changes nothing.
+    assert_eq!(last(&format!("{arrived}update\n")), Last::Arrived("display=1 wifi=1".into()));
+    assert_eq!(last("update\n"), Last::None);
+}
+
+#[test]
 fn after_an_entry_that_did_not_arrive_the_last_one_that_did_is_named() {
     let text = format!(
         "{}arrived display=1 wifi=1\n{}no-arrival\n",

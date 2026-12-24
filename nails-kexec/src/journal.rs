@@ -4,7 +4,9 @@
 //! The entry journal: one line per event of an entry, in a file of the
 //! volume. `activate` writes `attempted` with the entry's key before it
 //! closes the volume; the session's tripwire writes `arrived` (with whether
-//! a display and a Wi-Fi driver bound) or `no-arrival`. A line `attempted`
+//! a display and a Wi-Fi driver bound) or `no-arrival`, and before either
+//! `update` when the volume's system started into an offline update, where
+//! nobody logs in. A line `attempted`
 //! with nothing after it is an entry that never reached the session, or
 //! one whose session could not write (a hang, a crash, a reset).
 //!
@@ -78,6 +80,9 @@ pub enum Last {
     Arrived(String),
     /// The session said it did not arrive.
     NoArrival,
+    /// It started into an offline update and nothing came after: the
+    /// update's own restart, a held power button or a crash.
+    Update,
     /// Nothing after `attempted`.
     Unknown,
 }
@@ -86,17 +91,23 @@ pub enum Last {
 /// first.
 fn entries(text: &str) -> Vec<(String, Last)> {
     let mut found: Vec<(String, Last)> = Vec::new();
+    let open = |last: &Last| matches!(last, Last::Unknown | Last::Update);
     for line in text.lines() {
         match line.split_once(' ').unwrap_or((line, "")) {
             ("attempted", key) => found.push((key.to_string(), Last::Unknown)),
             ("arrived", rest) => {
-                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                if let Some(entry) = found.last_mut().filter(|e| open(&e.1)) {
                     entry.1 = Last::Arrived(rest.to_string());
                 }
             }
             ("no-arrival", _) => {
-                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                if let Some(entry) = found.last_mut().filter(|e| open(&e.1)) {
                     entry.1 = Last::NoArrival;
+                }
+            }
+            ("update", "") => {
+                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                    entry.1 = Last::Update;
                 }
             }
             _ => {}
@@ -122,7 +133,9 @@ fn entered_of(key: &str) -> Option<String> {
     key.split_whitespace().find_map(|word| word.strip_prefix("entered=")).map(String::from)
 }
 
-/// Whether the newest entry with the kernel `release` did not arrive.
+/// Whether the newest entry with the kernel `release` did not arrive. One
+/// into an offline update says nothing about its kernel's arrival and is no
+/// failure.
 pub fn failed(text: &str, release: &str) -> bool {
     let release = word(release);
     let newest =
@@ -142,10 +155,15 @@ pub fn known(text: &str, key: &Key) -> bool {
     entries(text).iter().any(|(k, last)| *k == words && matches!(last, Last::Arrived(_)))
 }
 
+/// The sentence after a start into an offline update: the journal cannot
+/// tell whether the update finished.
+pub const UPDATED: &str = "The last start was for an update of this volume's system.";
+
 /// The sentence for the last entry, if it needs one.
 pub fn about_last(text: &str) -> Option<String> {
     match last(text) {
         Last::None | Last::Arrived(_) => None,
+        Last::Update => Some(UPDATED.to_string()),
         _ => Some(match last_arrived_kernel(text) {
             Some(release) => {
                 let release = release.escape_debug();
@@ -199,7 +217,7 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
     let entry = match last(text) {
         Last::None => "No start yet.".to_string(),
         Last::Arrived(rest) => format!("The last start finished ({}).", rest.escape_debug()),
-        Last::NoArrival | Last::Unknown => about_last(text).unwrap_or_default(),
+        Last::NoArrival | Last::Update | Last::Unknown => about_last(text).unwrap_or_default(),
     };
     let kernel = if loaded {
         "A kernel is loaded: save your work, then activate --cancel unloads it and turns the computer off at once."

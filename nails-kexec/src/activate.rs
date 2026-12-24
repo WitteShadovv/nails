@@ -787,9 +787,10 @@ pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal>
     }
 }
 
-/// What the operator is told when an update waits: it installs at the
-/// next start, whose end then powers off.
-pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
+/// What the operator is told when an update waits: it installs at the next
+/// start, whose end then powers off, at the tripwire's limit for an update
+/// at the latest ([`nails_tripwire::effects::UPDATE`]).
+pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off, after two hours at the latest, finished or not. The volume is open until then, so stay with the computer, and do not hold the power button, even if the screen stays dark. Start again after that.";
 
 /// A line of standard input: the operator's answer, empty at its end.
 pub(crate) fn answer() -> io::Result<String> {

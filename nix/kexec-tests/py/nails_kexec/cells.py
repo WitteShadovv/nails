@@ -164,6 +164,10 @@ class Cell:
     #: ``late``, ``swap``, or "" for none. A cell with them gets what its
     #: steps hot-plug into.
     unplug: str = ""
+    #: Whether the hidden system boots into an offline update that takes
+    #: longer than a session without a login may last, and whose own restart
+    #: ends the session: the tripwire must let it finish.
+    update: bool = False
 
     @property
     def hidden(self) -> Drive | None:
@@ -254,6 +258,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             within=float(raw.get("within", 0)),
             dirty=bool(raw.get("dirty", False)),
             unplug=str(raw.get("unplug", "")),
+            update=bool(raw.get("update", False)),
         )
     lane = Lane(
         str(payload["cmdline"]),

@@ -24,6 +24,9 @@
   network ? "none",
   # NetworkManager on, uid 1000 in its group, and the tap writer: N2.
   networkmanager ? false,
+  # An offline update waits on the image, so it boots system-update.target
+  # with a stand-in for the update: E23.
+  update ? false,
 }:
 let
   inherit (pkgs) lib;
@@ -198,6 +201,45 @@ let
         users.users.kexec.extraGroups = [ "networkmanager" ];
         environment.systemPackages = [ tapWriter ];
       })
+      # E23's update, as systemd.offline-updates(7) asks for one: it takes
+      # the link away first, has systemd read its units again as packages do
+      # (the generators then no longer show an update), works for eleven
+      # minutes, which is longer than a session without a login may last, and
+      # restarts. NixOS leaves systemd's own units for it out.
+      (lib.mkIf update {
+        systemd.additionalUpstreamSystemUnits = [
+          "system-update.target"
+          "system-update-pre.target"
+          "system-update-cleanup.service"
+        ];
+        systemd.services.kexec-update = {
+          wantedBy = [ "system-update.target" ];
+          before = [ "system-update.target" ];
+          requires = [ "sysinit.target" ];
+          after = [
+            "sysinit.target"
+            "system-update-pre.target"
+          ];
+          unitConfig = {
+            DefaultDependencies = false;
+            FailureAction = "reboot";
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            TimeoutStartSec = "infinity";
+          };
+          script = ''
+            rm /system-update
+            ${pkgs.systemd}/bin/systemctl daemon-reload
+            echo "kexec-update: started" > /dev/console
+            sleep 660
+            echo done > /root/kexec-updated
+            sync
+            echo "kexec-update: finished" > /dev/console
+            ${pkgs.systemd}/bin/systemctl --no-block reboot
+          '';
+        };
+      })
       # Jobs a hidden root may inherit, each of which would leave a marker:
       # a cron job, a system timer and a timer of a lingering user's
       # manager. The session's posture must keep every one from running.
@@ -322,6 +364,7 @@ in
         ln -s usr/local/sbin/nails ./files/nails
       ''}
       touch ./files/etc/NIXOS
+      ${lib.optionalString update "ln -s /var/lib/kexec-update ./files/system-update"}
     '';
   };
 }

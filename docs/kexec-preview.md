@@ -635,7 +635,8 @@ through tor's SOCKS port, as Tor Browser does, work.
 `activate` asks once, closes the volume and puts the volume's keys into the RAM
 disk of the kernel it loads. When the volume's system has an offline update
 waiting (its `/system-update` link), the question says so first: the update
-installs during that start, and the computer then turns off. From there it ends in one of three ways.
+installs during that start, and the computer then turns off
+([the limit](#an-offline-update)). From there it ends in one of three ways.
 
 - **A refusal, up to the final load.** `activate` overwrites the RAM disk and
   stops. The running system keeps running, with the volume closed. (Should a
@@ -1059,7 +1060,7 @@ and the session adds one:
   screen, a cron job, a service, root, and a domain user with a UID below 1000
   do not count. When none comes within ten minutes, it appends `no-arrival` and
   powers off. A user who waits at the login screen that long is powered off
-  too.
+  too. A start into an offline update has [another limit](#an-offline-update).
 - Before its confirmation, the next `activate` judges the kernel it would
   boot by that kernel's own newest entry. When that one did not arrive, it
   says so and, without `--kernel` and outside lockdown, offers once the newest
@@ -1077,6 +1078,29 @@ on the volume leads a read or a write elsewhere, and only a regular file is
 taken. A line that is no text is skipped and counted. There is no record of
 a clean end (the hidden root is read-only by then), and the key holds no
 graphics firmware version.
+
+### An offline update
+
+GNOME Software's "Restart & Install", `dnf system-upgrade reboot` and
+PackageKit install their packages at the next start, before anyone can log in.
+In a session that restart is a power-off, and the next `activate` starts the
+update. systemd shows such a start by the generator's link of `default.target`
+to `system-update.target`, which the tripwire reads once, when it starts:
+
+- It appends `update` to the journal and waits two hours instead of ten
+  minutes. Nothing in the session renews the two hours, and an ordinary start
+  has ten minutes again.
+- The update's own restart powers the computer off. The next `activate` says
+  that the last start was for an update, not that it failed, and starts the
+  updated system.
+- An update that hangs, or needs more than two hours, is cut off by a
+  power-off, which can leave the system half updated. The journal then says
+  `no-arrival`. The package managers take the link away before they install, so
+  the next start is an ordinary one: log in and repair the system with its
+  package manager. When the link is still there, the next start tries the
+  update again.
+- For up to two hours the volume is open with nobody logged in, so stay with
+  the computer.
 
 ## Firmware-setting drivers and services that reach other machines
 

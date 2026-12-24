@@ -92,6 +92,12 @@ STALL = 120.0
 #: timeout, systemd-shutdown's own, and the power-off itself.
 JOBS_WAIT = dt.timedelta(seconds=70)
 HUNG_POWER_OFF = 60.0
+#: The lines of the stand-in for an offline update (hidden-system.nix), and
+#: how long the second may take after the first: its eleven minutes, and
+#: slack for the guest's own clock on a busy host.
+UPDATE_STARTED = "kexec-update: started"
+UPDATE_FINISHED = "kexec-update: finished"
+UPDATE = dt.timedelta(seconds=660 + 60)
 #: The tripwire's unit, which every session that reaches the hidden system
 #: runs.
 TRIPWIRE = "nails-tripwire.service"
@@ -525,6 +531,18 @@ def _stop(machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run:
     window.wait_for_power_off(qmp, timeout=POWER_OFF)
 
 
+def offline_update(machine: Any, wait_for_power_off: Callable[[], None]) -> list[str]:
+    """What is wrong with a session that boots into an offline update: it
+    must start, finish past the limit for a login, and end in a power-off by
+    its own restart, with no word of the tripwire. No login and no backdoor
+    is there meanwhile, so the console is all there is to read."""
+    machine.wait_for_console_text(UPDATE_STARTED, timeout=BOOT)
+    machine.wait_for_console_text(UPDATE_FINISHED, timeout=UPDATE)
+    wait_for_power_off()
+    alarms = tripwire_alarms(_console_after_power_off(machine))
+    return [f"tripwire: alarms {alarms} in an offline update"] if alarms else []
+
+
 def _session(
     machine: Any,
     window: bitmaps.Window,
@@ -540,6 +558,12 @@ def _session(
     if stop is not None:
         run.fail(f"nails-init stopped with stop {stop} before the hidden system")
         window.wait_for_power_off(qmp, timeout=POWER_OFF)
+        return
+    if cell.update:
+        for failure in offline_update(
+            machine, lambda: window.wait_for_power_off(qmp, timeout=POWER_OFF)
+        ):
+            run.fail(failure)
         return
     machine.connect()
     machine.wait_for_unit("multi-user.target")

@@ -356,6 +356,45 @@ class TripwireTest(unittest.TestCase):
         )
 
 
+class OfflineUpdateTest(unittest.TestCase):
+    class Machine:
+        def __init__(self, console: str) -> None:
+            self.console = console
+            self.steps: list[str] = []
+
+        def wait_for_console_text(self, text: str, timeout: Any) -> None:
+            if text not in self.console:
+                raise TimeoutError(text)
+            self.steps.append(text)
+
+        def get_console_log(self) -> str:
+            return self.console
+
+    def run_with(self, console: str) -> tuple[list[str], list[str]]:
+        machine = self.Machine(console)
+        found = fence.offline_update(machine, lambda: machine.steps.append("off"))
+        return found, machine.steps
+
+    def test_an_update_that_finishes_and_restarts_is_clean(self) -> None:
+        lines = f"{fence.UPDATE_STARTED}\n{fence.UPDATE_FINISHED}\n"
+        found, steps = self.run_with(lines)
+        self.assertEqual(found, [])
+        self.assertEqual(steps, [fence.UPDATE_STARTED, fence.UPDATE_FINISHED, "off"])
+
+    def test_one_the_tripwire_cuts_off_fails(self) -> None:
+        cut = f"{fence.UPDATE_STARTED}\nnails-init: tripwire 8\n"
+        with self.assertRaises(TimeoutError):
+            self.run_with(cut)
+        found, _ = self.run_with(cut + fence.UPDATE_FINISHED + "\n")
+        self.assertEqual(found, ["tripwire: alarms ['8'] in an offline update"])
+
+    def test_the_update_outlasts_the_limit_for_a_login(self) -> None:
+        # nails-tripwire's ARRIVAL is 600 s; the stand-in must work longer.
+        text = (cells.CELLS.parent / "hidden-system.nix").read_text(encoding="utf-8")
+        self.assertIn("sleep 660\n", text)
+        self.assertGreater(fence.UPDATE.total_seconds(), 660)
+
+
 class LivenessTest(unittest.TestCase):
     def _cell(self, bus: str) -> cells.Cell:
         for cell in LANE.cells.values():

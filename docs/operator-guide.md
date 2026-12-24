@@ -105,7 +105,8 @@ which is why the journal has to be in RAM before you start.
    session's system started but nobody logged in, the computer turns itself
    off after about ten minutes. A kernel that crashed or hung leaves it on, with
    the keys in memory: if it has not turned off after about ten minutes, hold the
-   power button.
+   power button. When `activate` said that an update is waiting, give it two
+   hours instead ([below](#in-the-session)).
 5. Log in as your normal user, with the volume system's password, not the
    decoy's. A login as root alone does not stop the ten-minute limit, and
    neither does a domain user whose UID is below 1000.
@@ -130,6 +131,13 @@ journal gets a line.
 - **Updates of the volume's system.** On NixOS, change the configuration and
   run `init` again from the decoy; never run `nixos-rebuild switch` in a Tor
   mode session. Update a clone with its own package manager inside a session.
+  An update that installs at a restart (GNOME Software's "Restart & Install",
+  `dnf system-upgrade`) powers the computer off instead: run `activate` again,
+  and it installs during that start. Nobody can log in meanwhile and the volume
+  is open, so stay with the computer. It powers off when the update is done, or
+  after two hours even if it is not, which can leave the system half updated
+  ([details](kexec-preview.md#an-offline-update)). Then run `activate` once more
+  and log in.
 - **Sync, backup and remote access.** `activate` and `status` name the services
   they recognise in the volume's system, by name only. What such a client sends
   stays on the other side, and the same account on the decoy can bring it back.

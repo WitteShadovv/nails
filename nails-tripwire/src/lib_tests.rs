@@ -187,6 +187,10 @@ pub(crate) struct World {
     refuse_from: Cell<u64>,
     /// The wait at which PID 1 becomes systemd-shutdown; 0 never.
     rename_at: Cell<u64>,
+    /// The wait at which the world's `later` link moves to this path.
+    link_at: RefCell<Option<(u64, PathBuf)>>,
+    /// The wait at which the update generator's link goes; 0 never.
+    unlink_at: Cell<u64>,
     /// Whether every node opens: a fence that is gone.
     pub(crate) open: Cell<bool>,
 }
@@ -203,6 +207,8 @@ impl World {
             ahead: Cell::new(0),
             refuse_from: Cell::new(0),
             rename_at: Cell::new(0),
+            link_at: RefCell::default(),
+            unlink_at: Cell::new(0),
             open: Cell::new(false),
         };
         for (dev, name) in [(DISK, "vda"), (D0, "dm-0")] {
@@ -268,6 +274,13 @@ impl Watch for World {
         }
         if self.rename_at.get() == n {
             replace(&self.dir.path().join("proc/1/comm"), "systemd-shutdow\n");
+        }
+        if let Some((_, to)) = self.link_at.borrow().as_ref().filter(|(at, _)| *at == n) {
+            std::fs::rename(self.dir.path().join("later"), to).unwrap();
+        }
+        if self.unlink_at.get() == n {
+            let link = self.dir.path().join("run/systemd/generator.early/default.target");
+            std::fs::remove_file(link).unwrap();
         }
         Ok(n >= self.term_at)
     }
@@ -508,6 +521,82 @@ fn a_session_with_no_user_powers_off_at_the_arrival_bound() {
     assert_eq!(watch(&w), Err(Alarm::NoArrival));
     assert_eq!(w.waits.get(), crate::effects::ARRIVAL);
     assert!(std::fs::read_to_string(&journal).unwrap().ends_with("\nno-arrival\n"));
+}
+
+/// A world with nobody logged in, whose systemd boots the target `to`
+/// through the system-update generator's link, and its journal.
+fn update_world(term_at: u64, to: &str) -> (World, PathBuf) {
+    let w = World::new(term_at, None);
+    std::fs::remove_file(w.dir.path().join("run/systemd/sessions/2")).unwrap();
+    let early = w.dir.path().join("run/systemd/generator.early");
+    std::fs::create_dir_all(&early).unwrap();
+    std::os::unix::fs::symlink(to, early.join("default.target")).unwrap();
+    let journal = w.dir.path().join("var/lib/entry/journal");
+    std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    std::fs::write(&journal, "attempted running=a entered=b firmware=c\n").unwrap();
+    (w, journal)
+}
+
+#[test]
+fn an_offline_update_gets_a_longer_limit_that_still_ends() {
+    use crate::effects::{ARRIVAL, UPDATE};
+    // Debian's, Fedora's and Arch's path of the unit, and NixOS's.
+    for to in [
+        "/usr/lib/systemd/system/system-update.target",
+        "/nix/store/x-systemd-259/example/systemd/system/system-update.target",
+    ] {
+        // Past the ordinary limit an update that restarts ends clean.
+        let (w, journal) = update_world(ARRIVAL + 1, to);
+        assert_eq!(watch(&w), Ok(()));
+        assert!(settled(&journal, "update").ends_with("\nupdate\n"));
+    }
+    // One that hangs ends at its own limit, which nothing renews.
+    let (w, journal) = update_world(u64::MAX, "/lib/systemd/system/system-update.target");
+    assert_eq!(watch(&w), Err(Alarm::NoArrival));
+    assert_eq!(w.waits.get(), UPDATE);
+    assert_eq!(UPDATE, 2 * 60 * 60);
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert!(text.ends_with("\nupdate\n\nno-arrival\n"), "{text}");
+}
+
+#[test]
+fn only_the_start_into_the_update_target_gets_the_longer_limit() {
+    use crate::effects::ARRIVAL;
+    // Another target, one whose name only ends so, and a waiting update's
+    // link with no generator's: an ordinary start.
+    for to in [
+        "/usr/lib/systemd/system/graphical.target",
+        "/usr/lib/systemd/system/my-system-update.target",
+        "/usr/lib/systemd/system/system-update.target/x",
+    ] {
+        let (w, _) = update_world(u64::MAX, to);
+        std::os::unix::fs::symlink("/var/x", w.dir.path().join("system-update")).unwrap();
+        assert_eq!(watch(&w), Err(Alarm::NoArrival));
+        assert_eq!(w.waits.get(), ARRIVAL, "{to}");
+    }
+}
+
+#[test]
+fn a_link_made_during_the_session_renews_no_limit() {
+    // The generators run again at every daemon-reload, so the link can come
+    // later; the limit is chosen once, at the start.
+    let (w, _) = update_world(u64::MAX, "/usr/lib/systemd/system/system-update.target");
+    let link = w.dir.path().join("run/systemd/generator.early/default.target");
+    std::fs::rename(&link, w.dir.path().join("later")).unwrap();
+    w.link_at.replace(Some((5, link)));
+    assert_eq!(watch(&w), Err(Alarm::NoArrival));
+    assert_eq!(w.waits.get(), crate::effects::ARRIVAL);
+}
+
+#[test]
+fn an_updates_daemon_reload_does_not_shorten_its_limit() {
+    // The update takes its /system-update away first, so the generators'
+    // next run makes no link while the packages are still installing.
+    let (w, _) =
+        update_world(crate::effects::ARRIVAL + 1, "/lib/systemd/system/system-update.target");
+    w.unlink_at.set(3);
+    assert_eq!(watch(&w), Ok(()));
+    assert!(!w.dir.path().join("run/systemd/generator.early/default.target").is_symlink());
 }
 
 #[test]

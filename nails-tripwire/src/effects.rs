@@ -27,7 +27,8 @@
 //! And the session must arrive: a user must have logged in within
 //! [`ARRIVAL`] seconds of the tripwire's start ([`arrived`]). A user who
 //! waits at the login screen past it is powered off too: a greeter's session
-//! is no login.
+//! is no login. A start into an offline update, where nobody can log in, has
+//! [`UPDATE`] seconds instead ([`limit`]).
 
 use crate::{Alarm, Baseline, Watch};
 use nails_fence::devices;
@@ -40,6 +41,12 @@ use std::sync::mpsc;
 
 /// The seconds a session has to arrive.
 pub const ARRIVAL: u64 = 600;
+
+/// The seconds an offline update has, from the tripwire's start to its own
+/// restart, which ends the session as a power-off. A power-off in the middle
+/// leaves the system half updated, so this is well above what a release
+/// upgrade usually takes; it is still an end that no update can put off.
+pub const UPDATE: u64 = 7200;
 
 /// The device-mapper control node.
 const CONTROL: DevNum = DevNum { major: 10, minor: 236 };
@@ -166,6 +173,26 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+/// The seconds this start has until a user must have logged in: [`UPDATE`]
+/// when systemd boots into an offline update, [`ARRIVAL`] otherwise.
+///
+/// systemd's generator, which runs before any unit, shows such a start by
+/// its link of `default.target` to `system-update.target`. Asked once, at
+/// the tripwire's start: the update takes `/system-update` away first, so
+/// the next `daemon-reload`, which packages ask for, makes no link again.
+/// Asking once also means that nothing in the session renews the limit; the
+/// next start needs the volume's passphrase again. The journal gets
+/// `update`, so the next entry does not take an update, where nobody logs
+/// in, for a start that failed.
+pub fn limit(w: &impl Watch) -> u64 {
+    let link = std::fs::read_link(at(w, "/run/systemd/generator.early/default.target"));
+    if !matches!(link, Ok(to) if to.ends_with("system-update.target")) {
+        return ARRIVAL;
+    }
+    drop(record(w, "update"));
+    UPDATE
+}
+
 /// Whether a user is logged in, by the file logind keeps for each session
 /// it registered: a user's `UID=` and `CLASS=user` or `user-light`. A
 /// session's file that goes while it is read is skipped.
@@ -183,11 +210,8 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 /// A domain user with a UID below 1000 does not count.
 pub fn arrived(w: &impl Watch) -> io::Result<bool> {
     let dir = at(w, "/run/systemd/sessions");
-    for id in names(&dir)? {
-        // Beside a session's file lies a FIFO, `<id>.ref`, never opened.
-        if !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            continue;
-        }
+    // Beside a session's file lies a FIFO, `<id>.ref`, never opened.
+    for id in names(&dir)?.iter().filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric())) {
         let Ok(text) = std::fs::read_to_string(dir.join(id)) else { continue };
         let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
         let uid = value("UID=").and_then(|uid| uid.parse::<u32>().ok());
@@ -217,9 +241,7 @@ pub fn record(w: &impl Watch, line: &str) -> mpsc::Receiver<()> {
         file.sync_data()
     };
     match std::thread::Builder::new().spawn(move || {
-        match write() {
-            Ok(()) | Err(_) => {}
-        }
+        drop(write());
         done.send(())
     }) {
         // No thread, no record.

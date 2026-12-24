@@ -1304,6 +1304,9 @@ fn a_waiting_offline_update_is_seen_by_its_link_and_a_bad_root_refuses() {
     let refusal = update_waiting(open(&file).as_fd()).expect_err("no directory");
     assert_eq!(refusal.id, "unreadable");
     assert!(!UPDATE_NOTE.to_lowercase().contains("other system"));
+    // The note names the tripwire's own limit.
+    assert_eq!(nails_tripwire::effects::UPDATE, 2 * 60 * 60);
+    assert!(UPDATE_NOTE.contains("after two hours at the latest"));
 }
 
 /// Real mounts in a user and mount namespace (the kernel lane).

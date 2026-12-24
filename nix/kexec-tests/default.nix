@@ -30,6 +30,7 @@ let
     kernel: network:
     {
       networkmanager ? false,
+      update ? false,
     }:
     import ./hidden-system.nix {
       inherit
@@ -39,16 +40,19 @@ let
         kexec
         network
         networkmanager
+        update
         ;
       init = initPackage;
       inherit (programs) probe;
     };
   # By kernel, each kernel's system with the tor mode on for the network
-  # cell N1, and the LTS one with NetworkManager too for N2 (lane.nix).
+  # cell N1, and the LTS one with NetworkManager too for N2 (lane.nix), and
+  # the LTS one with an offline update waiting for E23.
   hidden = lib.genAttrs [ "lts" "newest" ] (kernel: hiddenSystem kernel "none" { }) // {
     lts-tor = hiddenSystem "lts" "tor" { };
     newest-tor = hiddenSystem "newest" "tor" { };
     lts-tor-nm = hiddenSystem "lts" "tor" { networkmanager = true; };
+    lts-update = hiddenSystem "lts" "none" { update = true; };
   };
   flowDecoy = import ./flow-decoy.nix { inherit pkgs nixpkgs layout; };
   disks = import ./disks.nix {

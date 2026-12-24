@@ -158,6 +158,14 @@ kind = "rust-test"
 proof = ["nails-tripwire/src/lib_tests.rs::a_session_with_no_user_powers_off_at_the_arrival_bound", "nails-tripwire/src/effects_tests.rs::arrival_needs_a_user_uid_in_a_login_session", "nails-tripwire/src/effects_tests.rs::arrival_needs_a_session_a_user_logged_in_to"]
 
 [[claim]]
+id = "tm-update-bound"
+doc = "docs/threat-model.md"
+anchor = "A start that installs a waiting offline update, where nobody can log in, ends after two hours at the latest"
+kind = "rust-test"
+proof = ["nails-tripwire/src/lib_tests.rs::an_offline_update_gets_a_longer_limit_that_still_ends", "nails-tripwire/src/lib_tests.rs::only_the_start_into_the_update_target_gets_the_longer_limit", "nails-tripwire/src/lib_tests.rs::a_link_made_during_the_session_renews_no_limit"]
+note = "The cell kexec-fence-e23 boots a stand-in update that takes eleven minutes; no cell waits for the two hours."
+
+[[claim]]
 id = "tm-image-age"
 doc = "docs/threat-model.md"
 anchor = "`nails-init` powers off when the loaded kernel is more than 15 minutes old by the hardware clock"
