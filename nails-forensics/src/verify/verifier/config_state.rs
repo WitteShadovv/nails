@@ -271,7 +271,7 @@ impl<F: Filesystem> Verifier<F> {
                     )
                     .with_fix_guidance(format!(
                         "The record is of the soft-reboot engine, which is gone: \
-                         docs/switch/migration.md says how to move the volume. Check the decoy \
+                         docs/migration.md says how to move the volume. Check the decoy \
                          with `{} --deep`",
                         nails_base::next_step::sudo_line(nails_base::next_step::NextStep::Verify)
                     )),
