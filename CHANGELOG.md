@@ -13,22 +13,6 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
-- The fixes for a journal, a syslog daemon or an audit daemon on the disk now say that the records
-  it already wrote stay there and how to delete them. `check` warns (`old-records`) while the disk
-  holds such logs, by the names the distributions' own rules give them.
-- `check` and `activate` name the programs that keep the volume from being closed (`volume-busy`), a
-  shell that stands in one of its folders among them, before the question. A start that could not
-  unmount the volume no longer counts as one that did not finish, so it offers no older kernel.
-- `check` takes `--kernel <release>`, as `activate` does, and the fix lines that another kernel of
-  the volume would settle name both.
-- `check` and `activate` warn of a link to the program in a directory of your `PATH`: that part of
-  `binary-location` never ran.
-- The `platform` refusal for a udev rule on the volume names what clears it: `init` again on NixOS.
-- `verify` finds the volume's path when it runs from a volume that `init` set up, and says when it
-  does not know that path. The setup traces of `--examiner` count in its headline and its exit code:
-  a script that ran `verify --examiner` and got 0 beside such traces now gets 10, for example for
-  the LUKS header of a decoy with an encrypted disk.
-
 ## [0.4.0-rc.1]
 
 A release candidate of alpha software, and a new design: NAILS now enters the hidden system by
@@ -50,8 +34,8 @@ you have a volume from an earlier release, read the
 - **Every session ends in a power-off.** `deactivate`, `emergency`, a restart from the desktop,
   Ctrl+Alt+Backspace twice within two seconds and closing the lid all power off. Leave the machine
   off for a few minutes before anyone else gets it, because RAM keeps data for a while.
-- **Commands:** `init`, `check`, `activate` (`--kernel <release>`, `--cancel`), `deactivate`,
-  `emergency`, `status`, and in a session `media` and `unfence`, which open a disk you plug in.
+- **Commands:** `init`, `check` (`--kernel <release>`), `activate` (the same, and `--cancel`),
+  `deactivate`, `emergency`, `status`, and in a session `media` and `unfence`, which open a disk you plug in.
   `verify`, `config` and `completions` stay.
 - **Removed:** `recover`, `rehearse`, `reset-upper` and `doctor`, the persona modes, and every
   option of `activate`, `check`, `deactivate`, `emergency`, `status` and `init` from earlier
@@ -128,6 +112,10 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
   any NVMe drive of the computer (`drive-log`), a management controller (`management-log`) and a
   terminal that sudo or another program records (`terminal-recorded`). Each refusal names its fix,
   and the two hardware ones the line that accepts them. On battery, `activate` warns first.
+- `check` warns while logs from before are on the decoy's disk (`old-records`): a logger turned off
+  leaves them there, and the fix says how to delete them.
+- `check` and `activate` name the programs that keep the volume open (`volume-busy`), a shell that
+  stands in one of its folders among them.
 - `init --clone` refuses a new password that opens an account of the decoy.
 - `init` runs Nix with NAILS' own settings, so the decoy's `nix.conf`, `NIX_CONFIG`, build hooks,
   caches and remote builders do not apply to the hidden system's build.
@@ -153,12 +141,17 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
 - Twelve keys of `nails.toml` that only the soft-reboot sessions read are retired: a file that has
   one still loads, with a warning that prints the `config unset` line to clean it
   ([docs/configuration.md](docs/configuration.md#keys-nothing-reads-any-more)).
+- The setup traces that `verify --examiner` lists count in its headline and its exit code: a script
+  that got 0 beside such traces now gets 10, for example for the LUKS header of a decoy with an
+  encrypted disk.
 - A "no" at a prompt and Ctrl+C exit with 130; `nails --help` lists every exit code.
 
 ### Fixed
 
 - `verify --offline` refuses a `--root` that does not exist or holds no `etc` folder, instead of
   reporting it secure, follows no link out of the image, and lists what it did not check.
+- `verify` without a `nails.toml` finds the volume's path when it runs from a volume that `init` set
+  up, and says when it does not know that path.
 
 ## [0.3.0-rc.3] - 2026-10-20
 
