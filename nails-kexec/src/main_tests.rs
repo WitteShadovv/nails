@@ -23,6 +23,14 @@ fn only_root_passes_the_root_check() {
 }
 
 #[test]
+fn only_the_entrys_lines_are_its_own() {
+    let line =
+        |words: &[&str]| is_entry_line(&words.iter().map(OsString::from).collect::<Vec<_>>());
+    assert!(line(&["activate"]) && line(&["emergency"]) && line(&["activate", "--cancel"]));
+    assert!(!line(&[]) && !line(&["verify"]) && !line(&["emergency", "now"]));
+}
+
+#[test]
 fn activate_and_check_fail_without_root() {
     if is_root() {
         return;

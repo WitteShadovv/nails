@@ -273,6 +273,10 @@ exclude_re = [
     # place of `a - b'0'` adds 96 * 64, a multiple of 256, so nothing.
     'nails-base/src/fstab\.rs:\d+:31: replace - with \+ in unmangle$',
 
+    # defaults_of opens smartd's program with RDONLY, which is no bit,
+    # CLOEXEC and O_NOATIME, two distinct ones.
+    'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in defaults_of$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
@@ -410,4 +414,8 @@ exclude_re = [
     # terminal put in the file's place while NAILS leads a session that has
     # none.
     'nails-base/src/filesystem/real/file_ops/record_lock\.rs:\d+:79: replace \| with & in record_lock_holder$',
+
+    # defaults_of's `RDONLY & CLOEXEC` loses CLOEXEC on a descriptor that
+    # closes before the function returns, as in read_in_root above.
+    'nails-kexec/src/pre_entry\.rs:\d+:36: replace \| with & in defaults_of$',
 ]

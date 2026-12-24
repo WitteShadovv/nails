@@ -98,7 +98,38 @@ fn only_what_is_not_accepted_is_listed_and_a_clean_computer_says_nothing() {
     let header = Err(Refusal::new("visible-header", "seen"));
     let asked = judge(&[drive("S1")], header, &Settings::default()).without_header();
     assert_eq!(asked.lines, ["accept-drive-log S1"], "the clone asks about the header");
-    assert_eq!(asked.refused.len(), 1);
+    let ids: Vec<&str> = asked.refused.iter().map(|refusal| refusal.id).collect();
+    assert_eq!(ids, ["drive-log"]);
+}
+
+/// The judgement on the computer's own files: what stands refused comes
+/// back, and an unknown line of the settings or a table that does not read
+/// refuses on its own.
+#[test]
+fn what_this_computer_must_accept_is_read_from_its_files() {
+    let server = sys(true);
+    std::fs::create_dir_all(server.path().join("dev/block/8:0")).expect("mkdir");
+    let below = nails_fence::sysfs::Sysfs { root: server.path().to_path_buf() };
+    let volume = tempfile::tempdir().expect("a directory");
+    let file = volume.path().join(SETTINGS);
+    std::fs::create_dir_all(file.parent().expect("a parent")).expect("mkdir");
+    let judge = |settings: &str| {
+        std::fs::write(&file, settings).expect("write");
+        let root = std::fs::File::open(volume.path()).expect("open");
+        let disk = nails_fence::sysfs::DevNum { major: 8, minor: 0 };
+        crate::activate::to_accept(&below, (disk, 1), &root)
+    };
+    // The header is accepted, so no disk is read.
+    let (nobind, left) = judge("accept-visible-header\n").expect("judged");
+    assert!(nobind.is_empty(), "no NVMe drive");
+    assert_eq!(left.lines, ["accept-controller-log abcd-1"]);
+    let ids: Vec<&str> = left.refused.iter().map(|refusal| refusal.id).collect();
+    assert_eq!(ids, ["management-log"]);
+    let both = "accept-visible-header\naccept-controller-log abcd-1\n";
+    assert!(judge(both).expect("judged").1.refused.is_empty());
+    assert!(judge("accept-everything\n").is_err());
+    std::fs::remove_file(server.path().join("firmware/dmi/tables/DMI")).expect("unlink");
+    assert!(judge(both).is_err(), "a table that does not read");
 }
 
 #[test]

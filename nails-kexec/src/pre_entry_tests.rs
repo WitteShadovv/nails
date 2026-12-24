@@ -332,6 +332,28 @@ fn a_json_state_refuses_and_its_option_is_named_only_to_a_smartd_that_has_it() {
     }
 }
 
+/// Only a smartd's program is read for the records it keeps with no option,
+/// and the read leaves the program's access time.
+#[test]
+fn the_defaults_are_a_smartds_and_its_program_keeps_its_access_time() {
+    use std::os::unix::fs::MetadataExt;
+    let proc = tempfile::tempdir().unwrap();
+    for (pid, name) in [(50, "smartd"), (51, "bash")] {
+        fake_process(proc.path(), pid, name, &[], "");
+        let found = process(proc.path(), pid, |_| false).unwrap().expect("a process");
+        // No program to read: every kind counts.
+        let want: &[&str] = if name == "smartd" { &SMARTD_KINDS } else { &[] };
+        assert_eq!(found.defaults, want, "{name}");
+    }
+    let exe = proc.path().join("exe");
+    std::fs::write(&exe, DEBIAN).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let times = std::fs::FileTimes::new().set_accessed(old);
+    std::fs::File::open(&exe).unwrap().set_times(times).unwrap();
+    assert_eq!(defaults_of(&exe), ["csv", "state"]);
+    assert_eq!(std::fs::metadata(&exe).unwrap().atime(), 1_000_000_000);
+}
+
 #[test]
 fn accounting_refuses_by_its_unit_its_growing_file_or_atops_log_on_a_disk() {
     let judge = |processes: &[Process]| judge_accounting(processes, &[], &[]);
