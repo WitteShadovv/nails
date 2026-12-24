@@ -16,13 +16,20 @@
 //! of rebooting into the decoy, and on an oops instead of running on
 //! damaged. It turns DMA translation on where the machine has an IOMMU
 //! (Intel's by its word; AMD's is on unless told otherwise), with no
-//! passthrough default domain (on AMD a PASID-capable device, a Radeon
-//! iGPU for one, still gets one without `amd_iommu=force_isolation`, which
-//! these words do not hold, and from Linux 7.4 on AMD graphics get one
-//! whatever the words are) and with every unmapping flushed from the IOMMU at
-//! once, so that a device still writing through a buffer of the decoy's,
-//! or one freed since, faults instead of writing the session's memory; a
-//! machine without an IOMMU has no such guard. And it keeps from loading the NVIDIA
+//! passthrough default domain and with every unmapping flushed from the
+//! IOMMU at once, so that a device still writing through a buffer of the
+//! decoy's, or one freed since, faults instead of writing the session's
+//! memory; a machine without an IOMMU has no such guard. On AMD a
+//! PASID-capable device, a Radeon iGPU for one, would still get a
+//! passthrough domain up to Linux 7.3: `amd_iommu=force_isolation` is what
+//! keeps it translated there. The word is one flag that only the AMD IOMMU
+//! driver reads, so a machine with Intel's IOMMU or with none runs as
+//! without it. It costs a device its PASID: AMD's NPU driver (amdxdna)
+//! needs one and does not work in the session; amdgpu asks the IOMMU for
+//! none. From Linux 7.4 on the word no longer covers AMD graphics, which
+//! get a passthrough domain whatever the words are; no word changes that,
+//! so a hidden kernel that new has no such guard for them. And it keeps
+//! from loading the NVIDIA
 //! drivers, the firmware-attributes class (so no driver that writes
 //! firmware settings through it can load) and Google's SMI firmware
 //! variables.
@@ -67,9 +74,9 @@ use std::io;
 pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic \
-    intel_iommu=on iommu.passthrough=0 iommu.strict=1 pci_stub.ids=10de:ffffffff \
-    module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
-    firmware_attributes_class,gsmi";
+    intel_iommu=on amd_iommu=force_isolation iommu.passthrough=0 iommu.strict=1 \
+    pci_stub.ids=10de:ffffffff module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,\
+    nouveau,nova_core,nova_drm,firmware_attributes_class,gsmi";
 
 /// The word that gives every NVIDIA function to `pci-stub` (a word of
 /// [`HIDDEN`]).

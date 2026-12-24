@@ -45,7 +45,8 @@ class TableTest(unittest.TestCase):
         self.assertIn(" systemd.restore_state=0 pstore.backend=none ", line)
         self.assertTrue(
             line.endswith(
-                " panic=0 oops=panic intel_iommu=on iommu.passthrough=0"
+                " panic=0 oops=panic intel_iommu=on"
+                " amd_iommu=force_isolation iommu.passthrough=0"
                 " iommu.strict=1 pci_stub.ids=10de:ffffffff"
                 " module_blacklist=nvidia,nvidia_drm,"
                 "nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,"
