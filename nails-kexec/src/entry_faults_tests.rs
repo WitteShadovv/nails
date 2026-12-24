@@ -31,6 +31,7 @@ const FAULTS: &[Row] = &[
     ("Refusal::new(\"memory\"", "mlockall", "order only", "memory", None),
     ("let quiet = quiet()?", "a copy of the mounts", "order only", "unreadable", None),
     ("volume::of_program(origin)?", "the mount table", "order only", "-", None),
+    ("on_a_disk(volume.dev)?", "the device-mapper tables", "order only", "stack-disk", None),
     ("volume::init_beside(origin)?", "the init file", "order only", "init-missing", None),
     ("initrd::check_init(&init)?", "the init bytes", "order only", "-", None),
     (
