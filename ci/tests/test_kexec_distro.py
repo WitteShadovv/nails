@@ -78,9 +78,17 @@ class ProbeTest(unittest.TestCase):
         decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
         # Every clone boots with lockdown=integrity.
+        # And the Debian cell with QEMU's pvpanic devices wants both unbound.
         self.assertEqual(
-            plain, {"hostkey": "k", "lockdown": "integrity", "endings": "active"}
+            plain,
+            {
+                "hostkey": "k",
+                "lockdown": "integrity",
+                "endings": "active",
+                "pvpanic": "unbound,unbound,",
+            },
         )
+        del plain["pvpanic"]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)

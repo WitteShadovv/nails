@@ -121,6 +121,9 @@ DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": "cryptsetup perl python3-gi",
+        # QEMU's two pvpanic devices: the decoy's kernel binds both, the
+        # hidden one neither (its panic would reach the host).
+        "pvpanic": True,
     },
     # Arch has no stock Hetzner image: its own cloud image is the one place
     # an Arch decoy runs. pacman installs without upgrading (an upgraded
@@ -300,6 +303,7 @@ SPEC_KEYS = {
     "setup",
     "refuse",
     "posture",
+    "pvpanic",
     "end",
     "ending",
     "desktop",
@@ -381,6 +385,16 @@ DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
 MNT = "/mnt/data"
 
+#: One word per pvpanic device the kernel sees, the ISA one (ACPI QEMU0001)
+#: and the PCI one (1b36:0011): ``bound,`` when a driver has it, else
+#: ``unbound,``.
+PVPANIC_STATE = (
+    "for d in /sys/bus/platform/devices/QEMU0001:* /sys/bus/pci/devices/*; do "
+    '[ "$(cat $d/vendor $d/device 2>/dev/null)" = "$(printf \'0x1b36\\n0x0011\')" ] '
+    '|| case $d in */QEMU0001:*) [ -e $d ] ;; *) false ;; esac || continue; '
+    "if [ -e $d/driver ]; then printf bound,; else printf unbound,; fi; done"
+)
+
 PROBE = (
     r"""#!/bin/sh
 # The cell's probe, in the clone only.
@@ -400,6 +414,7 @@ hook=/usr/lib/systemd/system-shutdown/nails-power-off
 if [ -f $hook ] && [ -x $hook ]; then out hook=yes; else out hook=no; fi
 out rtc=$(sed -n 3p /etc/adjtime)
 out zone=$(readlink /etc/localtime)
+out pvpanic=$(PVSTATE)
 check() {
   perl -e '@f = split /:/, `getent shadow op`;
     print crypt($ARGV[0], $f[1]) eq $f[1] ? "yes" : "no"' "$1"
@@ -520,6 +535,7 @@ if [ -e /etc/cell-ending ]; then
 fi
 systemctl ENDVERB
 """.replace("DECOY", DECOY_PASSWORD)
+    .replace("PVSTATE", PVPANIC_STATE)
     .replace("HIDDEN", HIDDEN_PASSWORD)
     .replace("MASKED", POSTURE_MASKED)
     .replace("in TMPFS", "in " + POSTURE_TMPFS)
@@ -619,8 +635,10 @@ class VM:
         memory: int = 3072,
         disk: str = "16G",
         data: str = "12G",
+        pvpanic: bool = False,
     ) -> None:
         self.work = work
+        self.pvpanic = pvpanic
         self.secure_boot = secure_boot
         self.memory = memory
         self.key = work / "id"
@@ -726,6 +744,9 @@ class VM:
             "-device",
             "virtio-blk-pci,drive=d1,serial=DATA1",
         ]
+        if self.pvpanic:
+            # Last, so no other device's PCI slot moves.
+            args += ["-device", "pvpanic", "-device", "pvpanic-pci"]
         if self.secure_boot:
             args += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
         self.proc = subprocess.Popen(
@@ -1148,6 +1169,8 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
         out |= {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""}
     if spec.get("ending") == "lid":
         out |= {"ending-alarm": "yes", "lid-lock": "yes", "ready-ending": ""}
+    if spec.get("pvpanic"):
+        out |= {"pvpanic": "unbound,unbound,"}
     return out
 
 
@@ -1254,6 +1277,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         int(spec.get("memory", 3072)),  # type: ignore[call-overload]
         str(spec.get("disk", "16G")),
         str(spec.get("data", "12G")),
+        bool(spec.get("pvpanic")),
     )
     vm.start()
     qmp = Qmp(work / "qmp.sock")
@@ -1436,6 +1460,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
             f"mount /dev/mapper/data {MNT}"
         )
         vm.must(mount)
+    if spec.get("pvpanic"):
+        # The control for the probe's judgement: this kernel binds both.
+        vm.must(f'test "$({PVPANIC_STATE})" = bound,bound,')
     decoy = {
         "release": vm.must("uname -r").strip(),
         "hostkey": vm.must(
