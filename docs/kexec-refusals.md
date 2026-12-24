@@ -16,14 +16,16 @@ A refusal is one line that ends with its identifier in parentheses:
 the hardware clock does not read (/dev/rtc0: ...) (clock)
 ```
 
-A check kept from the soft-reboot entry prints its name first instead,
-`<name>: refused: <message>` (or `warning:`), and the line after it says how
-to fix it. Then `activate` ends with `kept-check`.
+A line that starts with `fix:` below it says what to do. A check kept from the
+soft-reboot entry prints its name first instead, `<name>: refused: <message>`
+(or `warning:`), with its own `fix:` line. Then `activate` ends with
+`kept-check`.
 
 `sudo <mount>/nails check` runs every check `activate` makes before the
-close, enters nothing, and prints a `fix:` line under each refusal. Fix the
-first one, then check again: the checks after a refusal are not made. The
-window's "Enter by Restart" page shows the same identifiers, each with its
+close, enters nothing, and prints a `fix:` line under each refusal. Fix what
+it refuses, then check again: it shows everything it finds about the computer
+and the volume's disk in one run, but a check of the volume's system that needs
+an earlier one's answer is left out until that one passes. The window's "Enter by Restart" page shows the same identifiers, each with its
 remedy.
 
 Most refusals come while the volume is still open and change nothing. A few

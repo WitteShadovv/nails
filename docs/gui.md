@@ -333,12 +333,12 @@ detail. This is what the window tells you for each one:
 
 | Identifier | What the window says to do |
 |---|---|
-| `cancel` | See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo &lt;volume&gt;/nails emergency in a terminal. |
+| `cancel` | See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo <volume>/nails emergency in a terminal. |
 | `cancelled` | The entry was stopped. The volume is still open; start again when ready. |
 | `clock` | The hardware clock did not read or did not move as expected. Make sure nothing holds /dev/rtc0 and that no clock sync runs, then try again. If the clock setting changed between UTC and local time, restart the computer once first. |
 | `clone-busy` | The system is changing its own files, for example during an update. Let it finish, then install again. See the text. |
 | `clone-image-based` | This system is image-based (Silverblue, Kinoite, CoreOS or a bootc image), which the copy does not support. Use a system installed from packages. |
-| `clone-not-empty` | The volume already holds other files where the copy would go. See the text. |
+| `clone-not-empty` | The volume already holds other files where the copy would go, and a copy needs an empty one. See the text. Emptying the volume erases its files. |
 | `clone-password` | The password for the copy's accounts was not set. Install again with a password that opens no account of this computer, typed twice the same. |
 | `clone-source` | This system cannot be copied as it is. See the text. |
 | `close` | The volume could not be closed. Close every program that uses it, then mount it again and try again. |
@@ -380,12 +380,12 @@ detail. This is what the window tells you for each one:
 | `iommu-off` | This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware. With AMD graphics on Linux 7.4 or newer, start an older kernel instead, as the text says. |
 | `kept-check` | One or more checks of this system refused. Fix each one listed above, then check again. |
 | `kernel-header` | The volume's kernel could not be read as a kernel. Reinstall it. |
-| `kernel-hook` | The volume's power-off hook is not the nails-init this entry boots. Set the volume up again. |
-| `kernel-init` | The volume's system has no init the entry can start. Set the volume up again. |
+| `kernel-hook` | The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files. |
+| `kernel-init` | The volume's system has no init the entry can start. If the volume holds no system yet, install one. Emptying a volume erases its files. |
 | `kernel-lockdown` | Kernel lockdown stands in the way. See the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. See the text. |
 | `kernel-modules` | The volume's kernel lacks modules the entry needs. See the text. |
-| `kernel-none` | No kernel was found on the volume. Set the volume up again. |
+| `kernel-none` | No kernel was found on the volume. If it holds no system yet, install one; otherwise install a kernel in its system. Emptying a volume erases its files. |
 | `kernel-pci-stub` | The volume's kernel would let a late NVIDIA device get a driver. Use a kernel that builds pci-stub in. See the text. |
 | `kernel-release` | The kernel release asked for is not on the volume, or there is more than one to choose from. Name one that is there. |
 | `kernel-storage` | The volume's kernel cannot drive the volume's disk. See the text. |
@@ -413,7 +413,7 @@ detail. This is what the window tells you for each one:
 | `media-revoke` | The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. See the text. |
 | `memory` | The program could not lock its memory. See the text. |
-| `module-missing` | A module the entry needs is missing from the volume's kernel. Install the distribution's extra kernel modules for that kernel (on Ubuntu linux-modules-extra-&lt;kernel version&gt;), then try again. |
+| `module-missing` | A module the entry needs is missing from the volume's kernel. Install the distribution's extra kernel modules for that kernel (on Ubuntu linux-modules-extra-<kernel version>), then try again. |
 | `module-name` | A module name could not be read. See the text. |
 | `module-unreadable` | A module could not be read. See the text. |
 | `network-mode` | The volume's system was built without its network setting. Run init again. |
@@ -431,7 +431,7 @@ detail. This is what the window tells you for each one:
 | `shutdown-blockers` | A program blocks the shutdown. Close it and try again. |
 | `shutdown-under-way` | A shutdown or sleep is already under way. Wait for it, then try again. |
 | `signals` | The program could not set its signals. See the text. |
-| `smartd-log` | smartd keeps a log of the drive's counters. Turn that log off, remove its files, restart, and try again. |
+| `smartd-log` | smartd keeps a record of the drive's counters. Turn its log and saved state off, remove their files, restart, and try again. |
 | `stack-disk` | The volume's disk could not be told. See the text. |
 | `stack-not-crypt` | The volume is not dm-crypt over a partition or a whole disk. Use such a volume. |
 | `stack-unreadable` | The volume's crypt stack could not be read. See the text. |
@@ -439,10 +439,10 @@ detail. This is what the window tells you for each one:
 | `storage-unreadable` | The attached disks could not be read. See the text. |
 | `terminal-recorded` | Something records what this terminal shows, by sudo's settings or a recording program. Turn it off, delete its records, and start again in a new terminal. |
 | `tools` | busctl or systemctl was not found in the system's directories. |
-| `unit` | The window runs in a unit that stops when the terminal closes. Start it with systemd-run --scope sudo nails gui, or from a console or ssh login. |
+| `unit` | The window runs in a unit that stops when the terminal closes. Start it by its full path on the volume, as systemd-run --scope sudo <path>/nails gui, or from a console or ssh login. |
 | `unreadable` | Something the checks need could not be read. See the text: a check that cannot read refuses. |
-| `visible-header` | The volume has a header that shows it is encrypted. See the text for the line that accepts this. |
-| `vmd` | The disk sits behind Intel VMD. Turn VMD off in the firmware. |
+| `visible-header` | The volume has a header that shows it is encrypted. To accept this, add the line accept-visible-header to etc/nails/kexec.conf on the volume, after a system is copied onto it. |
+| `vmd` | Intel VMD drives other disks on this computer, and the volume's disk is not behind it. Turn VMD off in the firmware. |
 | `volume-mount` | The program does not run from the mounted volume. Mount the volume and start the window from it. |
 | `watch-mark` | A program watches the volume's files. Close the window or end the program, then try again. |
 | `watchdog` | A watchdog stands in the way. See the text. |
