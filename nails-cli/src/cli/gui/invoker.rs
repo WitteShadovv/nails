@@ -52,6 +52,9 @@ pub(super) fn live(sessions: &Path, uid: u32) -> Live {
     };
     let mut found = entries
         .flatten()
+        // logind before systemd 258 keeps a FIFO (`<session>.ref`) beside each
+        // session's file, and a read of one never returns.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .filter_map(|session| {
             let is = |name: &str| field(&session, name).filter(|value| !value.is_empty());
@@ -195,7 +198,21 @@ mod tests {
             "# This is private data.\nUID=1000\nACTIVE=1\nTYPE=wayland\n\
              ORIGINAL_TYPE=tty\nCLASS=user\nSEAT=seat0\nDESKTOP=gnome\n",
         );
-        let one = live(dir.path(), 1000);
+        // The session's FIFO, as Debian 13 has it. Its writer is open, so a
+        // read of it would never end.
+        let fifo = dir.path().join("1.ref");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("a FIFO");
+        let _writer = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .expect("open");
+        let (send, done) = std::sync::mpsc::channel();
+        let sessions = dir.path().to_path_buf();
+        std::thread::spawn(move || send.send(live(&sessions, 1000)));
+        let one = done
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the look read the FIFO");
         assert_eq!(one.session_type.as_deref(), Some("wayland"));
         assert_eq!(one.desktop.as_deref(), Some("gnome"));
         session(

@@ -691,7 +691,9 @@ class Trace:
         # The live session is the shell's own, so logind's name for it must
         # not contradict the desktop.
         self.report["logind"] = m.succeed(
-            self.quiet("grep -sHE '^(DESKTOP|TYPE)=' /run/systemd/sessions/* || true")
+            self.quiet(
+                "grep -D skip -sHE '^(DESKTOP|TYPE)=' /run/systemd/sessions/* || true"
+            )
         ).splitlines()
         print(f"FINDING: logind's names of the sessions: {self.report['logind']}")
         assert "at the seat is another one" not in answer["error"]["message"], answer
