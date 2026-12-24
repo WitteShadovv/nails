@@ -482,7 +482,7 @@ of this changelog for that version becomes the release notes word for word, and
   through QEMU dirty bitmaps the guest cannot reach (the block-write oracle), and report each with
   its sectors and, on ext4, the file or metadata area. The switch phase is judged against a plain
   soft-reboot of the same decoy, and the session phase must write nothing at all. Both only report
-  (see [The block-write oracle](nix/e2e-tests/README.md#the-block-write-oracle)). The distribution
+  (see The block-write oracle). The distribution
   tests run Fedora 44 and 45 in the smoke and records suites, and a new access-time scenario ages
   Debian 13, Fedora 44 and Fedora 45 decoy disks and fails on any read a plain soft-reboot does not
   make.

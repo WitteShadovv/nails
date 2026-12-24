@@ -48,9 +48,7 @@
 //! - [`unit_bus`]: a service's commands as PID 1 has them loaded, read over
 //!   D-Bus.
 
-pub mod carry;
 pub mod crash;
-pub mod decoy_mounts;
 pub mod disk_guard;
 pub mod emergency;
 pub mod fence;
@@ -58,7 +56,6 @@ pub mod fence_bpf;
 pub mod fence_kernel;
 pub mod fence_stack;
 pub mod fresh_pids;
-pub mod guard_policy;
 pub mod kernel_helpers;
 pub mod kill;
 pub mod logind;
@@ -77,7 +74,6 @@ pub mod skips;
 pub mod switch_refusal;
 pub mod tail;
 pub mod transition;
-pub mod unit_bus;
 pub mod utab;
 
 // Moved to nails-sys with the other leaf modules; their old paths stay.

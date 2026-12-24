@@ -73,7 +73,6 @@ claim: the threat model describes the soft-reboot session only.
 | [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, and the tests that need root. |
 | [Testing strategy](testing-strategy.md) | Which test tier covers what, and the mock policy. |
 | [Try NAILS in a virtual machine](try-it.md) | Running a whole session in the project's own VM tests, and what a VM run does and does not show. |
-| [NixOS VM tests](../nix/e2e-tests/README.md) | Running, writing and sharding the NixOS VM tests, and the Debian, Ubuntu, Fedora and Arch tests. |
 | [Kexec harness](../nix/kexec-tests/README.md) | The VM cells that test the kexec preview. |
 | [Claims register](claims.toml) | Each security claim in the scanned docs and the test or other proof that backs it. `just claims-check` holds the two together. |
 | [CI and release automation](ci.md) | Every workflow and job, the gate, the caches and the release workflow. |

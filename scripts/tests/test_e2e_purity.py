@@ -43,7 +43,7 @@ class PurityTest(unittest.TestCase):
 
     def test_scan_covers_the_vm_configuration(self) -> None:
         self.assertIn(
-            REPO_ROOT / "nix" / "e2e-tests" / "lib" / "vm-config.nix", flake_nix_files()
+            REPO_ROOT / "nix" / "kexec-tests" / "hidden-system.nix", flake_nix_files()
         )
 
     def test_scan_finds_impure_builtins_outside_comments(self) -> None:

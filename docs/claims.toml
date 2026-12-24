@@ -1174,8 +1174,8 @@ id = "rm-requirements-list-refused-setups"
 doc = "README.md"
 anchor = "list the kernel, filesystems and tools the soft-reboot entry needs, and the setups it refuses"
 kind = "rust-test"
-proof = ["nails-platform/src/platform/detect.rs::non_systemd_pid1_refuses", "nails-session/src/session/checks_tests.rs::an_old_systemd_is_refused_with_how_the_host_upgrades"]
-note = "A pointer to docs/using-nails.md#requirements, whose refusals have rows of their own (rd-*). The two tests show two of the refusals the list names, not that the list is complete."
+proof = ["nails-platform/src/platform/detect.rs::non_systemd_pid1_refuses"]
+note = "A pointer to docs/using-nails.md#requirements, whose refusals have rows of their own (rd-*). The test shows one of the refusals the list names, not that the list is complete."
 
 [[claim]]
 id = "rd-no-warranty"

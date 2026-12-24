@@ -35,8 +35,8 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    `actions/runs/<ID>`) for one on GitHub's hosted runners. Run
    `scripts/render-terminal-svg.py --all docs/assets/screenshots` and commit the captures with
    their SVGs. [docs/assets/README.md](docs/assets/README.md) has the details. The README's
-   animation and window screenshot (`docs/media/`) come from the `media-readme-demo` VM test:
-   make them again as [docs/media/README.md](docs/media/README.md) says.
+   animation and window screenshot (`docs/media/`) came from a VM test of the soft-reboot
+   engine, which is gone: [docs/media/README.md](docs/media/README.md) says how they were made.
 3. **Write the changelog.** In `CHANGELOG.md`, rename `## [Unreleased]` to
    `## [X.Y.Z] - YYYY-MM-DD` and open a new, empty `## [Unreleased]` above it. That section
    becomes the release notes word for word, so write it for users.

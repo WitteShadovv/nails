@@ -1,0 +1,8 @@
+# <name> <device> <key> <options>
+cryptroot UUID=0a1b2c3d-0000-4000-8000-000000000001 none luks,discard
+cryptswap /dev/disk/by-partuuid/7f-02 /dev/urandom swap,cipher=aes-xts-plain64,size=512
+backup PARTUUID=7f-03 /etc/keys/backup.key luks,noauto,nofail
+vault /dev/sdb - tcrypt-hidden
+data LABEL=data
+box /home/alice/box.img none tcrypt,veracrypt
+media LABEL="My Media" none luks

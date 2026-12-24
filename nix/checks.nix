@@ -1,6 +1,6 @@
 # Lint gates for `nix flake check`. Each check reads only source files, so the
 # whole gate takes seconds on a warm store. The VM tests are deliberately not
-# here (they live under legacyPackages.x86_64-linux.e2e), and the Rust gate
+# here (they live under legacyPackages.x86_64-linux.kexec), and the Rust gate
 # stays cargo-native in CI.
 {
   pkgs,
@@ -8,7 +8,6 @@
   nails-release,
   nails-gui-bundle,
   guiFontsConf,
-  e2eMetadata,
   distroImages,
   kexecTests,
 }:
@@ -46,15 +45,9 @@ let
       touch "$out"
     '';
 
-  e2eMetadataJson = pkgs.writeText "e2e-metadata.json" (builtins.toJSON e2eMetadata);
-
-  # The whole distribution table, and the derivation path of a minimal VM test
-  # for every entry, serialised to one file. Writing it forces evaluation of
-  # each entry (the schema assertions in images.nix) and of each entry's image
-  # seam -- the hash-pinned fetch and nix-vm-test prepare for Fedora and Arch
-  # among them -- so a malformed entry or a broken seam fails here, at eval,
-  # with no VM built. The Debian and Ubuntu derivations are evaluated but not
-  # rebuilt, which is what keeps them byte-identical across this change.
+  # The whole distribution table, serialised to one file. Writing it forces
+  # evaluation of each entry (the schema assertions in images.nix), so a
+  # malformed entry fails here, at eval, with no VM built.
   distroImagesJson = pkgs.writeText "distro-images.json" (builtins.toJSON distroImages);
 
   # The derivation path of every piece of the kexec harness: the hidden
@@ -183,7 +176,7 @@ in
   # unrelated edits.
   nails-source = pkgs.runCommandLocal "nails-source" { } ''
     actual=$(cd ${nails.src} && LC_ALL=C ls -A)
-    expected=$(printf '%s\n' .cargo Cargo.lock Cargo.toml nails-api nails-base nails-cli nails-core nails-enter nails-fence nails-forensics nails-init nails-kexec nails-oracle nails-platform nails-session nails-sys nails-teardown nails-tripwire rust-toolchain.toml)
+    expected=$(printf '%s\n' .cargo Cargo.lock Cargo.toml nails-api nails-base nails-cli nails-core nails-enter nails-fence nails-forensics nails-init nails-kexec nails-oracle nails-platform nails-sys nails-teardown nails-tripwire rust-toolchain.toml)
     if [ "$actual" != "$expected" ]; then
       printf 'nails source holds:\n%s\nexpected exactly:\n%s\n' "$actual" "$expected" >&2
       exit 1
@@ -318,23 +311,17 @@ in
   # the path filters must cover), the justfile (the in-diff mutation lane's
   # plan must list with the cargo-mutants options its shards test with, its
   # shards take their time box, and the kani recipe must judge what Kani
-  # reports as its docs say), and the E2E metadata sources the shard
-  # planner's tests scan (default.nix, the tests tree and the checked-in
-  # weights) and the helper library and batched scenarios the E2E
-  # synchronisation lint scans, the distribution tier, whose Nix files say
-  # what the path filter of distro-e2e.yml must cover, and the kexec lane's
-  # cells, which ci/kexec.py plans from. git is a tool because
-  # changes.py shells out to it and its tests (those of distro-e2e.yml's choice
-  # of suites too) build throwaway repositories, e2fsprogs and btrfs-progs
+  # reports as its docs say), the distribution image table and the test
+  # image builders, which ci/distro_images.py and ci/test_images.py read, and
+  # the kexec lane's cells, which ci/kexec.py plans from. git is a tool because
+  # changes.py shells out to it and its tests (those of kexec.yml's choice of
+  # cells too) build throwaway repositories, e2fsprogs and btrfs-progs
   # because the oracle's free-space planting is tested on ext4 and btrfs images
   # it makes and checks, util-linux, sleuthkit and dosfstools because the
   # oracle's choice of how to compare each partition of a disk is tested on GPT
   # disk images it builds, jq because the tests run the script of ci.yml's
   # gate job, which reads the results of the jobs with it, and the oracle's
-  # merge of the controls a producer of images planted, and gawk because
-  # the row flip of the distribution tier's test-only build that admits a
-  # family (nix/distro-tests/lib/admit-row.awk) is tested on the family table
-  # itself, nails-platform's family.rs.
+  # merge of the controls a producer of images planted.
   ci-python = lint "ci-python" {
     files = fs.unions [
       # The claims register's test reads the documents and every test it
@@ -352,19 +339,12 @@ in
       ../docs/ci.md
       ../.github/workflows
       ./distro-tests
-      ./e2e-tests/default.nix
-      ./e2e-tests/lib
-      ./e2e-tests/tests
-      ./e2e-tests/scenarios
-      ./e2e-tests/shard-durations.json
       ./kexec-tests/cells.json
-      ../nails-platform/src/platform/family.rs
     ];
     tools = [
       python
       pkgs.ruff
       pkgs.mypy
-      pkgs.gawk
       pkgs.git
       pkgs.e2fsprogs
       pkgs.btrfs-progs
@@ -383,38 +363,10 @@ in
     '';
   };
 
-  # The host-side disk-image forensics parser module and its unit tests. These
-  # run in the fast lane (no VM, no root) against tool output captured once under
-  # fixtures/forensics, so the parsers the VM forensic tests depend on cannot
-  # drift unnoticed.
-  e2e-disk-forensics = lint "e2e-disk-forensics" {
-    files = fs.unions [
-      ./e2e-tests/lib/disk_forensics.py
-      ./e2e-tests/lib/records.py
-      ./e2e-tests/lib/tests
-      ./e2e-tests/fixtures/forensics
-      ./e2e-tests/fixtures/indicators.json
-      ../pyproject.toml
-    ];
-    tools = [
-      python
-      pkgs.ruff
-      pkgs.mypy
-    ];
-    script = ''
-      export HOME="$PWD"
-      python3 -m unittest discover -s nix/e2e-tests/lib/tests -t nix/e2e-tests/lib
-      ruff check nix/e2e-tests/lib
-      mypy nix/e2e-tests/lib/disk_forensics.py nix/e2e-tests/lib/records.py \
-        nix/e2e-tests/lib/tests/test_disk_forensics.py nix/e2e-tests/lib/tests/test_records.py
-    '';
-  };
-
-  # The in-VM helper package nails_e2e (nix/e2e-tests/py), lint and unit-tested
-  # host-side without a VM, the same fast lane as e2e-disk-forensics. The VM
-  # tests import the package through the driver's extraPythonPackages; this
-  # proves the helpers themselves stay correct, linted and typed on every
-  # `nix flake check`, not only when a VM test is assembled.
+  # The block-write oracle's core, nails_e2e (nix/e2e-tests/py), lint and
+  # unit-tested host-side without a VM. The kexec harness imports it; this
+  # proves it stays correct, linted and typed on every `nix flake check`, not
+  # only when a cell is assembled.
   e2e-helpers = lint "e2e-helpers" {
     files = fs.unions [
       ./e2e-tests/py
@@ -469,88 +421,6 @@ in
       ruff check nix/kexec-tests/py
       MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy \
         nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
-    '';
-  };
-
-  # The distribution scenarios' host-side helpers (nix/distro-tests/py), lint
-  # and unit-tested without a VM, the same fast lane as e2e-helpers. The smoke
-  # and refusal scenarios load distro_checks on the driver; this proves the pure
-  # rules they depend on -- the smoke scenario's mount-aware canary uppers,
-  # boot-filesystem read-back and overlay feature-option check, its swap and
-  # residue-baseline expectations and the btrfs logical scan
-  # (btrfs_scan), and the refusal scenario's listings, change comparison and
-  # journal search -- stay correct,
-  # linted and typed on every `nix flake check`, not only when a distro VM test
-  # runs. The probes load probe_facts the same way, for their queries and for the
-  # reading of their output into the fixture record, and the committed probe
-  # fixtures are checked against that record. The access-time scenarios load
-  # access_times to judge the reads, and run atime_walk in the guest. The
-  # scenarios that end a hidden session load power_off to follow its power-off
-  # with QEMU paused and to boot the kept disk again.
-  distro-checks = lint "distro-checks" {
-    files = fs.unions [
-      ./distro-tests/py
-      ./distro-tests/probe
-      ../pyproject.toml
-    ];
-    tools = [
-      python
-      pkgs.ruff
-      pkgs.mypy
-    ];
-    script = ''
-      export HOME="$PWD"
-      python3 -m unittest discover -s nix/distro-tests/py/tests -t nix/distro-tests/py
-      ruff check nix/distro-tests/py
-      MYPYPATH=nix/distro-tests/py mypy \
-        nix/distro-tests/py/access_times.py \
-        nix/distro-tests/py/arch_gate.py \
-        nix/distro-tests/py/atime_walk.py \
-        nix/distro-tests/py/btrfs_controls.py \
-        nix/distro-tests/py/btrfs_scan.py \
-        nix/distro-tests/py/distro_checks.py \
-        nix/distro-tests/py/fedora_gate.py \
-        nix/distro-tests/py/fedora_rpms.py \
-        nix/distro-tests/py/hook_reboot.py \
-        nix/distro-tests/py/power_off.py \
-        nix/distro-tests/py/probe_facts.py \
-        nix/distro-tests/py/selinux_gate.py \
-        nix/distro-tests/py/tests/test_access_times.py \
-        nix/distro-tests/py/tests/test_arch_gate.py \
-        nix/distro-tests/py/tests/test_btrfs_controls.py \
-        nix/distro-tests/py/tests/test_btrfs_scan.py \
-        nix/distro-tests/py/tests/test_distro_checks.py \
-        nix/distro-tests/py/tests/test_fedora_gate.py \
-        nix/distro-tests/py/tests/test_fedora_rpms.py \
-        nix/distro-tests/py/tests/test_hook_reboot.py \
-        nix/distro-tests/py/tests/test_power_off.py \
-        nix/distro-tests/py/tests/test_probe_facts.py \
-        nix/distro-tests/py/tests/test_selinux_gate.py
-    '';
-  };
-
-  # Guards the E2E suite against assertions that can never fail (the soft
-  # "Note:" branch). It reads only the test files, so it runs in seconds and
-  # never builds a VM. The rule it enforces lives in nix/e2e-tests/README.md.
-  e2e-soft-assertions = import ./e2e-tests/lint.nix {
-    inherit pkgs;
-    tests = ./e2e-tests/tests;
-    scenarios = ./e2e-tests/scenarios;
-  };
-
-  # Validates the checked-in shard weights against the timeouts the test
-  # derivations really use. Evaluating the metadata also runs the assertions
-  # in nix/e2e-tests/default.nix without building any VM test.
-  e2e-shard-weights = lint "e2e-shard-weights" {
-    files = fs.unions [
-      ../ci
-      ./e2e-tests/shard-durations.json
-    ];
-    tools = [ python ];
-    script = ''
-      python3 -m ci.e2e check \
-        --weights nix/e2e-tests/shard-durations.json \
-        --metadata ${e2eMetadataJson}
     '';
   };
 }
