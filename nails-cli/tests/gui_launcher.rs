@@ -62,7 +62,7 @@ impl Bundle {
         std::fs::write(
             &config,
             format!(
-                "hidden_volume_root = {:?}\nstate_file_path = {:?}\nshow_opsec_reminders = false\n",
+                "hidden_volume_root = {:?}\nstate_file_path = {:?}\n",
                 root.display().to_string(),
                 root.join("state.json").display().to_string()
             ),

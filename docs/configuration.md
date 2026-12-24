@@ -43,7 +43,8 @@ resolving links, or the file `--config` names. `activate`, `check`,
 `deactivate`, `emergency`, `status` and `init` never read it.
 
 You do not need this file. An old one keeps loading, so nothing breaks if it is
-still there. Its keys are listed so that you can see which still do something:
+still there. A key that nothing reads any more is left out with a warning
+([below](#keys-nothing-reads-any-more)):
 
 ```toml
 # the only key you may want: where the volume is, if nails is not on its top
@@ -76,8 +77,8 @@ command line would reach the decoy's journal.
 
 ### Keys
 
-Nested keys are written with dots: `persona.mode` is the `mode` key of the
-`[persona]` table.
+Nested keys are written with dots: `window.emergency` is the `emergency` key of
+the `[window]` table.
 
 <!-- BEGIN config-keys -->
 | Key | Type | Default | Effect |
@@ -85,19 +86,7 @@ Nested keys are written with dots: `persona.mode` is the `mode` key of the
 | `hidden_volume_root` | path | derived from the binary location | Read by `verify` and `config`. Root of the volume. Unset, it is the directory that holds the `nails` program (links resolved). Leave it unset, so the file keeps working when the volume is mounted somewhere else. See [Path rules](#path-rules). |
 | `state_file_path` | path | `<hidden_volume_root>/state.json` | Read by `verify`, which reports the state file of a release before 0.4.0 where one is left. Must lie inside `hidden_volume_root`. |
 | `log_path` | path | `<hidden_volume_root>/logs` | Read by `verify`, which looks there for old log files. Nothing writes a log there any more. Must lie inside `hidden_volume_root`. |
-| `minimum_space_mb` | integer (MB) | `500` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `rebuild_space_mb` | integer (MB) | `4096` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `show_opsec_reminders` | boolean | `true` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `nixos_flake` | string (flake reference) | unset | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `persona.mask_inherited` | list of entry names, or `["*"]` | `[]` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `persona.mode` | `"shared-home"` or `"fresh-home"` | `"shared-home"` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `backend_watch.auto_emergency` | boolean | `false` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `backend_watch.debounce_secs` | integer (seconds) | `15` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `backend_watch.enabled` | boolean | `true` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `backend_watch.poll_interval_secs` | integer (seconds) | `5` | No effect. A setting of releases before 0.4.0; only its form is checked. |
-| `session_mounts.alert` | boolean | `true` | No effect. A setting of releases before 0.4.0; only its form is checked. |
 | `session_mounts.read_only` | boolean | `false` | No effect on a session. `verify` still reads it, to tell a leftover of a release before 0.4.0 from an expected file. |
-| `sleep_policy.mode` | `"warn"`, `"block"` or `"teardown"` | `"warn"` | No effect. A setting of releases before 0.4.0; only its form is checked. |
 | `window.emergency` | `"poweroff"` or `"reboot"` | `"poweroff"` | No effect. A setting of releases before 0.4.0; only its form is checked. |
 <!-- END config-keys -->
 
@@ -106,3 +95,15 @@ The Key and Default columns are generated from the code, and
 disagree. After adding or changing a key, regenerate them with
 `NAILS_REGEN_CONFIG_DOCS=1 cargo test -p nails-core --test config_reference`
 and describe any new row.
+
+### Keys nothing reads any more
+
+These keys set up the session of the releases before 0.4.0, which was entered
+with a soft-reboot: `minimum_space_mb`, `rebuild_space_mb`,
+`show_opsec_reminders`, `nixos_flake`, `session_mounts.alert`, and every key of
+the tables `persona`, `backend_watch` and `sleep_policy`.
+
+A file that still has one is valid. The key has no effect, whatever its value,
+and each command that reads the file names it in a warning on stderr;
+`nails config validate --json` lists it under `retired`. `nails config unset
+KEY` takes it out of the file. `nails config set` refuses it.

@@ -59,7 +59,7 @@ EXAMPLES:
   nails config show                         Print the effective configuration
   nails config show --example               Print a commented example config
   nails config validate ./nails.toml        Strictly check a config file
-  nails config set persona.mode fresh-home  Change a key, keeping the comments
-  nails config unset nixos_flake            Remove a key, so its default applies
+  nails config set window.emergency reboot  Change a key, keeping the comments
+  nails config unset window.emergency       Remove a key, so its default applies
 
 ----- stderr -----

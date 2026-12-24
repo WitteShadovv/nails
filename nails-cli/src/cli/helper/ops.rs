@@ -130,13 +130,9 @@ impl Dispatch for Engine<'_> {
         };
         match op {
             Op::ConfigPath => config(self.config(), &ConfigCommand::Path),
-            Op::ConfigShow(ConfigShowArgs { nixos_flake }) => config(
-                self.config(),
-                &ConfigCommand::Show {
-                    example: false,
-                    nixos_flake,
-                },
-            ),
+            Op::ConfigShow(ConfigShowArgs {}) => {
+                config(self.config(), &ConfigCommand::Show { example: false })
+            }
             Op::ConfigValidate => config(self.config(), &ConfigCommand::Validate { path: None }),
             // In a session `nails` entered, its own emergency, and the
             // helper's power-off after it. Refused anywhere else: no other

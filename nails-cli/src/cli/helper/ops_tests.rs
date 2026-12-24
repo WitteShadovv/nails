@@ -62,16 +62,11 @@ fn the_config_operations_answer_with_the_config_envelopes() {
     assert_eq!(exit, ExitStatus::Ok);
     assert_eq!(valid["data"]["valid"], true);
 
-    let show = Op::ConfigShow(ConfigShowArgs {
-        nixos_flake: Some("/srv/cfg#host".to_string()),
-    });
+    let show = Op::ConfigShow(ConfigShowArgs {});
     let (exit, shown) = result(engine.run(show, events()));
     assert_eq!(exit, ExitStatus::Ok);
     assert_eq!(shown["command"], "config");
-    assert!(
-        shown["data"].to_string().contains("/srv/cfg#host"),
-        "{shown}"
-    );
+    assert_eq!(shown["data"]["exists"], true, "{shown}");
 }
 
 fn change(set: &[(&str, SettingValue)], unset: &[&str]) -> Op {
@@ -98,8 +93,8 @@ fn a_configuration_change_off_the_engines_volume_is_refused_and_holds_no_plan() 
     let env = RuntimeEnv::default();
     let mut engine = Engine::new(&env, Some(config.clone()));
     let op = change(
-        &[("persona.mode", SettingValue::Text("fresh-home".into()))],
-        &["nixos_flake"],
+        &[("window.emergency", SettingValue::Text("reboot".into()))],
+        &["log_path"],
     );
     let (exit, envelope) = result(engine.run(op, events()));
     assert_eq!(exit, ExitStatus::PreflightRefused, "{envelope}");
@@ -119,23 +114,26 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     let mut engine = Engine::new(&env, Some(config));
     for op in [
         change(
-            &[("persona.mod", SettingValue::Text("fresh-home".into()))],
+            &[("window.emergancy", SettingValue::Text("reboot".into()))],
             &[],
         ),
         change(
-            &[("minimum_space_mb", SettingValue::Text("2000".into()))],
+            &[(
+                "session_mounts.read_only",
+                SettingValue::Text("2000".into()),
+            )],
             &[],
         ),
-        change(&[("show_opsec_reminders", SettingValue::Integer(1))], &[]),
         change(
-            &[("persona.mode", SettingValue::Text("separate-user".into()))],
+            &[("session_mounts.read_only", SettingValue::Integer(1))],
+            &[],
+        ),
+        change(
+            &[("window.emergency", SettingValue::Text("halt".into()))],
             &[],
         ),
         change(&[], &["bogus"]),
-        change(
-            &[("persona.mask_inherited", SettingValue::List(Vec::new()))],
-            &[],
-        ),
+        change(&[("window.emergency", SettingValue::List(Vec::new()))], &[]),
     ] {
         let (exit, envelope) = result(engine.run(op.clone(), events()));
         assert_eq!(exit, ExitStatus::Usage, "{op:?}: {envelope}");
@@ -143,14 +141,11 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
         assert!(!engine.has_plan());
     }
     // No names at all is refused in the words `config set` has for none.
-    let op = change(
-        &[("persona.mask_inherited", SettingValue::List(Vec::new()))],
-        &[],
-    );
+    let op = change(&[("window.emergency", SettingValue::List(Vec::new()))], &[]);
     let (_, envelope) = result(engine.run(op, events()));
     assert_eq!(
         envelope["error"]["message"],
-        "`persona.mask_inherited` takes one or more entry names, or `*` for all"
+        "`window.emergency` takes one of `poweroff` or `reboot`"
     );
 }
 

@@ -16,10 +16,10 @@ Usage: nails config set [OPTIONS] <KEY> <VALUE>...
 
 Arguments:
   <KEY>
-          The key, as docs/configuration.md lists it (`persona.mode`)
+          The key, as docs/configuration.md lists it (`window.emergency`)
 
   <VALUE>...
-          The value; a list such as `persona.mask_inherited` takes one per entry
+          The value
 
 Options:
   -h, --help
@@ -64,13 +64,12 @@ WHAT IT CHANGES:
   of its volume writes only once the file names that volume's mount point as
   hidden_volume_root, and no edit moves that key away. The entry (activate,
   check, deactivate, emergency, status, init) does not read this file: only
-  `verify` and `config` do, so most keys, those of the soft-reboot engine,
-  change nothing.
+  `verify` and `config` do. A key that nothing reads any more is left out
+  with a warning; `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set persona.mode fresh-home
-  nails config set minimum_space_mb 2000
-  nails config set persona.mask_inherited dropbox syncthing.service
-  nails config unset persona.mode nixos_flake
+  nails config set window.emergency reboot
+  nails config set log_path /mnt/data/logs
+  nails config unset window.emergency log_path
 
 ----- stderr -----

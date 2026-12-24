@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::loading::parse_config_file;
-use super::types::{CONFIG_KEYS, CliOverrides, Config};
+use super::types::{CONFIG_KEYS, Config};
 use crate::error::{NailsError, Result};
 
 /// Where an effective configuration value came from.
@@ -26,8 +26,6 @@ pub enum ValueSource {
     Default,
     /// Set in the configuration file.
     File,
-    /// Set by a command-line flag.
-    Cli,
     /// Computed: the hidden volume root from the binary location, or a path
     /// placed under the hidden volume root.
     Derived,
@@ -38,7 +36,6 @@ impl fmt::Display for ValueSource {
         f.write_str(match self {
             Self::Default => "default",
             Self::File => "file",
-            Self::Cli => "cli",
             Self::Derived => "derived",
         })
     }
@@ -58,7 +55,7 @@ pub struct LoadedConfig {
     /// Whether that file existed (and was therefore parsed).
     pub file_found: bool,
     file_keys: BTreeSet<String>,
-    cli_keys: BTreeSet<&'static str>,
+    retired: Vec<String>,
 }
 
 impl LoadedConfig {
@@ -69,7 +66,8 @@ impl LoadedConfig {
     /// `NailsError::ConfigNotFound` when the file does not exist,
     /// `NailsError::IoError` when it cannot be read (with the error's kind, so
     /// a caller can tell a permission problem from the others), otherwise
-    /// `NailsError::ConfigError` as described on [`Config::load`].
+    /// `NailsError::ConfigError` as described on [`Config::load`]. A key that
+    /// nothing reads any more is no error: a warning names it.
     pub fn load(path: &Path) -> Result<Self> {
         let contents = std::fs::read_to_string(path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -80,7 +78,11 @@ impl LoadedConfig {
                 NailsError::io(path, e)
             }
         })?;
-        Self::parse(path, &contents)
+        let loaded = Self::parse(path, &contents)?;
+        if !loaded.retired.is_empty() {
+            tracing::warn!("{}", super::retired::warning(path, &loaded.retired));
+        }
+        Ok(loaded)
     }
 
     /// Check `contents` as the file at `path`, strictly: what [`load`](Self::load)
@@ -99,7 +101,7 @@ impl LoadedConfig {
             path: path.to_path_buf(),
             file_found: true,
             file_keys: parsed.keys,
-            cli_keys: BTreeSet::new(),
+            retired: parsed.retired,
         })
     }
 
@@ -130,24 +132,20 @@ impl LoadedConfig {
             path: path.to_path_buf(),
             file_found: false,
             file_keys: BTreeSet::new(),
-            cli_keys: BTreeSet::new(),
+            retired: Vec::new(),
         }
     }
 
-    /// Apply command-line overrides and record them as the source of the
-    /// values they replace.
-    pub fn apply_cli_overrides(&mut self, overrides: &CliOverrides) {
-        self.config.apply_cli_overrides(overrides);
-        self.cli_keys.extend(overrides.overridden_keys());
+    /// The keys the file has that nothing reads any more.
+    pub fn retired(&self) -> &[String] {
+        &self.retired
     }
 
     /// Where the value of `key` came from: a top-level key, or a key of a
     /// table written `table.key`, which comes from the file only where the
     /// file sets that key itself.
     pub fn source(&self, key: &str) -> ValueSource {
-        if self.cli_keys.contains(key) {
-            ValueSource::Cli
-        } else if self.file_keys.contains(key) {
+        if self.file_keys.contains(key) {
             ValueSource::File
         } else if DERIVED_KEYS.contains(&key) {
             ValueSource::Derived

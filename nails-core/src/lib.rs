@@ -73,7 +73,7 @@ pub use nails_base::{kernel_fixtures, test_path, test_support};
 #[cfg(test)]
 mod fuzz;
 
-pub use config::{CliOverrides, Config, ConfigBuilder, LoadedConfig, ValueSource};
+pub use config::{Config, ConfigBuilder, LoadedConfig, ValueSource};
 pub use error::{IoResultExt, NailsError, Result};
 pub use filesystem::{Filesystem, RealFilesystem};
 #[cfg(any(test, feature = "test-support"))]

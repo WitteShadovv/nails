@@ -123,7 +123,7 @@ pub mod kernel_fixtures;
 pub use artifacts::{
     ARTIFACTS, Artifact, ArtifactKind, ArtifactScope, ArtifactSeverity, indicators_json,
 };
-pub use config::{CliOverrides, Config, ConfigBuilder, LoadedConfig, ValueSource};
+pub use config::{Config, ConfigBuilder, LoadedConfig, ValueSource};
 pub use error::{IoResultExt, NailsError, Result};
 pub use filesystem::{Filesystem, RealFilesystem};
 #[cfg(any(test, feature = "test-support"))]

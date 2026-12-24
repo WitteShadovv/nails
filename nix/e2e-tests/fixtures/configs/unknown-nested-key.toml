@@ -1,5 +1,5 @@
-# A misspelt key inside a table ("enable" for "enabled") is rejected too.
+# A misspelt key inside a table ("read_onli" for "read_only") is rejected too.
 hidden_volume_root = "/mnt/data"
 
-[backend_watch]
-enable = false
+[session_mounts]
+read_onli = false

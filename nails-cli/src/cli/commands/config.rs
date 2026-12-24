@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use nails_core::{CliOverrides, Config, LoadedConfig, NailsError};
+use nails_core::{Config, LoadedConfig, NailsError};
 use serde::Serialize;
 use serde_json::json;
 
@@ -156,12 +156,7 @@ fn run(config_override: Option<&Path>, command: &ConfigCommand, json: bool) -> O
             stderr: String::new(),
         },
         ConfigCommand::Show { example: true, .. } => Outcome::ok(Config::example_config()),
-        ConfigCommand::Show { nixos_flake, .. } => {
-            let overrides = CliOverrides {
-                nixos_flake: nixos_flake.clone(),
-            };
-            show(config_override, json, &overrides)
-        }
+        ConfigCommand::Show { .. } => show(config_override, json),
         ConfigCommand::Validate { path } => validate(config_override, path.as_deref(), json),
         ConfigCommand::Set { key, values } => {
             printed(super::config_edit::set(config_override, key, values, json))
@@ -198,8 +193,8 @@ fn path(config_override: Option<&Path>, json: bool) -> Outcome {
     Outcome::ok(format!("{} ({status})\n", path.display()))
 }
 
-fn show(config_override: Option<&Path>, json: bool, overrides: &CliOverrides) -> Outcome {
-    let loaded = match nails_core::app::config_view(config_override, overrides) {
+fn show(config_override: Option<&Path>, json: bool) -> Outcome {
+    let loaded = match nails_core::app::config_view(config_override) {
         Ok(loaded) => loaded,
         Err(error) if json => return json_load_error(&error, "config show", EXIT_CONFIG_ERROR),
         Err(error) => return Outcome::load_error(&error, "config show"),
@@ -230,9 +225,11 @@ fn validate(config_override: Option<&Path>, explicit: Option<&Path>, json: bool)
         None => "config validate".to_string(),
     };
     match LoadedConfig::load(&path) {
-        Ok(_) if json => Outcome::ok(envelope_line(
-            json!({ "path": path.display().to_string(), "valid": true }),
-        )),
+        Ok(loaded) if json => Outcome::ok(envelope_line(json!({
+            "path": path.display().to_string(),
+            "valid": true,
+            "retired": loaded.retired(),
+        }))),
         Ok(_) => Outcome::ok(format!("{}: valid\n", path.display())),
         Err(error) if json => json_load_error(&error, &command, EXIT_CONFIG_ERROR),
         Err(error) => Outcome::load_error(&error, &command),
@@ -260,10 +257,7 @@ mod tests {
     }
 
     fn show_command() -> ConfigCommand {
-        ConfigCommand::Show {
-            example: false,
-            nixos_flake: None,
-        }
+        ConfigCommand::Show { example: false }
     }
 
     #[test]
@@ -308,51 +302,52 @@ mod tests {
 
     #[test]
     fn show_renders_annotated_toml() {
-        let file = write_config("minimum_space_mb = 750\n");
+        let file = write_config("[window]\nemergency = \"reboot\"\n");
         let outcome = run(Some(file.path()), &show_command(), false);
 
         assert_eq!(outcome.code, 0, "{outcome:?}");
-        assert!(outcome.stdout.contains("minimum_space_mb = 750  # file"));
-        assert!(
-            outcome
-                .stdout
-                .contains("show_opsec_reminders = true  # default")
-        );
+        assert!(outcome.stdout.contains("# window: file"));
+        assert!(outcome.stdout.contains("# session_mounts: default"));
         assert!(outcome.stdout.contains("hidden_volume_root = "));
         assert!(outcome.stdout.contains("# derived"));
     }
 
     #[test]
-    fn show_marks_cli_overrides() {
-        let file = write_config("nixos_flake = \"/a#b\"\n");
-        let outcome = run(
-            Some(file.path()),
-            &ConfigCommand::Show {
-                example: false,
-                nixos_flake: Some("/c#d".to_string()),
-            },
-            true,
-        );
+    fn show_json_is_one_line_with_the_sources() {
+        let file = write_config("[window]\nemergency = \"reboot\"\n");
+        let outcome = run(Some(file.path()), &show_command(), true);
         let data = envelope_data(&outcome.stdout);
 
         // The config view is the envelope's data; one line, not pretty-printed.
         assert_eq!(outcome.stdout.trim().lines().count(), 1, "{outcome:?}");
-        assert_eq!(data["config"]["nixos_flake"], "/c#d");
-        assert_eq!(data["sources"]["nixos_flake"], "cli");
-        assert_eq!(data["sources"]["minimum_space_mb"], "default");
+        assert_eq!(data["config"]["window"]["emergency"], "reboot");
+        assert_eq!(data["sources"]["window.emergency"], "file");
+        assert_eq!(data["sources"]["session_mounts"], "default");
         assert_eq!(data["exists"], true);
+    }
+
+    /// A file of an older release still loads: nothing it sets for the old
+    /// session blocks a command, and `config validate` names it.
+    #[test]
+    fn a_file_with_retired_keys_shows_and_validates() {
+        let file = write_config("nixos_flake = \"/a#b\"\n[persona]\nmode = \"fresh-home\"\n");
+        let outcome = run(Some(file.path()), &show_command(), false);
+        assert_eq!(outcome.code, 0, "{outcome:?}");
+        assert!(!outcome.stdout.contains("persona"), "{outcome:?}");
+        let validate = ConfigCommand::Validate { path: None };
+        let outcome = run(Some(file.path()), &validate, true);
+        assert_eq!(outcome.code, 0, "{outcome:?}");
+        let data = envelope_data(&outcome.stdout);
+        assert_eq!(data["valid"], true);
+        assert_eq!(
+            data["retired"],
+            serde_json::json!(["persona.mode", "nixos_flake"])
+        );
     }
 
     #[test]
     fn show_example_prints_the_example() {
-        let outcome = run(
-            None,
-            &ConfigCommand::Show {
-                example: true,
-                nixos_flake: None,
-            },
-            false,
-        );
+        let outcome = run(None, &ConfigCommand::Show { example: true }, false);
 
         assert_eq!(outcome.code, 0);
         assert_eq!(outcome.stdout, Config::example_config());
@@ -360,17 +355,17 @@ mod tests {
 
     #[test]
     fn show_rejects_invalid_config() {
-        let file = write_config("[backend_watch]\nenable = true\n");
+        let file = write_config("[session_mounts]\nread_onli = true\n");
         let outcome = run(Some(file.path()), &show_command(), false);
 
         assert_eq!(outcome.code, EXIT_CONFIG_ERROR);
         assert!(outcome.stdout.is_empty());
-        assert!(outcome.stderr.contains("did you mean `enabled`?"));
+        assert!(outcome.stderr.contains("did you mean `read_only`?"));
     }
 
     #[test]
     fn show_json_reports_error_on_stdout() {
-        let file = write_config("[backend_watch]\nenable = true\n");
+        let file = write_config("[session_mounts]\nread_onli = true\n");
         let outcome = run(Some(file.path()), &show_command(), true);
 
         assert_eq!(outcome.code, EXIT_CONFIG_ERROR, "{outcome:?}");
@@ -386,7 +381,7 @@ mod tests {
             value["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("did you mean `enabled`?"),
+                .contains("did you mean `read_only`?"),
             "{outcome:?}"
         );
     }
@@ -411,7 +406,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_unknown_key_with_hint() {
-        let file = write_config("nixos_flak = \"/a#b\"\n");
+        let file = write_config("log_pth = \"/a\"\n");
         let outcome = run(
             None,
             &ConfigCommand::Validate {
@@ -422,7 +417,7 @@ mod tests {
 
         assert_eq!(outcome.code, EXIT_CONFIG_ERROR);
         assert!(outcome.stderr.starts_with("error: invalid config "));
-        assert!(outcome.stderr.contains("did you mean `nixos_flake`?"));
+        assert!(outcome.stderr.contains("did you mean `log_path`?"));
         assert_eq!(outcome.stderr.lines().count(), 1);
     }
 
@@ -487,14 +482,7 @@ mod tests {
 
     #[test]
     fn show_example_refuses_json() {
-        let outcome = run(
-            None,
-            &ConfigCommand::Show {
-                example: true,
-                nixos_flake: None,
-            },
-            true,
-        );
+        let outcome = run(None, &ConfigCommand::Show { example: true }, true);
 
         assert_eq!(outcome.code, EXIT_USAGE);
         // The refusal is one error envelope on stdout, not a line on stderr.

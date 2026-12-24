@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 
-use super::persona::PersonaConfig;
 use super::types::{Config, DEFAULT_HIDDEN_VOLUME_ROOT, get_default_hidden_volume_root};
 
 /// Derive hidden volume root from binary location
@@ -117,18 +116,6 @@ pub(super) fn default_state_file_path() -> PathBuf {
     PathBuf::from(DEFAULT_HIDDEN_VOLUME_ROOT).join("state.json")
 }
 
-pub(super) fn default_minimum_space_mb() -> u64 {
-    500
-}
-
-pub(super) fn default_rebuild_space_mb() -> u64 {
-    4096
-}
-
-pub(super) fn default_show_opsec_reminders() -> bool {
-    true
-}
-
 pub(super) fn default_log_path() -> PathBuf {
     // Replaced by `{hidden_volume_root}/logs` when a config file omits it
     PathBuf::from(DEFAULT_HIDDEN_VOLUME_ROOT).join("logs")
@@ -145,16 +132,9 @@ impl Default for Config {
         Self {
             hidden_volume_root: hidden_root.clone(),
             state_file_path: hidden_root.join("state.json"),
-            minimum_space_mb: default_minimum_space_mb(),
-            rebuild_space_mb: default_rebuild_space_mb(),
-            show_opsec_reminders: default_show_opsec_reminders(),
             log_path: hidden_root.join("logs"), // Derived from hidden_volume_root
             loaded_config_path: None,
-            persona: PersonaConfig::default(),
-            backend_watch: super::backend_watch::BackendWatchConfig::default(),
             session_mounts: super::session_mounts::SessionMountsConfig::default(),
-            nixos_flake: None,
-            sleep_policy: super::types::SleepPolicyConfig::default(),
             window: super::window::WindowConfig::default(),
         }
     }

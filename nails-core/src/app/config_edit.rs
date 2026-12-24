@@ -51,7 +51,9 @@ use crate::hidden_root::{
 };
 use crate::{Filesystem, LoadedConfig, NailsError, RealFilesystem};
 
-pub use crate::config::edit::{Edit, Kind, SETTINGS, Setting, Value, setting, unknown_key};
+pub use crate::config::edit::{
+    Edit, Kind, RETIRED, SETTINGS, Setting, Value, retired, setting, unknown_key,
+};
 
 /// The largest `nails.toml` an edit reads.
 pub const MAX_FILE_BYTES: usize = 1 << 20;

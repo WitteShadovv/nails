@@ -344,7 +344,6 @@ pub fn decode_request(line: &[u8]) -> Result<Request, DecodeError> {
 pub fn validate(op: &Op) -> Result<(), String> {
     match op {
         Op::Hello(hello) => valid_engine(&hello.engine),
-        Op::ConfigShow(args) => valid_flake(args.nixos_flake.as_deref()),
         Op::Emergency(args) => conflict(args.poweroff && args.reboot, "--poweroff", "--reboot"),
         Op::Verify(args) => valid_verify(args),
         Op::ConfigEditPlan(args) => valid_config_edit(args),
@@ -360,6 +359,7 @@ pub fn validate(op: &Op) -> Result<(), String> {
         | Op::SessionEnd
         | Op::SessionMedia
         | Op::ConfigPath
+        | Op::ConfigShow(ConfigShowArgs {})
         | Op::ConfigValidate => Ok(()),
     }
 }
@@ -478,15 +478,6 @@ fn valid_engine(engine: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-fn valid_flake(flake: Option<&str>) -> Result<(), String> {
-    match flake {
-        Some(flake) if flake.is_empty() || flake.chars().any(char::is_control) => {
-            Err("the flake reference is not empty and holds no control character".to_string())
-        }
-        _ => Ok(()),
-    }
 }
 
 /// The longest kernel release `--kernel` takes.

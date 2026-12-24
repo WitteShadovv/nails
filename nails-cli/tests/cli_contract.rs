@@ -113,7 +113,7 @@ impl Harness {
                 "hidden_volume_root = {root:?}\n\
                  state_file_path = {state:?}\n\
                  log_path = {log:?}\n\
-                 show_opsec_reminders = false\n",
+",
                 root = hidden_root.display().to_string(),
                 state = state_path.display().to_string(),
                 log = log_path.display().to_string(),

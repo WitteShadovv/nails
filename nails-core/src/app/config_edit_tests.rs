@@ -63,8 +63,10 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// A setting, or a retired key: the writer edits a file alike for both, and
+/// the retired ones hold every kind.
 fn key(name: &str) -> &'static Setting {
-    setting(name).unwrap()
+    setting(name).or_else(|| retired(name)).unwrap()
 }
 
 fn set(name: &str, value: Value) -> Edit {
@@ -240,7 +242,7 @@ fn a_value_the_loader_refuses_leaves_the_file_byte_for_byte() {
 #[test]
 fn a_file_the_loader_refuses_is_named_in_its_words() {
     let (_dir, config, gate) = volume();
-    std::fs::write(&config, "nixos_flak = \"/x#y\"\n").unwrap();
+    std::fs::write(&config, "log_pth = \"/x\"\n").unwrap();
     let failure = edit_with(
         &gate,
         Some(&config),
@@ -248,11 +250,11 @@ fn a_file_the_loader_refuses_is_named_in_its_words() {
     )
     .unwrap_err();
     assert!(
-        failure.message().contains("did you mean `nixos_flake`?"),
+        failure.message().contains("did you mean `log_path`?"),
         "{}",
         failure.message()
     );
-    assert_eq!(read(&config), "nixos_flak = \"/x#y\"\n");
+    assert_eq!(read(&config), "log_pth = \"/x\"\n");
 
     std::fs::write(&config, "minimum_space_mb = \n").unwrap();
     let failure = edit_with(
@@ -402,18 +404,18 @@ fn concurrent_edits_all_land() {
     });
     let text = read(&config);
     assert!(text.starts_with("# Shared by every writer.\n"), "{text}");
-    let loaded = LoadedConfig::parse(&config, &text).unwrap().into_config();
-    assert_eq!(loaded.minimum_space_mb, 1000);
-    assert_eq!(loaded.rebuild_space_mb, 9000);
-    assert!(!loaded.show_opsec_reminders);
-    assert_eq!(loaded.persona.mode, crate::config::PersonaMode::FreshHome);
-    assert!(!loaded.backend_watch.enabled);
-    assert_eq!(loaded.backend_watch.debounce_secs, 40);
-    assert!(!loaded.session_mounts.alert);
-    assert_eq!(
-        loaded.sleep_policy.mode,
-        crate::config::SleepPolicyMode::Teardown
-    );
+    LoadedConfig::parse(&config, &text).unwrap();
+    let file: toml::Value = toml::from_str(&text).unwrap();
+    for edit in &edits {
+        let Edit::Set(setting, value) = edit else {
+            unreachable!("every edit sets")
+        };
+        let held = match setting.table() {
+            None => &file[setting.name()],
+            Some(table) => &file[table][setting.name()],
+        };
+        assert_eq!(held, &value.to_toml(), "{}", setting.key);
+    }
     let names: Vec<String> = std::fs::read_dir(config.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
