@@ -262,7 +262,7 @@ DISTROS: dict[str, dict[str, object]] = {
         # both off (gssproxy masked: the NFS units pull it in), for a copy
         # with no failed unit. tuned and
         # tuned-ppd log to the system disk, which activate refuses
-        # (system-persistence): masked, as its remedy says. cupsd rewrites a
+        # (decoy-persistence): masked, as its remedy says. cupsd rewrites a
         # desktop's printer-event subscriptions on its own, which the setup
         # window would count against the clone: stopped. The desktop's
         # plocate would index the volume (locate-database): removed, as the

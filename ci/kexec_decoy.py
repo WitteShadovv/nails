@@ -100,16 +100,6 @@ def report(output: str) -> dict[str, list[Line]]:
     return out
 
 
-def shown(name: str) -> str:
-    """A kept check's name as ``activate`` prints it: checks.rs's ``PLAIN``
-    replaces the words that would name what the entry is for."""
-    return (
-        name.replace("hidden-volume", "volume")
-        .replace("decoy", "system")
-        .replace("nails", "this program")
-    )
-
-
 @dataclass(frozen=True)
 class Fault:
     """Something wrong with the decoy, and what the program says of it."""
@@ -297,7 +287,7 @@ def activate_wrong(output: str, left: tuple[Fault, ...]) -> list[str]:
     wrong = []
     if status(output) in (0, -1):
         wrong.append(f"activate ended={status(output)}, want a failure")
-    names = {shown(fault.check) for fault in left}
+    names = {fault.check for fault in left}
     last = re.search(r"refused by (.*) \(kept-check\)", output)
     refused = set(last[1].split(", ")) if last else set()
     if refused != names:
@@ -496,7 +486,7 @@ RECORDED = r"sudo is set to record this terminal \([^)\n]*log_output[^)\n]*\); [
 ALONE = {
     "check": rf"refused +terminal-recorded: {RECORDED}\n +fix: [^\n]+\n"
     r"Not ready: 1 refused, 0 not checked\.[^\n]*",
-    "activate": rf"{RECORDED} \(terminal-recorded\)",
+    "activate": rf"{RECORDED} \(terminal-recorded\)\n +fix: [^\n]+",
 }
 
 

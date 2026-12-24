@@ -60,6 +60,9 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
     ] {
         assert_eq!(refusal(verb), Some("core-dump"));
     }
+    // Said before the terminal is known not to be recorded.
+    let text = dump_refusal(&Verb::Check, &error).expect("refused").text.to_ascii_lowercase();
+    assert_eq!(crate::checks::WITHHELD.iter().find(|word| text.contains(**word)), None);
     for verb in
         [Verb::Cancel, Verb::Deactivate, Verb::Emergency, Verb::Listen, Verb::Guard, Verb::Refence]
     {

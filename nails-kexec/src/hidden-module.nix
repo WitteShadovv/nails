@@ -10,7 +10,7 @@
 # switches root; the hook is a link to it. The user managers' timers.target
 # is masked here, where /run cannot reach it.
 #
-# `nails-kexec init` adds this module to the operator's own configuration, so
+# `nails init` adds this module to the operator's own configuration, so
 # every setting that configuration may make otherwise is forced. The file
 # systems are replaced as a whole: any other mount of the configuration (a
 # /boot or a /home of the decoy's) would be a decoy disk, which the fence
@@ -309,7 +309,7 @@ in
           };
         })
         {
-          # The session's quick endings: `nails-kexec listen` powers off on the
+          # The session's quick endings: `nails listen` powers off on the
           # chord (Ctrl+Alt+Backspace twice within two seconds) or a lid's
           # close, and on any error of its own, a keyboard or a lid it cannot
           # read among them. It writes no file; a device with neither that it

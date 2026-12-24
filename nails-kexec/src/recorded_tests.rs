@@ -109,8 +109,12 @@ fn every_text_is_one_line_with_a_remedy_and_no_withheld_word() {
     fs.mock_set_lookup_error("/etc/sudoers.d/nails", io::ErrorKind::PermissionDenied);
     texts.push(judge_settings(&fs, &Who::default()).expect_err("unreadable").text);
     assert!(texts.last().is_some_and(|text| text.contains("a file /etc/sudoers includes")));
-    for text in texts {
+    let fix = crate::readiness::remedy(ID).shown();
+    assert!(!fix.is_empty() && !fix.contains('\n'));
+    for text in &texts {
         assert!(!text.contains('\n') && text.contains("; "), "{text}");
+    }
+    for text in texts.into_iter().chain([fix.to_owned()]) {
         let lower = text.to_ascii_lowercase();
         let withheld = crate::checks::WITHHELD.iter().find(|word| lower.contains(**word));
         assert_eq!(withheld, None, "a withheld word in {text}");

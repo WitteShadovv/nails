@@ -870,7 +870,19 @@ fn a_name_from_another_user_is_shown_escaped() {
     refused.extend(judge_secrets(&[file]));
     refused.extend(judge_smartd(&[smartd], &[], &[]));
     refused.extend(judge_smartd(&[], &[format!("attrlog.{ESCAPE}")], &[]));
-    assert_eq!(refused.len(), 4);
+    let log = format!("/var/log/{ESCAPE}.journal");
+    let atop = proc_with(7, "atop", vec![fd(&log, 0o102001, Some(20))]);
+    refused.extend(judge_accounting(&[atop], &[], &[]));
+    let inputs = inputs(UNIX, NETLINK);
+    let journal = fd("socket:[101]", 0o2, None);
+    let reads = fd("/run/log/journal/ab/system.journal", 0o100000, Some(21));
+    for (held, id) in [(journal, "log-journal"), (reads, "log-syslog")] {
+        let logger = proc_with(8, "logger", vec![held, fd(&log, 0o102001, Some(20))]);
+        let found = judge_logs(&[logger], &inputs);
+        assert_eq!(ids(&found), [id]);
+        refused.extend(found);
+    }
+    assert_eq!(refused.len(), 7);
     for refusal in refused {
         assert!(!refusal.text.contains('\x1b'), "{:?}", refusal.text);
         assert!(refusal.text.contains("\\u{1b}[2Kx"), "{:?}", refusal.text);

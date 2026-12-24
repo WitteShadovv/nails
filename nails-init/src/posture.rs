@@ -49,7 +49,7 @@
 //! entry found is kept in `/run`, and the power-off hook clears an alarm
 //! the session set (`hook.rs`), and so does every other power-off of
 //! nails-init and the tripwire, and the quick endings and `emergency` of
-//! nails-kexec. The clear turns the alarm's interrupt off;
+//! `nails`. The clear turns the alarm's interrupt off;
 //! the time the session set stays in the clock's registers, and an alarm
 //! the entry found is not set again. Ends that run none of them
 //! (`systemctl poweroff -ff`, SysRq+O, a held power button)
@@ -99,7 +99,7 @@ JobTimeoutAction=poweroff-force
 /// The fence's revocation, for every family: udev only asks systemd for an
 /// instance of [`REFENCE_UNIT`] per disk or partition (never a loop, RAM,
 /// zram, device-mapper, md, optical, nbd or ZFS device, which `unfence`
-/// never opens). The instance starts with no process. `nails-kexec refence`
+/// never opens). The instance starts with no process. `nails refence`
 /// runs outside udevd's seccomp filter at the device's every `change` event
 /// (a changed medium, a changed size), which systemd passes on as a reload,
 /// and at its stop, which the device's own stop propagates to when the

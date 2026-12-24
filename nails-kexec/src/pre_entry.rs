@@ -328,7 +328,7 @@ fn logger(process: &Process, inputs: &Inputs) -> Option<(&'static str, String)> 
     let held = inputs.paths(process);
     let files = disk_files(process);
     let who = format!("{} (process {})", process.name.escape_debug(), process.pid);
-    let first = files.first().copied();
+    let first = files.first().map(|file| file.escape_debug());
     if held.contains(SYSLOG_SOCKET) {
         let text = format!("{who} takes the messages the journal forwards to a syslog daemon");
         return Some(("log-syslog", text));
@@ -521,10 +521,11 @@ pub fn judge_accounting(
 ) -> Option<Refusal> {
     let atop = || {
         processes.iter().filter(|p| is_atop(p)).find_map(|p| {
-            let file = disk_files(p).first().copied()?;
+            let files = disk_files(p);
+            let (name, file) = (p.name.escape_debug(), files.first()?.escape_debug());
             Some(format!(
-                "{} (process {}) keeps a dated list of the programs that ran on a disk ({file})",
-                p.name, p.pid
+                "{name} (process {}) keeps a dated list of the programs that ran on a disk ({file})",
+                p.pid
             ))
         })
     };

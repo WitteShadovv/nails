@@ -58,8 +58,8 @@ class ReportTest(unittest.TestCase):
 
     def test_activate_is_refused_by_exactly_the_faults_left(self) -> None:
         good = (
-            "system-persistence: refused: x\nswap: refused: y\n"
-            "refused by system-persistence, swap (kept-check)\n\nended=1\n"
+            "decoy-persistence: refused: x\nswap: refused: y\n"
+            "refused by decoy-persistence, swap (kept-check)\n\nended=1\n"
         )
         self.assertEqual(decoy.activate_wrong(good, (JOURNAL, SWAP)), [])
         self.assertTrue(decoy.activate_wrong(good, (SWAP,)))
@@ -77,11 +77,13 @@ class ReportTest(unittest.TestCase):
             "/etc/sudoers and /etc/sudoers.d, delete the records in "
             "/var/log/sudo-io (or iolog_dir), and run this in a new terminal"
         )
+        fix = (
+            "fix: take the setting the text names out of sudo's configuration, or "
+            "end the recording program, then use a new terminal\n"
+        )
         good = {
-            "activate": f"{text} (terminal-recorded)\n\nended=1\n",
-            "check": f"refused  terminal-recorded: {text}\n"
-            "         fix: take the setting the text names out of sudo's "
-            "configuration, or end the recording program, then use a new terminal\n"
+            "activate": f"{text} (terminal-recorded)\n  {fix}\nended=1\n",
+            "check": f"refused  terminal-recorded: {text}\n         {fix}"
             "Not ready: 1 refused, 0 not checked. Fix the first refusal, then "
             "check again.\n\nended=1\n",
         }
