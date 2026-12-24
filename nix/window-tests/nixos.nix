@@ -9,6 +9,8 @@
   parts,
   # A cell's desktop and whether the gate admits it (default.nix).
   cellOf,
+  # The Restart cells' disk with the hidden system (default.nix).
+  volume,
 }:
 let
   inherit (pkgs) lib;
@@ -84,6 +86,131 @@ let
     };
   };
 
+  # What every cell's decoy has beside its desktop.
+  decoy = {
+    virtualisation = {
+      memorySize = 4096;
+      cores = 2;
+      diskSize = 20480;
+    };
+    swapDevices = lib.mkForce [ ];
+    users.users.testuser = {
+      isNormalUser = true;
+      extraGroups = [ "wheel" ];
+      initialPassword = "test";
+    };
+    security.sudo.wheelNeedsPassword = false;
+    services = {
+      displayManager.autoLogin = {
+        enable = true;
+        user = "testuser";
+      };
+      journald.settings.Journal.Storage = "volatile";
+    };
+    # The desktop's own network setup, NetworkManager.
+    networking.useDHCP = lib.mkForce false;
+    fonts.packages = [ pkgs.dejavu_fonts ];
+    environment.systemPackages = [ pkgs.cryptsetup ];
+    system.stateVersion = "25.11";
+  };
+
+  # `testScript`'s Trace, which knows the desktop and its operator.
+  trace = name: desktop: engine: ''
+    trace = window_trace.Trace(
+        machine=machine,
+        desktop="${(cellOf name).xdg}",
+        distribution="${(cellOf name).distribution}",
+        release="${(cellOf name).release}",
+        shell="${desktop.shell}",
+        admitted=${(cellOf name).admitted},
+        quiet_bin="${parts.noatimeRun}/bin/noatime-run",
+        walk="${parts.walk}",
+        load="${parts.load}/bin/load",
+        engine="${engine}",
+        config="/mnt/data/config/nails.toml",
+        neutral="${parts.neutral}",
+        focus="${desktop.focus}",
+        background=${builtins.toJSON desktop.background},
+        shot="window-on-${name}",
+    )
+  '';
+
+  # Enter by Restart from the window (window_restart.py): the same desktop,
+  # booted by UEFI firmware on a computer with an IOMMU, as `activate` needs,
+  # with the entry harness's hidden system on a second disk.
+  restart =
+    name: desktop:
+    pkgs.testers.runNixOSTest {
+      name = "window-restart-${name}";
+      globalTimeout = 3300;
+      enableOCR = true;
+      nodes.machine = {
+        imports = [
+          desktop.module
+          decoy
+        ];
+        virtualisation = {
+          useBootLoader = true;
+          useEFIBoot = true;
+          qemu = {
+            options = [
+              "-machine q35"
+              "-device intel-iommu,intremap=off"
+            ];
+            drives = [
+              {
+                name = "volume";
+                file = "${volume}/disk.qcow2";
+                driveExtraOpts = {
+                  format = "qcow2";
+                  snapshot = "on";
+                };
+                deviceExtraOpts.serial = "volume";
+              }
+            ];
+          };
+        };
+        boot = {
+          loader = {
+            systemd-boot.enable = true;
+            timeout = 0;
+          };
+          kernelParams = [
+            "intel_iommu=on"
+            "systemd.gpt_auto=0"
+          ];
+        };
+      };
+      testScript = ''
+        import os
+        import sys
+
+        os.environ["PATH"] = "${
+          lib.makeBinPath [
+            pkgs.imagemagick
+            pkgs.tesseract4
+          ]
+        }:" + os.environ["PATH"]
+        sys.path.insert(0, "${parts.module}")
+        import window_restart  # ty: ignore[import-not-found]
+        import window_trace  # ty: ignore[import-not-found]
+
+        ${trace name desktop "/mnt/volume/usr/local/sbin/nails"}
+        machine.start()
+
+        with subtest("the desktop runs, logged in by autologin on Wayland"):
+            trace.login()
+
+        with subtest("Enter by Restart, refused late once, then through"):
+            window_restart.Restart(
+                trace,
+                bundle="${parts.bundle}/gui",
+                volume="/dev/disk/by-id/virtio-volume",
+                shot="restart-on-${name}",
+            ).run()
+      '';
+    };
+
   test =
     name: desktop:
     pkgs.testers.runNixOSTest {
@@ -94,11 +221,11 @@ let
       enableOCR = true;
 
       nodes.machine = {
-        imports = [ desktop.module ];
+        imports = [
+          desktop.module
+          decoy
+        ];
         virtualisation = {
-          memorySize = 4096;
-          cores = 2;
-          diskSize = 20480;
           # The hidden volume's disk, /dev/disk/by-id/virtio-data.
           emptyDiskImages = [
             {
@@ -107,13 +234,6 @@ let
             }
           ];
         };
-        swapDevices = lib.mkForce [ ];
-        users.users.testuser = {
-          isNormalUser = true;
-          extraGroups = [ "wheel" ];
-          initialPassword = "test";
-        };
-        security.sudo.wheelNeedsPassword = false;
         # What the graphical installer's configuration turns on beside the
         # desktop's own module, whose defaults all stay.
         programs.firefox.enable = true;
@@ -125,17 +245,8 @@ let
             alsa.enable = true;
             pulse.enable = true;
           };
-          displayManager.autoLogin = {
-            enable = true;
-            user = "testuser";
-          };
-          journald.settings.Journal.Storage = "volatile";
         };
-        # The desktop's own network setup, NetworkManager.
-        networking.useDHCP = lib.mkForce false;
-        fonts.packages = [ pkgs.dejavu_fonts ];
         environment.systemPackages = [
-          pkgs.cryptsetup
           pkgs.dbus
           pkgs.fatrace
         ];
@@ -149,7 +260,6 @@ let
           pkgs.python3
           pkgs.weston
         ];
-        system.stateVersion = "25.11";
       };
 
       testScript = ''
@@ -172,24 +282,7 @@ let
         ]
         CONTROL_TOKEN = "WINDOW_TRACE_SCAN_CONTROL_5c1e"
 
-        trace = window_trace.Trace(
-            machine=machine,
-            desktop="${(cellOf name).xdg}",
-            distribution="${(cellOf name).distribution}",
-            release="${(cellOf name).release}",
-            shell="${desktop.shell}",
-            admitted=${(cellOf name).admitted},
-            quiet_bin="${parts.noatimeRun}/bin/noatime-run",
-            walk="${parts.walk}",
-            load="${parts.load}/bin/load",
-            engine=ENGINE,
-            config="/mnt/data/config/nails.toml",
-            neutral="${parts.neutral}",
-            focus="${desktop.focus}",
-            background=${builtins.toJSON desktop.background},
-            shot="window-on-${name}",
-        )
-
+        ${trace name desktop "/mnt/data/nails"}
         machine.start()
 
         with subtest("the desktop runs, logged in by autologin on Wayland"):
@@ -242,13 +335,14 @@ let
             trace.verdict({"decoy image text": sorted(hits - {CONTROL_TOKEN})})
       '';
     };
+
+  hostDriver =
+    vm:
+    pkgs.writeShellScriptBin "test-driver" ''
+      exec ${vm.driver}/bin/nixos-test-driver "$@"
+    '';
 in
-lib.mapAttrs (
-  name: desktop:
-  let
-    inherit (test name desktop) driver;
-  in
-  pkgs.writeShellScriptBin "test-driver" ''
-    exec ${driver}/bin/nixos-test-driver "$@"
-  ''
-) desktops
+lib.mapAttrs (name: desktop: hostDriver (test name desktop)) desktops
+// {
+  nixos-26-11-gnome-restart = hostDriver (restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome);
+}

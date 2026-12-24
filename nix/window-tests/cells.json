@@ -22,5 +22,8 @@
     "distribution": "nixos",
     "release": "26.11",
     "admitted": false
+  },
+  "window-trace-nixos-26-11-gnome-restart": {
+    "restart": "window-trace-nixos-26-11-gnome"
   }
 }

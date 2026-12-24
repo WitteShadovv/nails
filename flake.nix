@@ -505,7 +505,12 @@
         kexec = kexecTests;
         # The window's trace test, one host driver per desktop.
         window-trace = import ./nix/window-tests {
-          inherit pkgs nix-vm-test nails;
+          inherit
+            pkgs
+            nix-vm-test
+            nails
+            nails-init
+            ;
           pkgsStable = import nixpkgs-stable { inherit system; };
           bundle = nails-gui-bundle;
         };

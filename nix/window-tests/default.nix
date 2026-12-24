@@ -21,6 +21,9 @@
 #                                  (nix/distro-tests/desktop), where every
 #                                  library, font and configuration file a
 #                                  program could read lies on the decoy disk.
+#   <a cell>-restart               the same desktop, and Enter by Restart
+#                                  clicked in its window until the hidden system
+#                                  runs (window_restart.py).
 #
 # cells.json names each cell's desktop as XDG_CURRENT_DESKTOP does, its
 # os-release ID and whole VERSION_ID, which the test checks in the guest, and
@@ -36,6 +39,7 @@
   # ships it (nix/gui-bundle).
   nails,
   bundle,
+  nails-init,
 }:
 let
   inherit (pkgs) lib;
@@ -84,8 +88,23 @@ let
     walk = "${pkgs.python3}/bin/python3 -I ${./window_trace_walk.py}";
     # An ordinary Wayland window, the operator's terminal in every phase.
     neutral = "${pkgs.weston}/bin/weston-presentation-shm";
-    module = pkgs.writeTextDir "window_trace.py" (builtins.readFile ./window_trace.py);
+    module = pkgs.runCommand "window-tests-py" { } ''
+      mkdir $out
+      cp ${./window_trace.py} $out/window_trace.py
+      cp ${./window_restart.py} $out/window_restart.py
+    '';
   };
+
+  # The hidden system of the entry's harness on a disk of its own, with the
+  # cells' engine as the program `init` installs.
+  volume =
+    (import ../kexec-tests {
+      inherit pkgs;
+      nixpkgs = pkgs.path;
+      init = nails-init;
+      kexec = parts.engine;
+    }).disks.disk
+      { name = "whole"; };
 
   # A cell of cells.json by its driver's name, `admitted` as Python writes it.
   cellOf =
@@ -103,7 +122,7 @@ let
     prefixed (
       import ./nixos.nix {
         pkgs = pkgsStable;
-        inherit parts cellOf;
+        inherit parts cellOf volume;
       }
     )
     // prefixed (
