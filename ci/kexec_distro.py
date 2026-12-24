@@ -93,6 +93,15 @@ from typing import Any
 
 from ci import kexec_calamares, kexec_decoy
 
+#: Makes the decoy's card one of ifupdown's ``allow-hotplug`` cards, which
+#: Debian's installer writes: ``ifup@<card>.service`` is bound to the device,
+#: and runs ``ifdown`` when that goes.
+HOTPLUG = (
+    "set -e; nic=$(ip -o -4 route show default | awk '{print $5; exit}'); "
+    "printf 'allow-hotplug %s\\niface %s inet manual\\n' $nic $nic "
+    ">> /etc/network/interfaces; systemctl start ifup@$nic.service"
+)
+
 #: Each cell's image, the packages it adds, and what makes it differ:
 #: ``secure_boot`` (OVMF with Microsoft's keys and Secure Boot on, so the
 #: kernel runs in lockdown and the hidden system boots the decoy's own
@@ -147,6 +156,8 @@ DISTROS: dict[str, dict[str, object]] = {
         # ifupdown, in every standard Debian but not in its cloud image: its
         # udev rule runs a script for a network card that goes.
         "packages": "cryptsetup perl python3-gi ifupdown",
+        "setup": HOTPLUG,
+        "running": "systemctl is-active --quiet 'ifup@*.service'",
         # QEMU's two pvpanic devices: the decoy's kernel binds both, the
         # hidden one neither (its panic would reach the host).
         "pvpanic": True,
@@ -399,6 +410,8 @@ SPEC_KEYS = {
     # The session runs `config` and `verify` too.
     "verbs",
     "moved",
+    # What must hold before the ordinary power-off and before the entry.
+    "running",
 }
 
 #: Where the project's desktop test images are published
@@ -1387,6 +1400,9 @@ DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
 #: The device :data:`DEVICE_EVENT` names, as the kernel's events show it.
 MARKER = "/devices/virtual/mem/null"
 
+#: What ifupdown's rule for a net device runs: the script, its shell, and what
+#: the unit of an ``allow-hotplug`` card runs when the card goes.
+CARD_READS = ("/ifupdown-hotplug", "/dash", "/ifdown", "/ifup", "/interfaces")
 #: How the log shows one of SELinux's denials.
 AVC = "avc:  denied"
 #: Shows them on the serial console up to the power-off or the kexec, and
@@ -1416,8 +1432,9 @@ class Times:
     --clone``, and after a whole session against an ordinary power-off
     (nix/kexec-tests/py/nails_kexec/atimes.py)."""
 
-    def __init__(self, vm: VM, selinux: bool = False) -> None:
+    def __init__(self, vm: VM, selinux: bool = False, running: str = "") -> None:
         self.vm = vm
+        self.running = running
         self.selinux = selinux
         self.at = atimes()
         self.wrong: list[str] = []
@@ -1473,6 +1490,8 @@ class Times:
     def show_devices(self) -> None:
         """Show the kernel's device events on the serial console from here on,
         with their uptimes, up to the power-off or the kexec."""
+        if self.running:
+            self.vm.must(self.running)
         self.vm.must(
             "systemd-run --quiet --unit=cell-shown "
             "/bin/sh -c 'exec udevadm monitor --kernel > /dev/ttyS0'"
@@ -1549,9 +1568,11 @@ class Times:
 
     def judge_session(self, cell: str, own: set[str], control: set[str]) -> None:
         """A whole session against an ordinary power-off, which must stamp the
-        same: nothing more, and nothing less. The paths listed as known and
-        unfixed are printed and fail the release, not the cell; any other
-        fails the cell."""
+        same: nothing more, and nothing less. In that power-off systemd-udevd
+        runs to the end, and in the entry the first unit stops it, so a time
+        its stop dates, or a rule it still ran for the card, shows here. The
+        paths listed as known and unfixed are printed and fail the release,
+        not the cell; any other fails the cell."""
         known, rest = harness("known_open").split(cell, own - control)
         for line in harness("known_open").told(cell, known):
             log(line)
@@ -1559,6 +1580,9 @@ class Times:
         self.judge(f"a whole session{besides}", rest, control)
         log(f"access times: a whole session left out {sorted(control - own)}")
         self.wrong += self.at.missing("a whole session", [own], [control])
+        for name, stamped in (("ordinary power-off", control), ("session", own)):
+            read = sorted(path for path in stamped if path.endswith(CARD_READS))
+            log(f"access times: of a card's rules the {name} read {read}")
 
 
 def access_times(
@@ -1575,7 +1599,8 @@ def access_times(
             "oracle; it proves nothing about them"
         )
         return None
-    return Times(vm, bool(spec.get("fedora")))
+    running = str(spec.get("running", ""))
+    return Times(vm, bool(spec.get("fedora")), running)
 
 
 def wait_shutdown(qmp: Qmp, seconds: int) -> None:
