@@ -120,6 +120,9 @@ class StubMachine:
         self.taken = {False: 3, True: 0}
         self.saved = "[0]\nappId=org.kde.konsole\n"
         self.kept = ""
+        #: What each phase's look at the files open for writing finds.
+        self.held = lambda look: ""
+        self.looks = 0
         self.cores = {"control": "/var/lib/systemd/coredump/core.x\n"}
 
     def _file(self, path: str) -> bytes:
@@ -135,6 +138,9 @@ class StubMachine:
 
     def _answer(self, command: str) -> tuple[int, str]:
         self.commands.append(command)
+        if "find /proc/[0-9]*/fd" in command:
+            self.looks += 1
+            return 0, self.held(self.looks)
         if "/etc/os-release" in command:
             return 0, "nixos 26.11\n"
         if command.startswith("id -u"):
@@ -472,6 +478,21 @@ class TraceTest(unittest.TestCase):
         self.run_all()
         with self.assertRaisesRegex(AssertionError, "/etc/immutable"):
             self.trace.verdict()
+
+    def test_a_file_left_open_since_the_window_fails_the_verdict(self) -> None:
+        # Two looks a phase; the window's phase is the second.
+        for first, clean in ((4, False), (3, True), (2, True)):
+            with self.subTest(first=first):
+                self.setUp()
+                self.machine.held = lambda look, first=first: (
+                    "/proc/7/fd /home/testuser/lock\n" if look >= first else ""
+                )
+                self.run_all()
+                if clean:
+                    self.trace.verdict()
+                    continue
+                with self.assertRaisesRegex(AssertionError, "/home/testuser/lock"):
+                    self.trace.verdict()
 
     def test_a_default_program_that_did_not_run_fails_the_verdict(self) -> None:
         self.trace.background = ["[p]resent", "[g]one"]
