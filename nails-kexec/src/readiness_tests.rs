@@ -76,15 +76,15 @@ fn every_refusal_the_report_can_give_has_a_remedy_of_its_own() {
     let fallback = remedy("no-such-check");
     for id in CHECKED {
         assert!(remedy(id) != fallback, "{id} has no remedy");
-        assert!(!fix_of(id).is_empty(), "{id}");
+        assert!(!remedy(id).shown().is_empty(), "{id}");
     }
 }
 
 #[test]
 fn a_drive_that_cannot_be_asked_is_not_told_to_accept_an_event_log() {
-    assert!(!fix_of("drive").contains("event log"), "{}", fix_of("drive"));
-    assert!(fix_of("drive").contains("did not answer"), "{}", fix_of("drive"));
-    assert!(fix_of("drive-log").contains("event log"), "{}", fix_of("drive-log"));
+    assert!(!remedy("drive").shown().contains("event log"), "{}", remedy("drive").shown());
+    assert!(remedy("drive").shown().contains("did not answer"), "{}", remedy("drive").shown());
+    assert!(remedy("drive-log").shown().contains("event log"), "{}", remedy("drive-log").shown());
 }
 
 #[test]
@@ -95,10 +95,10 @@ fn a_refusal_carries_its_id_text_and_remedy() {
     assert_eq!(line.mark, Mark::Refused);
     assert_eq!(line.id, "crash-kernel");
     assert_eq!(line.text, "a crash kernel is loaded");
-    assert_eq!(line.remedy.as_deref(), Some(fix_of("crash-kernel").as_str()));
+    assert!(line.remedy == Some(Fix::Own(remedy("crash-kernel"))));
     let shown = report.render();
     assert!(shown.contains("refused  crash-kernel: a crash kernel is loaded\n"), "{shown}");
-    assert!(shown.contains(&format!("fix: {}\n", fix_of("crash-kernel"))), "{shown}");
+    assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel").shown())), "{shown}");
     assert!(
         shown.ends_with(
             "Not ready: 1 refused, 0 not checked. Fix what is refused, then check again.\n"
@@ -130,11 +130,11 @@ fn only_ready_and_warning_lines_are_ready_and_a_skip_is_not() {
 
 #[test]
 fn a_refusal_of_activate_has_the_reports_fix_under_it() {
-    assert_eq!(fix_line("iommu-off"), Some(format!("  fix: {}", fix_of("iommu-off"))));
+    assert!(fix_line("iommu-off") == Some(remedy("iommu-off")));
     // The operator's own answer, a step after the close, what was printed
     // with its fixes, and an identifier with no remedy of its own.
     for id in ["not-confirmed", "cancelled", "end", "cancel", "kept-check", "no-such-check"] {
-        assert_eq!(fix_line(id), None, "{id}");
+        assert!(fix_line(id).is_none(), "{id}");
     }
 }
 
@@ -167,13 +167,17 @@ fn a_refusal_of_the_hardware_hides_no_other() {
 /// is worse than none.
 #[test]
 fn the_remedies_name_the_step_that_helps() {
-    assert!(fix_of("kexec-target").contains("unmask"));
-    assert!(fix_of("vmd").contains("firmware"));
-    assert!(fix_of("display-nvidia-only").contains("hybrid"));
-    assert!(fix_of("kernel-none").contains("`init`"));
-    assert!(fix_of("kernel-hook").contains("Do not empty the volume"));
+    assert!(remedy("kexec-target").shown().contains("unmask"));
+    assert!(remedy("vmd").shown().contains("firmware"));
+    assert!(remedy("display-nvidia-only").shown().contains("hybrid"));
+    assert!(remedy("kernel-none").shown().contains("`init`"));
+    assert!(remedy("kernel-hook").shown().contains("Do not empty the volume"));
     for id in ["drive-log", "settings-line", "visible-header"] {
-        assert!(fix_of(id).contains(nails_enter::drive::SETTINGS), "{id}: {}", fix_of(id));
+        assert!(
+            remedy(id).shown().contains(nails_enter::drive::SETTINGS),
+            "{id}: {}",
+            remedy(id).shown()
+        );
     }
 }
 
@@ -186,17 +190,17 @@ fn a_kept_check_keeps_its_name_and_remediation() {
     report.kept("shell", &CheckResult::Pass("fine".into()));
     report.kept("other", &CheckResult::fail("bad"));
     let lines: Vec<_> =
-        report.0.iter().map(|l| (l.mark, l.id.as_str(), l.remedy.as_deref())).collect();
-    assert_eq!(
-        lines,
-        [
-            (Mark::Refused, "locate-db", Some("turn it off")),
-            (Mark::Warning, "history", None),
-            (Mark::Warning, "layer", None),
-            (Mark::Ready, "shell", None),
-            (Mark::Refused, "other", Some(fix_of("other").as_str())),
-        ]
-    );
+        report.0.iter().map(|l| (l.mark, l.id.as_str(), l.remedy.clone())).collect();
+    let kept = Fix::Kept("turn it off".into());
+    let wanted = [
+        (Mark::Refused, "locate-db", Some(kept)),
+        (Mark::Warning, "history", None),
+        (Mark::Warning, "layer", None),
+        (Mark::Ready, "shell", None),
+        (Mark::Refused, "other", Some(Fix::Own(remedy("other")))),
+    ];
+    assert!(lines == wanted, "{lines:?}");
+    assert!(report.render().contains("fix: turn it off\n"));
 }
 
 #[test]

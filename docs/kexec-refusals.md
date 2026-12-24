@@ -193,7 +193,7 @@ same.
 | `pid-namespace` | It runs in a container or under `unshare`. | Run it from the computer itself. |
 | `platform` | This system could not be identified, or the volume's system holds what the session's posture cannot stop (a vendor daemon's udev rule that writes firmware settings, a kernel that builds `firmware_attributes_class` or `gsmi` in). | Read the text; turn that service off in the volume's system. |
 | `root` | It does not run as root. | Run it with `sudo`. |
-| `settings-line` | The settings file has a line this version does not read. | Correct or remove that line. |
+| `settings-line` | The settings file has a line this version does not read. | Correct that line; remove it only if you do not want that setting. |
 | `settings-unreadable` | The settings file could not be read. | Make it readable as root. |
 | `signals` | The program could not set its signal handlers. | Run it from a terminal where it may. |
 | `tools` | `busctl` or `systemctl` is missing from the system's directories. | Install systemd's `busctl` and `systemctl`. |
@@ -280,11 +280,11 @@ same.
 |---|---|---|
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
 | `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
-| `kernel-init` | The volume's system has no init to start. | Set the volume up again. |
+| `kernel-init` | The volume's system has no init to start. | If the volume holds no system yet, run `init`. Emptying a volume erases its files. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. | Install a kernel in the volume's system that starts it. |
 | `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system, or, under lockdown, start the decoy on a kernel the copy has. |
-| `kernel-none` | No kernel with an image and a module index is on the volume. | Set the volume up again. |
+| `kernel-none` | No kernel with an image and a module index is on the volume. | If the volume holds no system yet, run `init`; otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | Use a kernel that builds `pci-stub` in. |
 | `kernel-release` | The release `--kernel` names is not there, or cannot boot in lockdown. | Name one that is there; in lockdown, only the running release. |
 | `kernel-storage` | The kernel builds the NVMe or VMD driver in. | Use the distribution's generic kernel, which has them as modules. |

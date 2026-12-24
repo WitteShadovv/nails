@@ -860,7 +860,7 @@ const TERMINAL_NAMES: &[&str] = &[
 /// terminal, and how often: its printer, and the readiness report's.
 const TERMINAL_PRINTERS: &[(&str, usize)] = &[
     ("nails-kexec/src/readiness.rs", 1),
-    ("nails-kexec/src/terminal.rs", 1),
+    ("nails-kexec/src/terminal.rs", 2),
 ];
 
 /// `text` without the string literals given to `terminal!`, and those
@@ -872,6 +872,11 @@ fn split_terminal(text: &str) -> (String, Vec<String>) {
     while let Some(at) = left.find("terminal!(") {
         let (before, call) = left.split_at(at + "terminal!(".len());
         rest.push_str(before);
+        // Another macro whose name only ends like this one.
+        if left[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            left = call;
+            continue;
+        }
         let literal = call.trim_start();
         let mut escaped = false;
         let end = literal.char_indices().skip(1).find(|(_, c)| {
@@ -945,13 +950,14 @@ fn decoy_visible_strings_name_nothing_denied() {
 /// and is made only by the macro the test above reads.
 #[test]
 fn a_terminal_text_reaches_only_the_terminals_printers() {
-    let (mut leaves, mut made) = (Vec::new(), Vec::new());
+    let (mut leaves, mut made, mut macros) = (Vec::new(), Vec::new(), 0);
     for path in decoy_side_files() {
         let text = std::fs::read_to_string(&path).expect("a source file");
         let count = |what: &str| text.matches(what).count();
         if count(".shown()") > 0 {
             leaves.push((relative(&path), count(".shown()")));
         }
+        macros += count("macro_rules! terminal");
         if count("of_macro(") > 0 {
             made.push((relative(&path), count("of_macro(")));
         }
@@ -963,6 +969,7 @@ fn a_terminal_text_reaches_only_the_terminals_printers() {
         .collect();
     assert_eq!(leaves, printers);
     assert_eq!(made, [("nails-kexec/src/terminal.rs".to_string(), 2)]);
+    assert_eq!(macros, 1, "one macro of that name");
     let terminal = workspace_root().join("nails-kexec/src/terminal.rs");
     let terminal = std::fs::read_to_string(terminal).expect("the printer's source");
     assert!(terminal.contains("#[derive(Clone, Copy, PartialEq, Eq)]\npub struct Text("));
@@ -984,6 +991,12 @@ fn only_a_literal_of_the_terminal_macro_may_name_a_documented_file() {
     let (rest, shown) = split_terminal(text);
     assert_eq!(string_literals(&rest), ["nails-init", "x"]);
     assert_eq!(shown, ["\"copy \\\"nails-init\\\" there\""]);
+    // Another macro: its literal is of the first class.
+    let (rest, shown) = split_terminal("my_terminal!(\"nails-init\")");
+    assert_eq!(
+        (string_literals(&rest), shown.len()),
+        (vec!["nails-init".to_string()], 0)
+    );
     // Not a literal: it stays with the rest.
     let (rest, shown) = split_terminal("terminal!(concat!(\"nails\"))");
     assert_eq!(
