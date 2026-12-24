@@ -772,11 +772,7 @@ mod tests {
         fs.mock_set_mount_table("1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n");
         let closure = "/nix/store/x-nixos-system";
         fs.mock_set_path_type("/etc/nixos", crate::filesystem::PathKind::Dir);
-        fs.mock_set_path_type(closure, crate::filesystem::PathKind::Dir);
-        // The mock follows no link when it tells a directory: say it here.
-        fs.mock_set_path_type("/etc/nixos/result", crate::filesystem::PathKind::Dir);
-        fs.create_symlink(Path::new(closure), Path::new("/etc/nixos/result"))
-            .unwrap();
+        fs.mock_set_directory_link(closure, "/etc/nixos/result");
         fs.mock_set_directory_contents(Path::new("/etc/nixos"), vec!["/etc/nixos/result".into()]);
         fs.mock_set_directory_contents(Path::new(closure), vec![format!("{closure}/etc").into()]);
         let result = SuspiciousNailsReferenceCheck::new(PathBuf::from("/mnt/hidden"))
