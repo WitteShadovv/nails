@@ -568,7 +568,12 @@ fn sizes(files: &[PathBuf]) -> Result<BTreeMap<PathBuf, u64>, Refusal> {
     use rustix::fs::{AtFlags, StatxFlags};
     let mut found = BTreeMap::new();
     for file in files {
-        match rustix::fs::statx(rustix::fs::CWD, file, AtFlags::NO_AUTOMOUNT, StatxFlags::SIZE) {
+        let want = StatxFlags::SIZE;
+        // Through the entry's quiet copy: a link on the way keeps its time.
+        let stat = nails_sys::decoy::look_kept(file, true, want).unwrap_or_else(|| {
+            rustix::fs::statx(rustix::fs::CWD, file, AtFlags::NO_AUTOMOUNT, want)
+        });
+        match stat {
             Err(Errno::NOENT | Errno::NOTDIR) => {}
             stat => {
                 let stat = stat.map_err(io::Error::from).map_err(unreadable(file.display()))?;

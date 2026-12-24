@@ -899,7 +899,7 @@ fn init_on(
     let program = sys.nix.as_deref().ok_or_else(|| {
         Refusal::new(
             "init-source",
-            "no nix in root's PATH: a NixOS configuration needs it; to copy this Debian, Ubuntu, Fedora or Arch system instead, run `init --clone`",
+            "no nix among this system's programs: a NixOS configuration needs it; to copy this Debian, Ubuntu, Fedora or Arch system instead, run `init --clone`",
         )
     })?;
     let init = crate::volume::init_beside(origin)?;
