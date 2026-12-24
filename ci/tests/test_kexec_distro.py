@@ -18,6 +18,7 @@ GOOD = [
     "PROBE root-dm=yes",
     "PROBE opt=0",
     "PROBE hook=yes",
+    "PROBE foreign-homes=0",
     "PROBE rtc=LOCAL",
     "PROBE zone=../usr/share/zoneinfo/Asia/Tokyo",
     "PROBE decoy-password=no",

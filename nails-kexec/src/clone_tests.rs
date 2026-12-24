@@ -465,6 +465,30 @@ fn homes_are_filled_from_skel_and_only_under_home_and_root() {
 }
 
 #[test]
+fn every_entry_read_from_skel_is_the_accounts() {
+    let skel = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(skel.path().join(".config/app")).expect("mkdir");
+    std::fs::write(skel.path().join(".config/app/settings"), "x").expect("write");
+    // Ids no test runner has: only tar's flags can put them there.
+    let mut read = Command::new(tar())
+        .args(skel_args(skel.path(), 54321, 54322))
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("tar reads");
+    let listed = Command::new(tar())
+        .args(["-t", "-v", "--numeric-owner", "-f", "-"])
+        .stdin(read.stdout.take().expect("its pipe"))
+        .output()
+        .expect("tar lists");
+    assert!(read.wait().expect("tar ends").success() && listed.status.success());
+    let listed = String::from_utf8(listed.stdout).expect("text");
+    assert_eq!(listed.lines().count(), 4, "{listed}");
+    for line in listed.lines() {
+        assert_eq!(line.split_whitespace().nth(1), Some("54321/54322"), "{line}");
+    }
+}
+
+#[test]
 #[allow(unsafe_code)]
 fn a_held_package_lock_refuses_by_the_kernels_answer() {
     use std::os::fd::AsRawFd;
