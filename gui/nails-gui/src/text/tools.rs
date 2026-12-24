@@ -317,7 +317,7 @@ pub const KEXEC_INIT_FAILED: &str = "Not installed";
 pub const FIELD_KEXEC_CONFIGURATION: &str = "NixOS configuration";
 /// The line under it.
 pub const KEXEC_CONFIGURATION_HINT: &str = "The flake's absolute folder, #, and the \
-     configuration's name, as /etc/nixos#hidden";
+     configuration's name, as /mnt/data/nixos#laptop";
 /// The line under it when the window would not send it.
 pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one nails-kexec takes: an absolute folder of \
      letters, digits and / . _ + -, then #, then a name of letters, digits and . _ -";

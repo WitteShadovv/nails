@@ -240,13 +240,12 @@ pub enum NailsError {
     /// `Active`: the system is recorded as
     /// [`SystemState::Degraded`](crate::SystemState) so that hidden-session
     /// writes cannot land on the decoy disk. The operator finishes the job with
-    /// `nails emergency` or `nails recover`.
+    /// `nails emergency`.
     #[error(
-        "Deactivation incomplete: {} still live: {}\nRun `{}` or `{}` to finish the teardown.",
+        "Deactivation incomplete: {} still live: {}\nRun `{}`, which powers off, to end it.",
         crate::output::count_noun(.remaining_mounts.len(), "NAILS mount", "NAILS mounts"),
         format_remaining_mounts(.remaining_mounts),
-        crate::next_step::sudo_line(crate::next_step::NextStep::Emergency),
-        crate::next_step::sudo_line(crate::next_step::NextStep::Recover)
+        crate::next_step::sudo_line(crate::next_step::NextStep::Emergency)
     )]
     DeactivationIncomplete {
         remaining_mounts: Vec<std::path::PathBuf>,

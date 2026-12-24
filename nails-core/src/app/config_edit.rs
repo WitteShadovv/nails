@@ -177,10 +177,10 @@ impl Failure {
             ),
             Failure::NoLayout(root) => format!(
                 "{} holds no NAILS layout (no {MARKER_STATE_FILE} and no \
-                 {MARKER_CONFIG_DIR}/{MARKER_CONFIG_FILE}); run `{}` on it first. Nothing was \
-                 written.",
+                 {MARKER_CONFIG_DIR}/{MARKER_CONFIG_FILE}); write that file first, `{}` prints one \
+                 to start from. Nothing was written.",
                 root.display(),
-                crate::next_step::sudo_line(crate::next_step::NextStep::Init)
+                crate::next_step::sudo_line(crate::next_step::NextStep::ConfigExample)
             ),
             Failure::Read(error) | Failure::Invalid(error) => format!(
                 "{}. Nothing was written.",

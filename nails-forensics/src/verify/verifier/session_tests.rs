@@ -333,10 +333,9 @@ fn an_overlay_root_that_is_not_the_hidden_session_keeps_the_decoy_findings() {
 /// On the decoy, an interrupted activation's runtime directory is one
 /// critical finding that says to run `nails recover`, not a second one that
 /// says to deactivate, which the decoy refuses. A runtime file nothing else
-/// reports keeps its own finding, with advice that removes it: `nails
-/// recover` leaves the read-only rule and an earlier release's paths alone.
+/// reports keeps its own finding, with advice that removes it.
 #[test]
-fn a_runtime_leftover_on_the_decoy_is_reported_once_and_points_at_recover() {
+fn a_runtime_leftover_on_the_decoy_is_reported_once_and_says_to_power_off() {
     let fs = session_fs(Some(false));
     fs.mock_add_file(
         "/proc/self/mountinfo",
@@ -358,7 +357,7 @@ fn a_runtime_leftover_on_the_decoy_is_reported_once_and_points_at_recover() {
         about_runtime[0]
             .fix_guidance
             .as_deref()
-            .is_some_and(|fix| fix.contains("sudo ") && fix.contains("recover")),
+            .is_some_and(|fix| fix.contains("power off") && !fix.contains("recover")),
         "{about_runtime:#?}"
     );
     let rule = artifact(&result, READ_ONLY_RULE).expect("the rule is reported");

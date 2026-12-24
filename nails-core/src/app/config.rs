@@ -34,9 +34,9 @@ pub fn resolve_config(config_override: Option<&Path>) -> Result<LoadedConfig, Na
 pub fn config_error_line(error: &NailsError) -> String {
     match error {
         NailsError::ConfigNotFound { path } => format!(
-            "config file not found: {} (run `{}` or pass --config)",
+            "config file not found: {} (`{}` prints one to start from, or pass --config)",
             path.display(),
-            crate::next_step::sudo_line(crate::next_step::NextStep::Init)
+            crate::next_step::sudo_line(crate::next_step::NextStep::ConfigExample)
         ),
         NailsError::ConfigError(message) => message.clone(),
         NailsError::IoError { path, source } => {

@@ -241,12 +241,11 @@ pub fn report(results: &[(String, CheckResult)]) -> Result<(), Refusal> {
 /// The words of the kept checks' texts, which are the soft-reboot entry's,
 /// that would name on the decoy's terminal what the entry is for, longest
 /// first, each with the plain word said instead.
-pub const PLAIN: [(&str, &str); 16] = [
+pub const PLAIN: [(&str, &str); 15] = [
     ("both the outer and the hidden VeraCrypt volume", "both VeraCrypt volumes"),
     ("the hidden environment", "the volume"),
     ("a hidden environment", "a system"),
     ("A database written while", "A database made while"),
-    (", or pass --allow-persistent-decoy to allow the risk for this run", ""),
     (" Records written before the overlays are mounted may survive on the decoy disk.", ""),
     ("hidden volume root", "volume"),
     ("hidden volume", "volume"),

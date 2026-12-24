@@ -269,7 +269,6 @@ fn fedora_tuned_and_tuned_ppd_refuse_with_their_log_files() {
         "Fedora's tuned.service: ExecStart=/usr/sbin/tuned -P",
         "systemctl restart tuned.service tuned-ppd.service",
         "systemctl mask --now tuned.service tuned-ppd.service",
-        "or pass --allow-persistent-decoy",
     ] {
         assert!(remediation.contains(part), "{part}: {remediation}");
     }
@@ -1914,10 +1913,7 @@ fn the_fix_of_a_journal_namespace_names_its_storage_and_not_the_fix_the_decoy_ha
     fix[..1].make_ascii_uppercase();
     assert_eq!(
         decoy.check(false).remediation().unwrap(),
-        format!(
-            "{fix}, or pass --allow-persistent-decoy to allow the risk for this run. See \
-             docs/decoy-requirements.md."
-        )
+        format!("{fix}. See docs/decoy-requirements.md.")
     );
     // A process still running with -l beside it needs its restart too.
     decoy.process(812, "tuned", TUNED_ARGV);
@@ -2438,10 +2434,7 @@ fn a_running_tuned_on_a_socket_counts_while_a_journal_namespace_that_persists_li
     fix[..1].make_ascii_uppercase();
     assert_eq!(
         decoy.check(false).remediation().unwrap(),
-        format!(
-            "{fix}, or pass --allow-persistent-decoy to allow the risk for this run. See \
-             docs/decoy-requirements.md."
-        )
+        format!("{fix}. See docs/decoy-requirements.md.")
     );
     // Its journal kept in RAM, the namespace keeps nothing.
     decoy.file(
@@ -2602,8 +2595,7 @@ fn the_fix_where_nails_cannot_tell_the_namespace_names_the_namespace_s_fix() {
         result.remediation().unwrap(),
         "Name the journal namespace in the LogNamespace= of tuned.service without a specifier, \
          which NAILS does not expand, or drop it, then run systemctl daemon-reload and systemctl \
-         restart tuned.service, or pass --allow-persistent-decoy to allow the risk for this run. \
-         See docs/decoy-requirements.md."
+         restart tuned.service. See docs/decoy-requirements.md."
     );
     let decoy = tuned("tn");
     decoy.lookup_error(
@@ -2621,10 +2613,7 @@ fn the_fix_where_nails_cannot_tell_the_namespace_names_the_namespace_s_fix() {
     fix[..1].make_ascii_uppercase();
     assert_eq!(
         result.remediation().unwrap(),
-        format!(
-            "{fix}, or pass --allow-persistent-decoy to allow the risk for this run. See \
-             docs/decoy-requirements.md."
-        )
+        format!("{fix}. See docs/decoy-requirements.md.")
     );
 
     // firewalld logs to syslog, as its fix makes it, in such a namespace:

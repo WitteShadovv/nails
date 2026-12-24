@@ -802,10 +802,7 @@ fn armed_kdump_without_the_override_is_refused() {
     assert!(message.contains("encryption key"), "{message}");
     let remediation = result.remediation().expect("a refusal names its fix");
     assert!(remediation.starts_with("Disarm kdump"), "{remediation}");
-    assert!(
-        remediation.contains("--allow-persistent-decoy"),
-        "{remediation}"
-    );
+    assert!(!remediation.contains("--allow"), "{remediation}");
     // Only the kdump fix is offered: the logs are already amnesic.
     assert!(!remediation.contains("journald"), "{remediation}");
 }
@@ -821,7 +818,10 @@ fn armed_kdump_with_the_override_proceeds_with_a_warning() {
         "the override turns it into a warning: {result:?}"
     );
     let message = result.message();
-    assert!(message.contains("--allow-persistent-decoy"), "{message}");
+    assert!(
+        message.contains("persistent decoy posture allowed"),
+        "{message}"
+    );
     assert!(message.contains("kdump is armed"), "{message}");
     assert!(
         message.contains("dump of its memory in /var/crash"),

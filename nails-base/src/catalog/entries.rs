@@ -154,8 +154,8 @@ pub const CANCEL_DISCARD: Message = Message {
 pub const CANCEL_EMERGENCY: Message = Message {
     id: "emergency.cancelled",
     text: "Emergency cancelled; nothing was changed.",
-    note: "Shown when the operator presses Ctrl+C during the countdown of \
-           `emergency --countdown`, before anything was done. The same text is the --json \
+    note: "Shown when the operator presses Ctrl+C during the countdown \
+           of an emergency, before anything was done. The same text is the --json \
            error message.",
     placeholders: &[],
     surface: Surface::Cli,
