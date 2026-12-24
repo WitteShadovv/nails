@@ -83,7 +83,7 @@ Where the window opens:
 
 - **In a hidden session** it always opens: whatever it writes lands on the
   hidden volume. This holds for the engine's hidden session and for a session
-  that `nails-kexec` entered.
+  that `nails` entered.
 - **On the decoy** it opens only when the decoy keeps no persistent record
   (a volatile journal, no syslog or audit daemon) and the desktop is one whose
   trace test has passed. No desktop has passed yet, so today the window does
@@ -100,7 +100,7 @@ helper. Started by hand anywhere else, the window opens nothing, prints the
 The window and the helper each read where they run before they offer anything.
 They read the mount table themselves and never rely on the state file alone.
 
-**The session check.** A session that `nails-kexec` entered is told apart like
+**The session check.** A session that `nails` entered is told apart like
 this: `/` (the last mount on `/` in `/proc/self/mountinfo`) is ext4, and its
 device is the device-mapper device named `nails-root`, which `nails-init` makes
 for the volume's top crypt layer. Anything the window cannot read counts as
@@ -122,13 +122,13 @@ when the state record cannot be read it offers **Reset Record**. Both run
 
 Under the check are rows that open the other pages: **Verify**, **Rehearsal**,
 **Discard Hidden Changes**, **Set Up Hidden Volume** and **Activation Options**,
-the engine's pages. The kexec pages below follow them, but only when a file
-`nails-kexec` lies beside the engine, and never inside a session that
-`nails-kexec` entered.
+the engine's pages. The kexec pages below follow them, but only when the
+window knows its engine, and never inside a session that
+`nails` entered.
 
 ## The kexec pages on the decoy (preview)
 
-These pages run `nails-kexec` from the volume through the helper. The helper
+These pages run `nails` from the volume through the helper. The helper
 runs it only when root owns the file and every folder above it, and nobody
 else can write any of them. It opens the file without following a link and
 runs the file it checked. The window cannot name another program.
@@ -140,12 +140,13 @@ do (see [Refusal lines](#refusal-lines)).
 
 ### Install the Volume's System
 
-Runs `nails-kexec init <flake folder>#<configuration>`: it builds a NixOS
+Runs `nails init <flake folder>#<configuration>`: it builds a NixOS
 configuration's system into the volume's own Nix store. Do this once, before
 the first Enter by Restart.
 
 - **NixOS configuration**: the flake's absolute folder, `#` and the
-  configuration's name, as `/etc/nixos#hidden`. The window sends only the
+  configuration's name, as `/mnt/data/nixos#laptop`: keep the configuration on
+  the volume. The window sends only the
   shape `init` takes: an absolute folder of letters, digits and `/ . _ + -`,
   then `#`, then a name of letters, digits and `. _ -`.
 - **Install…** asks first. Each run adds a generation, and it can take a long
@@ -157,7 +158,7 @@ the first Enter by Restart.
 
 ### Copy This System onto the Volume
 
-Runs `nails-kexec init --clone`: it copies this Debian, Ubuntu, Fedora or Arch
+Runs `nails init --clone`: it copies this Debian, Ubuntu, Fedora or Arch
 system onto the volume and gives the copy's accounts a new password. Do this
 once, before the first Enter by Restart.
 
@@ -179,7 +180,7 @@ The copy carries the [session marker](#the-session-marker).
 
 ### Enter by Restart
 
-Runs `nails-kexec activate` from the volume: it checks this computer, then
+Runs `nails activate` from the volume: it checks this computer, then
 closes the volume, shuts this system down and starts the volume's system.
 
 - **Kernel release (optional)**: empty for the volume's default kernel, or a
@@ -197,7 +198,7 @@ closes the volume, shuts this system down and starts the volume's system.
   (**Not confirmed**).
 - After a yes, the page shows **Shutting down**: this system shuts down and the
   volume's system starts.
-- **Last Entry** shows what `nails-kexec status` says: the last entry from the
+- **Last Entry** shows what `nails status` says: the last entry from the
   entry journal, and whether a kernel is loaded. When the last start did not
   finish, the page says to enter with the release it names, or to check the
   volume's system first. On the first start with a kernel and firmware, the
@@ -206,7 +207,7 @@ closes the volume, shuts this system down and starts the volume's system.
   button.
 - **Unload and Power Off…** shows when a kernel that an earlier entry left
   loaded may still hold the volume's keys (refusal `kexec-loaded`, or the
-  status says a kernel is loaded). It runs `nails-kexec activate --cancel`
+  status says a kernel is loaded). It runs `nails activate --cancel`
   after a question: it unloads the kernel and powers off at once, with no
   orderly shutdown. If no kernel was loaded, nothing happens and the page says
   so.
@@ -220,14 +221,14 @@ there is no such stop: from there on, a cancel is a power-off.
 
 ## The hidden session's pages (preview)
 
-In a session that `nails-kexec` entered, the window shows none of the engine's
+In a session that `nails` entered, the window shows none of the engine's
 pages. It asks the engine nothing: no status, no check, no setting. Its pages
 are the session's status, **End Session**, **Emergency** and **Removable
 Media**.
 
 ### Hidden Session (the status)
 
-The main page reads `nails-kexec status` and shows each of its lines, with
+The main page reads `nails status` and shows each of its lines, with
 refusals shown as refusals. It says that the session started from the volume
 by restart and that every way it ends powers this computer off. If the status
 cannot be read, the heading says so. The three rows below open
@@ -238,14 +239,14 @@ whatever the status said.
 The Emergency control shows at the top of every page from the start. Press and
 hold it until the bar is full, then release; or press Enter on it twice. It
 never asks a question. In this session it always powers off: the helper runs
-`nails-kexec emergency`, which powers off at once with no orderly shutdown.
+`nails emergency`, which powers off at once with no orderly shutdown.
 If the helper cannot act within a short grace, the window runs `systemctl
 poweroff` itself. If the screen is not dark within 3 seconds, hold the power
 button.
 
 ### End Session
 
-Runs `nails-kexec deactivate`: the system shuts down in order and the computer
+Runs `nails deactivate`: the system shuts down in order and the computer
 powers off. Save your work on the volume first.
 
 - **Power Off…** asks **Power Off Now?** first. Work not saved on the volume is
@@ -254,7 +255,7 @@ powers off. Save your work on the volume first.
   not dark within a minute, the computer powers off at once. If it still is
   not, hold the power button.
 - If the shutdown cannot start, or ends with any code but 0, the helper runs
-  `nails-kexec emergency` and then powers off itself. The window also fires its
+  `nails emergency` and then powers off itself. The window also fires its
   own Emergency, and the page shows **Switch This Computer Off Now**.
 
 ### Emergency
@@ -276,7 +277,7 @@ left plugged in, blocked by USBGuard, handed to a virtual machine, or without
 a driver there). The page shows each disk's name, its size and, after a `#`,
 a mark of its serial number, so you can tell your disk from another.
 
-- The page lists what `nails-kexec media` prints, in four groups:
+- The page lists what `nails media` prints, in four groups:
   - **Closed to the session**: USB disks and SD cards that showed up since
     the start. Each one offers **Open** with its name and size. For a card put
     into a reader that was already there, the size shown may be the last
@@ -291,11 +292,11 @@ a mark of its serial number, so you can tell your disk from another.
   leaves the session with it. Anyone who reads that disk later can find it.
   Unmount it before you take a card out: what is still mounted or open then
   goes on to the next card. Plug in only a disk you trust, and unplug it
-  before the session ends. A yes runs `nails-kexec unfence
+  before the session ends. A yes runs `nails unfence
   <major>:<minor>:<diskseq>`, and the list is read again.
 - **Look Again** reads the list again.
 - When an opened disk is removed or the card in an opened reader is changed,
-  systemd runs `nails-kexec refence`, which keeps open only the disks still
+  systemd runs `nails refence`, which keeps open only the disks still
   there with the same identity and size. A new card must be opened again. If
   `refence` cannot change the fence, the computer powers off. There is no
   button for this.
@@ -308,7 +309,7 @@ below that of `nails-root`.
 
 ## Refusal lines
 
-`nails-kexec` prints for a terminal. The window reads three shapes of line
+`nails` prints for a terminal. The window reads three shapes of line
 (`gui/nails-gui/src/kexec_lines.rs`):
 
 - **A refusal**, `<text> (<id>)`. The page shows it under **Refusals** with its
@@ -332,7 +333,7 @@ detail. This is what the window tells you for each one:
 
 | Identifier | What the window says to do |
 |---|---|
-| `cancel` | See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo &lt;volume&gt;/nails-kexec emergency in a terminal. |
+| `cancel` | See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo &lt;volume&gt;/nails emergency in a terminal. |
 | `cancelled` | The entry was stopped. The volume is still open; start again when ready. |
 | `clock` | The hardware clock did not read or did not move as expected. Make sure nothing holds /dev/rtc0 and that no clock sync runs, then try again. If the clock setting changed between UTC and local time, restart the computer once first. |
 | `clone-busy` | The system is changing its own files, for example during an update. Let it finish, then install again. See the text. |
@@ -367,7 +368,7 @@ detail. This is what the window tells you for each one:
 | `init-build` | The volume's system could not be built. See the text. |
 | `init-install` | The volume's system could not be installed. See the text. |
 | `init-jobs` | The configuration runs a job on its own that set up cannot name or turn off. See the text. |
-| `init-link-taken` | Something is already at the volume's top under the name nails, which init makes its link. Keep the window's engine and nails-kexec in a folder of their own, such as &lt;volume&gt;/engine/, or move it aside, then install again. |
+| `init-link-taken` | Something is already at the volume's top under the name nails, which init makes its link. Move it aside, then install again. |
 | `init-missing` | nails-init is missing beside the program. Copy it onto the volume. |
 | `init-namespace` | Set up needs the computer's first namespace. Run it outside containers. |
 | `init-option` | The configuration turns on something the volume's system may not have. See the text. |
@@ -409,7 +410,7 @@ detail. This is what the window tells you for each one:
 | `media-identity` | That is no disk identity. Use Look Again and open a disk from the list. |
 | `media-node` | The disk is open to the session, but its device node was not made. See the text, then unplug it and plug it in again. |
 | `media-partition` | That is a partition. Open its whole disk instead. |
-| `media-revoke` | The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails-kexec, which writes the revocation. |
+| `media-revoke` | The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. See the text. |
 | `memory` | The program could not lock its memory. See the text. |
 | `module-missing` | A module the entry needs is missing from the volume's kernel. Install the distribution's extra kernel modules for that kernel (on Ubuntu linux-modules-extra-&lt;kernel version&gt;), then try again. |
@@ -448,7 +449,7 @@ detail. This is what the window tells you for each one:
 
 ## The session marker
 
-A volume's system that `nails-kexec` installed or copied shows a marker, so you
+A volume's system that `nails` installed or copied shows a marker, so you
 can tell at a glance that you are in it: a striped image in one dark colour on
 the desktop and the lock screen, the desktop's accent colour to match, and on
 GNOME a small tile of it as the login screen's logo. The marker holds no words,

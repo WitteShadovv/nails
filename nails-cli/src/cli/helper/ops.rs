@@ -41,7 +41,7 @@ use crate::cli::output::{ExitStatus, OutputMode, OutputSettings};
 pub(crate) enum Planned {
     /// A configuration change, checked against the file as it was read.
     ConfigEdit(Box<config_edit::Plan>),
-    /// `nails-kexec activate`, waiting on its question.
+    /// `nails activate`, waiting on its question.
     Kexec(Box<kexec::Asked>),
 }
 
@@ -59,7 +59,7 @@ pub(crate) struct Engine<'a> {
     /// The helper's end of the window's pipe, watched for a hangup while an
     /// activation runs. `None` where no pipe is watched (the unit tests).
     pub(super) pipe: Option<OwnedFd>,
-    /// What a hidden session that `nails-kexec` entered needs of the system.
+    /// What a hidden session that `nails` entered needs of the system.
     pub(super) session: std::sync::Arc<dyn kexec_session::Seam>,
 }
 
@@ -183,8 +183,8 @@ const KEXEC_CLONE: &str = "kexec_clone";
 const KEXEC_SWAP_CHECK: &str = "kexec_swap_check";
 
 impl Engine<'_> {
-    /// The program beside the engine, refused in a helper pkexec started
-    /// and in a session `nails-kexec` entered: an entry starts from the
+    /// The engine's own program, refused in a helper pkexec started
+    /// and in a session `nails` entered: an entry starts from the
     /// decoy, never from a hidden session.
     fn kexec_program(&self, command: &'static str) -> Result<crate::cli::trust::Trusted, Answer> {
         if self.env.pkexec_uid.is_some() || self.session.in_session() {
@@ -194,7 +194,7 @@ impl Engine<'_> {
                 &error_envelope(command, body),
             ));
         }
-        kexec::beside_engine().map_err(|text| {
+        kexec::own_program().map_err(|text| {
             let body = ErrorBody::new(command, text);
             Answer::result(ExitStatus::Failed, &error_envelope(command, body))
         })
@@ -233,7 +233,7 @@ impl Engine<'_> {
         }
     }
 
-    /// `nails-kexec activate --cancel`.
+    /// `nails activate --cancel`.
     fn kexec_cancel(&self, events: EventOut) -> Answer {
         let program = match self.kexec_program(KEXEC_CANCEL) {
             Ok(program) => program,
@@ -242,7 +242,7 @@ impl Engine<'_> {
         kexec_run(KEXEC_CANCEL, program, &kexec::cancel_args(), events, None)
     }
 
-    /// `nails-kexec status`.
+    /// `nails status`.
     fn kexec_status(&self, events: EventOut) -> Answer {
         let program = match self.kexec_program(KEXEC_STATUS) {
             Ok(program) => program,
@@ -251,15 +251,15 @@ impl Engine<'_> {
         kexec_run(KEXEC_STATUS, program, &kexec::status_args(), events, None)
     }
 
-    /// `nails-kexec init <source>`. A hang-up of the window stops it and
-    /// everything it started, as Ctrl+C would. Refused where the init would replace the engine itself
-    /// (`<volume>/nails`, which it makes a link to `nails-kexec`).
+    /// `nails init <source>`. A hang-up of the window stops it and
+    /// everything it started, as Ctrl+C would. Refused where something other than the engine lies at
+    /// `<volume>/nails`, which init makes its link.
     fn kexec_init(&self, args: &nails_api::protocol::KexecInitArgs, events: EventOut) -> Answer {
         let program = match self.kexec_program(KEXEC_INIT) {
             Ok(program) => program,
             Err(answer) => return answer,
         };
-        if let Err(text) = kexec::engine_survives_init() {
+        if let Err(text) = kexec::link_name_free() {
             let body = ErrorBody::new(KEXEC_INIT, text);
             return Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_INIT, body));
         }
@@ -311,7 +311,7 @@ impl Engine<'_> {
         )
     }
 
-    /// `nails-kexec init --clone`, the password on its input. Refused where
+    /// `nails init --clone`, the password on its input. Refused where
     /// it would replace the engine, as `init` is; a hang-up stops it and
     /// everything it started.
     fn kexec_clone(
@@ -330,7 +330,7 @@ impl Engine<'_> {
             Ok(program) => program,
             Err(answer) => return answer,
         };
-        if let Err(text) = kexec::engine_survives_init() {
+        if let Err(text) = kexec::link_name_free() {
             let body = ErrorBody::new(KEXEC_CLONE, text);
             return Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CLONE, body));
         }

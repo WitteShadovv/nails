@@ -30,7 +30,7 @@ class InitCellTest(unittest.TestCase):
         self.assertEqual(init_cell.marked(output, init_cell.REFERENCE), "refused")
         self.assertEqual(init_cell.marked(output, "hidden-volume"), "ready")
         self.assertEqual(init_cell.marked(output, "swap"), "")
-        self.assertTrue(init_cell.CHECK.endswith("/nails-kexec check"))
+        self.assertTrue(init_cell.CHECK.endswith("/nails check"))
 
     def test_beyond_idle(self) -> None:
         self.assertEqual(init_cell.beyond_idle({"a"}, {"a", "b"}), [])

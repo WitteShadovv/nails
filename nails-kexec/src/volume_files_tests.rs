@@ -356,3 +356,28 @@ mod kernel_tests {
             });
     }
 }
+
+#[test]
+fn a_swap_replaces_only_what_the_caller_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = Top::open(dir.path()).unwrap();
+    let at = dir.path().join("p");
+    std::fs::write(&at, b"one").unwrap();
+    let stat = rustix::fs::stat(&at).unwrap();
+    let id = (stat.st_dev, stat.st_ino);
+    let other = |found: &Found| *found == Found::File((id.0, id.1 + 1));
+    assert!(top.swap_link("", "p", "target", &other).is_err());
+    assert_eq!(std::fs::read(&at).unwrap(), b"one");
+    // Accepted at the look and not after the swap: it is put back.
+    let looks = std::cell::Cell::new(0);
+    let once = |_: &Found| {
+        looks.set(looks.get() + 1);
+        looks.get() == 1
+    };
+    assert!(top.swap_link("", "p", "target", &once).is_err());
+    assert_eq!(std::fs::read(&at).unwrap(), b"one");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left over");
+    top.swap_link("", "p", "target", &|found| *found == Found::File(id)).unwrap();
+    assert_eq!(std::fs::read_link(&at).unwrap(), Path::new("target"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left over");
+}

@@ -46,7 +46,8 @@ pub fn say(text: &str) {
     }
 }
 
-/// Refuse, while the volume is still open, a volume whose copy of
+/// Refuse, while the volume is still open, a volume whose system holds no
+/// executable copy of this program at its one place, or whose copy of
 /// nails-init or power-off hook is not an executable file holding the
 /// bytes of the `init` this entry boots: nails-init compares them after the
 /// switch, and systemd-shutdown runs only an executable hook.
@@ -55,6 +56,15 @@ pub fn check_hook(
     init: &[u8],
     hook: &str,
 ) -> Result<(), Refusal> {
+    // The session's units run this program at its one place: a volume that an
+    // earlier preview set up holds it under another name, and its chord, its
+    // lid and its closing of removed disks would all fail in the session.
+    if !matches!(kernel::executable(root, crate::init_nixos::LINK_TARGET), Ok(true)) {
+        return Err(Refusal::new(
+            "kernel-hook",
+            "the volume's system has no executable copy of this program where its units run it",
+        ));
+    }
     for path in [NAILS_INIT, hook] {
         let same = (|| -> io::Result<bool> {
             if !kernel::executable(root, path)? {

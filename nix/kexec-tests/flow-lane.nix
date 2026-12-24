@@ -1,7 +1,7 @@
 # The flow cells: one NixOS test per entry of cells.json's `flows`, which
 # `py/nails_kexec/flow.py` runs. Each boots the decoy (flow-decoy.nix)
 # through OVMF from the flow disk, a control run and an entry run with the
-# volume's own nails-kexec, then a cold boot of the decoy. A cell marked
+# volume's own program, then a cold boot of the decoy. A cell marked
 # `session` types both runs' commands into an ssh login to the decoy itself,
 # with the decoy's test key. A cell marked `init` is init-nixos.nix's. A cell
 # marked `off` instead boots the decoy once per row, each ending in the decoy's

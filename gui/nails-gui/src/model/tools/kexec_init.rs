@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Install the Volume's System: `nails-kexec init <flake directory>#<name>`
+//! Install the Volume's System: `nails init <flake directory>#<name>`
 //! through the helper, the kexec preview's one-time setup before the first
 //! entry.
 //!

@@ -627,6 +627,9 @@ fn a_hook_that_does_not_read_refuses() {
     let dir = tempfile::tempdir().expect("a directory");
     let nails_init = dir.path().join(NAILS_INIT.trim_start_matches('/'));
     std::fs::create_dir_all(&nails_init).expect("mkdir");
+    let program = dir.path().join(crate::init_nixos::LINK_TARGET);
+    std::fs::write(&program, b"program").expect("write");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let root = File::open(dir.path()).expect("the root");
     assert_eq!(check_hook(root.as_fd(), init, HOOK).expect_err("EISDIR").id, "kernel-hook");
     std::fs::remove_dir(&nails_init).expect("rmdir");

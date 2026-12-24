@@ -1,14 +1,14 @@
-"""The init cell: the real ``nails-kexec init`` as root in the decoy, then one
+"""The init cell: the real ``nails init`` as root in the decoy, then one
 session of the system it installed (``init-nixos.nix``).
 
 Two boots of the decoy, each under a window over every writable drive:
 
 1. The setup. In the decoy's own boot (``decoy-up``, not judged) the test
-   unlocks the volume, makes an empty ext4 on it, mounts it, puts nails-kexec
+   unlocks the volume, makes an empty ext4 on it, mounts it, puts nails
    and nails-init on it and copies the operator's flake directory to
-   ``/etc/nixos``, as an operator does. It also copies the host's expected
+   the volume's ``nixos``, as the guides say. It also copies the host's expected
    system into the volume's store, from a binary cache on the decoy. Then
-   ``setup``: ``init /etc/nixos#host``, which must end
+   ``setup``: ``init <volume>/nixos#host``, which must end
    ``done`` with the host's expected system. Then ``idle``: the decoy left
    alone as long as ``setup`` took. What ``setup`` wrote outside the hidden
    data area, by file and metadata class, must be no more than ``idle`` wrote
@@ -48,8 +48,8 @@ from .layout import load as load_layout
 SETUP = "setup"
 IDLE = "idle"
 DOWN = "down"
-#: Where the operator's flake lies in the decoy, and the configuration.
-OPERATOR = "/etc/nixos"
+#: Where the operator's flake lies on the volume, and the configuration.
+OPERATOR = f"{flow.MNT}/nixos"
 SOURCE = f"{OPERATOR}#host"
 #: The volume's Nix settings directory (nails-kexec's `init_nixos::STATE`).
 CONF = "etc/nails/init-state/conf"
@@ -68,9 +68,15 @@ MARKERS = ("/root/kexec-marker-restic", "/root/kexec-marker-cron")
 MARKER_WAIT = 70
 #: UPower's settings in the session, as init sets them.
 UPOWER = ("CriticalPowerAction=PowerOff", "PercentageAction=5")
-#: The program on the volume, run by its path: the ``/nails`` link comes
-#: only with the install.
-PROGRAM = f"{flow.MNT}/usr/local/sbin/nails-kexec"
+#: The program at the volume's top, where the guides put it. ``init`` moves
+#: it into place and leaves its link there.
+PROGRAM = f"{flow.MNT}/nails"
+#: What holds at the volume's top once ``init`` is done.
+LAYOUT_ROWS = (
+    'test "$(readlink nails)" = usr/local/sbin/nails',
+    "test -x usr/local/sbin/nails -a -x usr/local/sbin/nails-init",
+    "test ! -e nails-init",
+)
 #: The decoy root's group descriptors: each group's flags and checksum, then
 #: its free blocks, free inodes, directories and unused inodes. (``dumpe2fs
 #: -g`` prints only where each group's metadata lies, which never changes.)
@@ -174,9 +180,9 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # build (nails-kexec's ``init_nixos::FLOOR``; unit tests cover it).
         # The copy below gives it a store, and such a volume is not held to
         # the floor.
-        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF}",
-        f"install -m 0755 {init.kexec} {mnt}/usr/local/sbin/nails-kexec",
-        f"install -m 0755 {init.nails_init} {mnt}/usr/local/sbin/nails-init",
+        f"mkdir -p {mnt}/{CONF}",
+        f"install -m 0755 {init.kexec} {mnt}/nails",
+        f"install -m 0755 {init.nails_init} {mnt}/nails-init",
         # init writes the volume's Nix settings itself, over any that are
         # there, so no substituter can be named to it. The host's expected
         # system is put into the volume's store instead: init has nothing to
@@ -321,6 +327,12 @@ def setup(
         .removesuffix("/etc")
     ) != init.expected:
         failures.append(f"init built {named}, not the host's {init.expected}")
+    # The two programs lie in their one place and the link names the entry.
+    failures += [
+        f"the volume's layout fails: {row}"
+        for row in LAYOUT_ROWS
+        if machine.execute(f"cd {flow.MNT} && {row}")[0] != 0
+    ]
     failures += [
         f"init did not say {said!r}" for said in TURNED_OFF if said not in output
     ]

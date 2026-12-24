@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The window's pages in a hidden session that `nails-kexec` entered: its
+//! The window's pages in a hidden session that `nails` entered: its
 //! status, its end, its emergency and its removable media, each a verb of
-//! the `nails-kexec` beside the engine, run as the decoy's entry runs it
+//! the helper's own program, run as the decoy's entry runs it
 //! ([`super::kexec`]: judged by the trust rule, executed by its descriptor,
 //! every line streamed, passed on exit code 0 alone).
 //!
@@ -69,7 +69,7 @@ pub(crate) const END_WATCH: Duration = Duration::from_millis(300);
 pub(crate) trait Seam: Send + Sync {
     /// Whether the helper runs in such a session, by its own reading.
     fn in_session(&self) -> bool;
-    /// Run `nails-kexec` with `args` to its end. `events` is `None` where
+    /// Run `nails` with `args` to its end. `events` is `None` where
     /// nobody listens any more (the end's watch).
     fn run(&self, args: &[String], events: Option<&mut EventOut>) -> Result<KexecRunData, String>;
     /// Power off at once, after at most a second of `sync()`. Returns only
@@ -91,7 +91,7 @@ impl Seam for Real {
     }
 
     fn run(&self, args: &[String], events: Option<&mut EventOut>) -> Result<KexecRunData, String> {
-        let program = kexec::beside_engine()?;
+        let program = kexec::own_program()?;
         let (command, _running_from) = kexec::command(program, args).into_parts();
         let planned = match events {
             Some(events) => kexec::plan(command, events, None),
@@ -170,17 +170,17 @@ fn verb(seam: &dyn Seam, command: &'static str, args: &[&str], events: &mut Even
     answer(command, seam.run(&args, Some(events)))
 }
 
-/// `nails-kexec status`.
+/// `nails status`.
 pub(crate) fn status(seam: &dyn Seam, events: &mut EventOut) -> Answer {
     verb(seam, SESSION_STATUS, &["status"], events)
 }
 
-/// `nails-kexec media`.
+/// `nails media`.
 pub(crate) fn media(seam: &dyn Seam, events: &mut EventOut) -> Answer {
     verb(seam, SESSION_MEDIA, &["media"], events)
 }
 
-/// `nails-kexec unfence <identity>`; the decoder has checked its shape.
+/// `nails unfence <identity>`; the decoder has checked its shape.
 pub(crate) fn unfence(seam: &dyn Seam, args: &UnfenceArgs, events: &mut EventOut) -> Answer {
     verb(seam, SESSION_UNFENCE, &["unfence", &args.identity], events)
 }
@@ -191,7 +191,7 @@ fn power_off_now(seam: &dyn Seam, events: Option<&mut EventOut>) {
     let ran = seam.run(&[EMERGENCY.to_string()], events);
     tracing::error!(
         ?ran,
-        "nails-kexec emergency returned: powering off directly"
+        "the emergency power-off returned: powering off directly"
     );
     seam.power_off();
 }
@@ -227,7 +227,7 @@ pub(crate) fn end(seam: &Arc<dyn Seam>, events: &mut EventOut) -> Answer {
             answer(SESSION_END, Ok(data))
         }
         ran => {
-            tracing::error!(?ran, "nails-kexec deactivate failed: powering off at once");
+            tracing::error!(?ran, "the orderly power-off failed: powering off at once");
             power_off_now(seam.as_ref(), Some(events));
             not_powered_off(SESSION_END)
         }

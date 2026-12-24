@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The pages of a hidden session that `nails-kexec` entered, beside its
+//! The pages of a hidden session that `nails` entered, beside its
 //! status (the session's own page, `crate::model::kexec_session`):
 //!
-//! - **End Session** asks first, then runs `nails-kexec deactivate` through
+//! - **End Session** asks first, then runs `nails deactivate` through
 //!   the helper. The helper powers off at once where that fails; the window
 //!   fires its own Emergency too where the answer is anything but a pass
 //!   (`crate::model::Model::take_fail_closed`).
 //! - **Emergency** fires the window's Emergency control, which asks
-//!   nothing: the helper runs `nails-kexec emergency`.
-//! - **Removable Media** lists the disks `nails-kexec media` prints and
+//!   nothing: the helper runs `nails emergency`.
+//! - **Removable Media** lists the disks `nails media` prints and
 //!   opens one plugged in since the start, after a question that says its
-//!   data leaves the session, with `nails-kexec unfence <identity>`.
+//!   data leaves the session, with `nails unfence <identity>`.
 //!
 //! Every refusal shows with its identifier, its text and its remedy
 //! (`crate::kexec_lines`); pass or failure comes from the exit code alone.
@@ -184,7 +184,7 @@ pub(crate) fn emergency_page() -> Page {
     page
 }
 
-/// What `nails-kexec media` says of one disk.
+/// What `nails media` says of one disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Disk {
     /// `<major>:<minor>:<diskseq>`.
@@ -213,7 +213,7 @@ pub(crate) enum DiskState {
 /// The word that starts a disk's line.
 const MEDIA_WORD: &str = "media";
 
-/// A line of `nails-kexec media`: `media <identity> <state> <bytes>
+/// A line of `nails media`: `media <identity> <state> <bytes>
 /// <name>`. `None` for any other line.
 pub(crate) fn disk(line: &str) -> Option<Disk> {
     let rest = line.strip_prefix(MEDIA_WORD)?.strip_prefix(' ')?;

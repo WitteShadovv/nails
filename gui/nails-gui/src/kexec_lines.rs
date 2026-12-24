@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! What the lines of `nails-kexec activate` say, for the window's page.
+//! What the lines of `nails activate` say, for the window's page.
 //!
 //! The program prints for a terminal. Three line shapes are its own:
 //!
@@ -63,7 +63,7 @@ pub fn passed(code: Option<i32>) -> bool {
 pub const REMEDIES: &[(&str, &str)] = &[
     (
         "cancel",
-        "See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo <volume>/nails-kexec emergency in a terminal.",
+        "See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo <volume>/nails emergency in a terminal.",
     ),
     (
         "cancelled",
@@ -207,7 +207,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "init-link-taken",
-        "Something is already at the volume's top under the name nails, which init makes its link. Keep the window's engine and nails-kexec in a folder of their own, such as <volume>/engine/, or move it aside, then install again.",
+        "Something is already at the volume's top under the name nails, which init makes its link. Move it aside, then install again.",
     ),
     (
         "init-missing",
@@ -509,7 +509,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "media-revoke",
-        "The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails-kexec, which writes the revocation.",
+        "The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails, which writes the revocation.",
     ),
     (
         "media-node",
@@ -570,11 +570,11 @@ pub const STATUS_NO_ARRIVAL: [&str; 1] = ["The last start did not finish"];
 /// no earlier entry arrived with.
 pub const TRIAL: &str = "First start with this kernel and firmware";
 
-/// What `nails-kexec` prints when its power-off returned (`power.rs`, and
+/// What `nails` prints when its power-off returned (`power.rs`, and
 /// the guard's verb); a test reads the program's source for it.
 pub const POWER_OFF_FAILED: &str = "the power-off did not happen";
 
-/// What `nails-kexec` prints from the final load on, when the running kernel
+/// What `nails` prints from the final load on, when the running kernel
 /// may hold the keys (`finish.rs`); a test reads the source for it.
 pub const KEYS_IN_MEMORY: &str = "may hold the volume's keys";
 
@@ -589,7 +589,7 @@ pub fn named_controls(remedy: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Read the lines of `nails-kexec init`, which carry Nix's and the
+/// Read the lines of `nails init`, which carry Nix's and the
 /// builders' own output: only a refusal with an identifier the window knows
 /// is read as one; every other line, whatever it looks like, is a note.
 #[must_use]

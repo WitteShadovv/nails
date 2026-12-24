@@ -1,6 +1,6 @@
 """The kexec lane's distribution cells: a cloud image of a family other than
 NixOS as the decoy, its system copied onto a second disk with
-``nails-kexec init --clone``, entered with ``activate``.
+``nails init --clone``, entered with ``activate``.
 
 A cell boots the image under QEMU with KVM and UEFI (split pflash, the
 variable store its own file), provisions it over ssh (cloud-init: a key for
@@ -37,7 +37,7 @@ guest's PS/2 keyboard over QMP, in ``kexec-clone-f44-plasma-lid`` (the
 project's Fedora 44 KDE Plasma test image, its desktop logged in) a uinput
 lid switch closes while logind's lid lock is held: PowerDevil's, or where it
 holds none, the same lock taken as root. Each must
-power off within seconds through ``nails-kexec listen`` (no
+power off within seconds through ``nails listen`` (no
 systemd-shutdown), clearing the wake alarm the probe set. Every cell asks
 that the listener runs.
 
@@ -57,7 +57,7 @@ Every cell that enters also compares the firmware's variable store before
 differ, so neither the decoy's shutdown nor the session wrote a variable.
 
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
-where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
+where ``<dir>`` holds ``nails`` and ``nails-init``.
 """
 
 from __future__ import annotations
@@ -1481,13 +1481,13 @@ def cell(name: str, bins: Path, work: Path) -> None:
                 60,
             ).stdout,
         )
-    for program in ("nails-kexec", "nails-init"):
+    for program in ("nails", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
     if spec.get("ubuntu"):
         # A running snapd holds its state: the clone refuses and names the
         # way to stop it, then copies once it is stopped.
         vm.must("systemctl start snapd.service")
-        busy = vm.ssh(f"cd / && {MNT}/nails-kexec init --clone", 300, stdin="")
+        busy = vm.ssh(f"cd / && {MNT}/nails init --clone", 300, stdin="")
         if busy.returncode == 0 or "(clone-busy)" not in busy.stdout + busy.stderr:
             raise CellFailed(f"the clone did not refuse a running snapd: {busy}")
         vm.must("systemctl stop snapd.socket snapd.service")
@@ -1499,7 +1499,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm.must("sync; " + SNAPSHOT.format(name="before"))
     added = f" --with {spec['with']}" if spec.get("with") else ""
     vm.must(
-        f"cd / && {MNT}/nails-kexec init --clone{added}",
+        f"cd / && {MNT}/nails init --clone{added}",
         1800,
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
@@ -1612,7 +1612,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
-        f"{MNT}/usr/local/sbin/nails-kexec activate; echo activate-ended=$?' "
+        f"{MNT}/nails activate; echo activate-ended=$?' "
         "> /root/activate.log 2>&1 < /dev/null &",
         timeout=60,
     )
@@ -1699,7 +1699,7 @@ def refused(vm: VM, refusal: str, work: Path) -> None:
     """``activate`` must refuse with ``refusal`` and the decoy stay up."""
     done = vm.ssh(
         "echo yes | systemd-run --scope --quiet "
-        f"{MNT}/usr/local/sbin/nails-kexec activate 2>&1; echo activate-ended=$?",
+        f"{MNT}/nails activate 2>&1; echo activate-ended=$?",
         timeout=600,
     )
     (work / "activate.log").write_text(done.stdout)

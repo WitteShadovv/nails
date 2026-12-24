@@ -239,7 +239,9 @@ pub fn remedy(id: &str) -> &'static str {
         | "kernel-modules" | "kernel-init" => {
             "install the kernel and its modules the text names into the volume's system"
         }
-        "kernel-hook" => "run `init` again so the volume holds copies of this start program",
+        "kernel-hook" => {
+            "run `init` again so the volume holds copies of this program and its start program; for a copied system, docs/kexec-install.md says how to put them there"
+        }
         "module-missing" => {
             "install the distribution's extra kernel modules for that kernel (on Ubuntu \
              linux-modules-extra-<kernel version>), then check again"

@@ -118,7 +118,7 @@ let
           unit = config.systemd.services.nails-endings;
         in
         !unit.enable
-        || unit.serviceConfig.ExecStart != "/usr/local/sbin/nails-kexec listen"
+        || unit.serviceConfig.ExecStart != "/usr/local/sbin/nails listen"
         || !(builtins.elem "multi-user.target" unit.wantedBy)
         || (unit.unitConfig.FailureAction or null) != "poweroff-force"
         || (unit.unitConfig.SuccessAction or null) != "poweroff-force"

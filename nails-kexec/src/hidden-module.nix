@@ -334,7 +334,7 @@ in
               SuccessAction = lib.mkForce "poweroff-force";
             };
             serviceConfig = {
-              ExecStart = lib.mkForce "/usr/local/sbin/nails-kexec listen";
+              ExecStart = lib.mkForce "/usr/local/sbin/nails listen";
               Restart = lib.mkForce "no";
               StandardOutput = lib.mkForce "null";
               StandardError = lib.mkForce "journal";

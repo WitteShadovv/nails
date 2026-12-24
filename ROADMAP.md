@@ -47,8 +47,8 @@ and [docs/kexec-refusals.md](docs/kexec-refusals.md) for what it refuses and wha
 
 | Decoy | How the hidden system is made |
 |---|---|
-| NixOS | `nails-kexec init` builds a system from your flake configuration. |
-| Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, Arch | `nails-kexec init --clone` copies the running system onto the volume. |
+| NixOS | `nails init` builds a system from your flake configuration. |
+| Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, Arch | `nails init --clone` copies the running system onto the volume. |
 
 Each row has cells in the [kexec harness](nix/kexec-tests/README.md), which runs in virtual
 machines in CI. The harness's own README says it states no property of a release.
@@ -56,7 +56,7 @@ machines in CI. The harness's own README says it states no property of a release
 ### The Tor mode (preview)
 
 A network mode of the kexec entry, off unless you switch it on, for a NixOS system that
-`nails-kexec init` builds. With a cloned system, `activate` refuses it. It puts the desktop user's
+`nails init` builds. With a cloned system, `activate` refuses it. It puts the desktop user's
 TCP traffic through a local tor, behind packet filter rules taken from Tails, and fails closed. It
 hides where you connect, not that you use Tor: your provider and the local network see Tor use and
 its times.

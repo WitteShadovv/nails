@@ -1,9 +1,9 @@
-# The init cell's operator configuration: what an operator's /etc/nixos
+# The init cell's operator configuration: what the volume's nixos directory
 # holds, a NixOS with its own boot loader, file systems and swap, which
-# `nails-kexec init` installs onto the volume with the NAILS module forcing
+# `nails init` installs onto the volume with the NAILS module forcing
 # all of those off. The test driver's backdoor lets the cell drive the
 # installed system in the session. The cell's decoy gets it as
-# /etc/nixos/configuration.nix, beside a flake whose one input is the
+# nixos/configuration.nix, beside a flake whose one input is the
 # harness's own nixpkgs (init-nixos.nix).
 { modulesPath, pkgs, ... }:
 {

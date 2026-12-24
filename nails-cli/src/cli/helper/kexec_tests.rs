@@ -39,7 +39,7 @@ fn activate_takes_the_kernel_release_as_its_own_argument() {
 
 #[test]
 fn nails_kexec_beside_a_test_binary_is_not_roots_and_refuses() {
-    assert!(beside_engine().is_err());
+    assert!(own_program().is_err());
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn trips_after(delay: std::time::Duration) -> CancelToken {
     token
 }
 
-/// A stand-in for `nails-kexec` that runs `script` in `sh`, with `$Q` the
+/// A stand-in for `nails` that runs `script` in `sh`, with `$Q` the
 /// question.
 ///
 /// SIGINT is set back to its default first: a test run from a shell in the
@@ -246,31 +246,32 @@ fn the_mount_root_is_the_highest_directory_on_the_same_device() {
     assert!(mount_root_with(Path::new("/broken/v/nails"), &devices).is_err());
 }
 
-/// Init makes `<volume>/nails` a link to nails-kexec: an engine there would
-/// be replaced, a folder there stops the install after the build, a link or
-/// nothing there is what init expects.
+/// Init makes `<volume>/nails` a link: the engine's own file there is what the
+/// operator copied and init installs, a folder or another file there stops the
+/// install after the build, a link or nothing there is what init expects.
 #[test]
-fn init_is_refused_where_it_would_replace_the_engine_or_meet_a_folder() {
+fn init_is_refused_where_it_would_meet_anything_but_the_engine_or_a_link() {
     let entry = |kind: NailsEntry| move |_: &Path| -> Result<NailsEntry, String> { Ok(kind) };
     let engine_at_root = Path::new("/mnt/v/nails");
     let engine_in_folder = Path::new("/mnt/v/window/nails");
-    let error =
-        engine_survives_init_at(engine_at_root, &devices, &entry(NailsEntry::Other)).unwrap_err();
-    assert!(error.contains("would replace /mnt/v/nails"), "{error}");
+    assert_eq!(
+        link_name_free_at(engine_at_root, &devices, &entry(NailsEntry::Other)),
+        Ok(())
+    );
     for fine in [NailsEntry::Absent, NailsEntry::Link] {
         assert_eq!(
-            engine_survives_init_at(engine_in_folder, &devices, &entry(fine)),
+            link_name_free_at(engine_in_folder, &devices, &entry(fine)),
             Ok(()),
             "{fine:?}"
         );
     }
     let error =
-        engine_survives_init_at(engine_in_folder, &devices, &entry(NailsEntry::Other)).unwrap_err();
+        link_name_free_at(engine_in_folder, &devices, &entry(NailsEntry::Other)).unwrap_err();
     assert!(error.contains("move it aside"), "{error}");
     let unreadable = |_: &Path| -> Result<NailsEntry, String> { Err("unreadable".to_string()) };
-    assert!(engine_survives_init_at(engine_in_folder, &devices, &unreadable).is_err());
+    assert!(link_name_free_at(engine_in_folder, &devices, &unreadable).is_err());
     assert!(
-        engine_survives_init_at(
+        link_name_free_at(
             Path::new("/broken/nails"),
             &devices,
             &entry(NailsEntry::Absent)
@@ -407,10 +408,11 @@ fn the_device_and_the_entry_are_read_without_following_links() {
 /// that mount's `nails`.
 #[test]
 fn the_engines_own_check_reads_the_real_tree() {
-    let engine = std::fs::canonicalize("/proc/self/exe").unwrap();
+    let engine = own_file().unwrap();
+    assert_eq!(engine, std::fs::canonicalize("/proc/self/exe").unwrap());
     let root = mount_root_with(&engine, &device_of).unwrap();
     let expected = init_refusal(&engine, &root, entry_of(&root.join("nails")).unwrap());
-    assert_eq!(engine_survives_init().err(), expected);
+    assert_eq!(link_name_free().err(), expected);
 }
 
 #[test]

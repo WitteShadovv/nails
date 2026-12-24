@@ -56,12 +56,7 @@ what you did.
 
 Throughout, `<hidden-root>` is wherever you mounted the hidden volume (the
 examples use `/mnt/data`), and the binary lives at `<hidden-root>/nails`. Always
-invoke it by its absolute path. A volume that also holds the unreleased kexec
-preview keeps the binary at `<hidden-root>/engine/nails` instead, since the
-preview's `init` makes `<hidden-root>/nails` its own: read every
-`<hidden-root>/nails` and `/mnt/data/nails` below as that path, as
-[docs/kexec-preview.md](kexec-preview.md#sharing-a-volume-with-the-engine)
-explains.
+invoke it by its absolute path.
 
 ---
 
@@ -2672,7 +2667,7 @@ decoy's, or do not route it through Tor.
 The unreleased [kexec preview](kexec-preview.md), which makes no safety claim,
 has an opt-in [Tor mode](kexec-preview.md#the-tor-mode) for its hidden session.
 The released tool does not have it. The line `network tor` in the volume's
-`etc/nails/kexec.conf`, followed by `nails-kexec init`, switches it on. Read this
+`etc/nails/kexec.conf`, followed by `nails init`, switches it on. Read this
 first:
 
 > Tor mode hides where you connect. It does not hide that you use Tor. Your internet provider and

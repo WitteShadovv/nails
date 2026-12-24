@@ -96,7 +96,7 @@ impl From<FrameError> for ClientError {
 /// An operation the engine runs in two requests: this plan, then its apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
-    /// `nails-kexec activate`, up to its question.
+    /// `nails activate`, up to its question.
     Kexec(KexecArgs),
 }
 

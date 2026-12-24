@@ -1,7 +1,7 @@
 # Operator guide for design A
 
 > **For the switch.** This guide covers design A, the entry by kexec
-> (`nails-kexec`), as it is to stand once the switch commit makes it the
+> (`nails`), as it is to stand once the switch commit makes it the
 > default. Until that commit lands, design A is an unreleased preview that
 > makes no safety claim, and the [operator guide](../operator-guide.md) of the
 > soft-reboot entry is the one to follow.
@@ -48,10 +48,12 @@ is a setup trace ([residue catalog](residue-catalog.md#setup-traces)).
 3. **The volume.** An empty ext4 file system on dm-crypt over a partition or
    a whole disk. Open it with `cryptsetup open --disable-keyring` and mount
    it. Give it a neutral mapping name and no file system label.
-4. **The programs.** Copy `nails-kexec` and `nails-init`, from one build, onto
+4. **The programs.** Copy `nails` and `nails-init`, from one build, onto
    the volume with `sudo install -m0755`. They must be root's, and no
-   directory above them may be writable by anyone else.
-5. **The volume's system.** On NixOS, `init <flake directory>#<name>` builds
+   directory above them may be writable by anyone else. `init` puts them in
+   place in the volume's system and leaves `<mount>/nails` as a link, so the
+   path stays the same.
+5. **The volume's system.** On NixOS, `init <mount>/nixos#<name>` builds
    a configuration of your own into the volume. On Debian, Ubuntu, Fedora and
    Arch, `init --clone` copies the running decoy. Each asks for a new
    password: choose one that opens no account of the decoy (`init --clone`
@@ -71,7 +73,7 @@ the journal volatile first.
    enters nothing:
 
    ```bash
-   sudo /mnt/data/nails-kexec check
+   sudo /mnt/data/nails check
    ```
 
    Fix the first refusal it lists, using its `fix:` line, and run it again
@@ -80,7 +82,7 @@ the journal volatile first.
    cleanly. Then:
 
    ```bash
-   sudo /mnt/data/nails-kexec activate
+   sudo /mnt/data/nails activate
    ```
 
    It checks again, lists the start settings it will not carry over, and asks
@@ -106,7 +108,7 @@ you do not see it, you are not in the volume's system.
   the decoy and run `init` again; never `nixos-rebuild switch` inside a Tor
   mode session. A clone is updated with its own package manager inside a
   session.
-- **The window**, for an engine kept in `<mount>/engine/`: `sudo /engine/nails
+- **The window**, with its folder at `<mount>/gui/`: `sudo /nails
   gui` in a terminal of the session. It has the session's pages: its status,
   End Session, Emergency and Removable Media.
 
@@ -137,6 +139,20 @@ Every end is a power-off. Pick by urgency:
 | Closing the lid | the same as the chord; a lid already closed at the start (on a dock) ends nothing until it opens and closes |
 | Holding the power button | the firmware's forced power-off, which it records, and which both systems note at their next start |
 
+### A panic key
+
+To end a session with a key of your own, add a unit to the volume's system and
+bind the key to `systemctl start panic.service`. It runs the program at its
+one place:
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nails emergency
+```
+
+### The card
+
 Keep this card: "The chord. If the screen is not dark within 3 seconds,
 hold the power button."
 
@@ -159,10 +175,10 @@ keeps RAM.
 - **The session did not arrive.** The next `activate` says so, and outside
   lockdown offers once the newest kernel that did arrive.
 - **A kernel stayed loaded** (`kexec-loaded`), after an entry stopped halfway:
-  `sudo /mnt/data/nails-kexec activate --cancel` unloads it and powers off.
+  `sudo /mnt/data/nails activate --cancel` unloads it and powers off.
 - **After an update.** Under Secure Boot or lockdown the session runs the
   decoy's running kernel, so after a kernel update on the decoy install that
-  kernel in the volume's system too (`kernel-modules`). A new `nails-kexec`
+  kernel in the volume's system too (`kernel-modules`). A new `nails`
   needs the `nails-init` of the same build, and on NixOS `init` again
   (`init-version`, `kernel-hook`).
 

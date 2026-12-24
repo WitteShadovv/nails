@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Enter by Restart: `nails-kexec activate` through the helper, as a plan,
+//! Enter by Restart: `nails activate` through the helper, as a plan,
 //! its token and its apply (`crate::kexec_lines` reads its lines).
 //!
 //! - **Check** asks for the plan, the program's checks up to its question.

@@ -297,7 +297,7 @@ jobs:
           fi
           df -h / "$RUNNER_TEMP" || true
           mkdir -p "$RUNNER_TEMP/bin"
-          for program in nails-kexec nails-init; do
+          for program in nails nails-init; do
             cp "$(nix build --no-link --print-out-paths ".#$program")/bin/$program" "$RUNNER_TEMP/bin/"
           done
           # A distribution cell's job holds that cell alone (ci/kexec.py).
