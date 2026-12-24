@@ -1201,7 +1201,12 @@ fn the_decoys_reader_changes_no_access_time(
     assert!(decoy::open_kept(file, rustix::fs::OFlags::PATH).is_some());
     drop(quiet);
     assert!(decoy::open_kept(file, rustix::fs::OFlags::PATH).is_none());
+    // What runs without a guard, as after the question, stays quiet too.
     assert!(nomount::is_file(link));
+    let found = nails_teardown::whole_root::tools::find(Some(link), "no-such-tool");
+    assert_eq!(found.as_deref(), Some(link));
+    assert_eq!(now(), aged, "the looks with no guard");
+    std::fs::metadata(link).expect("a plain look");
     assert_ne!(
         now().1,
         aged.1,

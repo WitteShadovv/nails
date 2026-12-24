@@ -833,6 +833,7 @@ struct Real<'a> {
     conf: Option<Secret>,
     cmdline: &'a str,
     busctl: &'a Path,
+    systemctl: Option<&'a Path>,
     guard: Option<Child>,
 }
 
@@ -844,7 +845,7 @@ impl Machine for Real<'_> {
         drop(nails_sys::shells::kill_interactive_shells_newest_first());
     }
     fn start_guard(&mut self) -> io::Result<()> {
-        self.guard = Some(guard::spawn()?);
+        self.guard = Some(guard::spawn(self.busctl, self.systemctl)?);
         Ok(())
     }
     fn guard_alive(&mut self) -> bool {
@@ -1065,6 +1066,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         conf: Some(conf),
         cmdline: &cmdline,
         busctl: &busctl,
+        systemctl: systemctl.as_deref(),
         guard: None,
     };
     Ok(finish::finish(&mut machine))

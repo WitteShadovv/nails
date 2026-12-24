@@ -307,6 +307,22 @@ fn ready() -> String {
     format!("printf '{}'", char::from(READY))
 }
 
+/// The guard gets the two tools `activate` found, and looks for none itself:
+/// a lookup after the question would stamp the links on the way.
+#[test]
+fn the_guard_is_handed_its_tools_and_looks_for_none() {
+    let vars = |guard: &Command| -> Vec<(String, String)> {
+        let text = |s: &std::ffi::OsStr| s.to_str().expect("text").to_string();
+        guard.get_envs().map(|(k, v)| (text(k), text(v.expect("a value")))).collect()
+    };
+    let (busctl, systemctl) = (Path::new("/x/busctl"), Path::new("/x/systemctl"));
+    let pair = |name: &str, path: &Path| (name.to_string(), path.display().to_string());
+    let both = [pair("BUSCTL", busctl), pair("SYSTEMCTL", systemctl)];
+    assert_eq!(vars(&command(busctl, Some(systemctl))), both);
+    assert_eq!(vars(&command(busctl, None)), both[..1]);
+    assert!(!include_str!("guard.rs").contains("tools::find("));
+}
+
 /// End a started fake guard.
 fn end(mut guard: Child) {
     guard.kill().expect("the guard ended");
