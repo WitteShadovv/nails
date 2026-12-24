@@ -2,21 +2,25 @@
   "window-trace-debian-13-gnome": {
     "desktop": "GNOME",
     "distribution": "debian",
+    "release": "13",
     "admitted": false
   },
   "window-trace-fedora-44-kde": {
     "desktop": "KDE",
     "distribution": "fedora",
+    "release": "44",
     "admitted": false
   },
-  "window-trace-nixos-gnome": {
+  "window-trace-nixos-26-11-gnome": {
     "desktop": "GNOME",
     "distribution": "nixos",
+    "release": "26.11",
     "admitted": false
   },
-  "window-trace-nixos-plasma": {
+  "window-trace-nixos-26-11-plasma": {
     "desktop": "KDE",
     "distribution": "nixos",
+    "release": "26.11",
     "admitted": false
   }
 }

@@ -148,15 +148,20 @@ def entries_of(tops: list[str]) -> Iterator[tuple[str, os.stat_result]]:
 def age(seconds: int, tops: list[str]) -> dict[str, object]:
     """Age every entry (see the module docs). The whole walk comes first, so
     that a listing of a directory after its aging cannot update its access
-    time again where the namespace keeps access times."""
+    time again where the namespace keeps access times. An entry that could not
+    be aged is named in ``failed``: a read of it may not show."""
     when = time.time_ns() - seconds * 1_000_000_000
-    count = failed = 0
+    count = 0
+    failed: list[str] = []
     for path, st in list(entries_of(tops)):
         try:
             os.utime(path, ns=(when, st.st_mtime_ns), follow_symlinks=False)
             count += 1
+        except FileNotFoundError:
+            # Deleted since the walk: no phase can read it.
+            continue
         except OSError:
-            failed += 1
+            failed.append(path)
     return {"aged": count, "failed": failed, "to": when, "mounts": tops}
 
 
