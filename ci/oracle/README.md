@@ -278,7 +278,8 @@ image, whose root is a btrfs filesystem compressed with zstd, and keeps the
 whole disk three times, powered off: before any session, after a restart that
 opened and closed the volume without a session (control), and after the
 session's power-off (after). The decoy's periodic jobs are masked in all three,
-so that none falls into one of the boots alone. The canary's file is written
+so that none falls into one of the boots alone, and cloud-init is off, which
+would write each boot's timings to the disk. The canary's file is written
 before the first image, with btrfs compression turned off for it.
 
 `scan-kexec` passes only on the partial verdict that names the timeline, as
