@@ -47,7 +47,7 @@ Options of verify, config and completions:
           Print machine-readable JSON on stdout
 
       --no-log-file
-          Accepted for the window, which passes it; no command writes a log file
+          Accepted for the window, which passes it. No command writes a log file
 
 EXAMPLES:
   sudo /mnt/data/nails check                   Each check, its result and its fix

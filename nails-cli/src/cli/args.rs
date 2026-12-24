@@ -19,7 +19,7 @@ Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
 checks the decoy, shuts it down and starts the volume's own kernel with kexec.
-The decoy's disks stay closed while the hidden system runs; what the decoy held
+The decoy's disks stay closed while the hidden system runs. What the decoy held
 in memory stays there until it is overwritten or the power is off. A hidden
 session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
@@ -146,7 +146,7 @@ pub struct GlobalArgs {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Accepted for the window, which passes it; no command writes a log file
+    /// Accepted for the window, which passes it. No command writes a log file
     #[arg(long, global = true)]
     pub no_log_file: bool,
 }
@@ -317,7 +317,7 @@ pub struct VerifyArgs {
     pub deep: bool,
 
     /// Scan a decoy image or partition, mounted so that nothing can write to
-    /// it (see `--root`), instead of the live host. Requires `--root`; live
+    /// it (see `--root`), instead of the live host. Requires `--root`. Live
     /// checks (processes, mounts, block devices) are skipped and every path is
     /// read from under the image root.
     #[arg(long, requires = "root")]
@@ -344,7 +344,7 @@ pub struct VerifyArgs {
 
     /// Also report setup traces an examiner looks for (encryption headers,
     /// containers, crypttab, LVM archives, tooling and history), grouped by
-    /// what they suggest. Reports only; changes nothing. Needs `--offline`.
+    /// what they suggest. Reports only. Changes nothing. Needs `--offline`.
     #[arg(long, requires = "offline")]
     pub examiner: bool,
 
@@ -411,7 +411,7 @@ WHAT IT CHANGES:
   hidden_volume_root, and no edit moves that key away. The entry (activate,
   check, deactivate, emergency, status, init) does not read this file: only
   `verify` and `config` do. A key that nothing reads any more is left out
-  with a warning; `config unset` takes it out of the file.
+  with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
   nails config set window.emergency reboot
@@ -426,7 +426,7 @@ EXAMPLES:
   nails completions zsh               Print the zsh completion script
   nails completions fish              Print the fish completion script
 
-The script is written to stdout only; nothing is installed, so running this from
+The script is written to stdout only. Nothing is installed, so running this from
 the hidden session leaves no completion file on the decoy.")]
 pub struct CompletionsArgs {
     /// Shell to generate a completion script for

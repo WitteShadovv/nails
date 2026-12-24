@@ -38,7 +38,7 @@
 <tspan x="16" y="543">      --color &lt;WHEN&gt;   When to use colour [default: auto] [possible values: auto, always, never]</tspan>
 <tspan x="16" y="561">      --ascii          Use ASCII markers instead of Unicode symbols and box drawing</tspan>
 <tspan x="16" y="579">      --json           Print machine-readable JSON on stdout</tspan>
-<tspan x="16" y="597">      --no-log-file    Accepted for the window, which passes it; no command writes a log file</tspan>
+<tspan x="16" y="597">      --no-log-file    Accepted for the window, which passes it. No command writes a log file</tspan>
 </text>
 <text x="2" y="638" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#7b8794">Real output of `nails -h`, built from this repository with `cargo build -p nails-cli`.</text>
 </svg>

@@ -10,7 +10,7 @@ Run a hidden system on a decoy Linux system.
 .PP
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
 checks the decoy, shuts it down and starts the volume\*(Aqs own kernel with kexec.
-The decoy\*(Aqs disks stay closed while the hidden system runs; what the decoy held
+The decoy\*(Aqs disks stay closed while the hidden system runs. What the decoy held
 in memory stays there until it is overwritten or the power is off. A hidden
 session never goes back to the decoy: it ends in a power\-off.
 The program lives on the volume, so you run it by its full path from the
@@ -65,7 +65,7 @@ Use ASCII markers instead of Unicode symbols and box drawing
 Print machine\-readable JSON on stdout
 .TP
 \fB\-\-no\-log\-file\fR
-Accepted for the window, which passes it; no command writes a log file
+Accepted for the window, which passes it. No command writes a log file
 .SH SUBCOMMANDS
 .TP
 nails\-activate(1)

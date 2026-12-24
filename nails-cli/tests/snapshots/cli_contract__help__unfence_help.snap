@@ -48,7 +48,7 @@ Options of verify, config and completions:
           Print machine-readable JSON on stdout
 
       --no-log-file
-          Accepted for the window, which passes it; no command writes a log file
+          Accepted for the window, which passes it. No command writes a log file
 
 EXAMPLES:
   sudo /nails unfence 8:16:42         Open the disk media lists as 8:16:42
