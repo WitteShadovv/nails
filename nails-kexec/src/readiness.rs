@@ -644,9 +644,6 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
             return report;
         }
     };
-    if let Some(note) = volume::reachable(&volume.root) {
-        report.warn("volume-access", &note);
-    }
     report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root, Some(arg0)));
     let init =
         volume::init_beside(origin).and_then(|init| initrd::check_init(&init).map(|()| init));

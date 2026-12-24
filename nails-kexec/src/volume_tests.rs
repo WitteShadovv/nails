@@ -107,17 +107,3 @@ fn a_volume_at_a_place_of_the_systems_own_is_not_set_up() {
     }
     assert!(own_place(Path::new("/home/alice/data")).is_ok(), "a folder made for it");
 }
-
-/// A directory on the way that is not root's alone lets others reach the
-/// volume, and the note says how to mount it instead.
-#[test]
-fn a_volume_no_directory_guards_is_reachable() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let note = reachable(&dir.path().join("volume"));
-    if rustix::process::geteuid().is_root() {
-        assert_eq!(note, None, "tempfile makes it 0700, and root's here");
-    } else {
-        assert!(note.expect("a note").contains("mode 0700"));
-    }
-    assert!(reachable(Path::new("/volume")).is_some(), "/ is open to all");
-}

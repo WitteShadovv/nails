@@ -860,9 +860,10 @@ the machine off.
 
 While the volume is mounted, the hidden homes are open to the accounts of this
 system with the same user number: a program of yours on the decoy can read them
-and leave a file there that the session starts. `check` warns (`volume-access`)
-unless a directory on the way to the mount point is root's with mode 0700. Mount
-the volume below one, such as `/root/volume`.
+and leave a file there that the session starts. Only a directory above the
+mount point that is root's with mode 0700 keeps them out, such as `/root` for
+`/root/volume`. The window runs as your user from the volume and cannot start
+from there, so mount it there only when you use the command line alone.
 
 Start `activate` from a login on a console or over ssh, or from a terminal
 window that runs in a scope of its own. `activate` refuses to run in a systemd
