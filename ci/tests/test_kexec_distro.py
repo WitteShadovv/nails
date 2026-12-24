@@ -457,6 +457,12 @@ class ProbeTest(unittest.TestCase):
             with self.assertRaises(kexec_distro.CellFailed):
                 kexec_distro.daily_line(broken, "/dev/vdb", "check")
 
+    def test_the_daily_lines_sudo_rule_comes_after_the_accounts_own(self) -> None:
+        source = Path(kexec_distro.__file__).read_text(encoding="utf-8")
+        rules = set(re.findall(r"/etc/sudoers\.d/[\w-]+", source))
+        self.assertIn("/etc/sudoers.d/op", rules)
+        self.assertEqual(max(rules), kexec_distro.DAILY_SUDO)
+
     def test_the_daily_check_must_be_ready_and_leave_nothing_open(self) -> None:
         ready = "ready    clock: reads\nReady: every check passed; it may\n"
         self.assertEqual(kexec_distro.daily_wrong(ready, ""), [])

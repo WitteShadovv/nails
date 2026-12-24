@@ -649,8 +649,9 @@ if [ -e /etc/cell-verbs ]; then
   # 10 and 11 are its findings; anything else is a run that broke off.
   case $? in 0 | 10 | 11) out verify=ran ;; *) out verify=broke ;; esac
   tail -n 5 /run/cell-verify | while read -r line; do out verify-line="$line"; done
-  # The start is recorded as finished once a person is logged in.
-  su - op -c 'sleep 90' < /dev/null > /dev/null 2>&1 &
+  # The start is recorded as finished once a person is logged in. `script`
+  # gives them a terminal: logind counts a login without one as a job's.
+  script -qec "su - op -c 'sleep 90'" /dev/null < /dev/null > /dev/null 2>&1 &
   for i in $(seq 60); do
     person status > /run/cell-status 2>&1
     if grep -q "^This session's start finished " /run/cell-status; then break; fi
@@ -2747,6 +2748,9 @@ DAILY_HEADING = "### Each day: the line that opens the volume"
 #: The passphrase typed at it, and the script that holds it on the decoy.
 DAILY_PASSPHRASE = "daily-volume-pw-3"
 DAILY = "/run/cell-daily"
+#: Lets the account run sudo without a password. sudo takes the last rule that
+#: fits, so the name sorts after the account's own file.
+DAILY_SUDO = "/etc/sudoers.d/zz-cell-op"
 #: Where the stand-in for the desktop mounts the volume.
 DESKTOP = "/run/cell-desktop"
 
@@ -2837,8 +2841,8 @@ def daily(vm: VM, work: Path) -> None:
     disk = vm.must("lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'").strip()
     vm.must(
         f"set -e; cryptsetup luksAddKey --key-file /root/key {disk} /dev/stdin; "
-        "echo 'op ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/cell-op; "
-        "chmod 440 /etc/sudoers.d/cell-op; "
+        f"echo 'op ALL=(ALL:ALL) NOPASSWD: ALL' > {DAILY_SUDO}; "
+        f"chmod 440 {DAILY_SUDO}; "
         f"umount {MNT}; cryptsetup close data",
         stdin=DAILY_PASSPHRASE,
     )
