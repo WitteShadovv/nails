@@ -1211,22 +1211,6 @@ proof = []
 note = "States a non-guarantee about the disclosure process, not a promise of the code."
 
 [[claim]]
-id = "sec-best-effort-targets"
-doc = "SECURITY.md"
-anchor = "These are best-effort response targets rather than guaranteed SLAs"
-kind = "residual"
-proof = []
-note = "States a non-guarantee about the disclosure process, not a promise of the code."
-
-[[claim]]
-id = "sec-triage-priorities"
-doc = "SECURITY.md"
-anchor = "We prioritize issues based on impact to user safety, data exposure, isolation failure"
-kind = "residual"
-proof = []
-note = "Process text about report triage; no behaviour of the code to test."
-
-[[claim]]
 id = "sec-not-a-legal-guarantee"
 doc = "SECURITY.md"
 anchor = "It describes intended practice, not a legal guarantee"

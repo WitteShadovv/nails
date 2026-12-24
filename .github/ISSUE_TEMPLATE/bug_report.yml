@@ -11,7 +11,7 @@ body:
         - **Vulnerabilities:** do not report them here. Use [private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new) as described in [SECURITY.md](https://github.com/WitteShadovv/nails/blob/main/SECURITY.md).
         - **Usage or setup questions:** read [SUPPORT.md](https://github.com/WitteShadovv/nails/blob/main/SUPPORT.md) first.
         - **NAILS OS, the installable distribution:** report it in [nails-os](https://github.com/WitteShadovv/nails-os/issues).
-        - **NAILS on a distribution or release it has not been tested on:** use the distribution report form instead.
+        - **NAILS on a distribution or release that is not on the list of supported ones:** use the distribution report form instead.
 
   - type: checkboxes
     id: opsec

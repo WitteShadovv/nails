@@ -12,7 +12,7 @@ link to the repository. The README banner and the docs logo stay in
 | `mark-tile.svg`, `mark-tile.png` | The mark on a dark teal square with round corners, 512 x 512. | Avatars and square icons. |
 | `wordmark-light.svg` | The mark and the name in dark teal. | Light backgrounds. |
 | `wordmark-dark.svg` | The mark and the name in light teal. | Dark backgrounds. |
-| `social-preview.svg`, `social-preview.png` | 1280 x 640: the mark, the name, the README's one-line description and "Alpha security software · GPL-3.0-or-later · nails.run". | The repository's social preview. |
+| `social-preview.svg`, `social-preview.png` | 1280 x 640: the mark, the name, the README's one-line description and "GPL-3.0-or-later · nails.run". | The repository's social preview. |
 
 The mark is the drawing from [`docs/assets/logo.svg`](../../assets/logo.svg): a
 nail through a snowflake whose lower part fades out. These files only give it
@@ -44,10 +44,8 @@ of the decoy. On a NixOS volume system it is dark teal by default, and
 
 The SVGs set their text in the viewer's system sans-serif font, so the
 wordmarks can look slightly different from one system to the next. The PNGs
-were rendered with DejaVu Sans. Keep any text you add true: the preview repeats
-the README banner's line and the alpha status the README states. Check both
-again when the README changes, and if the project leaves alpha or changes its
-licence, change the preview with it.
+were rendered with DejaVu Sans. Keep any text you add true. The preview repeats
+the README banner's line and names the licence, so check it when either changes.
 
 ## Rendering the PNGs
 
@@ -73,5 +71,5 @@ asks for a PNG, JPG or GIF under 1 MB, at least 640 x 320 pixels, and names
 
 ## Licence
 
-These files are under GPL-3.0-or-later, like most of the tree; each SVG carries
-its SPDX header and `REUSE.toml` covers the PNGs.
+These files are under GPL-3.0-or-later, like most of the tree. Each SVG carries
+its SPDX header, and `REUSE.toml` covers the PNGs.

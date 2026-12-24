@@ -1,120 +1,101 @@
 # Security Policy
 
-NAILS, a tool that runs a hidden session on a decoy system, is security-sensitive software. This policy explains what qualifies as a security issue, how to report one privately, and how the project handles coordinated disclosure.
+This page says what counts as a security issue in NAILS, how to report one privately and what happens then.
 
 ## Scope
 
-This policy applies to security issues in the NAILS repository and its officially published release artifacts, including:
+This policy covers this repository and its GitHub releases:
 
-- the `nails` CLI and workspace crates
-- NAILS-specific state handling, cleanup, and isolation logic
-- NixOS integration that is implemented in this repository
-- official GitHub release bundles published from this repository
-- the graphical interface: the window in `gui/`, and the helper and launcher
-  that the `gui` feature adds to `nails`
+- the `nails` and `nails-init` programs and the workspace crates
+- the NixOS integration in this repository
+- the window in `gui/`, with its helper and launcher in `nails`
+- the release bundles
 
-No release contains the current design yet (see
-[docs/threat-model.md](docs/threat-model.md)). Reports about the code on `next`
-are welcome all the same.
+Reports about unreleased code on `next` are welcome too.
 
-What NAILS is and is not designed to defend against (the adversary, assumptions and out-of-scope threats) is defined in [docs/threat-model.md](docs/threat-model.md). A report shows a vulnerability when NAILS fails to uphold that model, for example a trace of a hidden session on the disk of a decoy that meets its assumptions. Vulnerabilities in upstream projects such as NixOS, Nixpkgs, VeraCrypt, LUKS or the Linux kernel belong with those projects.
+The [threat model](docs/threat-model.md) says what NAILS defends against and what it assumes. It is a vulnerability when NAILS does not hold to that. One example is a trace of a hidden session on the disk of a decoy that meets the assumptions. Please report problems in NixOS, Nixpkgs, VeraCrypt, LUKS or the Linux kernel to those projects.
 
-Two things are usually not vulnerabilities on their own, but we still want to hear about them when they look wrong:
+Two things are usually not vulnerabilities:
 
-- a limit that the threat model already states, such as the threats under [Out of scope](docs/threat-model.md#out-of-scope), a row of the [residue catalog](docs/residue-catalog.md) or an entry under [Open findings](docs/threat-model.md#open-findings). Tell us if you find one that is worse than the document says.
-- a pre-flight check that stops an entry or warns about the decoy. That is the check doing its job. If you think it stopped a decoy that meets the documented assumptions, open a normal bug report.
+- A limit we already state, under [Out of scope](docs/threat-model.md#out-of-scope) or [Open findings](docs/threat-model.md#open-findings) or in the [residue catalog](docs/residue-catalog.md). Tell us if it is worse than the page says.
+- A check that stops an entry or warns about the decoy. If you think it stopped a decoy that meets the documented assumptions, open a normal bug report.
 
-If you are unsure whether something is in scope, report it anyway. We would rather review a borderline report than miss a real issue.
+If you are not sure, report it anyway.
 
 ## Supported Versions
 
-NAILS is **alpha** software. Security fixes go into the newest `0.4.0` release or release candidate, and there are no backports. The earlier releases are withdrawn and get no fixes. `0.3.0` was never released as final: its changes ship with `0.4.0`.
+Security fixes go into the newest `0.4.0` release or release candidate. There are no backports. Earlier releases are withdrawn and get no fixes.
 
 | Version | Status | Security support |
 | --- | --- | --- |
-| `0.4.0` and its release candidates | Alpha, the current line | Only the newest one |
+| `0.4.0` and its release candidates | The current line | Only the newest one |
 | `0.3.0` release candidates | Withdrawn, never released as final | Not supported |
 | `0.2.x` and earlier | Withdrawn, an earlier design | Not supported |
 
-Run the latest release and verify its artifacts before use; how releases are produced and numbered is described in [RELEASING.md](RELEASING.md). The README and the documents under `docs/`, [Verify a release](docs/verify-release.md) included, describe `0.4.0`.
+Run the latest release and [verify it](docs/verify-release.md) before you use it.
 
 ## Reporting a Vulnerability
 
-> [!NOTE]
-> NAILS is currently maintained by a solo developer. Response targets below are best-effort goals, not guaranteed SLAs.
+NAILS has one maintainer. Response targets below are best-effort goals, not guaranteed SLAs.
 
 ### Private reporting channels
 
 Use one of these two channels, in this order:
 
-1. **GitHub private vulnerability reporting (primary).** Open a report at <https://github.com/WitteShadovv/nails/security/advisories/new>, or use **Report a vulnerability** on the repository's Security tab. Only you and the maintainer can see the report, and the fix and the eventual advisory are coordinated in the same private thread.
-2. **Email to `security@nails.run` (fallback).** Use it if you cannot or do not want to use a GitHub account, or if you do not want GitHub to be able to read the report. No PGP key is published yet (see below), so send only a short request for a private channel first, without any details of the issue.
+1. **GitHub private vulnerability reporting.** Open a report at <https://github.com/WitteShadovv/nails/security/advisories/new>, or use **Report a vulnerability** on the Security tab. Only you and the maintainer can see it. The fix and the advisory are worked out in the same thread.
+2. **Email to `security@nails.run`.** Use it if you don't want a GitHub account or don't want GitHub to be able to read the report. There is no PGP key yet, so first ask for a private channel and send no details of the issue.
 
-Please **do not** open public GitHub issues or pull requests for suspected vulnerabilities.
+Please **do not** open a public issue or pull request for a suspected vulnerability.
 
-If you accidentally post something sensitive in a public issue, tell us through one of the channels above so we can delete the issue. Editing it is not enough: the original text stays in the issue's edit history and in notification emails that were already sent.
+If you posted something sensitive in a public issue by accident, tell us through one of these channels and we will delete the issue. Editing it is not enough, because the old text stays in the edit history and in emails that were already sent.
 
 ### PGP key
 
-No OpenPGP key for `security@nails.run` is published yet. It will be published through Web Key Directory (WKD) on nails.run, and its fingerprint will appear below. Once both are there, fetch it with:
+The OpenPGP key for `security@nails.run` is not published yet. It will be served by nails.run through Web Key Directory (WKD), and its fingerprint will appear below. You can then fetch it with:
 
 ```sh
 gpg --auto-key-locate clear,nodefault,wkd --locate-external-keys security@nails.run
 ```
 
-Compare the fingerprint gpg prints with the one below before encrypting, and do not use a key for this address whose fingerprint differs, wherever it came from.
+Compare the fingerprint gpg prints with the one below before you encrypt. Do not use a key for this address with another fingerprint, wherever it came from.
 
 <!-- Replace the next line with the full 40-hex-digit fingerprint of the key served by WKD on
      nails.run, grouped in blocks of four, once that key is published. -->
-**Fingerprint:** not yet published. Until it appears here, prefer private vulnerability reporting. If you must use email, first send only a short request for a private channel, without any details of the issue.
+**Fingerprint:** not yet published.
 
 ### OPSEC for reporters
 
 - A pseudonymous or throwaway GitHub account or email address is fine. We do not need your real name.
-- Real paths, hostnames, usernames, volume labels, and unredacted `nails status` or `nails verify` output are not needed. Replace them with placeholders such as `/mnt/usb` or `host1`, or describe the layout in words.
-- Strip metadata from attachments such as screenshots and log files.
-- Say if you do not want to be credited. We then leave your name and account out of the published advisory.
+- Replace real paths, hostnames, usernames and volume labels with placeholders such as `/mnt/usb` or `host1`. We do not need unredacted `nails status` or `nails verify` output either.
+- Strip metadata from screenshots and log files.
+- Tell us if you do not want to be credited. We then leave your name and account out of the advisory.
 
 ### What to include
 
-Please include as much of the following as you can:
+Send as much of this as you can:
 
-- affected version or commit
-- environment details relevant to reproduction (OS or distribution, storage backend), with placeholders for anything that identifies your setup
-- clear reproduction steps or proof of concept
-- expected security boundary and observed failure
-- impact assessment and any suggested mitigations
-- whether and how you would like to be credited
+- the version or commit
+- your distribution and the kind of volume
+- the steps to reproduce it, or a proof of concept
+- what you expected and what happened
+- how bad you think it is and how it could be fixed
+- whether and how you want to be credited
 
 ### What to expect from us
 
 We normally:
 
-- acknowledge receipt within **72 hours**
-- communicate an initial triage assessment within **7 days**
-- keep you informed if remediation will take longer
-
-These are best-effort response targets rather than guaranteed SLAs, but we use them to keep reports moving and reporters informed.
+- confirm that we got the report within **72 hours**
+- send a first assessment within **7 days**
+- tell you if the fix will take longer
 
 ## Coordinated Disclosure
 
-We ask reporters to avoid public disclosure until:
+Please do not publish the issue until there is a fix or we have agreed on a date. In return we work on a fix, agree the publication with you and credit you unless you ask us not to.
 
-- a fix is available, or
-- we agree on a disclosure date together
-
-In return, we will:
-
-- investigate reports in good faith
-- work toward a fix or mitigation appropriate to the severity
-- coordinate publication when a fix is ready
-- credit the reporter unless anonymity is requested
-
-Our default goal is coordinated disclosure within **90 days**, but we may shorten or extend that window depending on severity, active exploitation, fix complexity, or mutual agreement with the reporter.
+The usual time limit is **90 days**. It can be shorter when the issue is being exploited, or longer when the fix is hard and you agree.
 
 ## Severity Guidelines
-
-We prioritize issues based on impact to user safety, data exposure, isolation failure, and the reliability of NAILS cleanup and state guarantees.
 
 | Severity | Typical impact |
 | --- | --- |
@@ -123,7 +104,7 @@ We prioritize issues based on impact to user safety, data exposure, isolation fa
 | Medium | Limited information disclosure, denial of service, or issues requiring narrow conditions |
 | Low | Defense-in-depth gaps, low-impact leaks, or issues with practical mitigations |
 
-Examples of potentially high-priority reports include:
+These would be high-priority reports:
 
 - a trace of a hidden session on the decoy that the residue catalog does not list
 - a way past the write fence or past the power-off that ends a session
@@ -132,81 +113,62 @@ Examples of potentially high-priority reports include:
 
 ## Security Advisories and Fix Publication
 
-When we publish a security fix, we communicate it through the repository's public release channels, which can include:
+We announce a security fix in one or more of these places:
 
-- [GitHub Security Advisories](https://github.com/WitteShadovv/nails/security/advisories), which you can read without a GitHub account but which have no feed
-- [GitHub Releases](https://github.com/WitteShadovv/nails/releases), also as a feed that needs no account: <https://github.com/WitteShadovv/nails/releases.atom>
+- [GitHub Security Advisories](https://github.com/WitteShadovv/nails/security/advisories)
+- [GitHub Releases](https://github.com/WitteShadovv/nails/releases), which also has a [feed](https://github.com/WitteShadovv/nails/releases.atom)
 - `CHANGELOG.md`
 
-A fix reaches you as a new release, so the releases feed is enough to hear of it. The [operator guide](docs/operator-guide.md#updating-nails) says where to follow the feed without leaving a trace on the decoy.
+You need no GitHub account to read any of them.
 
-Publication format and timing depend on severity, remediation, and disclosure coordination. During the current alpha phase, some fixes may appear first in GitHub release notes before a formal advisory is published.
+Every fix comes as a new release, so following the feed is enough. A fix can appear in the release notes before its advisory is published. The [operator guide](docs/operator-guide.md#updating-nails) says where to follow the feed without leaving a trace on the decoy.
 
 ## Maintainer Handling Process
 
-This section describes how maintainers triage, fix, and disclose vulnerabilities.
-It is public on purpose: reporters should be able to see the standards we aim to
-follow. It describes intended practice, not a legal guarantee, and it will evolve
-with the project's release process and tooling.
+This is how we handle a report. It is public so that you can see what to expect.
+It describes intended practice, not a legal guarantee.
 
-### Principles
-
-- Protect users first.
-- Validate reports carefully and respectfully.
-- Prefer coordinated disclosure over surprise public discussion.
-- Document fixes clearly once a remedy is available.
-- Avoid overstating process maturity while the project is in alpha.
-
-A report that arrives through private vulnerability reporting opens a draft
-advisory, so triage, the fix, and the published advisory stay in one private
-thread. If a report appears in public, move the conversation to a private channel
-and delete the public issue as quickly as practical: editing is not enough,
-because the original text stays in the edit history and in notification emails
-that were already sent.
+A private report on GitHub opens a draft advisory, and the work stays in that
+thread. If a report appears in public, we move it to a private channel and delete
+the public issue as soon as we can.
 
 ### Triage
 
-1. Acknowledge receipt.
-2. Confirm whether the report appears credible and in scope.
-3. Reproduce the issue when possible.
-4. Assess impact, affected versions, and likely mitigations.
-5. Assign a severity (see the table above) and decide whether the fix needs
-   restricted coordination. When in doubt, classify conservatively at first and
-   refine after reproduction.
+1. Confirm that the report arrived.
+2. Check that it is in scope.
+3. Reproduce the issue if possible.
+4. Work out the impact, the affected versions and possible workarounds.
+5. Assign a severity from the table above and decide whether the fix has to stay
+   private. When in doubt, take the higher severity and correct it later.
 
 ### Developing and shipping a fix
 
-For higher-severity issues, use the least-public coordination path available
-until users have a fix or mitigation. Depending on repository capabilities, that
-may include GitHub Security Advisories, restricted branches or private forks, and
-limited distribution of proof-of-concept details until release.
+A serious issue is fixed in private, in the draft advisory or a private fork, and
+the proof of concept stays there until the release.
 
-Every security fix should aim to include:
+A security fix should include:
 
-- a clear root-cause fix
-- regression coverage where feasible
-- review of adjacent failure paths and cleanup behaviour
-- release notes or advisory text appropriate to the issue
+- a fix of the cause
+- a test that fails without the fix, where one is possible
+- a look at similar code paths
+- a text for the release notes or the advisory
 
-Once a fix is ready, prepare the release or patch, coordinate timing with the
-reporter when practical, publish an advisory and/or release note, and credit the
-reporter unless anonymity was requested.
+When it is ready we agree the timing with the reporter, release it and publish the
+advisory or the release note.
 
 ### Post-incident follow-up
 
-For significant issues, record what failed, how the issue was introduced, why
-earlier review or testing did not catch it, and what preventive action should
-follow. That follow-up may live in a public postmortem, a tracked issue, or a
-smaller maintainer note, depending on sensitivity.
+For a serious issue we write down what failed, how it got in, why no test or review
+caught it and what will catch the next one.
 
 ### Dependency vulnerabilities
 
-When an upstream dependency issue affects NAILS:
+When a dependency has a vulnerability:
 
-1. confirm whether the vulnerable path is reachable in this project
-2. assess NAILS-specific impact rather than copying upstream severity blindly
-3. update, patch, pin, or mitigate based on urgency and feasibility
-4. document user-facing impact if the issue materially affects released builds
+1. check whether NAILS can reach the vulnerable code
+2. work out what it means for NAILS and do not just copy the upstream severity
+3. update, patch or pin the dependency
+4. tell users if a released build is affected
 
 ### Maintainer review checklist
 
@@ -219,14 +181,8 @@ When an upstream dependency issue affects NAILS:
 
 ## Non-sensitive Security Questions
 
-For non-sensitive questions about hardening, threat model, or secure use:
+For a question about hardening or the threat model, look in the documentation first.
+If it leaves a gap, open a public issue and keep the OPSEC notes above in mind. Use
+the private channels only when the question itself is sensitive.
 
-- review the existing documentation first
-- if the documentation leaves a gap, open a public issue about it, following the OPSEC note above
-- use the private channels above only when the question itself would be sensitive
-
-## Policy Updates
-
-This policy is maintained with the repository. Material updates will be reflected in this file.
-
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-24

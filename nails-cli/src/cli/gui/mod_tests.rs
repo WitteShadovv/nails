@@ -48,9 +48,8 @@ fn no_desktop_is_admitted_on_the_decoy_before_its_trace_test() {
     assert_eq!(refused.body.code, "desktop_untested");
     assert_eq!(
         refused.body.message,
-        "The window has not been tested on this desktop (GNOME) yet, so it does not open \
-         here. On the decoy it opens only on a desktop whose disk, journal and D-Bus trace \
-         test has passed.\nUse: sudo /mnt/nails activate"
+        "The window does not open on this desktop (GNOME) yet. On the decoy it opens only on a \
+         desktop whose disk, journal and D-Bus trace test has passed.\nUse: sudo /mnt/nails activate"
     );
 }
 

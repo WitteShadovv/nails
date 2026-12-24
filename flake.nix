@@ -203,7 +203,7 @@
         '';
 
         meta = {
-          description = "CLI that layers a hidden environment over a decoy system with OverlayFS";
+          description = "Starts a hidden Linux system from an encrypted volume";
           inherit (workspaceManifest.workspace.package) homepage;
           license = lib.getLicenseFromSpdxId workspaceManifest.workspace.package.license;
           mainProgram = "nails";
@@ -239,7 +239,7 @@
           runHook postInstall
         '';
         meta = old.meta // {
-          description = "The PID 1 of the kexec preview's RAM disk, an unreleased preview";
+          description = "The first program of a hidden session's kernel";
           mainProgram = "nails-init";
         };
       });

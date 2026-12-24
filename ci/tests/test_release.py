@@ -237,11 +237,11 @@ class ChangelogTest(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError, "section for 1.0.0 is empty"):
             release.changelog_section(text, "1.0.0")
 
-    def test_notes_say_alpha_and_prerelease(self) -> None:
+    def test_notes_name_a_prerelease_as_one(self) -> None:
         final = release.release_notes("- Done.", "v1.0.0", "owner/nails")
-        self.assertIn("NAILS is alpha software.\n", final)
+        self.assertNotIn("prerelease", final)
         candidate = release.release_notes("- Done.", "v1.0.0-rc.1", "owner/nails")
-        self.assertIn("NAILS is alpha software, and this is a prerelease.", candidate)
+        self.assertIn("---\n\nThis is a prerelease.\n\nVerify ", candidate)
 
     def test_relative_links_point_into_the_tag(self) -> None:
         notes = release.release_notes(

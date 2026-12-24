@@ -11,7 +11,7 @@ text capture) except `logo.png`, so changes show up in a diff.
 | `banner-light.svg`, `banner-dark.svg` | The README banner, for light and dark backgrounds. The README picks one with `<picture>` and `prefers-color-scheme`. |
 | `logo.png` | The earlier raster version of the mark. The docs no longer use it. |
 
-The SVGs are hand-written; edit them directly. A square tile for avatars, wordmarks
+The SVGs are hand-written, so edit them directly. A square tile for avatars, wordmarks
 and the social preview image are in [`docs/media/brand/`](../media/brand/README.md).
 
 ## Terminal screenshots
@@ -19,8 +19,7 @@ and the social preview image are in [`docs/media/brand/`](../media/brand/README.
 `screenshots/` holds terminal "screenshots" as SVG. Each `NAME.svg` is rendered
 from `NAME.txt`, a capture of real NAILS output with a short header that says
 which command produced it and where.
-The renderer wraps long lines and colours the status markers; it changes nothing
-else.
+The renderer only wraps long lines and colours the status markers.
 
 | Screenshot | Source |
 |---|---|
@@ -35,6 +34,5 @@ scripts/render-terminal-svg.py --all docs/assets/screenshots          # rewrite 
 scripts/render-terminal-svg.py --all docs/assets/screenshots --check  # fail if one is stale
 ```
 
-The screenshots of `check`, `activate` and `status` showed the engine of
-releases before 0.4.0 and were removed. New ones should come from a VM test of
+New screenshots of `check`, `activate` and `status` should come from a VM test of
 the entry.

@@ -1,41 +1,39 @@
 # The window
 
-NAILS has a window, a graphical front end in `gui/nails-gui`. It is meant to
-ship with 0.4.0, in the archive's `gui/` folder, and `nails gui`, hidden from
-`nails --help`, opens it. **Today it opens only in a hidden session**, not on
-the decoy (see [Opening the window](#opening-the-window)). No desktop image has
-run it through an entry in the automated tests yet.
+NAILS has a window for people who don't want to type every command. It is in the `gui/`
+folder of the 0.4.0 archive, and `nails gui` opens it. For now it opens only in a hidden
+session and not on the decoy ([why](#opening-the-window)). The automated tests do not yet
+run it through an entry on a desktop image.
 
-The window does nothing on its own. Every action goes to a root helper
-(`nails helper --stdio`), which runs the same code the command line runs. The
-window only shows what the helper answers.
+Every action goes to a root helper (`nails helper --stdio`), which runs the same code as
+the command line. The window only shows what the helper answers.
 
 ## Installing the window
 
 The release archive, `nails-<version>-x86_64-unknown-linux-musl.tar.gz`, holds
 `nails` and the window's folder `gui/`. Verify the archive as
-[verify-release.md](verify-release.md) says, then unpack `gui/` straight onto
-the mounted hidden volume, into the folder that holds `nails`, as root, so
-that nothing of it touches the decoy disk:
+[verify-release.md](verify-release.md) says. Then unpack `gui/` as root straight onto the
+mounted hidden volume, into the folder that holds `nails`. That way nothing of it touches
+the decoy's disk:
 
 ```bash
 sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz \
   -C /mnt/data --strip-components=1 nails-<version>-x86_64-unknown-linux-musl/gui
 ```
 
-`nails gui` looks for the window at `<root>/gui/bin/session`, beside
-`nails`. Root must own every file of `gui/` and every folder above it, and
-nobody else may be able to write one: the launcher judges each file before it
-starts the window, which holds the root helper's pipe, and refuses with
-`untrusted_file` otherwise. `nails` and the window come from one release:
-at the start they compare versions, and a window of another release is
-refused. Built from source, `nix build .#nails-release` makes the same
-archive, and `nix build .#nails-gui-bundle` the folder alone.
+`nails gui` looks for the window at `<root>/gui/bin/session` beside `nails`. Root must own
+every file of `gui/` and every folder above it, and nobody else may be able to write one.
+The window holds the root helper's pipe, so the launcher judges each file before it starts
+the window. It refuses with `untrusted_file` otherwise.
 
-The folder is a bundle: the window carries its own glibc loader and every
-library it loads (fonts, keyboard, Wayland and X11), so the same files run on
-every distribution and no library of the computer is ever loaded, NixOS
-included:
+`nails` and the window must come from one release. They compare versions at the start, and
+a window of another release is refused. If you build from source,
+`nix build .#nails-release` makes the same archive and `nix build .#nails-gui-bundle` makes
+the folder alone.
+
+The window carries its own glibc loader and every library it loads for fonts, keyboard,
+Wayland and X11. The same files run on every distribution, NixOS included, and no library of
+the computer is ever loaded.
 
 | Path | What it is |
 |---|---|
@@ -45,193 +43,171 @@ included:
 | `gui/share/doc/libraries.json` | Each bundled project with its version, licence, source and files. |
 | `gui/share/licenses/` | The licence text of each of them. |
 
-What the window still reads from the computer is data, not code: the
-fontconfig setup in `/etc/fonts` and the fonts it names, and, where `LANG` or
-an `LC_` variable names a locale, the bundled glibc's locale archive:
-`/run/current-system/sw/lib/locale/locale-archive` on NixOS, else
-`/usr/lib/locale/locale-archive`. Every path into a Nix store that the bundled
-libraries were built with now points into `/dev/null`, so no code and no data
-is ever looked for in a store.
-The bundle carries no keyboard Compose tables, so dead keys and Compose
-sequences may not work in the window's text fields.
+The window still reads some data from the computer:
+
+- the fontconfig setup in `/etc/fonts` and the fonts it names
+- the locale archive, where `LANG` or an `LC_` variable names a locale. It is
+  `/run/current-system/sw/lib/locale/locale-archive` on NixOS and
+  `/usr/lib/locale/locale-archive` elsewhere.
+
+Every path into a Nix store that the bundled libraries were built with points into
+`/dev/null`, so no code and no data is ever looked for in a store. The bundle carries no
+keyboard Compose tables, so dead keys and Compose sequences may not work in the window's
+text fields.
 
 ## Opening the window
 
-Type `sudo <root>/nails gui` in a terminal, where `<root>` is the folder that
-holds `nails` (for example `/mnt/data`). The launcher:
+Type `sudo <root>/nails gui` in a terminal. `<root>` is the folder that holds `nails`, for
+example `/mnt/data`. The launcher does this:
 
-1. finds your own account (`PKEXEC_UID`, then `SUDO_UID`) and refuses to run
-   the window as root;
-2. decides whether the window may open here (see below);
-3. makes the window a folder of its own in your runtime folder in RAM, for its
-   home and every XDG folder;
-4. starts the helper as root and the window (`<root>/gui/bin/session`) as you,
-   on the two ends of one socket pair.
+1. It finds your own account (`PKEXEC_UID`, then `SUDO_UID`) and refuses to run the window
+   as root.
+2. It decides whether the window may open here (see below).
+3. It makes a folder for the window in your runtime folder in RAM. That is the window's home
+   and holds every XDG folder.
+4. It starts the helper as root and the window (`<root>/gui/bin/session`) as you. They talk
+   over one socket pair.
 
-The prompt comes back at once. The window and the helper start sessions of
-their own, so you can close the terminal. (Enter by Restart still refuses with
-`unit` where the terminal's systemd unit could stop it halfway: start the
-launcher from a console or ssh login, or with `systemd-run --scope`.) At the
-start they compare versions, and a window of another release is refused.
+The prompt comes back at once. The window and the helper start sessions of their own, so you
+can close the terminal. Enter by Restart still refuses with `unit` where the terminal's
+systemd unit could stop it halfway. In that case start the launcher from a console or ssh
+login, or with `systemd-run --scope`.
 
 Where the window opens:
 
-- **In a hidden session** it always opens: whatever it writes lands on the
-  volume.
-- **On the decoy** it opens only when the decoy keeps no persistent record
-  (a volatile journal, no syslog or audit daemon) and the desktop is one whose
-  trace test has passed. No desktop has passed yet, so today the window does
-  not open on the decoy. The refusal names every reason and the command that
-  works instead.
+- **In a hidden session** it always opens, because whatever it writes lands on the volume.
+- **On the decoy** it opens only when the decoy keeps no persistent record (a volatile
+  journal, no syslog or audit daemon) and the desktop is one whose trace test has passed. No
+  desktop has passed yet. The refusal names every reason and the command that works instead.
 
-The volume's system gets no menu entry for the window yet: open it from a
-terminal of the session with `sudo /nails gui`.
+The volume's system has no menu entry for the window yet. Open it from a terminal of the
+session with `sudo /nails gui`.
 
 ## How the window knows where it runs
 
-The window and the helper each read where they run before they offer anything.
-They read the mount table themselves.
+The window and the helper each check where they run before they offer anything. They read
+the mount table themselves.
 
-**The session check.** A hidden session is told apart like this: `/` (the last
-mount on `/` in `/proc/self/mountinfo`) is ext4, and its device is the
-device-mapper device named `nails-root`, which `nails-init` makes
-for the volume's top crypt layer. Anything the window cannot read counts as
-"not such a session". The session's pages show only where both the window and
-the helper say yes; where they disagree, nothing runs. In such a session the
-helper refuses the decoy's operations (Enter by Restart, its Unload, Install,
-Copy).
+In a hidden session `/` is ext4, and its device is the device-mapper device named
+`nails-root`. `nails-init` makes that device for the volume's top crypt layer. The check
+takes the last mount on `/` in `/proc/self/mountinfo`. Anything the window cannot read counts
+as "not such a session".
+
+The session's pages show only where both the window and the helper say yes. Where they
+disagree, nothing runs. In a session the helper refuses the decoy's operations, which are
+Enter by Restart with its Unload, Install and Copy.
 
 ## The pages on the decoy
 
-The main page, **This Computer**, asks the helper nothing when it opens. Its
-rows open the other pages: Enter by Restart, the two pages that set a volume
-up, and Verify.
+The main page is **This Computer**. It asks the helper nothing when it opens. Its rows open
+Enter by Restart, the two pages that set a volume up and Verify.
 
-The entry's pages run `nails` from the volume through the helper. The helper
-runs it only when root owns the file and every folder above it, and nobody
-else can write any of them. It opens the file without following a link and
-runs the file it checked. The window cannot name another program.
+The entry's pages run `nails` from the volume through the helper. The helper runs it only
+when root owns the file and every folder above it and nobody else can write any of them. It
+opens the file without following a link and runs the file it checked. The window cannot name
+another program.
 
-For each of these pages, only the exit code says whether the run passed: 0 is
-a pass, anything else is not. No line the program prints can turn a refusal
-into a pass. Each refusal is shown with its identifier, its text and what to
-do (see [Refusal lines](#refusal-lines)).
+Only the exit code says whether a run passed. 0 is a pass and anything else is not. No line
+the program prints can turn a refusal into a pass. Each refusal is shown with its
+identifier, its text and what to do (see [Refusal lines](#refusal-lines)).
 
 ### Verify
 
-Runs `nails verify`: it looks for known traces on this computer, or, with
-**Scan an Image**, on a decoy's file system that you mounted read-only. No
-finding means only that none of the traces it knows was found.
+This page runs `nails verify`, which looks for known traces on this computer. **Scan an
+Image** looks on a decoy's file system that you mounted read-only. No finding means only that
+none of the traces it knows was found.
 
 ### Install the Volume's System
 
-Runs `nails init <flake folder>#<configuration>`: it builds a NixOS
-configuration's system into the volume's own Nix store. Do this once, before
-the first Enter by Restart.
+This page runs `nails init <flake folder>#<configuration>`, which builds a NixOS
+configuration's system into the volume's own Nix store. Do this once before the first Enter by
+Restart. The [install guide](kexec-install.md#nixos) has the steps.
 
-- **NixOS configuration**: the flake's absolute folder, `#` and the
-  configuration's name, as `/mnt/data/nixos#laptop`: keep the configuration
-  on the volume. The window sends only the
-  shape `init` takes: an absolute folder of letters, digits and `/ . _ + -`,
-  then `#`, then a name of letters, digits and `. _ -`.
-- **Install…** asks first. Each run adds a generation, and it can take a long
-  while. The program's lines show as they come.
-- Exit code 0 shows **The system is installed**; anything else shows **Not
-  installed** with the refusals.
-
-`docs/kexec-install.md` has the steps.
+- **NixOS configuration** is the flake's absolute folder, `#` and the configuration's name,
+  for example `/mnt/data/nixos#laptop`. Keep the configuration on the volume. The folder may
+  hold letters, digits and `/ . _ + -`. The name may hold letters, digits and `. _ -`.
+- **Install…** asks first. Each run adds a generation and can take a long while. The program's
+  lines show as they come.
+- Exit code 0 shows **The system is installed**. Anything else shows **Not installed** with the
+  refusals.
 
 ### Copy This System onto the Volume
 
-Runs `nails init --clone`: it copies this Debian, Ubuntu, Fedora or Arch
-system onto the volume and gives the copy's accounts a new password. Do this
-once, before the first Enter by Restart.
+This page runs `nails init --clone`, which copies this Debian, Ubuntu, Fedora or Arch system
+onto the volume and gives the copy's accounts a new password. Do this once before the first
+Enter by Restart.
 
-- **Also copy (optional)**: any of `/opt`, `/usr/local` and `/var/lib/sss`,
-  separated by spaces (each becomes a `--with`).
-- **New password of the copy's accounts**, typed twice. The copy keeps none of
-  this system's passwords. The fields show dots, and the window sends the
-  password only when both match. The helper gives it to the program on its
-  input, never on its command line. Once the copy is asked for, the window
-  forgets the password.
-- Before it takes a password, the page runs the swap check. Where it
-  fails (swap on a disk, a zram backed by a disk, or hibernation set up), the
-  page takes no password: it could end up on this computer's disk. Turn that
-  off and open the page again.
-- **Copy…** asks first. Exit code 0 shows **The volume holds a copy of this
-  system**; anything else shows **Not copied** with the refusals.
+- **Also copy (optional)** takes any of `/opt`, `/usr/local` and `/var/lib/sss` separated by
+  spaces. Each becomes a `--with`.
+- **New password of the copy's accounts** is typed twice. The copy keeps none of this system's
+  passwords. The fields show dots, and the window sends the password only when both match. The
+  helper gives it to the program on its input and never on its command line. Once the copy is
+  asked for, the window forgets the password.
+- The page runs the swap check before it takes a password. The check fails with swap on a disk,
+  a zram backed by a disk or hibernation set up. The page then takes no password, because it
+  could end up on this computer's disk. Turn that off and open the page again.
+- **Copy…** asks first. Exit code 0 shows **The volume holds a copy of this system**. Anything
+  else shows **Not copied** with the refusals.
 
 The copy carries the [session marker](#the-session-marker).
 
 ### Enter by Restart
 
-Runs `nails activate` from the volume: it checks this computer, then
-closes the volume, shuts this system down and starts the volume's system.
+This page runs `nails activate` from the volume. It checks this computer, closes the volume,
+shuts this system down and starts the volume's system.
 
-- **Kernel release (optional)**: empty for the volume's default kernel, or a
-  release such as `6.12.30` (sent as `--kernel`). It must be printable
-  characters, may not contain `/`, and may not start with `-`.
-- **Check** runs every check up to the program's question and stops there.
-  Like the command, it mutes this system's crash stores, stops a crash
-  reporter (abrt) where one runs, and refreshes crypt layers that open by
-  token. Nothing is closed and nothing shuts down: **Every check passed** means
-  the volume is still open.
-- **Enter…** runs the same checks. When they pass, the window asks the
-  program's own question, **Shut Down and Enter?**, after the lines the
-  program printed before it. Only **Shut Down and Enter** answers yes. Any
-  other answer withdraws the run, and the program stops with the volume open
-  (**Not confirmed**).
-- After a yes, the page shows **Shutting down**: this system shuts down and the
-  volume's system starts.
-- **Last Entry** shows what `nails status` says: the last entry from the
-  entry journal, and whether a kernel is loaded. When the last start did not
-  finish, the page says to enter with the release it names, or to check the
-  volume's system first. On the first start with a kernel and firmware, the
-  page says: if the screen stays dark after the restart, wait, the computer
-  turns off by itself within about ten minutes, or after two hours at the
-  latest when an update or an SELinux relabel is waiting, and do not hold the
-  power button before that.
-- **Unload and Power Off…** shows when a kernel that an earlier entry left
-  loaded may still hold the volume's keys (refusal `kexec-loaded`, or the
-  status says a kernel is loaded). It runs `nails activate --cancel`
-  after a question: it unloads the kernel and powers off at once, with no
-  orderly shutdown. If no kernel was loaded, nothing happens and the page says
-  so.
-- If a line says the power-off did not happen, or that the running kernel may
-  hold the volume's keys, the page shows **Switch This Computer Off Now**: hold
-  the power button until the computer is off.
+- **Kernel release (optional)** stays empty for the volume's default kernel. Or give a release
+  such as `6.12.30`, which is sent as `--kernel`. It must be printable characters. It may not
+  contain `/` or start with `-`.
+- **Check** runs every check up to the program's question and stops there. Like the command, it
+  mutes this system's crash stores and stops a crash reporter (abrt) where one runs. It also
+  refreshes crypt layers that open by token. Nothing is closed and nothing shuts down. **Every
+  check passed** means the volume is still open.
+- **Enter…** runs the same checks. When they pass, the window shows the lines the program
+  printed and asks its question, **Shut Down and Enter?** Only **Shut Down and Enter** answers
+  yes. Any other answer withdraws the run, and the program stops with the volume open (**Not
+  confirmed**).
+- After a yes the page shows **Shutting down**. This system shuts down and the volume's system
+  starts.
+- **Last Entry** shows what `nails status` says, which is the last entry from the entry journal
+  and whether a kernel is loaded. When the last start did not finish, the page says to enter with
+  the release it names or to check the volume's system first.
+- On the first start with a kernel and firmware, the page says to wait if the screen stays dark
+  after the restart. The computer turns off by itself within about ten minutes. When an update or
+  an SELinux relabel is waiting, it turns off after two hours at the latest. Do not hold the power
+  button before that.
+- **Unload and Power Off…** shows when a kernel that an earlier entry left loaded may still hold
+  the volume's keys (refusal `kexec-loaded`, or the status says a kernel is loaded). It asks a
+  question and runs `nails activate --cancel`, which unloads the kernel and powers off at once
+  with no orderly shutdown. If no kernel was loaded, nothing happens and the page says so.
+- **Switch This Computer Off Now** shows if a line says the power-off did not happen or that the
+  running kernel may hold the volume's keys. Hold the power button until the computer is off.
 
-If you close the window while a run waits, the program stops the way Ctrl+C
-stops it on a terminal, with the volume still open. After the final load
-there is no such stop: from there on, a cancel is a power-off.
+If you close the window while a run waits, the program stops the way Ctrl+C stops it on a
+terminal, with the volume still open. From the final load on, a cancel is a power-off.
 
 ## The hidden session's pages
 
-In a hidden session the pages are the session's status, **End Session**,
-**Emergency** and **Removable Media**.
-
 ### Hidden Session (the status)
 
-The main page reads `nails status` and shows each of its lines, with
-refusals shown as refusals. It says that the session started from the volume
-by restart and that every way it ends powers this computer off. If the status
-cannot be read, the heading says so. The three rows below open
-whatever the status said.
+The main page reads `nails status` and shows each of its lines, with refusals shown as
+refusals. It says that the session started from the volume by restart and that every way it
+ends powers this computer off. If the status cannot be read, the heading says so. The rows
+**End Session**, **Emergency** and **Removable Media** open whatever the status said.
 
 ### The Emergency control
 
-The Emergency control shows at the top of every page from the start. Press and
-hold it until the bar is full, then release; or press Enter on it twice. It
-never asks a question. In this session it always powers off: the helper runs
-`nails emergency`, which powers off at once with no orderly shutdown.
-If the helper cannot act within a short grace, the window runs `systemctl
-poweroff` itself. If the screen is not dark within 3 seconds, hold the power
+The Emergency control shows at the top of every page from the start. Press and hold it until
+the bar is full and release it. Or press Enter on it twice. It never asks a question. In this
+session it always powers off. The helper runs `nails emergency`, which powers off at once with
+no orderly shutdown. If the helper cannot act within a short time, the window runs
+`systemctl poweroff` itself. If the screen is not dark within 3 seconds, hold the power
 button.
 
 ### End Session
 
-Runs `nails deactivate`: the system shuts down in order and the computer
-powers off. Save your work on the volume first.
+This page runs `nails deactivate`. The system shuts down in order and the computer powers off.
+Save your work on the volume first.
 
 - **Power Off…** asks **Power Off Now?** first. Work not saved on the volume is
   lost.
@@ -244,51 +220,45 @@ powers off. Save your work on the volume first.
 
 ### Emergency
 
-A page with one button, **Power Off at Once**. It does what the Emergency
-control does.
+This page has one button, **Power Off at Once**. It does what the Emergency control does.
 
 ### Removable Media
 
-The session reads and writes no disk but the volume. A USB disk or an SD card
-that showed up after the session started can be opened to it, one at a time.
-No other disk ever can: not one that was there when the session started, and
-not a disk inside the computer that the system found later.
+The session reads and writes no disk but the volume. A USB disk or an SD card that showed up
+after the session started can be opened to it, one at a time. No other disk ever can. That
+goes for a disk that was there when the session started and for a disk inside the computer that
+the system found later.
 
-Open only a disk you plugged in yourself during the session. A USB disk or a
-card that was in the computer before can be listed as closed too, when the
-system you came from did not show it as a disk with a medium (ejected but
-left plugged in, blocked by USBGuard, handed to a virtual machine, or without
-a driver there). The page shows each disk's name, its size and, after a `#`,
-a mark of its serial number, so you can tell your disk from another.
+Open only a disk you plugged in yourself during the session. A USB disk or a card that was in
+the computer before can be listed as closed too. This happens when the system you came from did
+not show it as a disk with a medium. It may have been ejected but left plugged in, blocked by
+USBGuard, handed to a virtual machine or without a driver there. The page shows each disk's name
+and size and a mark of its serial number after a `#`, so you can tell your disk from another.
 
 - The page lists what `nails media` prints, in four groups:
-  - **Closed to the session**: USB disks and SD cards that showed up since
-    the start. Each one offers **Open** with its name and size. For a card put
-    into a reader that was already there, the size shown may be the last
-    card's or 0: the system reads it when the disk is opened.
+  - **Closed to the session**: USB disks and SD cards that showed up since the start. Each one
+    offers **Open** with its name and size. For a card put into a reader that was already there,
+    the size shown may be the last card's or 0, because the system reads it when the disk is
+    opened.
   - **Open to the session**: disks you opened.
   - **Present at the start, never opened**: these stay closed.
   - **Found later, no USB disk or SD card, never opened**: these stay closed
     too.
-- **Open…** asks first: the disk becomes readable and writable in this session
-  until it is unplugged or its card is changed, you should open it only if
-  you plugged it in during this session, and whatever you write to it
-  leaves the session with it. Anyone who reads that disk later can find it.
-  Unmount it before you take a card out: what is still mounted or open then
-  goes on to the next card. Plug in only a disk you trust, and unplug it
-  before the session ends. A yes runs `nails unfence
-  <major>:<minor>:<diskseq>`, and the list is read again.
+- **Open…** asks first. The disk becomes readable and writable in this session until it is
+  unplugged or its card is changed. Open it only if you plugged it in during this session.
+  Whatever you write to it leaves the session with it, and anyone who reads that disk later can
+  find it. Unmount it before you take a card out, because what is still mounted or open then goes
+  on to the next card. Plug in only a disk you trust and unplug it before the session ends. A yes
+  runs `nails unfence <major>:<minor>:<diskseq>`, and the list is read again.
 - **Look Again** reads the list again.
-- When an opened disk is removed or the card in an opened reader is changed,
-  systemd runs `nails refence`, which keeps open only the disks still
-  there with the same identity and size. A new card must be opened again. If
+- When an opened disk is removed or the card in an opened reader is changed, systemd runs
+  `nails refence`. It keeps open only the disks still there with the same identity and size. A new card must be opened again. If
   `refence` cannot change the fence, the computer powers off. There is no
   button for this.
 
-A disk is named by `<major>:<minor>:<diskseq>`. The kernel never gives two
-disks the same sequence number in one boot, and gives a reader a new one when
-it sees that its card changed, so a new disk on an old number has a new
-identity. A disk counts as present at the start when its sequence number is
+A disk is named by `<major>:<minor>:<diskseq>`. The kernel never gives two disks the same
+sequence number in one boot. It gives a reader a new one when it sees that its card changed. So
+a new disk on an old number has a new identity. A disk counts as present at the start when its sequence number is
 below that of `nails-root`.
 
 ## Refusal lines
@@ -304,10 +274,9 @@ below that of `nails-root`.
 - **Anything else** is a note, shown as printed under **What it said**.
 
 A line that says the power-off did not happen, or that the running kernel may
-hold the volume's keys, is marked **Switch off**: hold the power button until
-the computer is off. For `init` and `init --clone`, whose lines carry the
-builders' own output, only a refusal with a known identifier counts as one;
-every other line is a note.
+hold the volume's keys, is marked **Switch off**. Hold the power button until the computer is
+off. The lines of `init` and `init --clone` carry the builders' own output. There only a refusal
+with a known identifier counts as one, and every other line is a note.
 
 A run with no readable refusal that still ended with a code other than 0 shows
 as refused, with its code (or that a signal ended it).
@@ -317,20 +286,20 @@ The advice is the window's own short version of what
 
 ## The session marker
 
-A volume's system that `init` installed or `init --clone` copied shows a marker, so you
-can tell at a glance that you are in it: a striped image in one dark colour on
-the desktop and the lock screen, the desktop's accent colour to match, and on
-GNOME a small tile of it as the login screen's logo. The marker holds no words,
-only a colour. It is written into the volume's system only, never onto the
-decoy, and its settings are locked so a wallpaper change cannot remove it. It
-is a reminder, not a proof: anyone can give the decoy a wallpaper of the same
-colour.
+A volume's system that `init` installed or `init --clone` copied shows a marker, so you can tell
+at a glance that you are in it. It is a striped image in one dark colour on the desktop and the
+lock screen. The desktop's accent colour matches it. On GNOME a small tile of it is the login
+screen's logo.
+
+The marker holds no words. It is written only into the volume's system and never onto the decoy.
+Its settings are locked, so a wallpaper change cannot remove it. It does not prove where you are,
+because anyone can give the decoy a wallpaper of the same colour.
 
 - **Installed NixOS system** (`init`): where dconf is on (GNOME). Choose the
   colour with the NixOS option `desktop.colour`: `teal` (the default), `green`,
   `blue`, `purple`, `red` or `slate`.
-- **Copied system** (`init --clone`): always dark teal (`#0b4f4a`). GNOME gets
-  a locked dconf database where the copy has `dconf`; KDE Plasma gets locked
-  Kiosk settings and a wallpaper script where the copy has `plasmashell`.
+- **Copied system** (`init --clone`): always dark teal (`#0b4f4a`). GNOME gets a locked dconf
+  database where the copy has `dconf`. KDE Plasma gets locked Kiosk settings and a wallpaper
+  script where the copy has `plasmashell`.
 
 Other desktops get no marker yet.

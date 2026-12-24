@@ -1,48 +1,42 @@
 # Support
 
-NAILS is maintained through this repository. Use GitHub issues for actionable bug reports, focused feature proposals, and documentation improvements. The fastest way to get useful help is to provide a concise, reproducible report that stays within the project's documented scope.
+Please open a [GitHub issue](https://github.com/WitteShadovv/nails/issues) for a bug, a feature request or a problem in the documentation. A short report that others can reproduce gets an answer fastest.
 
-If your issue is about NAILS OS, the installable distribution, open it in the separate [nails-os](https://github.com/WitteShadovv/nails-os) repository instead.
+NAILS has one maintainer and support is best-effort. Run the latest release and [verify it](docs/verify-release.md) before you report a problem.
 
-NAILS is currently alpha-stage software and support is best-effort. Run the latest release and verify its artifacts before reporting; see [RELEASING.md](RELEASING.md) for how releases are produced.
+## Where to get help
 
-## Where to Get Help
-
-| Need | Best channel |
+| You have | Go to |
 | --- | --- |
-| Reproducible bug in NAILS | [GitHub Issues](https://github.com/WitteShadovv/nails/issues) using the bug report template |
-| How NAILS ran on a distribution, release or edition | [GitHub Issues](https://github.com/WitteShadovv/nails/issues) using the distribution report template |
-| Feature request or documentation improvement | [GitHub Issues](https://github.com/WitteShadovv/nails/issues) using the appropriate template |
-| Security vulnerability | [Private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new), or `security@nails.run` as the fallback — see [SECURITY.md](SECURITY.md) |
-| Usage or setup question | Review the README, command help, and existing issues first; if you find a concrete product or documentation gap, open an issue with specifics |
+| A bug you can reproduce | [Issues](https://github.com/WitteShadovv/nails/issues), with the bug report form |
+| News on how NAILS ran on your distribution | [Issues](https://github.com/WitteShadovv/nails/issues), with the distribution report form |
+| A feature request or a documentation fix | [Issues](https://github.com/WitteShadovv/nails/issues), with the feature request form |
+| A security problem | [A private report](https://github.com/WitteShadovv/nails/security/advisories/new), see [SECURITY.md](SECURITY.md) |
+| A question about usage or setup | The [documentation](docs/README.md) and existing issues first. If they leave a gap, open an issue. |
+| A problem with NAILS OS | The [nails-os](https://github.com/WitteShadovv/nails-os) repository |
 
-## Before You Open an Issue
+## Before you open an issue
 
-Please:
+Search the existing issues first. The bug report form asks for:
 
-1. Search existing issues for duplicates.
-2. Confirm that the behavior is in scope for this repository.
-3. Check the latest release bundle, or note the exact commit if you are testing unreleased code.
-4. Gather what the bug report form asks for:
-   - `nails --version`
-   - your distribution and its release
-   - the steps that reproduce the problem, with real paths and hostnames replaced by placeholders
+- the output of `nails --version`, or the commit if you built it yourself
+- your distribution and its release
+- the steps that reproduce the problem, with placeholders for real paths and hostnames
 
-Issues are public and link your GitHub account to NAILS. Consider a throwaway account, and do not post `nails status` or `nails verify` output, real paths, hostnames, usernames, volume labels, secrets, private keys, recovery material, or any other sensitive operational data.
+Issues are public and link your GitHub account to NAILS, so consider a throwaway account. Do not post any of these:
 
-## Security Reports
+- the output of `nails status` or `nails verify`
+- real paths, hostnames, usernames or volume labels
+- passwords, keys or recovery material
 
-Do **not** report suspected vulnerabilities in public issues or pull requests.
+We may ask you for more details. We will never ask for real paths, hostnames or unredacted output in a public issue.
 
-Use [GitHub private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new), or email `security@nails.run` if you cannot use GitHub. [SECURITY.md](SECURITY.md) explains the email fallback (no PGP key is published yet) and has an OPSEC note for reporters. If you are unsure whether an issue is security-sensitive, err on the side of private reporting.
+## Security reports
 
-## Support Scope
+Do **not** report a vulnerability in a public issue or pull request. [SECURITY.md](SECURITY.md) has the private channels and advice on staying anonymous. If you are not sure whether something is a security problem, report it privately.
 
-- Reports are triaged based on reproducibility, user impact, and the information provided.
-- We may ask for clarification before triage is complete, but never for real paths, hostnames, or unredacted output in a public issue.
-- The latest release is the target for fixes and documentation updates.
-- We do not provide private consulting or troubleshooting for custom deployments, forks, unsupported environments, or third-party integrations.
+Please don't use the security contact for general questions.
 
-Do **not** use the security contact for general troubleshooting or feature requests.
+## What we can't help with
 
-Concise, reproducible reports are the fastest way to get useful help.
+Fixes go into the latest release only. There is no private support for custom setups, forks, unsupported systems or other people's tools.

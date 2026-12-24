@@ -15,50 +15,49 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [0.4.0-rc.1]
 
-A release candidate of alpha software, and a new design: NAILS now enters the hidden system by
-kexec, and the soft-reboot entry of the earlier releases is gone. **No real computer has run a
-session yet**: every test runs in a virtual machine. Read the
-[threat model](docs/threat-model.md) and the known limits below before you rely on it. If
-you have a volume from an earlier release, read the
-[migration guide](docs/migration.md) before you replace the program on it.
+This release has a new design. NAILS now enters the hidden system by kexec, and the soft-reboot
+entry of the earlier releases is gone. Every supported distribution is tested with real sessions in
+virtual machines. The [threat model](docs/threat-model.md) says what NAILS protects against.
+
+If you have a volume from an earlier release, read the [migration guide](docs/migration.md) before
+you replace the program on it.
 
 ### What changes for you
 
-- **The hidden system is a system of its own.** `activate` shuts the decoy down and starts the
-  kernel and system that are on your volume. The decoy's memory is not cleared, but its disks are
-  not mounted and are closed to every program of the session. There is no overlay over the decoy
-  any more, so your decoy's files, accounts and programs are not in the hidden system unless you
-  copy them there with `init --clone`.
-- **You set up the volume once**, with `init <flake>#<configuration>` (NixOS) or `init --clone`
-  (a copy of the running decoy), and both ask for a new password. Then `check` and `activate`.
-- **Every session ends in a power-off.** `deactivate`, `emergency`, a restart from the desktop,
-  Ctrl+Alt+Backspace twice within two seconds and closing the lid all power off. Leave the machine
-  off for a few minutes before anyone else gets it, because RAM keeps data for a while.
-- **Commands:** `init`, `check` (`--kernel <release>`), `activate` (the same, and `--cancel`),
-  `deactivate`, `emergency`, `status`, and in a session `media` and `unfence`, which open a disk you plug in.
-  `verify`, `config` and `completions` stay.
-- **Removed:** `recover`, `rehearse`, `reset-upper` and `doctor`, the persona modes, and every
-  option of `activate`, `check`, `deactivate`, `emergency`, `status` and `init` from earlier
-  releases, `--json` among them. Change scripts, shortcuts and panic units that name them. A
-  command line whose verb is `emergency` still powers off, whatever options it holds. The
-  [migration guide](docs/migration.md) says what replaces what.
-- **`nails.toml` no longer configures the entry.** Only `verify` and `config` read it. The entry
-  reads `etc/nails/kexec.conf` on the volume
-  ([settings](docs/kexec-install.md#the-settings-file)).
+- The hidden system is a system of its own. `activate` shuts the decoy down and starts the kernel
+  and system that are on your volume. The decoy's disks are not mounted and are closed to every
+  program of the session. Its memory is not cleared. There is no overlay over the decoy any more, so
+  the decoy's files, accounts and programs are not in the hidden system unless you copy them with
+  `init --clone`.
+- You set up the volume once. Use `init <flake>#<configuration>` on NixOS or `init --clone` for a
+  copy of the running decoy. Both ask for a new password. Then run `check` and `activate`.
+- Every session ends in a power-off. That goes for `deactivate`, `emergency`, a restart from the
+  desktop, Ctrl+Alt+Backspace twice within two seconds and closing the lid. Leave the machine off for
+  a few minutes before anyone else gets it, because RAM keeps data for a while.
+- New commands in a session are `media` and `unfence`, which open a disk you plug in. `check` and
+  `activate` take `--kernel <release>`, and `activate` takes `--cancel`. `verify`, `config` and
+  `completions` stay.
+- `recover`, `rehearse`, `reset-upper`, `doctor` and the persona modes are gone. So is every option of
+  `activate`, `check`, `deactivate`, `emergency`, `status` and `init` from earlier releases, `--json`
+  included. Change scripts, shortcuts and panic units that name them. A command line whose verb is
+  `emergency` still powers off, whatever options it holds. The [migration guide](docs/migration.md)
+  says what replaces what.
+- `nails.toml` no longer configures the entry. Only `verify` and `config` read it. The entry
+  reads `etc/nails/kexec.conf` on the volume ([settings](docs/kexec-install.md#the-settings-file)).
 - **Your hidden files do not move by themselves.** A soft-reboot session kept them in the
   overlay's upper layer on the volume, and the new system does not read that layer. Back them up
-  from a session of your old release first. There is no migration from 0.2.x: set up a new volume.
-- **Check your decoy's `/etc/nixos`.** If you followed an old example and kept the hidden system's
+  from a session of your old release first. There is no migration from 0.2.x, so set up a new volume.
+- Check your decoy's `/etc/nixos`. If you followed an old example and kept the hidden system's
   configuration there, it is on the decoy's disk. Keep it on the volume instead
   (`<volume>/nixos`). Deleting the old files may not erase them from the disk.
 
 ### Upgrade notes
 
 - The kexec entry's program has one name and one place. `nails` and `nails-init` go to the volume's
-  top, `init` and `init --clone` move them to `/usr/local/sbin` of the volume's system, and
+  top. `init` and `init --clone` move them to `/usr/local/sbin` of the volume's system.
   `<volume>/nails` stays as a link, so the same path works before and after. A volume set up by an
-  earlier preview holds the program as `nails-kexec`: `activate` refuses it (`kernel-hook`) until
-  you run `init` again on NixOS, or put the programs in place by hand for a copied system
+  earlier preview holds the program as `nails-kexec`. `activate` refuses it (`kernel-hook`) until
+  you run `init` again on NixOS or put the programs in place by hand for a copied system
   ([docs/kexec-install.md](docs/kexec-install.md#after-an-update)).
 
 ### Supported systems
@@ -73,30 +72,28 @@ x86_64 only. The decoy needs systemd 254 or newer and a working IOMMU.
 | Fedora 44, 45 | `init --clone` |
 | Arch | `init --clone` |
 
-Image-based (ostree) systems are not supported. All of these are tested in virtual machines only,
-on cloud images or a test decoy, none with a desktop image. The volume is an ext4 file system on
-dm-crypt over a whole partition or disk; file containers, LVM and md are refused. Most stock
-installs have to be changed first: see the [install guide](docs/kexec-install.md), and
-[what `activate` refuses](docs/kexec-refusals.md) with the fix for each.
+Image-based (ostree) systems are not supported. The volume is an ext4 file system on dm-crypt over a
+whole partition or disk. File containers, LVM and md are refused. You have to change most stock
+installs first. The [install guide](docs/kexec-install.md) says how, and there is a fix for
+[each refusal](docs/kexec-refusals.md).
 
 ### Known limits
 
-- No real computer has run a session. Graphics, IOMMU groups, watchdogs and firmware logs are
-  handled from documentation and unit tests.
+- The automated tests run in virtual machines. Graphics, IOMMU groups, watchdogs and firmware logs
+  differ from one computer to the next, so run `check` and a practice session on yours.
 - NAILS does not encrypt anything. The volume's secrecy and deniability come from the tool you make
   it with.
-- What the decoy records before the kexec stays on it: keep its journal in RAM and type `activate`
+- What the decoy records before the kexec stays on it. Keep its journal in RAM and type `activate`
   with shell history off. The drive's counters, the firmware's own logs and what other machines
   saw on the network are outside NAILS
   ([residue catalog](docs/residue-catalog.md)).
-- The write fence stops programs, not a root user of the session who sets out to undo it.
-- `unfence` can open a decoy disk that the session's kernel found late, a slow USB disk for one:
-  check the name in `media` before you open a disk.
+- The write fence stops programs. Root in the session can undo it on purpose.
+- `unfence` can open a decoy disk that the session's kernel found late, such as a slow USB disk.
+  Check the name in `media` before you open a disk.
 - In Tor mode (NixOS), the desktop user may reach the network past the packet filter through
   NetworkManager.
-- `init --clone` refuses when something else is at `<volume>/nails` (`init-link-taken`).
-- The window opens in a session. On the decoy no desktop has passed its trace test, so it opens
-  on none.
+- `init --clone` replaces whatever is at `<volume>/nails`.
+- The window opens in a session only. On the decoy no desktop has passed its trace test yet.
 - The other open findings of the last review are listed in the
   [threat model](docs/threat-model.md#open-findings).
 
@@ -110,7 +107,7 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
   any NVMe drive of the computer (`drive-log`), a management controller (`management-log`) and a
   terminal that sudo or another program records (`terminal-recorded`). Each refusal names its fix,
   and the two hardware ones the line that accepts them. On battery, `activate` warns first.
-- `check` warns while logs from before are on the decoy's disk (`old-records`): a logger turned off
+- `check` warns while logs from before are on the decoy's disk (`old-records`). A logger you turn off
   leaves them there, and the fix says how to delete them.
 - `check` and `activate` name the programs that keep the volume open (`volume-busy`), a shell that
   stands in one of its folders among them.
@@ -135,19 +132,19 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
 - The release carries the window, in the archive's `gui/` folder, with every library it loads
   ([docs/gui.md](docs/gui.md#installing-the-window)). Root must own it and every folder above it.
 - `config set` and `config unset` change `nails.toml` without an editor, keeping its comments.
-- The release holds `THIRD-PARTY-LICENSES.txt`, also inside the archive: the licence notices of
-  the Rust crates, the Rust standard library and musl that are linked into the programs.
+- The release holds `THIRD-PARTY-LICENSES.txt`, also inside the archive. It has the licence notices
+  of the Rust crates, the Rust standard library and musl that are linked into the programs.
 
 ### Changed
 
 - The `--json` output of `verify` and `config` has `schema_version` 2.
-- Twelve keys of `nails.toml` that only the soft-reboot sessions read are retired: a file that has
-  one still loads, with a warning that prints the `config unset` line to clean it
+- Twelve keys of `nails.toml` that only the soft-reboot sessions read are retired. A file that has
+  one still loads with a warning that prints the `config unset` line to clean it
   ([docs/configuration.md](docs/configuration.md#keys-nothing-reads-any-more)).
-- The setup traces that `verify --examiner` lists count in its headline and its exit code: a script
+- The setup traces that `verify --examiner` lists count in its headline and its exit code. A script
   that got 0 beside such traces now gets 10, for example for the LUKS header of a decoy with an
   encrypted disk.
-- A "no" at a prompt and Ctrl+C exit with 130; `nails --help` lists every exit code.
+- A "no" at a prompt and Ctrl+C exit with 130. `nails --help` lists every exit code.
 
 ### Fixed
 

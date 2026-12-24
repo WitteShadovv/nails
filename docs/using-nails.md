@@ -1,9 +1,8 @@
 # Using NAILS
 
-The reference for `nails` as it is on `next`: what it needs, its commands, its
-exit codes and its output. 0.4.0, the release this describes, is not out yet.
-The steps are in [kexec-install.md](kexec-install.md), the routine in the
-[operator guide](operator-guide.md), and the limits in the
+This page lists what `nails` 0.4.0 needs, its commands, its exit codes and its
+output. The [install guide](kexec-install.md) has the setup steps and the
+[operator guide](operator-guide.md) has the daily routine. The limits are in the
 [threat model](threat-model.md).
 
 **Contents:** [Requirements](#requirements) · [Installation](#installation) ·
@@ -17,35 +16,40 @@ The steps are in [kexec-install.md](kexec-install.md), the routine in the
 |---|---|
 | A supported decoy | NixOS, Debian 13, Ubuntu 24.04 or 26.04, Fedora 44 or 45, or Arch, on x86-64. |
 | systemd 254 or newer | On the decoy. |
-| An amnesic decoy | Journal in RAM, no syslog or audit daemon, no swap on a disk, no armed kdump, and more: [decoy-requirements.md](decoy-requirements.md). |
-| Suitable hardware | An IOMMU that is on; graphics that start again without a power cycle; no running hardware watchdog; no firmware event log in flash. |
-| A volume of its own | dm-crypt (LUKS, VeraCrypt or plain) over a partition or a whole disk, with ext4: [backends.md](backends.md). |
-| Root | Every command of the entry runs with `sudo`. |
+| A decoy that keeps no logs | The journal is in RAM. There is no syslog or audit daemon, no swap on a disk, no armed kdump and more: [decoy-requirements.md](decoy-requirements.md). |
+| Suitable hardware | The IOMMU is on. The graphics start again without a power cycle. No hardware watchdog runs, and the firmware keeps no event log in flash. |
+| A volume of its own | dm-crypt (LUKS, VeraCrypt or plain) over a partition or a whole disk, with ext4 in it: [backends.md](backends.md). |
+| Root | You run every command of the entry with `sudo`. |
 
-**Not supported:** image-based systems (Fedora Silverblue and Kinoite, CoreOS,
-bootc images), systems without systemd, a volume in a container file, a disk
-behind Thunderbolt or USB4, and computers whose only display hangs on an NVIDIA
-GPU or on an AMD Raven, Raven2, Dali or Picasso APU. With AMD graphics the
-decoy and the volume each need a kernel older than Linux 7.4
-([why](kexec-preview.md#how-the-entry-ends)). NAILS has not been tested on other distributions or releases, and does not always say so.
+These are not supported:
 
-`nails check` tells you what is missing on your computer.
+- image-based systems (Fedora Silverblue and Kinoite, CoreOS, bootc images)
+- systems without systemd
+- a volume in a container file
+- a disk behind Thunderbolt or USB4
+- computers whose only display hangs on an NVIDIA GPU or on an AMD Raven, Raven2,
+  Dali or Picasso APU
+
+With AMD graphics the decoy and the volume each need a kernel older than Linux 7.4
+([why](kexec-preview.md#how-the-entry-ends)). Other distributions and releases are
+not supported, and NAILS does not always say so.
+
+`nails check` tells you what is missing on your computer, and
 [kexec-refusals.md](kexec-refusals.md) explains each answer.
 
 ## Installation
 
-NAILS is two programs, `nails` and `nails-init`, which you copy onto the
-mounted volume. There is no package and no installer, and nothing goes onto the
-decoy ([why](distribution.md)). [kexec-install.md](kexec-install.md) has every
-step.
+NAILS is two programs, `nails` and `nails-init`. You copy them onto the mounted
+volume, and nothing goes onto the decoy. There is no package and no installer
+([why](distribution.md)). [kexec-install.md](kexec-install.md) has every step.
 
-Never download or build NAILS on the decoy. Use another computer, a live system
-such as [Tails](install-from-tails.md), or a hidden session.
+Never download or build NAILS on the decoy. Use another computer, a hidden session
+or a live system such as [Tails](install-from-tails.md).
 
 ## Quick start
 
-With the computer and the decoy prepared, and the volume unlocked and mounted
-at `/mnt/data`. Type in a shell with history off (`set +o history` in bash).
+Prepare the computer and the decoy first. The volume is unlocked and mounted at
+`/mnt/data`. Turn the shell's history off (`set +o history` in bash).
 
 ```bash
 # once, on another computer or a live system, with the volume mounted there:
@@ -83,7 +87,7 @@ flowchart LR
 
 | Step | What happens | What you see |
 |---|---|---|
-| `activate` | It checks the decoy and the volume, asks once, closes the volume, loads the kernel and shuts the decoy down. Ctrl+C stops it until the final load; after that every stop that NAILS sees is a power-off. A kernel that crashes or hangs leaves the computer on: hold the power button. | The decoy shuts down, the screen changes, and the hidden system's login appears. |
+| `activate` | It checks the decoy and the volume and asks once. Then it closes the volume, loads the kernel and shuts the decoy down. Ctrl+C stops it until the final load. After that every stop that NAILS sees is a power-off. A kernel that crashes or hangs leaves the computer on, so hold the power button. | The decoy shuts down, the screen changes, and the hidden system's login appears. |
 | `deactivate` | The session shuts down in order. | The computer turns off. |
 | `emergency` | The computer powers off at once. Unsaved work is lost. | The computer turns off within seconds. |
 
@@ -91,16 +95,17 @@ There is no way back to the decoy without a power-off.
 
 ## Safety notes
 
-- **NAILS does not make, unlock or hide the volume.** That is the encryption
-  tool's part, and so is its deniability.
-- **Run it by its full path on the volume.** Never put a copy, link or `PATH`
+- NAILS does not make, unlock or hide the volume. The encryption tool does that,
+  and whether you can deny the volume depends on it.
+- Run `nails` by its full path on the volume. Never put a copy, a link or a `PATH`
   entry on the decoy.
-- **Every session ends in a power-off.** RAM keeps data for a while after it:
-  leave the computer off for a few minutes. A restart does not clear RAM.
-- **Do not suspend during a session.** The keys and your work stay in RAM.
-- **A sync client or account used on both sides** can bring hidden files back
-  to the decoy.
-- **A clean `nails verify` is evidence, not proof.**
+- Every session ends in a power-off. RAM keeps data for a while after it, so leave
+  the computer off for a few minutes. A restart does not clear RAM.
+- Do not suspend during a session. The keys and your work stay in RAM.
+- A sync client or an account you use on both sides can bring hidden files back to
+  the decoy.
+- `nails verify` knows only the traces it was written for. A clean result does not
+  prove that there are none.
 
 ## Commands
 
@@ -110,7 +115,7 @@ There is no way back to the decoy without a power-off.
 | `init --clone [--with <directory>]...` | decoy | Copy this Debian, Ubuntu, Fedora or Arch system onto the volume. `--with` adds `/opt`, `/usr/local` or `/var/lib/sss` |
 | `check` | decoy | Say whether `activate` would go on, entering nothing |
 | `activate [--kernel <release>]` | decoy | Enter the hidden system |
-| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded, and power off at once; asks for a `yes` on a terminal |
+| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded and power off at once. It asks for a `yes` on a terminal. |
 | `status` | either | The last entry, and whether a kernel is loaded |
 | `deactivate` | session | End the session through an orderly power-off |
 | `emergency` | either | Power off at once |
@@ -121,8 +126,8 @@ There is no way back to the decoy without a power-off.
 | `completions <SHELL>` | either | Print a shell completion script |
 | `gui` | session | Open [the window](gui.md) |
 
-In the session, `verify` without `--offline` looks at the volume's system, not
-at the decoy: to check the decoy, scan its disk
+In the session, `verify` without `--offline` looks at the volume's system. To
+check the decoy, scan its disk
 [from another system](operator-guide.md#checking-the-decoy-for-traces).
 
 **On the decoy, `emergency` powers the decoy off** at once, with no question.
@@ -137,30 +142,30 @@ at the decoy: to check the decoy, scan its disk
 ## Exit codes and JSON output
 
 `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media` and
-`unfence` exit with 0 on success, 1 on any failure, and 2 for a line they do not
-take. They print text for a terminal and have no `--json`. A
+`unfence` exit with 0 on success, with 1 on any failure and with 2 for a line they do
+not take. They print text for a terminal and have no `--json`. A
 refusal ends with its identifier in parentheses.
 
 The other commands use these codes, each only its own:
 
 | Code | Meaning |
 |---|---|
-| `0` | Success; for `verify`, no known trace found |
+| `0` | Success. For `verify`, no known trace found |
 | `1` | The operation failed |
 | `2` | Usage error |
 | `3` | The configuration file could not be used |
-| `4` | Refused: `config set` and `config unset`, for where the file lies; `gui`, because this computer keeps records |
+| `4` | Refused. For `config set` and `config unset`, because of where the file lies. For `gui`, because this computer keeps records |
 | `5` | `gui` was not started as root |
-| `8` | `gui` was not tested on this desktop |
-| `10` | `verify` found warnings; the setup traces of `--examiner` count |
+| `8` | `gui` does not open on this desktop yet |
+| `10` | `verify` found warnings. The setup traces of `--examiner` count |
 | `11` | `verify` found critical traces |
 | `130` | Stopped by Ctrl+C |
 
-With `--json` they print one line on stdout: an envelope with `schema_version`,
-the `command`, `ok`, and `data` or an `error` (or both). The schemas are in
-[docs/schemas/](schemas/). An internal error exits 1 with the error
-`internal_error`. When it comes after the command printed its result, that line
-stays as it is, `ok` included, and the exit code is still 1.
+With `--json` they print one line on stdout. It holds `schema_version`, the
+`command`, `ok` and `data` or an `error`, or both. The schemas are in
+[docs/schemas/](schemas/). An internal error exits with 1 and the error
+`internal_error`. If it comes after the command printed its result, that line stays
+as it is with its `ok`, and the exit code is still 1.
 
 ## Upgrading from an earlier release
 
