@@ -86,7 +86,9 @@ the journal volatile first.
    ```
 
    It checks again, lists the start settings it will not carry over, and asks
-   you to type `yes`.
+   you to type `yes`. On battery it warns you first: the decoy keeps a history
+   of the charge, so plug in the charger and leave it in until the computer is
+   off again.
 3. The decoy shuts down and the screen changes. The first entry with a new
    kernel and firmware is a trial, and `activate` says so: if the screen stays
    dark, **wait**. The computer turns off by itself within about ten minutes
