@@ -836,10 +836,20 @@ fn open_lock(
 ) -> io::Result<Option<rustix::fd::OwnedFd>> {
     use rustix::fs::{Mode, OFlags, ResolveFlags};
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // A scoped lookup through `..` (rpm's link is `../../usr/lib/sysimage/rpm`)
+    // fails with EAGAIN when any rename or mount on the system races it:
+    // asked again, as openat2(2) says, a bounded number of times.
     let at = |dir: &rustix::fd::OwnedFd, how: ResolveFlags| {
-        nails_sys::noatime::with_noatime(|extra| {
-            rustix::fs::openat2(dir, rel, flags | extra, Mode::empty(), how)
-        })
+        let mut tries = 0;
+        loop {
+            let opened = nails_sys::noatime::with_noatime(|extra| {
+                rustix::fs::openat2(dir, rel, flags | extra, Mode::empty(), how)
+            });
+            match opened {
+                Err(rustix::io::Errno::AGAIN) if tries < 64 => tries += 1,
+                other => break other,
+            }
+        }
     };
     let top = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let dir = rustix::fs::open(root, top, Mode::empty())?;

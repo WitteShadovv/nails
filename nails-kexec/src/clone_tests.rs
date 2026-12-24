@@ -1417,3 +1417,37 @@ fn a_link_on_the_programs_way_passes_only_to_a_directory_beside_it() {
         b"program"
     );
 }
+
+/// A rename anywhere on the system while the lock behind rpm's `..` link is
+/// looked up makes the scoped lookup fail with EAGAIN: the busy check asks
+/// again rather than refusing an idle system (a flake of the shuffle job).
+#[test]
+fn a_rename_racing_the_lookup_behind_rpms_link_is_no_refusal() {
+    use std::os::unix::fs::symlink;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = tempfile::tempdir().expect("a directory");
+    let lock = root.path().join("usr/lib/sysimage/rpm/.rpm.lock");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&lock, "").expect("write");
+    std::fs::create_dir_all(root.path().join("var/lib")).expect("mkdir");
+    symlink("../../usr/lib/sysimage/rpm", root.path().join("var/lib/rpm")).expect("rpm's link");
+    let other = tempfile::tempdir().expect("a directory renames happen in");
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (a, b) = (other.path().join("a"), other.path().join("b"));
+            std::fs::write(&a, "").expect("write");
+            while !stop.load(Ordering::Relaxed) {
+                std::fs::rename(&a, &b).expect("rename");
+                std::fs::rename(&b, &a).expect("rename");
+            }
+        });
+        let view = || plain_view(root.path());
+        let paths = [("var/lib/rpm/.rpm.lock", BUSY)];
+        let results: Vec<_> = (0..2000)
+            .map(|_| check_idle_in(root.path(), &paths, view).map_err(|r| r.text))
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        assert!(results.iter().all(Result::is_ok), "{:?}", results.iter().find(|r| r.is_err()));
+    });
+}
