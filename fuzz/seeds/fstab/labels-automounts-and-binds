@@ -1,0 +1,14 @@
+LABEL=root / ext4 defaults 0 1
+PARTLABEL="EFI\040system" /efi vfat noauto,x-systemd.automount,x-systemd.idle-timeout=1min 0 2
+LABEL=My\040Data /mnt/My\040Data ext4 nofail 0 2
+LABEL='backup disk' /srv/backup ext4 noauto 0 0
+/srv/data /home/alice/data none bind 0 0
+/dev/disk/by-partlabel/swap none swap sw,pri=10 0 0
+LABEL=swap\040space none swap sw 0 0
+nas.local:/export /mnt/nas nfs4 _netdev,noauto,x-systemd.automount 0 0
+//nas.local/share /mnt/share cifs guest,uid=1000 0 0
+tmpfs /tmp tmpfs mode=1777,size=50% 0 0
+overlay /var/lib/app overlay lowerdir=/var/lib/app,upperdir=/mnt/disk/up,workdir=/mnt/disk/work 0 0
+/dev/vdb1 /mnt/./data/ ext4 defaults 0 2
+/dev/vdc1 /srv//www/ ext4 defaults 0 2
+UUID=5a1b-2c3d /.snapshots btrfs subvol=@snapshots 0 0

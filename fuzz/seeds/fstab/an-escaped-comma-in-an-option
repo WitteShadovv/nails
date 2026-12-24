@@ -1,0 +1,1 @@
+/dev/vdb1 /srv/x ext4 noauto,x\054x-systemd.wanted-by=multi-user.target 0 0
