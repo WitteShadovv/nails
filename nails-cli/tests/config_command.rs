@@ -22,10 +22,11 @@ fn write_config(contents: &str) -> tempfile::NamedTempFile {
     file
 }
 
-/// The `init` line the binary names: `sudo <its own path> init <root>`.
-fn init_line() -> String {
+/// The line the binary names for a first configuration: `sudo <its own path>
+/// config show --example`.
+fn example_line() -> String {
     let binary = std::fs::canonicalize(assert_cmd::cargo::cargo_bin!("nails")).unwrap();
-    nails_core::next_step::sudo_line_with(&binary, nails_core::next_step::NextStep::Init)
+    nails_core::next_step::sudo_line_with(&binary, nails_core::next_step::NextStep::ConfigExample)
 }
 
 fn stdout_json(output: &std::process::Output) -> serde_json::Value {
@@ -262,9 +263,9 @@ fn missing_explicit_config_prints_one_line_and_exits_3() {
         assert_eq!(
             stderr.trim_end(),
             format!(
-                "error: config file not found: {} (run `{}` or pass --config)",
+                "error: config file not found: {} (`{}` prints one to start from, or pass --config)",
                 missing.display(),
-                init_line()
+                example_line()
             ),
             "{command:?}"
         );

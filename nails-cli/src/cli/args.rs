@@ -257,7 +257,7 @@ pub struct ActivateArgs {
 
 const INIT_HELP: &str = "\
 EXAMPLES:
-  sudo /mnt/data/nails init /etc/nixos#hidden   Install this NixOS configuration
+  sudo /mnt/data/nails init /mnt/data/nixos#laptop   Install this NixOS configuration
   sudo /mnt/data/nails init --clone             Copy the running system
   sudo /mnt/data/nails init --clone --with /srv Copy it with /srv";
 

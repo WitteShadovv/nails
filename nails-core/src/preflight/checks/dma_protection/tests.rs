@@ -16,7 +16,7 @@ const CLASSIC: BoolSpellings = BoolSpellings::Classic;
 fn power_off_line() -> String {
     format!(
         "power off (`{}`)",
-        crate::next_step::sudo_line(crate::next_step::NextStep::EmergencyPoweroff)
+        crate::next_step::sudo_line(crate::next_step::NextStep::Emergency)
     )
 }
 

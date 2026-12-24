@@ -24,7 +24,7 @@ pub enum WindowEmergency {
     #[default]
     #[serde(alias = "return")]
     Poweroff,
-    /// Reboot fully, as `nails emergency --reboot`. A warm reboot does not
+    /// Reboot fully. A warm reboot does not
     /// clear RAM.
     Reboot,
 }

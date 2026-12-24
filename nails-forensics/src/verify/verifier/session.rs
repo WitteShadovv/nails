@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Session leftovers on the decoy: what an entry or a hidden session puts in
-//! `/run` and the return scrub (or `nails recover`) removes. Also how a run
+//! `/run`, which a power-off removes. Also how a run
 //! tells that it is inside the hidden session, where the live root is the
 //! session's root overlay.
 
@@ -30,12 +30,14 @@ const RUN_CONTROL_DIR: &str = "/run/systemd/system.control";
 /// entry masks systemd's GPT auto-generator and zram-generator.
 const RUN_GENERATOR_DIR: &str = "/run/systemd/system-generators";
 
-/// Guidance for an interrupted entry's leftovers, naming the real binary path.
-fn recover_fix() -> String {
+/// Guidance for the leftovers of a soft-reboot session's entry: they are all
+/// below `/run`, and no command of this version removes them.
+fn leftover_fix() -> String {
     use nails_base::next_step::{NextStep, sudo_line};
     format!(
-        "Run `{}` to remove the leftovers of the interrupted entry",
-        sudo_line(NextStep::Recover)
+        "Left by the soft-reboot engine of an earlier release, in RAM: power off, which removes \
+         it, then run `{}` again after the next boot",
+        sudo_line(NextStep::Verify)
     )
 }
 
@@ -163,7 +165,7 @@ impl<F: Filesystem> Verifier<F> {
         }
         let mut findings = Vec::new();
         let critical = |what: String| {
-            Finding::new(Severity::Critical, "session", what).with_fix_guidance(recover_fix())
+            Finding::new(Severity::Critical, "session", what).with_fix_guidance(leftover_fix())
         };
         // A leftover verify cannot tell is there: what would be critical warns.
         let untold_left = |what: String, path: &Path, error: &crate::NailsError| {
@@ -340,7 +342,7 @@ impl<F: Filesystem> Verifier<F> {
                             dropin.display()
                         ),
                     )
-                    .with_fix_guidance(recover_fix()),
+                    .with_fix_guidance(leftover_fix()),
                 );
             }
         }
@@ -377,7 +379,7 @@ impl<F: Filesystem> Verifier<F> {
                         "session",
                         format!("the hidden session's unit {} is left", path.display()),
                     )
-                    .with_fix_guidance(recover_fix()),
+                    .with_fix_guidance(leftover_fix()),
                 );
             } else if name.ends_with("-.mount.d") && self.quiets_mounts(&path) {
                 findings.push(
@@ -390,7 +392,7 @@ impl<F: Filesystem> Verifier<F> {
                             path.join(STOP_GUARD_NAME).display()
                         ),
                     )
-                    .with_fix_guidance(recover_fix()),
+                    .with_fix_guidance(leftover_fix()),
                 );
             } else {
                 let masked = format!("{name} is masked at runtime ({})", path.display());

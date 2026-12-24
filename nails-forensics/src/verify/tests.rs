@@ -474,7 +474,7 @@ fn test_memory_status_with_swap_disabled() {
         ram_finding
             .fix_guidance
             .as_deref()
-            .is_some_and(|fix| fix.contains("--poweroff")),
+            .is_some_and(|fix| fix.contains(" deactivate`") && !fix.contains("--")),
         "{ram_finding:?}"
     );
     assert_eq!(ram_finding.severity, Severity::Info);

@@ -29,7 +29,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::None(
             "the logs and the packages are the decoy's own, as after any shutdown that installs updates",
         ),
-        mitigation: "Activation refuses while the decoy's helper runs with the setting on, or with an apt configuration NAILS cannot read or follow, one apt refuses, or one that changed since the helper started while no file sets the setting, and --allow-persistent-decoy turns that into a warning for one run; it only warns when the hidden session alone would install. Leave the setting off, or set it to false.",
+        mitigation: "Activation refuses while the decoy's helper runs with the setting on, or with an apt configuration NAILS cannot read or follow, one apt refuses, or one that changed since the helper started while no file sets the setting; it only warns when the hidden session alone would install. Leave the setting off, or set it to false.",
         doc_anchor: "decoy-requirements.md#unattended-upgrades",
         e2e: E2e::None(
             "the cross-distro unattended-upgrades scenario of nix/distro-tests, which asserted this on Debian 13, Ubuntu 24.04 and Ubuntu 26.04, went with the soft-reboot engine; no kexec cell asserts this row yet",
@@ -88,7 +88,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
             paths: &["/var/log/tuned"],
             severity: ProbeSeverity::Warn,
         },
-        mitigation: "Activation refuses while tuned or tuned-ppd can start with a log file (enabled, active, started by a timer, path or socket that runs, or tuned-ppd installed, which D-Bus starts and which needs tuned) or runs with one, its standard error sent to a file or to a journal namespace the decoy keeps included, and --allow-persistent-decoy turns that into a warning for one run. Drop -l and -d from their ExecStart= in a drop-in that also sets StandardError=journal, then restart them, or mask them. Where they log to a journal namespace the decoy keeps, set Storage=volatile in its `journald@<namespace>.conf` and restart that namespace's journald, or drop the unit's LogNamespace=.",
+        mitigation: "Activation refuses while tuned or tuned-ppd can start with a log file (enabled, active, started by a timer, path or socket that runs, or tuned-ppd installed, which D-Bus starts and which needs tuned) or runs with one, its standard error sent to a file or to a journal namespace the decoy keeps included. Drop -l and -d from their ExecStart= in a drop-in that also sets StandardError=journal, then restart them, or mask them. Where they log to a journal namespace the decoy keeps, set Storage=volatile in its `journald@<namespace>.conf` and restart that namespace's journald, or drop the unit's LogNamespace=.",
         doc_anchor: "decoy-requirements.md#tuned-firewalld-and-abrt",
         e2e: E2e::None(
             "the refusal is unit tested on Fedora 44's own unit files; Fedora's admission gate of nix/distro-tests, which asserted it on Fedora 44 and 45, went with the soft-reboot engine; no kexec cell asserts this row yet",
