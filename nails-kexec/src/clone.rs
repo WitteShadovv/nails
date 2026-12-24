@@ -176,8 +176,9 @@ pub const TAR: &str = "/usr/bin/tar";
 /// See [`TAR`].
 pub const CHPASSWD: &str = "/usr/sbin/chpasswd";
 
-/// The longest password taken, in bytes.
-pub const PASSWORD_MAX: usize = 512;
+/// The longest password taken, in bytes: chpasswd refuses a longer one, only
+/// after the whole copy ([`crate::password::MAX`]).
+pub const PASSWORD_MAX: usize = crate::password::MAX;
 
 /// An entry of a directory of the decoy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,11 +277,11 @@ pub fn create_args() -> Vec<String> {
 /// cache (`db/cache_<domain>.ldb`, with the salted hash of every password it
 /// saw), its secrets and its memory cache. `--with /var/lib/sss` copies none
 /// of them, so a domain account logs in to the copy only after its domain
-/// answered there.
+/// answered there. The directories `secrets` and `mc` themselves are copied,
+/// empty, with their owner, mode and label: sssd does not make them.
 fn domain_secret(rel: &str) -> bool {
     let Some(rel) = rel.strip_prefix("var/lib/sss/") else { return false };
-    let top = rel.split('/').next();
-    rel.starts_with("db/cache_") || matches!(top, Some("secrets" | "mc"))
+    ["db/cache_", "secrets/", "mc/"].iter().any(|left| rel.starts_with(left))
 }
 
 /// Whether `rel` (relative to `/`) is left out of the copy: [`EXCLUDED`]

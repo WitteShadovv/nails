@@ -159,7 +159,6 @@ fn the_exclusions_cover_what_lies_below() {
         "boot/loader/entries/x.conf",
         "boot/efi/EFI",
         "var/lib/sss/db/cache_example.com.ldb",
-        "var/lib/sss/secrets",
         "var/lib/sss/secrets/secrets.ldb",
         "var/lib/sss/mc/passwd",
         "usr/local/bin",
@@ -173,11 +172,33 @@ fn the_exclusions_cover_what_lies_below() {
         "usr/lib",
         "var/lib/sss",
         "var/lib/sss/db/config.ldb",
+        // Copied empty: sssd does not make them.
+        "var/lib/sss/secrets",
+        "var/lib/sss/mc",
         "var/lib/sss/mcx",
     ] {
         assert!(!excluded(path, false), "{path}");
     }
     assert!(!excluded("usr/local/bin", true), "--with /usr/local");
+}
+
+/// `--with /var/lib/sss` lists sssd's `secrets` and `mc`, each as a directory
+/// with nothing below it.
+#[test]
+fn sssds_secret_directories_are_copied_empty() {
+    let from = tempfile::tempdir().expect("a directory");
+    let sss = from.path().join("var/lib/sss");
+    for dir in ["db", "mc", "secrets/sub"] {
+        std::fs::create_dir_all(sss.join(dir)).expect("made");
+    }
+    for file in ["db/config.ldb", "db/cache_x.ldb", "mc/passwd", "secrets/secrets.ldb"] {
+        std::fs::write(sss.join(file), "x").expect("written");
+    }
+    let plan = Plan { trees: vec!["var/lib/sss".into()], alone: Vec::new() };
+    let mut listed = names(&walked(&from, &plan));
+    listed.sort();
+    let kept = ["", "/db", "/db/config.ldb", "/mc", "/secrets"];
+    assert_eq!(listed, kept.map(|name| format!("var/lib/sss{name}")));
 }
 
 #[test]

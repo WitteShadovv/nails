@@ -1046,7 +1046,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let handed = (|| -> Result<Secret, Refusal> {
         let first = close::read_first(&node, stack.range.start)
             .map_err(closed("the volume's first bytes did not read"))?;
-        // The last refusal before the keys leave this process's own memory.
+        // Asked again with the volume closed. The keys stay in this process's
+        // own memory until the load, so each refusal here leaves the decoy
+        // running.
         ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
             let text =
                 format!("{}; the volume is closed, so mount it again to try again", refusal.text);

@@ -298,7 +298,7 @@ fn relabel_with(
     let setfiles = find()
         .ok_or_else(|| refused("the copy uses SELinux and this system has no setfiles".into()))?;
     let mut command = std::process::Command::new(&setfiles);
-    command.args(setfiles_args(root, &spec, what)).stdin(std::process::Stdio::null());
+    command.args(setfiles_args(root, &spec, what)).stdin(std::process::Stdio::null()).env_clear();
     nails_sys::noatime::spawn_without_access_times(&mut command);
     let status =
         command.status().map_err(|e| refused(format!("cannot run {}: {e}", setfiles.display())))?;
