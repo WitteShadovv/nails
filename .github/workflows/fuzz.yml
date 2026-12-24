@@ -113,7 +113,7 @@ jobs:
       # The read-only token of a fork's pull request cannot upload.
       - name: Upload the results to code scanning
         if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: cifuzz-sarif/results.sarif
           checkout_path: cifuzz-sarif
@@ -132,7 +132,7 @@ jobs:
       # fuzzes each target from cifuzz-corpus/<target> in the workspace, the
       # seeds added; without a store it only creates the directory.
       - name: Restore the corpus
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cifuzz-corpus
           key: fuzz-corpus-${{ github.ref_name }}-${{ github.run_id }}
@@ -182,7 +182,7 @@ jobs:
 
       - name: Save the corpus
         if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') }}
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cifuzz-corpus
           key: fuzz-corpus-${{ github.ref_name }}-${{ github.run_id }}
