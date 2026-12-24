@@ -529,9 +529,11 @@ fn only_an_empty_volume_takes_a_clone() {
 
 #[test]
 fn the_password_is_asked_twice_and_never_empty() {
-    assert!(answered(b"pw", b"pw", "").is_ok());
-    assert_eq!(answered(b"", b"", "").err().map(|r| r.id), Some("clone-password"));
-    assert_eq!(answered(b"pw", b"pv", "").err().map(|r| r.id), Some("clone-password"));
+    use crate::password::tests::typed;
+    let (given, short, none) = (typed("decoy"), typed("near"), Vec::new());
+    assert!(answered(&given, &given, "").is_ok());
+    assert_eq!(answered(&none, &none, "").err().map(|r| r.id), Some("clone-password"));
+    assert_eq!(answered(&given, &short, "").err().map(|r| r.id), Some("clone-password"));
 }
 
 #[test]
@@ -560,7 +562,8 @@ fn the_decoys_password_is_refused_and_asked_again() {
     assert!(!Path::new(&input).exists(), "nothing was set");
     run(&["decoy", "hidden"]).expect("another password is taken");
     assert!(Path::new(&input).exists());
-    let unchecked = answered(b"pw", b"pw", "op:$1$abc$def:1::::::\n").expect_err("refused");
+    let other = typed("other");
+    let unchecked = answered(&other, &other, "op:$1$abc$def:1::::::\n").expect_err("refused");
     assert_eq!(unchecked.id, "clone-password");
 }
 
