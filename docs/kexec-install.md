@@ -868,8 +868,8 @@ is loaded.
   build beside it (`init-version`), and the volume's system must hold both, or
   `activate` refuses (`kernel-hook`).
   - On NixOS unpack both onto the volume again, as in
-    [The programs](#the-programs), and run `init` again. Use `tar` or `install`,
-    not `cp`, which writes through the link `/run/data/nails`.
+    [The programs](#the-programs), and run `init` again. Use `tar` and not a plain
+    `cp`, which writes through the link `/run/data/nails`.
   - For a clone no command does it yet, because `init --clone` takes only an empty volume.
     Save the new files on the volume in a session, for example in `/new`. Then put them in
     place yourself on the decoy with the volume mounted. Do this only for a copy you have
