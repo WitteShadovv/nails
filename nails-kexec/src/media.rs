@@ -194,10 +194,11 @@ pub trait Fence {
     /// Put the program of `policy` in the place of the one device program
     /// attached to the cgroup2 root.
     fn replace(&self, policy: &Policy) -> io::Result<()>;
-    /// Make the block node `path` of `dev`, root's only, unless one is
-    /// there: whether it made one. The kernel's devtmpfs makes no node of a
-    /// disk plugged in while the fence denied it (its `mknod` passes the
-    /// device program too), so `unfence` makes it.
+    /// Make the block node `path` of `dev`, root's only, unless it is there
+    /// already: whether it made it. Anything else there is an error, since a
+    /// backup written to it would never reach the disk. The kernel's devtmpfs
+    /// makes no node of a disk plugged in while the fence denied it (its
+    /// `mknod` passes the device program too), so `unfence` makes it.
     fn node(&self, path: &Path, dev: DevNum) -> io::Result<bool>;
     /// Open the node `path` for reading and close it, so that the kernel
     /// looks at a reader for a changed medium and reads the disk's size
@@ -236,7 +237,16 @@ impl Fence for Real {
         );
         match made {
             Ok(()) => Ok(true),
-            Err(rustix::io::Errno::EXIST) => Ok(false),
+            Err(rustix::io::Errno::EXIST) => {
+                let there = nails_sys::nomount::look(path, false)?;
+                let kind = FileType::from_raw_mode(u32::from(there.stx_mode));
+                let number = DevNum { major: there.stx_rdev_major, minor: there.stx_rdev_minor };
+                if kind == FileType::BlockDevice && number == dev {
+                    return Ok(false);
+                }
+                let text = format!("{} is not its node: delete it, then try again", path.display());
+                Err(io::Error::other(text))
+            }
             Err(e) => Err(e.into()),
         }
     }

@@ -372,7 +372,7 @@ computer off by hand at once with its power button.
 | `media-fence` | The session's fence did not change, so the disk stays closed. | Read the text. If it says the power-off returned, switch off by hand now. |
 | `media-fixed` | The disk is no USB disk and no SD card, so it never opens, even though the kernel found it after the start. | Use a USB disk or an SD card. |
 | `media-identity` | That is no disk identity. | Open a disk from the list. |
-| `media-node` | The disk is open, but its device node was not made. | Unplug it and plug it in again. |
+| `media-node` | The disk is open, but its device node was not made. For example something else has its name in `/dev`, and then the text names that. | Delete what the text names, if it names something. Then unplug the disk and plug it in again. |
 | `media-partition` | That is a partition. | Open its whole disk. |
 | `media-revoke` | The session cannot close a disk again once it is unplugged or its medium is changed. | Restart into the volume's system with a `nails-init` of the same version as its `nails`, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. | Read the text. |
