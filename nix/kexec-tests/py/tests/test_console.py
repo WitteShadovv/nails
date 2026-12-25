@@ -235,6 +235,26 @@ class StopTest(NoSleep):
                 fence.no_alarm(Machine("a last word\n"), "a session", direct=direct)
         self.assertEqual(fence.no_alarm(Machine(OFF), "a session", direct=True), [])
 
+    def test_a_failed_refence_must_power_off_by_itself(self) -> None:
+        def ends(text: str, off: bool = True) -> list[str]:
+            window: Any = Window(off)
+            run = fence.Run()
+            with mock.patch.object(fence.unplug, "run", return_value=True):
+                self.assertTrue(fence._unplug(Machine(text), window, None, "fail", run))
+            return run.failures
+
+        self.assertEqual(ends(OFF), [])
+        for name in ("systemd-shutdown", "shutdown"):
+            systemd = f"[   49.0] {name}[1]: Syncing filesystems and block devices.\n"
+            self.assertEqual(
+                ends(systemd + OFF),
+                ["unplug: systemd powered off, not the refence that failed"],
+            )
+        with self.assertRaises(console.CutError):
+            ends("a last word\n")
+        [failure] = ends("", off=False)
+        self.assertIn("no power-off within 60.0 s of a refence that failed", failure)
+
     def test_every_end_of_a_session_looks_for_an_alarm(self) -> None:
         def end(row: str, text: str) -> list[str]:
             cell = next(c for c in LANE.cells.values() if c.end_row == row)
