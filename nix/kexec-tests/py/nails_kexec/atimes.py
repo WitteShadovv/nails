@@ -41,6 +41,7 @@ import struct
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from itertools import groupby
 from math import ceil
 from pathlib import Path
@@ -48,7 +49,8 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from nails_kexec.bitmaps import MARK
+from nails_kexec.bitmaps import MARK, DriverQmp
+from nails_kexec.limit import Limit
 
 #: How often a command that stamped something runs, to tell its own reads from
 #: those of another program.
@@ -263,7 +265,8 @@ def stamped(
     explain something: when a path is not in ``known``, what the control
     stamped, and in the first control, which has no ``known``. There the record
     must hold the read of the probe, or it is dead and would explain nothing."""
-    machine.succeed(quiet(FORGET))
+    with bounded(machine, "reset"):
+        machine.succeed(quiet(FORGET))
     run()
     paths = set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
     machine.log(f"{MARK}: atimes: {name} stamped {sorted(paths)}")
@@ -341,29 +344,46 @@ FORGET = (
     f"[ ! -e {TRACE}/trace ] || [ -e {STUCK} ] || "
     f"{{ echo > {TRACE}/trace && echo 1 > {TRACE}/tracing_on; }}"
 )
-#: The seconds one read of the record may take, those the test waits for it, and
+#: The seconds one read of the record may take, those the guest waits for it, and
 #: the most bytes kept of it.
 READ_LIMIT = 60
 READ_WAIT = READ_LIMIT + 15
 READ_BYTES = 8_000_000
+#: The seconds the host waits for all of that. The guest's own limits end before.
+HOST_WAIT = 180.0
+#: The bytes of the record one answer carries. QEMU does not wait for a driver
+#: that reads too slowly: it drops what the guest's shell says while the driver's
+#: socket is full. That holds some 100 kB. A record in one answer can lose lines
+#: that way, or its end, for which the driver then waits for ever.
+PIECE = 32_768
 #: What the log says of a read that was stopped or failed.
 ENDED = "the read of the record ended with"
-#: Stop the record and print it. A read of a record that still runs can meet
-#: lines that are written over meanwhile. A read can also stand still where no
-#: signal ends it. So it runs in the background, holds nothing of the driver's
-#: shell open and writes to a file, which is printed once it is whole.
+#: Say where each of these processes and their children stands in the kernel.
+TELL = (
+    'tell() { for p in "$@"; do '
+    "echo $(cat /proc/$p/comm)-$p $(grep State: /proc/$p/status) "
+    "in $(cat /proc/$p/wchan) $(cat /proc/$p/stack), "
+    "$(tell $(cat /proc/$p/task/$p/children)); done; } 2>/dev/null"
+)
+#: Stop the record, write it to a file and print the file's name and size. A read
+#: of a record that still runs can meet lines that are written over meanwhile. A
+#: read or the stop may stand still where no signal ends it. So everything that
+#: touches the record runs in the background and holds nothing of the driver's
+#: shell open. The answer names what stood still, and where.
 READERS = (
-    f"[ ! -e {TRACE}/trace ] || {{ to=/run/kexec-atimes/record.$$; "
-    f"if [ ! -e {STUCK} ] && echo 0 > {TRACE}/tracing_on; then "
-    f"{{ {{ timeout -k 5 {READ_LIMIT} sed '/^#/d' {TRACE}/trace || "
+    f"{TELL}; to=/run/kexec-atimes/record.$$; "
+    f'if [ -e {STUCK} ]; then echo "{ENDED} nothing before"; else '
+    f"{{ {{ [ ! -e {TRACE}/trace ] || {{ echo 0 > {TRACE}/tracing_on && "
+    f"timeout -k 5 {READ_LIMIT} sed '/^#/d' {TRACE}/trace; }} || "
     f'echo "{ENDED} $?"; }} | head -c {READ_BYTES} > "$to"; : > "$to.whole"; }} '
     "</dev/null >/dev/null 2>&1 & "
     f'n=0; while [ ! -e "$to.whole" ] && [ $n -lt {READ_WAIT} ]; '
     "do sleep 1; n=$((n + 1)); done; "
-    f'[ -e "$to.whole" ] || : > {STUCK}; fi; '
-    'if [ -e "$to.whole" ]; then cat "$to"; rm "$to" "$to.whole"; '
-    f'else echo "{ENDED} nothing"; fi; }}'
+    'if [ -e "$to.whole" ]; then echo "$to $(wc -c < "$to")"; '
+    f'else : > {STUCK}; echo "{ENDED} nothing:" $(tell $!); fi; fi'
 )
+#: What :data:`READERS` prints of a record that was read.
+WRITTEN = re.compile(r"(/\S+) +(\d+)")
 #: Print the unit of each of the record's programs that still runs.
 UNITS = (
     "for p in PIDS; do "
@@ -388,16 +408,39 @@ READONLY = 0x40
 PHASES = ("before", "as the times are set back", "after")
 
 
+@contextmanager
+def bounded(machine: Any, what: str) -> Iterator[None]:
+    """End the machine when ``what`` is done to the record takes too long. The
+    guest's own limits do not help when the guest stands still or when the end of
+    its answer is lost."""
+    ends = Limit("access-time trace", machine, DriverQmp(machine), HOST_WAIT, what)
+    try:
+        yield
+    finally:
+        ends.end()
+
+
 def record(machine: Any) -> tuple[str, bool]:
     """The kernel's record so far, which stops until :data:`FORGET`, and whether
     all of it was read. It helps whoever reads the log and judges nothing, so a
     read that fails is logged and breaks nothing off."""
-    status, trace = machine.execute(quiet(READERS), timeout=READ_LIMIT + 30)
-    if status or ENDED in trace[-200:]:
-        said = trace[-200:].strip().rsplit("\n", 1)[-1]
+    trace = ""
+    with bounded(machine, "read"):
+        status, said = machine.execute(quiet(READERS), timeout=READ_LIMIT + 30)
+        if kept := WRITTEN.fullmatch(said.strip()):
+            path, size = kept[1], int(kept[2])
+            for at in range(ceil(size / PIECE)):
+                piece = f"dd if={path} bs={PIECE} skip={at} count=1 2>/dev/null"
+                trace += machine.execute(quiet(piece), timeout=30)[1]
+            machine.execute(quiet(f"rm {path} {path}.whole"), timeout=30)
+            said = trace[-200:].strip().rsplit("\n", 1)[-1]
+    if status or not kept or ENDED in said:
         machine.log(f"{MARK}: atimes: the trace was not read ({status}): {said}")
-        return ("" if status else trace), False
-    if len(trace.encode()) >= READ_BYTES:
+        return trace, False
+    if lost := max(0, size - len(trace.encode())):
+        machine.log(f"{MARK}: atimes: {lost} of the trace's {size} bytes were lost")
+        return trace, False
+    if size >= READ_BYTES:
         machine.log(f"{MARK}: atimes: the trace was cut at {READ_BYTES} bytes")
         return trace, False
     return trace, True
