@@ -1066,3 +1066,30 @@ fn a_filesystem_mounted_below_the_root_is_not_checked() {
         assert!(report.groups.is_empty(), "{:#?}", report.groups);
     });
 }
+
+/// A desktop writes a path with a blank, an umlaut or an ampersand in escapes.
+/// The containers here have no ending that would tell them by name.
+#[test]
+fn a_container_is_found_in_recent_files_that_write_its_path_in_escapes() {
+    let list = "/home/alice/.local/share/recently-used.xbel";
+    for (path, written) in [
+        ("/home/alice/my disk", "file:///home/alice/my%20disk"),
+        ("/home/alice/\u{fc}ber", "file:///home/alice/%C3%BCber"),
+        ("/home/alice/a&b", "file:///home/alice/a&amp;b"),
+    ] {
+        let root = clean_root();
+        write(root.path(), path, &container(2 << 20));
+        let line = format!("<bookmark href=\"{written}\" added=\"x\"/>\n");
+        write(root.path(), list, line.as_bytes());
+        let report = examine(root.path(), &ExaminerOptions::default());
+        assert_eq!(histories(&report), [list], "{path}");
+        // Another file of the same folder is no container.
+        write(
+            root.path(),
+            list,
+            b"<bookmark href=\"file:///home/alice/my%20letter\"/>\n",
+        );
+        let report = examine(root.path(), &ExaminerOptions::default());
+        assert!(histories(&report).is_empty(), "{path}");
+    }
+}
