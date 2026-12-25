@@ -262,22 +262,16 @@ fn a_long_run_shows_its_newest_lines_and_every_warning() {
         .into_iter()
         .map(|row| row.1)
         .collect();
-    assert_eq!(shown.len(), 102, "{shown:?}");
-    assert_eq!(shown[0], "400 earlier lines are not shown.");
+    let lines = shown.len() - 2;
+    assert!((50..=100).contains(&lines), "{lines}");
+    assert_eq!(
+        shown[0],
+        format!("{} earlier lines are not shown.", 500 - lines)
+    );
     assert!(shown[1].starts_with("First start"), "{shown:?}");
-    assert_eq!(shown[2], "line 401");
-    assert_eq!(shown[101], "line 500");
+    assert_eq!(shown[2], format!("line {}", 501 - lines));
+    assert_eq!(shown.last().unwrap(), "line 500");
     assert_eq!(rows(&model, text::GROUP_REFUSALS).len(), 1);
-
-    // Few lines as long as the helper sends them are cut as well.
-    for _ in 0..3 {
-        model.apply(Update::Event(Event::KexecLine {
-            text: "x".repeat(4096),
-        }));
-    }
-    let shown = rows(&model, text::GROUP_KEXEC_LINES);
-    assert_eq!(shown.len(), 3, "the count, the warning and one line");
-    assert_eq!(shown[0].1, "502 earlier lines are not shown.");
 }
 
 #[test]

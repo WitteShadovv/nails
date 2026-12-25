@@ -14,7 +14,7 @@
 
 use nails_api::protocol::{MAX_LINE_BYTES, Op, PROTOCOL_VERSION, Request, validate};
 
-use super::{CheckView, Effect, Group, Model, Page, View};
+use super::{CheckView, Effect, Group, Model, Page, Rest, View};
 use crate::client::Answer;
 use crate::text;
 use crate::worker::{Ask, Kind};
@@ -154,6 +154,23 @@ pub(super) fn group(title: &str, rows: Vec<CheckView>) -> Option<Group> {
     (!rows.is_empty()).then(|| Group {
         title: title.to_string(),
         rows,
+        rest: Rest::More,
+    })
+}
+
+/// [`group`], whose rows `command` of the engine lists.
+pub(super) fn listed_by(title: &str, rows: Vec<CheckView>, command: &str) -> Option<Group> {
+    group(title, rows).map(|group| Group {
+        rest: Rest::Listed(command.to_string()),
+        ..group
+    })
+}
+
+/// [`group`] of a run's lines, whose newest stay.
+pub(super) fn said(rows: Vec<CheckView>) -> Option<Group> {
+    group(text::GROUP_KEXEC_LINES, rows).map(|group| Group {
+        rest: Rest::Earlier,
+        ..group
     })
 }
 

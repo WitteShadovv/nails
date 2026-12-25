@@ -253,6 +253,23 @@ pub fn earlier_lines(count: usize) -> String {
         format!("{count} earlier lines are not shown.")
     }
 }
+/// The row in place of `count` rows a page has no room for.
+#[must_use]
+pub fn more_rows(count: usize) -> String {
+    if count == 1 {
+        "1 more is not shown.".to_string()
+    } else {
+        format!("{count} more are not shown.")
+    }
+}
+/// How to see every row: with `command` of the engine.
+#[must_use]
+pub fn list_all(engine: Option<&Path>, command: &str) -> String {
+    format!(
+        "To list them all, open a terminal and run: {}",
+        launch::sudo_line(engine, command)
+    )
+}
 /// The word of a refusal the window does not know.
 pub const UNKNOWN_REFUSAL: &str = "Unknown refusal";
 /// The word of a refusal.

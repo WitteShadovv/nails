@@ -20,7 +20,7 @@
 use nails_api::CheckOutcome;
 use nails_api::protocol::{KexecArgs, KexecPlanData, KexecRunData};
 
-use super::{Context, ToolKind, error_of, group, row, tool_page};
+use super::{Context, ToolKind, error_of, group, listed_by, row, said, tool_page};
 use crate::client::{Answer, Plan};
 use crate::envelope;
 use crate::kexec_lines::{self, Line};
@@ -243,13 +243,10 @@ impl KexecEntry {
             }
             None => {}
         }
-        page.groups = [
-            group(text::GROUP_REFUSALS, refusals),
-            group(text::GROUP_KEXEC_LINES, others),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        page.groups = [group(text::GROUP_REFUSALS, refusals), said(others)]
+            .into_iter()
+            .flatten()
+            .collect();
         page.busy = match cx.running {
             Some(Kind::Plan) => Some(text::KEXEC_CHECKING.to_string()),
             Some(Kind::Apply) => Some(text::KEXEC_ENTERING.to_string()),
@@ -307,7 +304,7 @@ impl KexecEntry {
                 String::new(),
             )],
         };
-        group(text::GROUP_KEXEC_STATUS, rows)
+        listed_by(text::GROUP_KEXEC_STATUS, rows, "status")
     }
 }
 
@@ -349,44 +346,7 @@ fn status_row(line: &str) -> CheckView {
     )
 }
 
-/// The most plain lines a page shows, and the most letters in them. The
-/// toolkit's renderer counts a page's pixels in 16 bits and panics past them,
-/// which a long copy's lines reached. This many fit on a screen that draws
-/// three pixels for one.
-const NOTES: usize = 100;
-const NOTE_LETTERS: usize = 8_000;
-
-/// `others` with its newest plain lines only, after a line that says how many
-/// earlier ones are missing. Every warning stays.
-fn newest(others: Vec<CheckView>) -> Vec<CheckView> {
-    let all = others.len();
-    let (mut notes, mut letters) = (0, 0);
-    let mut kept: Vec<CheckView> = others
-        .into_iter()
-        .rev()
-        .filter(|line| {
-            if line.outcome != CheckOutcome::Skipped {
-                return true;
-            }
-            notes += 1;
-            letters += line.message.chars().count();
-            notes == 1 || (notes <= NOTES && letters <= NOTE_LETTERS)
-        })
-        .collect();
-    let missing = all - kept.len();
-    if missing > 0 {
-        kept.push(row(
-            CheckOutcome::Skipped,
-            text::SEVERITY_NOTE,
-            text::earlier_lines(missing),
-            String::new(),
-        ));
-    }
-    kept.reverse();
-    kept
-}
-
-/// The rows of `read`: the refusals, then the other lines ([`newest`]).
+/// The rows of `read`: the refusals, then every other line.
 pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
     let mut refusals = Vec::new();
     let mut others = Vec::new();
@@ -450,7 +410,7 @@ pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
             )),
         }
     }
-    (refusals, newest(others))
+    (refusals, others)
 }
 
 /// The question before `activate --cancel`, which powers off at once.

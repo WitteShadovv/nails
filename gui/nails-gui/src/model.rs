@@ -31,6 +31,7 @@ use crate::client::PlanData;
 use crate::text;
 use crate::worker::{Ask, Failure, Kind, Update};
 
+mod fit;
 mod kexec_session;
 mod pages;
 pub mod tools;
@@ -96,6 +97,21 @@ pub struct Group {
     pub title: String,
     /// Its rows.
     pub rows: Vec<CheckView>,
+    /// What tells of the rows a page has no room for.
+    pub rest: Rest,
+}
+
+/// How a group tells of the rows a page has no room for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Rest {
+    /// How many more there are.
+    #[default]
+    More,
+    /// The rows are a run's lines: the newest stay, after how many came
+    /// before them.
+    Earlier,
+    /// How many more there are, and this command of the engine lists all.
+    Listed(String),
 }
 
 /// A text field of a tool.
@@ -494,6 +510,7 @@ impl Model {
         if page.emergency {
             page.emergency_how = text::EMERGENCY_HOW.to_string();
         }
+        fit::fit(&mut page, self.engine.as_deref());
         page
     }
 }

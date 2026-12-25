@@ -264,6 +264,9 @@ This page runs `nails verify`, which looks for known traces on this computer. **
 Image** looks on a decoy's file system that you mounted read-only. No finding means only that
 none of the traces it knows was found.
 
+The most serious findings come first. When there are more than the page has room
+for, it says how many are missing and names the command that lists them all.
+
 ### Install the Volume's System
 
 This step runs in a terminal, and the page names the command:
@@ -422,14 +425,16 @@ below that of `nails-root`.
   window does not know shows as the raw line, marked **Unknown refusal**.
 - **A kept check**, `<name>: refused: <message>` or `<name>: warning:
   <message>`. The line after it, if it has no other shape, is its fix.
-- **Anything else** is a note, shown as printed under **What it said**. A page
-  shows the newest 100 notes at most, fewer if they are long, and says how many
-  came before them.
+- **Anything else** is a note, shown as printed under **What it said**.
 
 A line that says the power-off did not happen, or that the running kernel may
 hold the volume's keys, is marked **Switch off**. Hold the power button until the computer is
 off. The lines of `init` and `init --clone` carry the builders' own output. There only a refusal
 with a known identifier counts as one, and every other line is a note.
+
+A page has room for about 100 short rows. When there are more, refusals and
+traces stay first, then warnings, then the newest notes. The page says how many
+rows are missing.
 
 A run with no readable refusal that still ended with a code other than 0 shows
 as refused, with its code (or that a signal ended it).

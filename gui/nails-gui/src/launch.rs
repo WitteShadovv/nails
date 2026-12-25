@@ -196,7 +196,7 @@ pub fn sudo_line(engine: Option<&Path>, command: &str) -> String {
 
 /// `word` as one word of a shell line: as it is when it holds nothing a
 /// shell reads specially, else in single quotes.
-fn shell_word(word: &str) -> String {
+pub(crate) fn shell_word(word: &str) -> String {
     let plain = !word.is_empty()
         && word
             .bytes()
