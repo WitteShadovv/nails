@@ -69,7 +69,7 @@ fn the_refusals_and_one_block_are_said_before_the_first_refuses() {
     assert!(!lines.iter().any(|line| line.contains("(drive-log)")), "{lines:?}");
     assert!(lines[0].ends_with("(management-log)"), "{lines:?}");
     assert!(lines[1].ends_with("(visible-header)"), "{lines:?}");
-    assert!(lines[2].contains(" /mnt/x/etc/nails/kexec.conf "), "{}", lines[2]);
+    assert!(lines[2].contains(" /mnt/x/etc/nails/kexec.conf, before "), "{}", lines[2]);
     assert!(
         lines[2].ends_with(
             ":\n  accept-drive-log S1\n  accept-controller-log abcd-1\n  accept-visible-header"
@@ -82,6 +82,26 @@ fn the_refusals_and_one_block_are_said_before_the_first_refuses() {
     assert_eq!(warned.len(), 5, "{warned:?}");
     assert!(warned[0].starts_with("warning: "), "{}", warned[0]);
     assert!(warned[4].ends_with("  accept-visible-header"), "{}", warned[4]);
+}
+
+/// A clone refuses a volume that holds the settings file already, so the
+/// block says so while the volume holds no system. `init` and the clone print
+/// it as they run, where that is no news.
+#[test]
+fn the_block_says_when_to_write_the_file_only_before_a_system_is_there() {
+    let laptop = sys(false);
+    let all =
+        Accepts::judge(&[drive("S1")], laptop.path(), Ok(()), &Settings::default()).expect("one");
+    let volume = tempfile::tempdir().expect("a directory");
+    let when = "after `init --clone`, which takes only an empty volume";
+    assert!(all.block(volume.path()).expect("a block").contains(when));
+    let said = RefCell::new(String::new());
+    all.warn(volume.path(), |line| said.borrow_mut().push_str(line));
+    assert!(!said.borrow().contains("init --clone"), "{}", said.borrow());
+    std::fs::create_dir(volume.path().join("etc")).expect("mkdir");
+    let block = all.block(volume.path()).expect("a block");
+    assert!(!block.contains("init --clone"), "{block}");
+    assert!(block.contains("/etc/nails/kexec.conf (make the file"), "{block}");
 }
 
 #[test]

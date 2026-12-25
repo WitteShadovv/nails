@@ -148,6 +148,9 @@ Enter by Restart.
   could end up on this computer's disk. Turn that off and open the page again.
 - **Copy…** asks first. Exit code 0 shows **The volume holds a copy of this system**. Anything
   else shows **Not copied** with the refusals.
+- A LUKS volume needs the line `accept-visible-header` in its
+  [settings file](kexec-install.md#the-settings-file) after the copy. Only a terminal asks
+  about the header and adds the line itself.
 
 The copy carries the [session marker](#the-session-marker).
 
