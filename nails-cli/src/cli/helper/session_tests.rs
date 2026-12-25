@@ -292,17 +292,19 @@ fn an_emergency_sent_before_the_window_went_still_runs() {
     ];
     window.write_all(requests.concat().as_bytes()).unwrap();
 
-    /// Closes the window's end while the first request runs.
-    struct Closes(Option<UnixStream>, Recorder);
+    /// Closes the window's end while the first request runs. A shutdown does
+    /// so for every copy of the end: a process another test starts can hold
+    /// one for a moment.
+    struct Closes(UnixStream, Recorder);
     impl Dispatch for Closes {
         fn run(&mut self, op: Op, events: EventOut) -> Answer {
-            drop(self.0.take());
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
             self.1.run(op, events)
         }
     }
     let writer = FrameWriter::new(Box::new(helper.try_clone().unwrap()));
     let mut reader = LineReader::new(helper, || Readiness::Ready);
-    let mut dispatch = Closes(Some(window), Recorder::default());
+    let mut dispatch = Closes(window, Recorder::default());
     let end = serve(&mut reader, &writer, &mut dispatch, || false);
     assert_eq!(end, End::Broken);
     assert_eq!(dispatch.1.ran, [Op::SessionMedia, emergency]);
