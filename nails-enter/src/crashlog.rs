@@ -10,9 +10,12 @@
 //! `kmsg_bytes=0` (reconfigured where it is mounted at `/sys/fs/pstore`,
 //! made unmounted otherwise), so a crash dump writes no byte, and the
 //! value is read back. Where efi_pstore has its `pstore_disable` switch and
-//! the kernel lets it be set, it is set and read back. Since Linux 6.18.69
-//! and 7.3.10 the kernel does not, and the size alone mutes efi_pstore. Then the backend must be none (by name too), efi_pstore
-//! (muted), or ramoops without a console region, which survives the warm
+//! the kernel lets it be set, it is set and read back. From Linux 6.12.123,
+//! 6.18.69 and 7.3.10 on the kernel does not, and the size alone mutes
+//! efi_pstore. A mount of pstore can set the size back, so the entry reads
+//! the facts again ([`read`]) before the final load. Then the backend must
+//! be none (by name too), efi_pstore (muted), or ramoops without a console
+//! region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
 //! backend refuse, as does an ACPI ERST table without `erst_disable`, an
 //! IPMI handler whose `panic_op` is not `none`, `mtdoops` with a device and
@@ -71,8 +74,8 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
     match crash_store::keeps(&facts.store) {
         // Bit 9 is a warning (`W`).
         None => Ok((tainted & (1 << 9) != 0).then_some(WARN_NOTE)),
-        Some(Keeps::Unmuted) => Err(refused("the kernel's crash store could not be muted")),
-        Some(Keeps::EfiOn) => Err(refused("the firmware crash store could not be switched off")),
+        Some(Keeps::Unmuted) => Err(refused("the kernel's crash store is not muted")),
+        Some(Keeps::EfiOn) => Err(refused("the firmware crash store is not switched off")),
         Some(Keeps::RamoopsConsole) => Err(refused("ramoops keeps its console past a warm reboot")),
         // Not `pstore.backend=none`: the kernel writes a fatal machine
         // check into ERST itself, past pstore (`apei_write_mce`).
@@ -98,6 +101,11 @@ pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
 /// `crash_store::trial`): the facts as they are now.
 pub fn trial(sys: &Path, proc: &Path) -> io::Result<Facts> {
     with_taint(crash_store::trial(sys, proc)?, proc)
+}
+
+/// The facts as they are now, with nothing set or opened for writing.
+pub fn read(sys: &Path, proc: &Path) -> io::Result<Facts> {
+    with_taint(crash_store::read(sys, proc)?, proc)
 }
 
 fn with_taint(store: crash_store::Facts, proc: &Path) -> io::Result<Facts> {

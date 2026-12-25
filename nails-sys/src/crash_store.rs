@@ -22,9 +22,10 @@
 //! the step. Then it reads the facts back. [`trial`] makes the same steps up
 //! to the write and changes nothing.
 //!
-//! Linux 6.18.69, 7.3.10 and 7.4 made the switch read-only (mode 0444), and
-//! kernels with `CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE` had it so before,
-//! already `Y`. A switch without a write bit ([`Facts::efi_fixed`]) is not
+//! Linux 6.12.123, 6.18.69, 7.3.10 and 7.4 made the switch read-only (mode
+//! 0444). Before that it was 0644 on every kernel, also on one built with
+//! `CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE`, which only starts it at `Y`. A
+//! switch without a write bit ([`Facts::efi_fixed`]) is not
 //! written, whatever it reads, and the mute then rests on `kmsg_bytes`:
 //! `pstore_dump` (`fs/pstore/platform.c`) calls the backend's write only
 //! inside `while (total < remaining)`, with `remaining` read from
@@ -32,6 +33,12 @@
 //! `efi_pstore` alone, which keeps dumps only (`PSTORE_FLAGS_DMESG`), and it
 //! reads `N` as well where that backend never registered, so the backend's
 //! name is judged and not the switch.
+//!
+//! `kmsg_bytes` can come back after the mute: a mount or remount of pstore
+//! that names it sets it, a pstore module loaded anew starts at its default,
+//! and from Linux 6.18 on every mount writes back the value it read when it
+//! was begun (`fs/pstore/inode.c`). So the entry reads the facts again
+//! ([`read`]) before it loads the next kernel.
 //!
 //! [`keeps`] says what could still keep a report: a mute that did not read
 //! back, and the backends the mute does not reach. `efi_pstore` keeps dumps

@@ -319,7 +319,7 @@ const FAULTS: &[Row] = &[
         None,
     ),
     (
-        "ready(&busctl, systemctl.as_deref())?",
+        "again::ask(&busctl, systemctl.as_deref())?",
         "busctl for logind",
         "killed, overrun",
         "shutdown-blockers",
