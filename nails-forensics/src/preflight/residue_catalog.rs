@@ -413,11 +413,11 @@ mod tests {
 
         // The root on no logical volume, and a uuid that is not whole.
         let device = "/sys/devices/virtual/block/dm-1/dm/uuid";
-        for uuid in ["CRYPT-LUKS2-00-root\n", "LVM-aaaa\n", ""] {
+        for text in ["CRYPT-LUKS2-00-root\n", "LVM-aaaa\n", ""] {
             let fs = on_lvm(&[("debian-vg", &own)]);
-            fs.mock_add_file(device, uuid);
+            fs.mock_add_file(device, text);
             let result = ResidueCatalogCheck::new().run(&fs).unwrap();
-            assert!(result.is_warn(), "{uuid:?}: {result:?}");
+            assert!(result.is_warn(), "{text:?}: {result:?}");
         }
 
         // What a group was before stays a warning.
