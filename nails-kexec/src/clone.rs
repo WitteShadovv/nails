@@ -912,11 +912,10 @@ fn init_by(
     say("done: the volume holds a copy of this system");
     if kind.is_some() && !accept {
         crate::terminal::say(crate::terminal::terminal!(
-            "next: add the line accept-visible-header to etc/nails/kexec.conf on the volume, if you accept its visible header; then run `check`"
+            "next: add the line accept-visible-header to etc/nails/kexec.conf on the volume, if you accept its visible header"
         ));
-    } else {
-        say("next: run `check`");
     }
+    say(&format!("next: run {}", crate::init_nixos::check_line(&root)));
     Ok(())
 }
 
