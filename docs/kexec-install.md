@@ -637,8 +637,8 @@ For a LUKS volume it asks whether you accept the visible header. Type `yes` and 
 that into [the settings file](#the-settings-file). Any other answer stops the clone.
 
 SELinux stays enforcing. `init --clone` labels the copy with the copy's own policy
-through the decoy's `setfiles`, which is in `policycoreutils`. It refuses a copy whose
-SELinux configuration it cannot read for certain (`selinux`).
+through the decoy's `setfiles`, which is in `policycoreutils`. Without `setfiles`, or with an
+SELinux configuration it cannot read for certain, it refuses before it copies (`selinux`).
 
 ## Arch
 
