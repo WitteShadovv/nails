@@ -498,7 +498,7 @@ CHORD_KEYS = ("ctrl", "alt", "backspace")
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
-MNT = "/mnt/data"
+MNT = "/run/data"
 
 #: One word per pvpanic device the kernel sees, the ISA one (ACPI QEMU0001)
 #: and the PCI one (1b36:0011): ``bound,`` when a driver has it, else
@@ -1389,7 +1389,6 @@ ALLOWED = {
     "/var/lib/landscape/landscape-sysinfo.cache": "Ubuntu's login message, per login",
     "/var/lib/lastlog/lastlog2.db": "Fedora's and Arch's login records, per ssh login",
     "/var/lib/chrony/drift": "Fedora's chronyd writes its drift",
-    "/mnt/data": "the volume's mount point: what is listed there is the copy itself",
     "/var/lib/lastlog": "Arch's login records' folder, per ssh login",
 }
 
@@ -2260,7 +2259,7 @@ OPEN = (
     "set -e; cryptsetup open --key-file /root/key "
     "$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}') data; "
     "cryptsetup refresh --disable-keyring --key-file /root/key data; "
-    f"mount /dev/mapper/data {MNT}"
+    f"mkdir -p {MNT}; mount /dev/mapper/data {MNT}"
 )
 CLOSE = f"set -e; sync; umount {MNT}; cryptsetup close data"
 
@@ -2686,8 +2685,10 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     # ends that sync.
     vm.must('timedatectl set-ntp false && date -s "@$(date +%s)"')
     vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone " + ZONE)
+    # Not install(1): with SELinux it labels by path, and below /run that is
+    # var_run_t. A plain new file takes the label of its folder.
     vm.must(
-        f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
+        f"set -e; f={MNT}/usr/local/sbin/cell-probe; cat > $f; chmod 755 $f",
         stdin=probe(spec),
     )
     vm.must(
@@ -2708,7 +2709,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     if spec.get("ending") == "lid":
         vm.must(
-            f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-lid",
+            f"set -e; f={MNT}/usr/local/sbin/cell-lid; cat > $f; chmod 755 $f",
             stdin=LID,
         )
     # The volume has a LUKS header on its partition: activate asks the

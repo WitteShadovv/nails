@@ -158,6 +158,9 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
 - The setup traces that `verify --examiner` lists count in its headline and its exit code. A script
   that got 0 beside such traces now gets 10, for example for the LUKS header of a decoy with an
   encrypted disk.
+- The guides mount the volume at `/run/data` instead of `/mnt/data`. `/run` is in RAM, so the mount
+  point leaves no folder on the decoy's disk. An empty `/mnt/data` from before is still there
+  ([setup traces](docs/residue-catalog.md#setup-traces)).
 - A "no" at a prompt and Ctrl+C exit with 130. `nails --help` lists every exit code.
 
 ### Fixed

@@ -34,7 +34,7 @@ tools below keep in the home directory. cosign keeps a copy of Sigstore's public
   through it with Tails.
 - **Updates:** download from inside a hidden session, or on another computer.
 
-The examples assume the hidden volume is mounted at `/mnt/data` and the release is
+The examples assume the hidden volume is mounted at `/run/data` and the release is
 `v0.4.0`. Until that release is published, the download below answers 404. Use the
 newest release, because only that one [gets fixes](../SECURITY.md#supported-versions).
 

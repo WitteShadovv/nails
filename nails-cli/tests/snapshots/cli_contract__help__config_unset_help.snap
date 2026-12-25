@@ -66,7 +66,7 @@ WHAT IT CHANGES:
 
 EXAMPLES:
   nails config set window.emergency poweroff
-  nails config set log_path /mnt/data/logs
+  nails config set log_path /run/data/logs
   nails config unset window.emergency log_path
 
 ----- stderr -----

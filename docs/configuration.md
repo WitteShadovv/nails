@@ -15,7 +15,7 @@ inside a session, and on NixOS run `init` again on the decoy after that.
 ## The volume's settings file
 
 The file is `etc/nails/kexec.conf` below the volume's top, for example
-`/mnt/data/etc/nails/kexec.conf`. Without it every setting keeps its default. On NixOS
+`/run/data/etc/nails/kexec.conf`. Without it every setting keeps its default. On NixOS
 write it before `init`. For a clone write it after `init --clone`, which takes only an
 empty volume. `init --clone` writes `accept-visible-header` itself when you answer `yes`
 to its question about the header.
@@ -57,7 +57,7 @@ other key that nothing reads any more is left out with a warning
 
 ```toml
 # the only key you may want: where the volume is, if nails is not on its top
-hidden_volume_root = "/mnt/data"
+hidden_volume_root = "/run/data"
 ```
 
 Unknown keys, values of the wrong type and TOML errors are refused with one line that

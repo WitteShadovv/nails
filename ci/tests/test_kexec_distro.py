@@ -701,7 +701,7 @@ class WindowTest(unittest.TestCase):
         for path in ("/etc/hosts", "/gone", "/new"):
             self.assertIn(path, wrong[0])
         self.assertNotIn("/var/log/wtmp", wrong[0])
-        self.assertEqual(kexec_distro.setup_verdict({"/var/log/wtmp", "/mnt/data"}), [])
+        self.assertEqual(kexec_distro.setup_verdict({"/var/log/wtmp"}), [])
         # Every Ubuntu cell is rid of sysstat before the window opens.
         sample = "/var/log/sysstat/sa25"
         self.assertIn(sample, kexec_distro.setup_verdict({sample})[0])
@@ -798,7 +798,7 @@ class FedoraTest(unittest.TestCase):
         name = "nails-0.4.0-x86_64-unknown-linux-musl"
         command = kexec_distro.unpack_command(f"{name}.tar.gz")
         self.assertIn(f" {name}/nails {name}/nails-init;", command)
-        self.assertIn(" -C /mnt/data ", command)
+        self.assertIn(" -C /run/data ", command)
         for other in ("nails.tar.gz", f"{name}.zip", "nails-1;reboot.tar.gz"):
             with self.assertRaises(kexec_distro.CellFailed):
                 kexec_distro.unpack_command(other)

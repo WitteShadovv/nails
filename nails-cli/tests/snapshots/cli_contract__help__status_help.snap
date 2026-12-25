@@ -47,7 +47,7 @@ Options of verify, config and completions:
           Accepted for the window, which passes it. No command writes a log file
 
 EXAMPLES:
-  sudo /mnt/data/nails status         On the decoy: how the last entry ended
+  sudo /run/data/nails status         On the decoy: how the last entry ended
   sudo /nails status                  In the hidden session: its start, its network mode
 
 ----- stderr -----

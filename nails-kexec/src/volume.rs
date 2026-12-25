@@ -94,7 +94,7 @@ pub fn own_place(root: &Path) -> Result<(), Refusal> {
     if home || SYSTEM_PLACES.iter().any(|place| root == Path::new(place)) {
         return Err(refused(&format!(
             "{} is one of this system's own places: put this program on the volume, mount the \
-             volume at a place of its own such as /mnt/data, and run it from there",
+             volume at a place of its own such as /run/data, and run it from there",
             root.display()
         )));
     }

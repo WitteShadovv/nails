@@ -23,12 +23,12 @@ You keep your normal Linux system, called the *decoy*. When you run
 the system on the volume. Your files, logs and shell history stay on the volume.
 When you are done the computer powers off, and the next start is the decoy again.
 
-With the volume unlocked and mounted at `/mnt/data`:
+With the volume unlocked and mounted at `/run/data`:
 
 ```bash
-sudo /mnt/data/nails init --clone
-sudo /mnt/data/nails check
-sudo /mnt/data/nails activate
+sudo /run/data/nails init --clone
+sudo /run/data/nails check
+sudo /run/data/nails activate
 ```
 
 `init --clone` copies your system onto the volume. You do that once, and

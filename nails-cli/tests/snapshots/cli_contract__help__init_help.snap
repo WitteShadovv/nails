@@ -57,10 +57,10 @@ Options of verify, config and completions:
           Accepted for the window, which passes it. No command writes a log file
 
 EXAMPLES:
-  sudo /mnt/data/nails init '/mnt/data/nixos#<name>'
+  sudo /run/data/nails init '/run/data/nixos#<name>'
                                                 Install this NixOS configuration
-  sudo /mnt/data/nails init --clone             Copy the running system
-  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt
+  sudo /run/data/nails init --clone             Copy the running system
+  sudo /run/data/nails init --clone --with /opt Copy it with /opt
 
 Keep the NixOS configuration on the volume, never in the decoy's own
 configuration folder: there it would show the hidden system.

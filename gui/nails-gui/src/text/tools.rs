@@ -343,7 +343,7 @@ pub const KEXEC_INIT_ROW: &str = "Install a NixOS configuration's system onto th
 pub const KEXEC_INIT_WHAT: &str = "This step runs in a terminal because it asks for a password \
      for each account of the new system. It builds the configuration's system into the volume's \
      own Nix store, which can take a long while. The configuration is the flake's absolute folder \
-     on the volume, #, and its name, such as /mnt/data/nixos#laptop.";
+     on the volume, #, and its name, such as /run/data/nixos#laptop.";
 
 /// The line that installs a configuration from a terminal with `engine`.
 #[must_use]

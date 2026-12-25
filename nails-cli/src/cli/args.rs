@@ -23,7 +23,7 @@ The decoy's disks stay closed while the hidden system runs. What the decoy held
 in memory stays there until it is overwritten or the power is off. A hidden
 session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
-mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
+mounted volume (e.g. `sudo /run/data/nails check`), never from a copy on the
 decoy disk.
 
 The workflow has four steps:
@@ -39,9 +39,9 @@ const EXIT_STATUS_HELP: &str = "\
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.
   # In the hidden session the volume is /, so the program is /nails.
-  sudo /mnt/data/nails init --clone     Copy this system onto the volume (once)
-  sudo /mnt/data/nails check            The readiness report, entering nothing
-  sudo /mnt/data/nails activate         Enter the hidden system
+  sudo /run/data/nails init --clone     Copy this system onto the volume (once)
+  sudo /run/data/nails check            The readiness report, entering nothing
+  sudo /run/data/nails activate         Enter the hidden system
   sudo /nails deactivate                End the hidden session and power off
   sudo /nails emergency                 Power off at once
   source <(/nails completions bash)     Load completions in the session
@@ -163,8 +163,8 @@ pub enum Commands {
     /// The readiness report: activate's checks, entering nothing
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo /mnt/data/nails check                   Each check, its result and its fix
-  sudo /mnt/data/nails check --kernel 6.18.2   The same for this kernel release")]
+  sudo /run/data/nails check                   Each check, its result and its fix
+  sudo /run/data/nails check --kernel 6.18.2   The same for this kernel release")]
     Check(CheckArgs),
     /// End the hidden session and power off
     #[command(after_long_help = "\
@@ -179,7 +179,7 @@ EXAMPLES:
     /// Show the last entry and whether a kernel is loaded
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo /mnt/data/nails status         On the decoy: how the last entry ended
+  sudo /run/data/nails status         On the decoy: how the last entry ended
   sudo /nails status                  In the hidden session: its start, its network mode")]
     Status,
     /// Install the hidden system onto the volume
@@ -240,9 +240,9 @@ WHAT HAPPENS:
   powers off. docs/threat-model.md lists the residual channels.
 
 EXAMPLES:
-  sudo /mnt/data/nails activate              Enter the hidden system
-  sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
-  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, power off at once";
+  sudo /run/data/nails activate              Enter the hidden system
+  sudo /run/data/nails activate --kernel 6.18.2   Enter with this kernel release
+  sudo /run/data/nails activate --cancel     Unload a kernel left loaded, power off at once";
 
 /// `nails check` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -266,10 +266,10 @@ pub struct ActivateArgs {
 
 const INIT_HELP: &str = "\
 EXAMPLES:
-  sudo /mnt/data/nails init '/mnt/data/nixos#<name>'
+  sudo /run/data/nails init '/run/data/nixos#<name>'
                                                 Install this NixOS configuration
-  sudo /mnt/data/nails init --clone             Copy the running system
-  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt
+  sudo /run/data/nails init --clone             Copy the running system
+  sudo /run/data/nails init --clone --with /opt Copy it with /opt
 
 Keep the NixOS configuration on the volume, never in the decoy's own
 configuration folder: there it would show the hidden system.";
@@ -415,7 +415,7 @@ WHAT IT CHANGES:
 
 EXAMPLES:
   nails config set window.emergency poweroff
-  nails config set log_path /mnt/data/logs
+  nails config set log_path /run/data/logs
   nails config unset window.emergency log_path";
 
 /// `nails completions` arguments

@@ -5,7 +5,7 @@ NAILS never creates, encrypts or unlocks the volume. You do that with
 reads the disk can learn from it. This page lists what the entry takes and what
 each choice shows.
 
-The examples use the mapping name `data` and the mount point `/mnt/data`. Keep
+The examples use the mapping name `data` and the mount point `/run/data`. Keep
 yours neutral too and give the file system no label.
 
 **Contents:** [What the entry takes](#what-the-entry-takes) ·
@@ -55,7 +55,8 @@ as ext4. Open and mount it on the decoy:
 
 ```bash
 sudo cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden /dev/sdX2 data
-sudo mount /dev/mapper/data /mnt/data
+sudo mkdir -p /run/data
+sudo mount /dev/mapper/data /run/data
 ```
 
 - cryptsetup cannot protect the hidden volume while the outer one is open for
@@ -85,7 +86,8 @@ trace of its own.
 
 ```bash
 sudo cryptsetup open --disable-keyring /dev/sdX2 data
-sudo mount /dev/mapper/data /mnt/data
+sudo mkdir -p /run/data
+sudo mount /dev/mapper/data /run/data
 ```
 
 - `--disable-keyring` keeps the key where the entry can carry it. Without it
@@ -146,7 +148,7 @@ Unlocking any volume on the decoy leaves the same traces there:
   `suspicious-nails-reference`).
 
 If you unlocked the volume and do not enter, close it again with
-`sudo umount /mnt/data` and then `sudo cryptsetup close data`. After an entry
+`sudo umount /run/data` and then `sudo cryptsetup close data`. After an entry
 there is nothing to close.
 
 ## Deniability hazards

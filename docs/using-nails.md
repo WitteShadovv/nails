@@ -53,38 +53,39 @@ or a live system such as [Tails](install-from-tails.md).
 [Installing NAILS](kexec-install.md) has every step. This is the short form. Prepare the
 computer and the decoy first.
 
-1. On another computer or a live system, mount the volume at `/mnt/data` and unpack the
+1. On another computer or a live system, mount the volume at `/run/data` and unpack the
    [verified](verify-release.md) archive onto it:
 
    ```bash
    release=nails-<version>-x86_64-unknown-linux-musl
-   sudo tar -xzf $release.tar.gz -C /mnt/data --strip-components=1 $release/nails $release/nails-init
+   sudo tar -xzf $release.tar.gz -C /run/data --strip-components=1 $release/nails $release/nails-init
    ```
 
-2. On the decoy, turn the shell's history off (`set +o history` in bash). Unlock the volume
-   and mount it at `/mnt/data`. Then copy your system onto it once:
+2. On the decoy, turn the shell's history off (`set +o history` in bash).
+   [Open the volume](kexec-install.md#opening-the-volume-on-the-decoy), which mounts it at
+   `/run/data`. Then copy your system onto it once:
 
    ```bash
-   sudo /mnt/data/nails init --clone
+   sudo /run/data/nails init --clone
    ```
 
    On NixOS give `init` a flake kept on the volume instead. Write it on the other computer
    too ([the volume's system](kexec-install.md#the-volumes-system)):
 
    ```bash
-   sudo /mnt/data/nails init /mnt/data/nixos#laptop
+   sudo /run/data/nails init /run/data/nixos#laptop
    ```
 
 3. Run `check`, fix what it refuses and repeat until it refuses nothing:
 
    ```bash
-   sudo /mnt/data/nails check
+   sudo /run/data/nails check
    ```
 
 4. Start the hidden session. The decoy shuts down:
 
    ```bash
-   sudo /mnt/data/nails activate
+   sudo /run/data/nails activate
    ```
 
 5. End the session. The computer powers off:
