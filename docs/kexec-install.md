@@ -566,17 +566,27 @@ SELinux configuration it cannot read for certain (`selinux`).
 ## Arch
 
 First add `intel_iommu=on amd_iommu=force_isolation erst_disable` to the kernel command
-line. This turns the IOMMU on and the ACPI ERST crash store off. With GRUB:
+line. This turns the IOMMU on and the ACPI ERST crash store off. Your boot loader decides
+where that line is. A default archinstall uses systemd-boot and keeps it in
+`/etc/kernel/cmdline`:
+
+```bash
+sudo sed -i 's/$/ intel_iommu=on amd_iommu=force_isolation erst_disable/' /etc/kernel/cmdline
+sudo mkinitcpio -P
+```
+
+With GRUB:
 
 ```bash
 sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on amd_iommu=force_isolation erst_disable /' /etc/default/grub
 sudo grub-mkconfig -o /boot/grub/grub.cfg
 ```
 
-With another boot loader, add the words to its kernel options. For systemd-boot that is the
-`options` line of the entry in `loader/entries`.
+With another boot loader, add the words to its kernel options. For systemd-boot without
+`/etc/kernel/cmdline` that is the `options` line of the entry in `loader/entries`.
 
-Then install cryptsetup, move the journal into RAM and turn core dumps off:
+Then install cryptsetup, move the journal into RAM, delete the old one and turn core dumps
+off:
 
 ```bash
 sudo pacman -S --needed --noconfirm cryptsetup
@@ -586,6 +596,7 @@ printf '[Journal]\nStorage=volatile\n' |
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
   sudo tee /etc/systemd/coredump.conf.d/50-discard.conf
 sudo systemctl restart systemd-journald
+sudo rm -rf /var/log/journal
 ```
 
 Turn off any swap on a disk with `sudo swapoff -a` and `sudo systemctl mask swap.target`.
