@@ -72,11 +72,11 @@ ASKED: dict[str, tuple[int, str]] = {
     "nails-kexec/src/entry.rs": (2, SESSION),
     "nails-kexec/src/guard.rs": (1, "systemd's own state, in memory"),
     "nails-kexec/src/handover.rs": (
-        5,
+        6,
         "the call that starts two units with no file, which has systemd read "
         "systemd-poweroff.service as every power-off does; the process of the "
-        "first of them, which runs and is held; the power-off unit's commands "
-        "and the jobs, in memory",
+        "first of them, which runs and is held; the power-off unit's commands, "
+        "the jobs and systemd's own state, in memory",
     ),
     "nails-kexec/src/manager.rs": (
         1,
@@ -121,7 +121,7 @@ class DecoyQuestionsTest(unittest.TestCase):
         that calls over it (``busctl``) fails there, and the restart ends as an
         ordinary power-off."""
         text = (REPO_ROOT / "nails-kexec/src/handover.rs").read_text("utf-8")
-        for name in ("quiet", "run"):
+        for name in ("quiet", "stop"):
             found = re.search(rf"^(?:pub )?fn {name}\(.*?^}}$", text, re.M | re.S)
             assert found is not None, name
             self.assertNotRegex(found.group(), r"busctl|SYSTEMD\b|OBJECT\b", name)

@@ -44,7 +44,7 @@ pub enum Verb {
     Guard,
     /// The unit's program that lets the network functions go: `activate`'s
     /// process number and its `systemctl`.
-    LetGo { entry: String, systemctl: String },
+    LetGo { entry: String, systemctl: String, busctl: String },
     /// Show the last entry and whether a kernel is loaded.
     Status,
     /// In a session: list the disks ([`crate::media`]).
@@ -180,9 +180,11 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
         ["emergency"] => Some(Verb::Emergency),
         ["listen"] => Some(Verb::Listen),
         ["guard"] => Some(Verb::Guard),
-        [crate::handover::VERB, entry, systemctl] => {
-            Some(Verb::LetGo { entry: (*entry).into(), systemctl: (*systemctl).into() })
-        }
+        [crate::handover::VERB, entry, systemctl, busctl] => Some(Verb::LetGo {
+            entry: (*entry).into(),
+            systemctl: (*systemctl).into(),
+            busctl: (*busctl).into(),
+        }),
         ["status"] => Some(Verb::Status),
         ["init", "--clone", rest @ ..] => {
             let mut with = Vec::new();

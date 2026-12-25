@@ -122,7 +122,8 @@ class WatchTest(unittest.TestCase):
                     self.assertIn(f"+ {expiry.MOVE}", script)
 
     def test_the_units_program_is_found_by_its_whole_command_line(self) -> None:
-        line = "copy let-go 1234 /run/current-system/sw/bin/systemctl"
+        tools = "/run/current-system/sw/bin"
+        line = f"copy let-go 1234 {tools}/systemctl {tools}/busctl"
         self.assertIsNotNone(re.fullmatch(expiry.UNIT, line))
         # Neither the guard nor the watch's own shell is it.
         self.assertIsNone(re.fullmatch(expiry.UNIT, "copy guard"))

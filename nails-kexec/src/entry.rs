@@ -65,8 +65,8 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
         // It says nothing: its words would be in the decoy's journal.
-        Verb::LetGo { entry, systemctl } => {
-            return match crate::handover::run(&entry, Path::new(&systemctl)) {
+        Verb::LetGo { entry, systemctl, busctl } => {
+            return match crate::handover::run(&entry, Path::new(&systemctl), Path::new(&busctl)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
             };
