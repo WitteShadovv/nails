@@ -573,8 +573,9 @@ fn the_windows_own_directory_is_fresh_private_and_the_operators() {
         "/home/operator",
         "/bin/sh",
     );
-    let first = runtime_dir::make_own_dir(runtime.path(), &operator).unwrap();
-    let second = runtime_dir::make_own_dir(runtime.path(), &operator).unwrap();
+    let made = runtime_dir::make_own_dir(runtime.path(), &operator).unwrap();
+    let other = runtime_dir::make_own_dir(runtime.path(), &operator).unwrap();
+    let (first, second) = (made.path.clone(), other.path.clone());
     assert_ne!(first, second, "each window gets a directory of its own");
     assert_eq!(first.parent(), Some(runtime.path()));
     let name = first.file_name().unwrap().to_string_lossy().into_owned();
@@ -583,6 +584,18 @@ fn the_windows_own_directory_is_fresh_private_and_the_operators() {
     let meta = std::fs::metadata(&first).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o700);
     assert_eq!((meta.uid(), meta.gid()), (operator.uid, operator.gid));
+
+    // A window that did not start leaves none. One that is not empty, or
+    // that another directory replaced, is not the launcher's to delete.
+    made.remove();
+    assert!(!first.exists());
+    std::fs::write(second.join("file"), "").unwrap();
+    other.remove();
+    assert!(second.join("file").exists());
+    std::fs::rename(&second, runtime.path().join("moved")).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    other.remove();
+    assert!(second.exists());
 
     let gone = runtime_dir::make_own_dir(&runtime.path().join("missing"), &operator).unwrap_err();
     assert_eq!(gone.body.code, "launch_failed");
@@ -600,7 +613,7 @@ fn the_windows_directory_is_handed_to_the_operator_or_not_made() {
     match runtime_dir::make_own_dir(runtime.path(), &other) {
         Ok(dir) => {
             assert!(nix::unistd::geteuid().is_root(), "only root hands it over");
-            let meta = std::fs::metadata(&dir).unwrap();
+            let meta = std::fs::metadata(&dir.path).unwrap();
             assert_eq!((meta.uid(), meta.gid()), (4242, 4242));
         }
         Err(refused) => {

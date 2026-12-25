@@ -14,9 +14,10 @@
 //!
 //! Anywhere else it prints the launcher's line and exits with 2, before
 //! anything connects to a display or a session bus. Whichever way it starts,
-//! the process takes its neutral name first, and before the window opens it
-//! limits itself; a menu entry's start first runs again on the launcher's
-//! environment and starts pkexec before that ([`nails_gui::process`]).
+//! the process takes its neutral name first. On the launcher's socket it
+//! limits itself next; a menu entry's start first runs again on the launcher's
+//! environment and starts pkexec before that ([`nails_gui::process`]). At the
+//! end it takes away its own directory.
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -77,6 +78,24 @@ fn main() -> ExitCode {
         eprintln!("The window could not name its process: {error}");
         return ExitCode::FAILURE;
     }
+    let own = process::OwnDir::of_this_window();
+    let code = run();
+    // However the window ended, unless it was killed.
+    if let Some(own) = own {
+        own.remove();
+    }
+    code
+}
+
+/// Set the window's limits, or say why it cannot open.
+fn limited() -> Result<(), ExitCode> {
+    process::limit().map_err(|error| {
+        eprintln!("The window could not open: it could not limit itself: {error}");
+        ExitCode::FAILURE
+    })
+}
+
+fn run() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let engine = match parse(&args) {
         Some(Args::Version) => {
@@ -100,6 +119,13 @@ fn main() -> ExitCode {
         }
     };
 
+    // Without an engine no pkexec starts, so nothing has to come before the
+    // limits.
+    if engine.is_none()
+        && let Err(code) = limited()
+    {
+        return code;
+    }
     let program = std::env::current_exe().unwrap_or_default();
     // Byte for byte: a mount whose path is not valid UTF-8 is a mount too.
     let mountinfo = std::fs::read("/proc/self/mountinfo").map_err(|e| e.to_string());
@@ -147,9 +173,8 @@ fn main() -> ExitCode {
     };
     // Whichever way it started, before the toolkit starts a thread, and
     // after pkexec started.
-    if let Err(error) = process::limit() {
-        eprintln!("The window could not open: it could not limit itself: {error}");
-        return ExitCode::FAILURE;
+    if let Err(code) = limited() {
+        return code;
     }
     // Before the toolkit's backend starts: beside the decoy's desktop it
     // makes no clipboard connection at all, so nothing is ever copied,

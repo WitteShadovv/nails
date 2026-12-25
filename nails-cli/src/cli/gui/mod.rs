@@ -206,12 +206,13 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
                         .filter(|(name, _)| gate::passes(place, name)),
                 ),
             &runtime,
-            &own_dir,
+            &own_dir.path,
         ),
         home,
     };
     let (helper_pid, mut window) =
         spawn::start(helper, &helper_args(options), window).map_err(|error| {
+            own_dir.remove();
             Refusal::new(
                 ExitStatus::Failed,
                 "launch_failed",
@@ -219,6 +220,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
             )
         })?;
     if let Some(status) = failed_at_start(&mut window, START_WATCH) {
+        own_dir.remove();
         return Err(Refusal::new(
             ExitStatus::Failed,
             "launch_failed",

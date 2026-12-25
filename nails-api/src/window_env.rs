@@ -250,6 +250,18 @@ pub fn own_dir_name(random: &[u8; OWN_DIR_BYTES]) -> String {
     random.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Whether `dir` is named as the window's own directory in `runtime` is
+/// ([`own_dir_name`]).
+#[must_use]
+pub fn is_own_dir(dir: &Path, runtime: &Path) -> bool {
+    dir.parent() == Some(runtime)
+        && dir.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            name.len() == 2 * OWN_DIR_BYTES
+                && name.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 #[cfg(test)]
 #[path = "window_env_tests.rs"]
 mod tests;

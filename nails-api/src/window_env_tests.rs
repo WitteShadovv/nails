@@ -317,4 +317,16 @@ fn the_runtime_directory_is_loginds_and_the_own_directory_has_a_neutral_name() {
         own_dir_name(&[0x00, 0x01, 0x7f, 0x80, 0xab, 0xcd, 0xef, 0xff]),
         "00017f80abcdefff"
     );
+    let runtime = runtime_dir_of(1000);
+    for (dir, own) in [
+        ("/run/user/1000/00017f80abcdefff", true),
+        ("/run/user/1000/00017f80abcdeff", false),
+        ("/run/user/1000/00017F80ABCDEFFF", false),
+        ("/run/user/1000/pulse", false),
+        ("/run/user/1000/x/00017f80abcdefff", false),
+        ("/home/operator", false),
+        ("/run/user/1000", false),
+    ] {
+        assert_eq!(is_own_dir(Path::new(dir), &runtime), own, "{dir}");
+    }
 }
