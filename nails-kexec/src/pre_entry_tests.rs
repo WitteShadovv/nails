@@ -967,13 +967,19 @@ fn a_mount_in_the_first_namespace_refuses_only_from_another_namespace() {
     assert!(judge_elsewhere("mnt:[2]", "mnt:[1]", &entries, other).is_none());
 }
 
+/// Tasks of a fake process: the id and the state of each.
+type Tasks<'a> = &'a [(&'a str, &'a str)];
+
 /// A fake `/proc/<pid>` in `proc` whose leader and tasks have the states
 /// given (`(tid, state)`, the leader's own tid first).
-fn fake_tasks(proc: &Path, pid: &str, tasks: &[(&str, &str)]) -> PathBuf {
+fn fake_tasks(proc: &Path, pid: &str, tasks: Tasks) -> PathBuf {
     let dir = proc.join(pid);
     std::fs::create_dir_all(dir.join("task")).expect("mkdir");
     for (n, (tid, state)) in tasks.iter().enumerate() {
-        let stat = format!("{tid} (a) b) {state} 0 0");
+        // `L` stands for a task the kernel is ending, whose state still says
+        // that it runs.
+        let (state, flags) = if *state == "L" { ("R", 0x40_8404) } else { (*state, 0x40_8400) };
+        let stat = format!("{tid} (a) b) {state} 1 1 1 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 1234");
         if n == 0 {
             std::fs::write(dir.join("stat"), &stat).expect("write");
         }
@@ -987,15 +993,97 @@ fn fake_tasks(proc: &Path, pid: &str, tasks: &[(&str, &str)]) -> PathBuf {
 #[test]
 fn an_einval_mount_table_is_an_end_only_when_every_task_ended() {
     let proc = tempfile::tempdir().expect("a directory");
-    let zombie = fake_tasks(proc.path(), "1", &[("1", "Z")]);
-    let dead = fake_tasks(proc.path(), "2", &[("2", "X"), ("20", "Z")]);
-    let running = fake_tasks(proc.path(), "3", &[("3", "S")]);
-    let left = fake_tasks(proc.path(), "4", &[("4", "Z"), ("40", "Z"), ("41", "S")]);
-    assert_eq!(ending(&zombie).expect("read"), Ending::Gone);
-    assert_eq!(ending(&dead).expect("read"), Ending::Gone);
-    assert_eq!(ending(&running).expect("read"), Ending::Live);
-    assert_eq!(ending(&left).expect("read"), Ending::Task(left.join("task/41")));
-    assert_eq!(ending(&proc.path().join("5")).expect("read"), Ending::Gone, "no stat: gone");
+    let einval = |_: &Path| Err(io::Error::from_raw_os_error(libc::EINVAL));
+    let ends: [(&str, Tasks); 5] = [
+        ("1", &[("1", "Z")]),
+        ("2", &[("2", "X"), ("20", "Z")]),
+        ("3", &[("3", "L")]),
+        ("4", &[("4", "Z"), ("40", "L")]),
+        ("5", &[("5", "L"), ("50", "Z"), ("51", "L")]),
+    ];
+    for (pid, tasks) in ends {
+        let dir = fake_tasks(proc.path(), pid, tasks);
+        assert!(table(&dir, einval).expect("an end").is_none(), "{tasks:?}");
+    }
+    assert!(table(&proc.path().join("6"), einval).expect("no stat: gone").is_none());
+    let runs: [(&str, Tasks, &str); 3] = [
+        ("7", &[("7", "S")], "7/mountinfo"),
+        ("8", &[("8", "Z"), ("80", "L"), ("81", "S")], "8/task/81/mountinfo"),
+        ("9", &[("9", "L"), ("91", "D")], "9/task/91/mountinfo"),
+    ];
+    for (pid, tasks, at) in runs {
+        let refused = table(&fake_tasks(proc.path(), pid, tasks), einval).expect_err("it runs");
+        assert_eq!(refused.id, "unreadable");
+        assert!(refused.text.contains(at), "{}", refused.text);
+    }
+}
+
+#[test]
+fn a_stat_says_how_far_its_task_has_ended() {
+    let dir = tempfile::tempdir().expect("a directory");
+    assert_eq!(life(dir.path()).expect("read"), None);
+    for (stat, want) in [
+        ("7 (true) S 1 7 7 0 -1 4194304 0 0", Life::Runs),
+        ("7 (a) Z) R 1 7 7 0 -1 4194304 0 0", Life::Runs),
+        ("7 (true) R 1 7 7 0 -1 4194308 0 0", Life::Leaves),
+        ("7 (true) Z 1 7 7 0 -1 4227084 0 0", Life::Ended),
+        // The group and the session of a task the kernel is taking away.
+        ("7 (true) X 0 -1 -1 0 -1 4227084 0 0", Life::Ended),
+        ("7 (true) R 0 -1 -1 0 -1 4194308 0 0", Life::Leaves),
+        ("7 (true) Z 1 0", Life::Ended),
+        ("7 (true) S 1 0", Life::Runs),
+        ("", Life::Runs),
+    ] {
+        std::fs::write(dir.path().join("stat"), stat).expect("write");
+        assert_eq!(life(dir.path()).expect("read"), Some(want), "{stat}");
+    }
+}
+
+/// The kernel marks a task as ending before it takes the mounts away.
+#[test]
+fn an_ending_thread_that_still_has_its_mounts_shows_them() {
+    let proc = tempfile::tempdir().expect("a directory");
+    let line = "36 1 8:1 / / rw - ext4 /dev/sda1 rw\n";
+    let dir = fake_tasks(proc.path(), "4", &[("4", "Z"), ("41", "L")]);
+    let read = |at: &Path| match at.parent().and_then(Path::file_name) {
+        Some(task) if task == "41" => Ok(mountinfo::parse_mountinfo(line.as_bytes())),
+        _ => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+    };
+    assert_eq!(table(&dir, read).expect("read").expect("the thread's table").len(), 1);
+}
+
+/// Other errors than an end stay a refusal, also from a task that is ending.
+#[test]
+fn an_ending_task_whose_mounts_fail_otherwise_refuses() {
+    let proc = tempfile::tempdir().expect("a directory");
+    let dir = fake_tasks(proc.path(), "3", &[("3", "L")]);
+    let denied = |_: &Path| Err(io::Error::from_raw_os_error(libc::EACCES));
+    assert_eq!(table(&dir, denied).expect_err("not read").id, "unreadable");
+}
+
+/// The kernel's own end of a process: programs start and end beside the reads
+/// of their mount tables, and none of the reads refuses.
+#[test]
+fn programs_that_end_during_the_read_never_refuse() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    let (pid, done) = (AtomicU32::new(0), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..400 {
+                let mut child = std::process::Command::new("true").spawn().expect("true");
+                pid.store(child.id(), Ordering::Relaxed);
+                child.wait().expect("its end");
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        while !done.load(Ordering::Relaxed) {
+            let at = Path::new("/proc").join(pid.load(Ordering::Relaxed).to_string());
+            if let Err(refused) = table(&at, mountinfo::read_mountinfo_at) {
+                done.store(true, Ordering::Relaxed);
+                panic!("{}", refused.text);
+            }
+        }
+    });
 }
 
 #[test]
