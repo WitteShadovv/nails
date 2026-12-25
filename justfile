@@ -614,20 +614,23 @@ mutants-in-diff-plan diff:
 # --- Model checking ---
 
 # Kani's proofs (docs/testing-strategy.md#model-checking), each for every
-# input within the bounds it states, crate by crate: nails-fence. Kani is not in the dev shell, and its setup needs rustup:
+# input within the bounds it states, crate by crate: nails-fence and
+# nails-tripwire. Kani is not in the dev shell, and its setup needs rustup:
 # install the version that the weekly `kani` task of scheduled.yml pins, as
 # testing-strategy.md shows. The recipe fails when a crate's sources hold no
 # proof, when a proof fails, when Kani verified fewer proofs than the crate's
 # sources hold, as when a cfg or a filter left one out, and when it satisfied
 # fewer cover properties (`kani::cover!`) than the sources hold: Kani counts a
 # proof as verified though a cover in it is never satisfied.
+# The options let a proof put a plain function in the place of one Kani cannot
+# follow, and make Kani follow the lists of the device program entry by entry.
 # ci/tests/test_kani_recipe.py runs it on Kani reports it makes up. Each
 # crate's log goes to target/kani/<crate>.log.
 kani:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target/kani
-    for crate in nails-fence; do
+    for crate in nails-fence nails-tripwire; do
         # grep ends with 1 when it finds none, which is no error here.
         expected=$({ grep -rhE '^[[:space:]]*#\[kani::proof\]' "$crate/src" || [ $? -eq 1 ]; } | wc -l)
         covers=$({ grep -rhE '^[[:space:]]*kani::cover!' "$crate/src" || [ $? -eq 1 ]; } | wc -l)
@@ -636,7 +639,8 @@ kani:
             exit 1
         fi
         log="target/kani/$crate.log"
-        cargo kani -p "$crate" --output-format terse 2>&1 | tee "$log"
+        cargo kani -p "$crate" --output-format terse -Z stubbing -Z unstable-options \
+            --cbmc-args --max-field-sensitivity-array-size 2048 2>&1 | tee "$log"
         verified=$(sed -n 's/^Complete - \([0-9]*\) successfully verified harnesses, 0 failures, .*/\1/p' "$log")
         if [ "$verified" != "$expected" ]; then
             echo "Kani verified ${verified:-none} of the $expected proofs in $crate/src" >&2
