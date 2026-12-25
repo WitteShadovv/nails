@@ -3,7 +3,8 @@
 The ``changes`` job in ci.yml runs this once, and every other job is gated on
 its outputs, so the path rules live here and nowhere else. Each filter is a
 pattern over repository paths; it is true when at least one changed path
-matches it, and a job runs when one of its filters is true.
+matches it, and a job runs when one of its filters is true. The hooks job
+alone has none: its hooks read every file, so it runs on every change.
 
 Only pull requests are filtered. Without a base revision (a push to main, a
 manual run) every filter is true: those runs are unattended, they keep the

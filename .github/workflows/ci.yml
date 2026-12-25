@@ -1,9 +1,9 @@
 name: CI
 
-# The pull request gate. The work jobs run in parallel, each gated only on the
-# path filter in `changes`, and `gate` is the one status to require: it fails
-# when a job failed or was cancelled, or when `changes` set no filters, and
-# passes when the filter skipped a job.
+# The pull request gate. The work jobs run in parallel, each but `hooks` gated
+# only on the path filter in `changes`, and `gate` is the one status to require:
+# it fails when a job failed or was cancelled, or when `changes` set no filters,
+# and passes when the filter skipped a job.
 # Pushes to main run every job and report a red run through report-status.
 # Pull requests into and pushes to `next`, the integration branch, run the
 # same way.
@@ -693,11 +693,11 @@ jobs:
   # hooks are client-side, and --no-verify or a merge on GitHub skips them, so
   # detect-secrets, the large-file and store-path checks and the rest run here
   # too. A pull request is compared with the first parent of its merge commit,
-  # a push with the commit before it.
+  # a push with the commit before it. No path filter: a secret can lie in a
+  # file that no filter matches, so this job runs on every change.
   hooks:
     name: hooks
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.testdata == 'true' || needs.changes.outputs.fuzz == 'true' || needs.changes.outputs.side == 'true' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.nix == 'true' || needs.changes.outputs.workflows == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.sbom == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
 
