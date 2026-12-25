@@ -495,12 +495,13 @@ fn test_deep_scan_finds_history_files() {
     let history_findings: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.message.contains("History file"))
+        .filter(|f| f.message.contains("shell history"))
         .collect();
     assert_eq!(history_findings.len(), 2);
 
+    // They are there and give no text, so verify cannot tell what they hold.
     for finding in history_findings {
-        assert_eq!(finding.severity, Severity::Info);
+        assert_eq!(finding.severity, Severity::Warn);
         assert_eq!(finding.category, "file");
     }
 }
@@ -632,7 +633,7 @@ fn test_ac9_deep_scan_additional_checks() {
     let history_findings: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.message.contains("History file"))
+        .filter(|f| f.message.contains("shell history"))
         .collect();
 
     assert!(history_findings.len() >= 2);
@@ -882,15 +883,18 @@ fn test_history_file_exists_but_unreadable() {
 
     let result = verifier.run(true).unwrap();
 
-    // Should find an info-level finding about unreadable history
-    let info_findings: Vec<_> = result
+    // A history nobody read is no clean one: a warning, so the exit code is 10.
+    let unread: Vec<_> = result
         .findings
         .iter()
-        .filter(|f| f.message.contains("cannot read contents"))
+        .filter(|f| {
+            f.message
+                .contains("Could not tell whether the shell history")
+        })
         .collect();
-    assert_eq!(info_findings.len(), 1);
-    assert_eq!(info_findings[0].severity, Severity::Info);
-    assert!(info_findings[0].fix_guidance.is_some());
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].severity, Severity::Warn);
+    assert!(unread[0].fix_guidance.is_some());
 }
 
 #[test]

@@ -28,6 +28,8 @@ of this changelog for that version becomes the release notes word for word, and
   what you type.
 - With `network tor`, `init` also refuses a NixOS configuration with RKE2, LXD or Xen, as it does with
   other container engines and hypervisors.
+- `verify` warns about a shell history it cannot read and exits with 10. It printed a line of
+  information and exited with 0, as for a clean system.
 
 ## [0.4.0-rc.1]
 
