@@ -1579,8 +1579,12 @@ posture would stop at after it:
   `nixos-rebuild` on the decoy does not change the volume. In a copied system delete the
   rule on the mounted volume.
 - A system with none of the udev rules directories.
-- A `/etc/systemd/system.control` entry that names a unit the posture masks
-  or a tmpfs unit it writes.
+- An entry in `/etc/systemd/system.control` for a unit the posture writes or masks, such as
+  `reboot.target` or `cron.service`, or a drop-in folder of one.
+- A drop-in folder that applies to NAILS's own units. That is `nails-tripwire.service.d`,
+  `nails-endings.service.d` or `nails-.service.d` in any unit folder. In `/etc` and
+  `/usr/local` it is `service.d` too. The refusal names the path. Fedora's `service.d` in
+  `/usr/lib` is fine.
 - A wake alarm that cannot be read.
 
 ## Removable media in a session

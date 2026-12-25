@@ -21,7 +21,7 @@
 //!   [`REACHING`]'s words is not named.
 
 use crate::Refusal;
-use nails_tripwire::{MASKS, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
+use nails_tripwire::{RULE_DIRS, RULE_WORDS};
 use rustix::fd::{BorrowedFd, OwnedFd};
 use rustix::fs::{Dir, FileType, OFlags};
 use std::io;
@@ -175,8 +175,9 @@ fn names_at(root: BorrowedFd<'_>, path: &str) -> io::Result<Option<Vec<String>>>
 /// at after it: a vendor daemon's udev rule in the `/etc/udev/rules.d` of
 /// the system that boots ([`system_etc`]), which the posture's masks in `/run` cannot outrank
 /// (on NixOS every rule is there), a system with none of the udev rules
-/// directories, a `system.control` that names a unit the posture masks or
-/// a tmpfs unit it writes, and a wake alarm at `wakealarm` that cannot be read.
+/// directories, anything at a path of [`nails_tripwire::overrides`], which on
+/// NixOS are looked up below the `/etc` of the system profile too, and a wake
+/// alarm at `wakealarm` that cannot be read.
 pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refusal> {
     let refuse = |text: String| Refusal::new("platform", text);
     let unread =
@@ -204,24 +205,26 @@ pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refus
     if !found {
         return Err(refuse("the volume's system has no udev rules directory".into()));
     }
-    let units: Vec<String> = TMPFS
-        .split_whitespace()
-        .map(mount_unit)
-        .chain(MASKS.split_whitespace().map(String::from))
-        .collect();
-    let taken = |n: &String| {
-        n == "local-fs.target.wants" || units.iter().any(|u| *n == *u || *n == format!("{u}.d"))
-    };
-    for control in
-        ["etc/systemd/system.control".to_string(), format!("{etc}/systemd/system.control")]
-    {
-        let names = names_at(root, &control).map_err(|e| unread(&control, e))?.unwrap_or_default();
-        if let Some(name) = names.iter().find(|n| taken(n)) {
-            let name = name.escape_debug();
-            return Err(refuse(format!(
-                "the volume's /{control} names {name}, which the session writes: delete that \
-                 entry on the mounted volume"
-            )));
+    let paths = nails_tripwire::overrides();
+    let booted = paths.iter().filter(|_| etc != "etc").filter_map(|path| path.strip_prefix("etc/"));
+    let booted: Vec<String> = booted.map(|rest| format!("{etc}/{rest}")).collect();
+    // What the configuration holds first: a link of the last boot in the
+    // volume's own /etc can lead to the same entry.
+    for path in booted.iter().chain(&paths) {
+        match nails_enter::kernel::open_in(root, path, OFlags::PATH | OFlags::NOFOLLOW) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(unread(path, error)),
+            Ok(_) => {
+                let advice = if booted.contains(path) {
+                    "Take it out of the volume's configuration and run `init` with it again"
+                } else {
+                    "Delete it on the mounted volume"
+                };
+                return Err(refuse(format!(
+                    "the volume's system has /{path}, which would change units the session \
+                     relies on. {advice}"
+                )));
+            }
         }
     }
     match std::fs::read(wakealarm) {
