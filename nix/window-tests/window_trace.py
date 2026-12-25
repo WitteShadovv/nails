@@ -695,8 +695,11 @@ class Trace:
         """Put the engine, the window's folder and a configuration on the
         mounted hidden volume, as an operator who unpacked a release does."""
         root = os.path.dirname(self.engine)
+        # Not install(1): with SELinux it labels by path, and below /run that
+        # is var_run_t. A plain new file takes the label of its folder.
         self.machine.succeed(
-            f"install -m 0755 {engine} {self.engine} && "
+            f"cp --remove-destination {engine} {self.engine} && "
+            f"chmod 0755 {self.engine} && "
             f"cp -R {window} {root}/gui && chown -R root:root {root}/gui && "
             f"chmod 0711 {self._programs()} && "
             f"mkdir -p {os.path.dirname(self.config)} && "
@@ -1756,7 +1759,8 @@ class Trace:
         which nothing the window does may leave there."""
         listed = self.machine.succeed(
             self.quiet(
-                "findmnt -rn -o TARGET -t ext4,btrfs,xfs,vfat | grep -v '^/mnt/'"
+                "findmnt -rn -o TARGET -t ext4,btrfs,xfs,vfat"
+                f" | grep -vxF {shlex.quote(self._mount_of(self.engine))}"
                 f' | while read -r at; do find "$at" -xdev -gid {WINDOW_GID}; done'
                 " 2>/dev/null || true"
             )

@@ -73,7 +73,7 @@ BUS = (
 )
 JOURNAL = (
     '{"SYSLOG_IDENTIFIER": "x", "MESSAGE": "a line 1"}\n'
-    '{"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "testuser : COMMAND=/mnt/data/nails"}\n'
+    '{"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "testuser : COMMAND=/run/data/nails"}\n'
 )
 CANARY_WRITE = "/var/lib/window-trace-canary/written"
 FATRACE = f"0.5 sh(77): CW {CANARY_WRITE}\n"
@@ -302,7 +302,7 @@ class StubMachine:
                 "method return time=1 sender=:1.2 -> destination=:1.9\n   int32 4\n",
             )
         if command.startswith("findmnt -rno TARGET"):
-            return 0, "/\n/mnt/data\n/run\n"
+            return 0, "/\n/run/data\n/run\n"
         if "date +%s%N" in command:
             return 0, "1000\n"
         stat = re.search(r"stat -c %s (\S+) && sha256sum", command)
@@ -365,8 +365,8 @@ class TraceTest(unittest.TestCase):
             admitted=False,
             quiet_bin="/nix/store/x-noatime-run/bin/noatime-run",
             walk="/nix/store/x-python3/bin/python3 -I /w.py /a.py",
-            engine="/mnt/data/nails",
-            config="/mnt/data/config/nails.toml",
+            engine="/run/data/nails",
+            config="/run/data/config/nails.toml",
             load="/nix/store/x-load/bin/load",
             shot="window-on-test",
             neutral="/nix/store/x-weston/bin/weston-presentation-shm",
@@ -1145,7 +1145,7 @@ class TraceTest(unittest.TestCase):
     def test_a_write_on_the_volume_is_not_the_decoys(self) -> None:
         self.trace.login()
         self.trace.run_phases()
-        self.assertEqual(self.trace._mount_of("/mnt/data/gui/x"), "/mnt/data")
+        self.assertEqual(self.trace._mount_of("/run/data/gui/x"), "/run/data")
         self.assertEqual(self.trace._mount_of("/mnt/other"), "/")
 
     def test_the_phases_need_the_volume_mounted(self) -> None:

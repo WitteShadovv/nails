@@ -1,6 +1,6 @@
 # The window's trace test on a decoy of the current stable NixOS release
 # (window_trace.py runs and judges it): the desktop logged in by autologin on Wayland, a volatile journal, no
-# syslog or audit daemon, no swap, and the hidden volume at /mnt/data with the
+# syslog or audit daemon, no swap, and the hidden volume at /run/data with the
 # engine and the window on it. Last, the decoy disk image, read on the host
 # after a shutdown, must hold none of the window's or the launcher's text.
 {
@@ -129,7 +129,7 @@ let
         walk="${parts.walk}",
         load="${parts.load}/bin/load",
         engine="${engine}",
-        config="/mnt/data/config/nails.toml",
+        config="/run/data/config/nails.toml",
         neutral="${parts.neutral}",
         opens="${parts.writes}/bin/writes opens",
         focus="${desktop.focus}",
@@ -219,7 +219,7 @@ let
         import window_restart  # ty: ignore[import-not-found]
         import window_trace  # ty: ignore[import-not-found]
 
-        ${trace name desktop "/mnt/volume/usr/local/sbin/nails"}
+        ${trace name desktop "/run/data/usr/local/sbin/nails"}
         machine.start()
 
         with subtest("the desktop runs, logged in by autologin on Wayland"):
@@ -318,7 +318,7 @@ let
         sys.path.insert(0, "${parts.module}")
         import window_trace  # ty: ignore[import-not-found]
 
-        ENGINE = "/mnt/data/nails"
+        ENGINE = "/run/data/nails"
         # Text only the launcher, the engine's path and the window's program
         # carry: none of it may reach the decoy disk.
         TOKENS = [
@@ -329,7 +329,7 @@ let
         ]
         CONTROL_TOKEN = "WINDOW_TRACE_SCAN_CONTROL_5c1e"
 
-        ${trace name desktop "/mnt/data/nails"}
+        ${trace name desktop "/run/data/nails"}
         machine.start()
 
         with subtest("the desktop runs, logged in by autologin on Wayland"):
@@ -339,8 +339,8 @@ let
             machine.succeed(
                 "echo -n test | cryptsetup luksFormat -q --iter-time=1 /dev/disk/by-id/virtio-data - && "
                 "echo -n test | cryptsetup luksOpen --key-file - /dev/disk/by-id/virtio-data data && "
-                "mkfs.ext4 -q /dev/mapper/data && mkdir -p /mnt/data && "
-                "mount /dev/mapper/data /mnt/data"
+                "mkfs.ext4 -q /dev/mapper/data && mkdir -p /run/data && "
+                "mount /dev/mapper/data /run/data"
             )
             trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
 
