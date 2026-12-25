@@ -47,6 +47,15 @@ impl Drop for Lock {
     }
 }
 
+/// Make the directory `name` in `parent` with `mode`, whatever the umask
+/// takes. One that is there answers `EXIST` and keeps its own mode.
+pub fn make_dir(parent: BorrowedFd<'_>, name: &str, mode: u32) -> rustix::io::Result<()> {
+    let mode = Mode::from_raw_mode(mode);
+    rustix::fs::mkdirat(parent, name, mode)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    rustix::fs::fchmod(rustix::fs::openat(parent, name, flags, Mode::empty())?, mode)
+}
+
 /// Open `path` below `dir` without following anything or leaving the mount.
 fn beneath(dir: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
     let resolve = ResolveFlags::BENEATH
@@ -192,11 +201,8 @@ impl Top {
             if part == "." || part == ".." {
                 return Err(refused("a path in the volume names . or .."));
             }
-            match rustix::fs::mkdirat(
-                &dir,
-                part,
-                Mode::from_raw_mode(if n + 1 == parts.len() { mode } else { 0o755 }),
-            ) {
+            let mode = if n + 1 == parts.len() { mode } else { 0o755 };
+            match make_dir(dir.as_fd(), part, mode) {
                 Ok(()) | Err(Errno::EXIST) => {}
                 Err(e) => return Err(e.into()),
             }

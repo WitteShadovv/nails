@@ -12,6 +12,17 @@ class InitCellTest(unittest.TestCase):
         self.assertTrue(init_cell.said_done("3/3 Installing the start files\nDone.\n"))
         self.assertFalse(init_cell.said_done("cannot build: not Done.\n"))
 
+    def test_each_failed_unit_is_named(self) -> None:
+        self.assertEqual(init_cell.failed_units("\n"), [])
+        listed = "a.service loaded failed failed A\nb.mount loaded failed failed B\n"
+        self.assertEqual(
+            init_cell.failed_units(listed),
+            [
+                "the first session's a.service failed",
+                "the first session's b.mount failed",
+            ],
+        )
+
     def test_answers_type_each_password_twice(self) -> None:
         self.assertEqual(init_cell.answers("p", ("a", "b")), "p\np\np\np\n")
 

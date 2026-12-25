@@ -245,8 +245,8 @@ network. It then cuts the window to `setup` and runs `init <volume>/nixos#host`,
 which must end `done` with the host's system, then to `idle` for as long as
 `init` took. What `setup` wrote outside the data area, by file and metadata
 class, must be no more than `idle` wrote. A second boot from those drives runs
-`activate` and checks in the session that the running system is the one
-`init` named, that each account's hash is init's own and opens with the hidden
+`activate` and checks in the session that no unit has failed, that the running
+system is the one `init` named, that each account's hash is init's own and opens with the hidden
 password and not the decoy's (pamtester), and that after 70 s neither the
 backup's timer (`services.restic.backups`) nor the cron job left its marker, and that UPower's settings read
 `CriticalPowerAction=PowerOff` and `PercentageAction=5`. Its strict phase gets the strict verdict and the canary scan.
