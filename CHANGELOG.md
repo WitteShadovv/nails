@@ -46,6 +46,12 @@ of this changelog for that version becomes the release notes word for word, and
 - `check`, `activate` and the session work on an NVMe drive that Linux runs with its own multipath,
   and beside one. A drive with more than one controller is still refused.
 - `nails unfence` shows the partitions of a USB hard disk. Before, such a disk opened without them.
+- On the decoy, closing the window ends a running Verify or Scan an Image. The scan went on and kept
+  the volume and every mounted stick in use.
+- `init` on NixOS 26.11 no longer prints warnings about renamed options.
+- The command that `nails` prints for a program root does not own no longer uses `install`. On Fedora
+  that gave a program below `/run` an SELinux label that does not run.
+- `nails --help` lists `check` before `init`, as the install guide does.
 
 ## [0.4.0-rc.1]
 
