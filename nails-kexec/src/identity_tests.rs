@@ -117,6 +117,8 @@ fn a_copy_gets_the_name_id_and_network_state_as_they_are_now() {
     put(&world.here, secret, "new");
     std::fs::set_permissions(world.here.join(secret), PermissionsExt::from_mode(0o600)).unwrap();
     put(&world.here, "var/lib/dhcpcd/duid", "00:01");
+    let leases = "var/lib/dhcpcd";
+    std::fs::set_permissions(world.here.join(leases), PermissionsExt::from_mode(0o700)).unwrap();
     put(&world.here, "etc/NetworkManager/conf.d/mac.conf", "[connection]\n");
     assert_eq!(world.enter(COPY), Vec::<String>::new());
     assert_eq!(world.got("etc/hostname").unwrap(), "laptop\n");
@@ -125,6 +127,8 @@ fn a_copy_gets_the_name_id_and_network_state_as_they_are_now() {
     let mode = std::fs::metadata(world.volume.join(secret)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(world.got("var/lib/dhcpcd/duid").unwrap(), "00:01");
+    let mode = std::fs::metadata(world.volume.join(leases)).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o700);
     assert!(world.got("etc/NetworkManager/conf.d/mac.conf").is_some());
     // NetworkManager's defaults come with its own files.
     assert!(world.got(DEFAULTS).is_none());
@@ -169,8 +173,29 @@ fn links_are_read_masks_stay_and_directory_links_are_left_out() {
     assert_eq!(std::fs::read_dir(world.volume.join("etc/systemd/network")).unwrap().count(), 1);
     // /dev/null itself, opened from the real root.
     let real = kernel::open_root(Path::new("/")).unwrap();
-    assert_eq!(read(real.as_fd(), "dev/null").unwrap().unwrap().bytes, b"");
+    let mask = read(real.as_fd(), "dev/null").unwrap().unwrap();
+    assert_eq!((mask.bytes.as_slice(), mask.attributes.mode), (&b""[..], 0o644));
     assert!(read(real.as_fd(), "dev/zero").unwrap().is_none());
+}
+
+/// Only a file that is not there counts as none: one that cannot be read, or
+/// is over the limit, refuses the entry instead of leaving its part out.
+#[test]
+fn a_file_that_does_not_read_whole_refuses() {
+    let world = World::new();
+    let big = world.here.join("etc/iwd/main.conf");
+    std::fs::create_dir_all(big.parent().unwrap()).unwrap();
+    let limit = usize::try_from(LIMIT).unwrap();
+    std::fs::write(&big, vec![b'x'; limit]).unwrap();
+    world.enter(COPY);
+    assert_eq!(world.got("etc/iwd/main.conf").unwrap().len(), limit);
+    std::fs::write(&big, vec![b'x'; limit + 1]).unwrap();
+    assert_eq!(world.plan(COPY).unwrap_err().id, "unreadable");
+    std::fs::remove_file(&big).unwrap();
+    // A link to itself.
+    std::fs::remove_file(world.here.join("etc/hostname")).unwrap();
+    symlink("hostname", world.here.join("etc/hostname")).unwrap();
+    assert_eq!(world.plan(COPY).unwrap_err().id, "unreadable");
 }
 
 #[test]
@@ -265,6 +290,31 @@ fn network_managers_choice_of_address_is_judged_by_profile_section_and_card() {
             true,
             0,
         ),
+        // One without the setting is passed over, unless it stops the search.
+        (
+            "[connection-1]\nipv6.ip6-privacy=2\n\
+             [connection-2]\nethernet.cloned-mac-address=random\n",
+            false,
+            0,
+        ),
+        (
+            "[connection-1]\nstop-match=no\n\
+             [connection-2]\nethernet.cloned-mac-address=random\n",
+            false,
+            0,
+        ),
+        (
+            "[connection-1]\nstop-match=false\n\
+             [connection-2]\nethernet.cloned-mac-address=random\n",
+            false,
+            0,
+        ),
+        (
+            "[connection-1]\nstop-match=yes\n\
+             [connection-2]\nethernet.cloned-mac-address=random\n",
+            true,
+            0,
+        ),
         // Not told: handed over, and said.
         (
             "[connection-1]\nmatch-device=driver:e1000e\nethernet.cloned-mac-address=random\n",
@@ -275,8 +325,14 @@ fn network_managers_choice_of_address_is_judged_by_profile_section_and_card() {
         put(&world.here, conf, text);
         assert_eq!(carried(notes), carries, "{text}");
     }
-    // The profile's own setting goes first, another profile's says nothing.
     put(&world.here, conf, "");
+    // A file in /etc takes the place of the one of its name in /usr.
+    let random = "[connection]\nethernet.cloned-mac-address=random\n";
+    put(&world.here, "usr/lib/NetworkManager/conf.d/mac.conf", random);
+    assert!(!carried(0));
+    put(&world.here, "etc/NetworkManager/conf.d/mac.conf", "");
+    assert!(carried(0));
+    // The profile's own setting goes first, another profile's says nothing.
     profile("b", "[connection]\nuuid=b\n[ethernet]\ncloned-mac-address=random\n");
     assert!(carried(0));
     profile("a", "[connection]\nuuid=a\n[wifi]\ncloned-mac-address=random\n");
@@ -353,7 +409,10 @@ fn a_nixos_system_gets_plain_files_where_it_makes_none() {
     put(&world.here, "etc/systemd/network/10-same.link", "same");
     put(&world.here, "etc/NetworkManager/NetworkManager.conf", "[main]\nplugins=ifupdown\n");
     put(&world.here, "etc/NetworkManager/conf.d/a.conf", "[main]\ndns=none\n");
+    // Made in the volume before the first entry.
+    put(&world.volume, "etc/iwd/own.conf", "x");
     assert_eq!(world.enter(PROFILE_INIT), Vec::<String>::new());
+    assert!(world.got("etc/iwd/own.conf").is_some());
     assert_eq!(world.got("etc/hostname").unwrap(), "laptop\n");
     // Its own file stays its own, and the decoy's programs' settings that
     // would break it do not come.
@@ -416,7 +475,7 @@ fn an_identity_of_its_own_keeps_nothing_made_here() {
     let made = [format!("{PROFILE_RULE_DIR}/{RULE}"), DEFAULTS.to_string(), SYSCTL.to_string()];
     assert!(made.iter().all(|path| world.got(path).is_some()));
     let root = kernel::open_root(&world.volume).unwrap();
-    let plan = own(root.as_fd()).unwrap();
+    let plan = decide(root.as_fd(), PROFILE_INIT, Identity::Own).unwrap();
     assert_eq!(plan.notes, [OWN_NOTE]);
     plan.write(root.as_fd()).unwrap();
     assert!(made.iter().all(|path| world.got(path).is_none()));
@@ -424,7 +483,8 @@ fn an_identity_of_its_own_keeps_nothing_made_here() {
 
 #[test]
 fn the_defaults_keep_network_managers_order() {
-    let weak = "[main]\ndhcp=internal\n[connection]\nwifi.cloned-mac-address=stable\n\
+    let weak = "[main]\ndhcp=internal\n[connection]\n#ipv6.ip6-privacy=1\n;ipv6.ip6-privacy=2\n\
+                wifi.cloned-mac-address=stable\n\
                 [connection-a]\nipv6.ip6-privacy=0\nmatch-device=type:wifi\n";
     let strong = "# c\n[device]\nwifi.backend=iwd\nwifi.scan-rand-mac-address=no\n\
                   [connection-b]\nipv6.ip6-privacy=2\n[connection-a]\nipv6.ip6-privacy = 1\n";
