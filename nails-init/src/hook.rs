@@ -4,13 +4,14 @@
 //! The power-off hook (invariants 7 and 8). systemd-shutdown runs every executable of
 //! its hook directory with its verb, after it has unmounted and detached
 //! what it could and before it powers off, reboots, halts or kexecs. The
-//! hidden root's hook is nails-init itself, so for every verb but exactly
-//! `poweroff`, an empty or missing one included, it syncs and powers off at
-//! once: a forced reboot, a halt and a kexec all end as a power-off does,
-//! and never hand the session's RAM to the decoy's boot. The sync is the
-//! one way out's, which waits at most [`crate::exit::SYNC_WAIT`]: a sync
-//! stuck on a dead mount would hold the hook until systemd-shutdown killed
-//! it and went on with its verb.
+//! hidden root's hook is nails-init itself. Whatever the verb, it goes the
+//! one way out ([`crate::exit::halt`]): it syncs and powers off at once. A
+//! forced reboot, a halt and a kexec all end as a power-off does. So does
+//! `poweroff` itself, since systemd-shutdown's own power-off has no limit
+//! when the kernel hangs in it. systemd-shutdown would sync once more after
+//! its hooks, so this sync gets [`crate::exit::HOOK_SYNC_WAIT`]. One that is
+//! stuck on a dead mount is left then. systemd-shutdown gives a hook 90
+//! seconds, which is longer than the hook's limit.
 //!
 //! Before the switch nails-init compares the hidden root's `nails-init`,
 //! which the tripwire runs, and the hook the configuration names with
@@ -18,22 +19,12 @@
 //! code that started it.
 
 use crate::at;
-use crate::exit::{self, Kernel, Why, stop_if};
-use crate::guard::Verb;
+use crate::exit::{Kernel, Why, stop_if};
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::{fs::File, io::Read, path::Path};
 
 /// The hidden root's `nails-init`.
 pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";
-
-/// The hook for `verb`: power off, unless systemd-shutdown powers off
-/// already.
-pub fn run(k: &impl Kernel, verb: Verb) {
-    clear_alarm(k);
-    if verb != Verb::PowerOff {
-        exit::halt(k)
-    }
-}
 
 /// The RTC's wake alarm.
 pub const WAKEALARM: &str = "/sys/class/rtc/rtc0/wakealarm";

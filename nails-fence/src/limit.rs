@@ -29,8 +29,14 @@
 //! longer than [`LIMIT`] before that (nails-init's `posture_tests.rs`).
 //! Two waits are shorter: systemd-shutdown's, whose SIGKILL to every process
 //! comes ten seconds after its SIGTERM, and that of a login session's scope
-//! or a user's manager when such a shutdown stops it. Then nothing
-//! limits the shutdown's own power-off.
+//! or a user's manager when such a shutdown stops it. There the shutdown's
+//! hook, which is nails-init, starts a limit of its own.
+//!
+//! From systemd 257 on, systemd-shutdown first gives Ctrl+Alt+Del back to the
+//! kernel, and that `reboot(2)` waits for a power-off that hangs. So it does
+//! not get as far as its SIGKILL, and the limit of a program it would end
+//! holds. But it does not get as far as the hook either. When the SIGKILL of
+//! the scope has ended the program before, nothing restarts the computer.
 //!
 //! The file is open before the power-off starts. The lock of the process's
 //! memory is started before it too, but nobody waits for it. Once the lock is

@@ -3,7 +3,7 @@
 # system's stage 2. So the system has no boot loader, no initrd of its own
 # and no file system or swap it would mount by itself (the kernel command
 # line also carries fstab=no and luks=no), and its systemd-shutdown runs
-# nails-init's power-off hook, which powers off for every verb but poweroff.
+# nails-init's power-off hook, which powers off for every verb.
 #
 # nails-init lies at /usr/local/sbin/nails-init on the hidden root, a plain
 # file that nails-init compares byte for byte with its own /init before it
