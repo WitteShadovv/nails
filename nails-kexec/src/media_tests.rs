@@ -3,7 +3,7 @@
 
 use super::*;
 use std::cell::RefCell;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, symlink};
 use std::sync::{Arc, Mutex};
 
 const DEVICES: &str =
@@ -788,14 +788,32 @@ fn the_revocation_is_the_one_nails_init_writes() {
 
 #[test]
 fn the_running_kernels_fence_says_whether_it_made_the_node() {
-    // No node is made here: a name that is taken, and a folder that is not
+    // No node is made here: names that are taken, and a folder that is not
     // there. Making one takes the kernel's leave, which only a session's
     // root has.
     let dir = tempfile::tempdir().expect("a temporary directory");
     let taken = dir.path().join("sdb");
     std::fs::write(&taken, "").expect("a file");
     let dev = DevNum { major: 8, minor: 16 };
-    assert!(!Real.node(&taken, dev).expect("a name that is taken is no error"));
+    let refused = Real.node(&taken, dev).expect_err("a plain file at the node's name");
+    assert!(refused.to_string().contains("sdb is not its node: delete it"), "{refused}");
+    let null = DevNum { major: 1, minor: 3 };
+    Real.node(Path::new("/dev/null"), null).expect_err("a character device of that number");
+    let link = dir.path().join("sdc");
+    symlink("/dev/null", &link).expect("a link");
+    Real.node(&link, null).expect_err("a link");
+    // A disk of this computer, where it shows one: its node is the one to
+    // have, and no other number's.
+    let disk = std::fs::read_dir("/dev").expect("/dev").find_map(|entry| {
+        let at = entry.expect("an entry").path();
+        let meta = std::fs::symlink_metadata(&at).ok()?;
+        meta.file_type().is_block_device().then(|| (at, DevNum::from_raw(meta.rdev())))
+    });
+    if let Some((at, dev)) = disk {
+        assert!(!Real.node(&at, dev).expect("its own node is no error"));
+        let other = DevNum { major: dev.major, minor: dev.minor + 1 };
+        Real.node(&at, other).expect_err("another device's node");
+    }
     Real.node(&dir.path().join("none/sdb"), dev).expect_err("no folder to make it in");
     assert_eq!(std::fs::read_to_string(&taken).expect("the file"), "");
 }
