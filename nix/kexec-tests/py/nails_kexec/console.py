@@ -23,6 +23,15 @@ from typing import Any
 #: message too (by the power-off's own lines, say), so the line it lands in
 #: may be the kernel's.
 SPLICED = re.compile(r"(?<=[^\n])\[ *\d+\.\d{6}\] ")
+#: The kernel's last word before the machine is off, starts again or hangs. It
+#: prints it at every log level.
+LAST = re.compile(
+    r"reboot: (Power down|Restarting system|System halted)|Kernel panic - not syncing"
+)
+#: How long that word may take to reach the driver, and the wait between two
+#: looks, in seconds.
+LAST_WAIT = 20.0
+PAUSE = 0.2
 
 
 def unspliced(console: str) -> str:
@@ -47,7 +56,17 @@ def unspliced(console: str) -> str:
 
 def after_power_off(machine: Any, start: int = 0) -> str:
     """The console from its character ``start`` on, :func:`unspliced`, once
-    the guest's last lines reached the driver. The wait is the host's: the
-    guest is off, so a guest command would hang."""
-    time.sleep(1)
-    return unspliced(str(machine.get_console_log())[start:])
+    the guest's last lines reached the driver: the kernel's own last word is
+    there, or :data:`LAST_WAIT` seconds have passed without it. On a busy host
+    the lines can come more than a second after the power-off. The wait is the
+    host's: the guest is off, so a guest command would hang."""
+
+    def read() -> str:
+        return unspliced(str(machine.get_console_log())[start:])
+
+    for _ in range(round(LAST_WAIT / PAUSE)):
+        if LAST.search(read()):
+            break
+        time.sleep(PAUSE)
+    time.sleep(PAUSE)
+    return read()
