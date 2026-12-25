@@ -14,7 +14,7 @@ use nails_enter::kernel::open_in;
 use nails_fence::sysfs::DevNum;
 use nails_sys::mountinfo::MountEntry;
 use rustix::fd::{BorrowedFd, OwnedFd};
-use rustix::fs::OFlags;
+use rustix::fs::{OFlags, StatVfsMountFlags};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -101,11 +101,26 @@ pub fn own_place(root: &Path) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// [`of_program`] for `init`, which writes a system there: [`own_place`]
-/// too.
+/// Refuse a volume at `root` that is mounted read-only, by what statvfs(2)
+/// says: nothing is written.
+fn writable(root: &Path) -> Result<(), Refusal> {
+    let refused = |text: String| Err(Refusal::new("init-write", text));
+    match rustix::fs::statvfs(root) {
+        Err(e) => refused(format!("cannot look at the volume's mount: {e}")),
+        Ok(stat) if stat.f_flag.contains(StatVfsMountFlags::RDONLY) => refused(format!(
+            "the volume is mounted read-only: run mount -o remount,rw {} and try again",
+            root.display()
+        )),
+        Ok(_) => Ok(()),
+    }
+}
+
+/// [`of_program`] for `init`, which writes a system there: [`own_place`] and
+/// [`writable`] too, before it asks or copies anything.
 pub fn to_set_up(origin: &Path) -> Result<Volume, Refusal> {
     let volume = of_program(origin)?;
     own_place(&volume.root)?;
+    writable(&volume.root)?;
     Ok(volume)
 }
 
