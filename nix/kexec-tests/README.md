@@ -62,7 +62,7 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
   detaches the device program and writes the sectors that border the data
   area.
 - An end (`kexec-fence-e*`) reaches the hidden system and ends it one way,
-  which QEMU must see as a power-off.
+  which QEMU must see as a power-off, or as a restart where a driver hangs.
 
 Each cell's configuration (`py/nails_kexec/conf.py`) is the one the entry
 writes for the same volume: the range starts at the volume's data offset in
@@ -97,6 +97,8 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 | E22 | as E19, the stick only | | a medium changed in an opened reader: the stick's medium is taken out (QEMU's tray and medium commands), `refence`, which the reader's `change` event starts, takes the opened identity off the list, and a write through the node of the first `unfence` is refused; a second medium of another size is listed `fenced` under its own identity, opens with its own `unfence` and is recorded with its own size; a third put in at once (one event) is closed again; then the opened reader is unplugged while change events of it keep coming, one every 10 ms, so its stop meets a `refence` that a reload runs: the disk must leave the list, no instance of the unit may fail, and the session must still be up 20 s later |
 | E23 | as F1, its hidden system with an offline update waiting | | an update without a login outlasts the ten minutes a session has for one: the image holds `/system-update`, so systemd boots `system-update.target` with a stand-in for the update, which takes the link away, runs `daemon-reload`, works for eleven minutes and restarts. It must finish, its restart must be a power-off, and the tripwire must not alarm. No real package manager runs, and the two hours an update has at most are shown by nails-tripwire's tests only |
 | E24, E25 | as F1, with a USB keyboard (`usb-kbd` on an xHCI controller) as the only one: the machine has no PS/2 controller | | the chord of E15 on that keyboard, there from the start in E24 and plugged in during the session in E25. A session without it fails with "no USB keyboard in the session". Built only with nails in the image |
+| E26 | as F1 | | a power-off that hangs: `scsi_debug` gives the session a disk with a write cache and then answers no command, so the kernel's power-off waits for the flush of that cache in the disk's shutdown. `emergency` must restart the computer (QEMU's `guest-reset`) by its last resort (`sysrq: Resetting` in the kernel's log), 30 to 40 s after the call (its 30 s limit, the lane's 1 s delay and slack), with nothing written outside the data area. Built only with nails in the image |
+| E28 | as E26 | | the tripwire ends the session with the same disk: the disks' I/O is no longer counted, which is its alarm 2. Its watchdog sends SIGABRT five seconds into the power-off, and it must live on and restart the computer within 42 s |
 
 ## The network cells
 

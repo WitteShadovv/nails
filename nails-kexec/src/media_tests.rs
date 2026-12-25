@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use nails_fence::limit::Limited;
 use nails_fence::program::Verdict;
 use std::cell::RefCell;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, symlink};
@@ -790,6 +791,9 @@ impl Power for Off {
         io::Error::other("fake")
     }
     fn clear_alarm(&self) {}
+    fn limit(&self) -> Limited {
+        std::sync::mpsc::channel().0
+    }
 }
 
 #[test]

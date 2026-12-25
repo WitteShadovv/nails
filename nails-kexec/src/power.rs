@@ -10,6 +10,9 @@
 //! the power-off back, since nobody joins their threads. The chord, the lid
 //! and every error of the listener end the same way (`crate::endings`).
 //!
+//! A power-off that hangs in the kernel, in a driver for example, restarts
+//! the computer after [`limit::LIMIT`] instead of leaving the session on.
+//!
 //! The clear is nails-init's power-off hook's: in a session, where
 //! nails-init keeps the RTC wake alarm the entry found in
 //! [`KEPT_ALARM`], an alarm that differs from it was set in the session and
@@ -29,11 +32,11 @@
 //! that takes the keys with it: the kernel frees a loaded image's memory as
 //! it is, so an unload wipes nothing.
 
+use nails_fence::limit::{self, Job, Limited};
 use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
 use std::path::Path;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long the power-off waits for the sync and the alarm's clear.
 pub const SYNC_WAIT: Duration = Duration::from_secs(1);
@@ -49,8 +52,8 @@ pub const KEPT_ALARM: &str = "run/nails-wakealarm";
 /// the distribution cells read on the serial console.
 pub const ALARM_CLEARED: &str = "quick ending: wake alarm cleared";
 
-/// The machine's two acts, a seam for the tests: they never sync or power
-/// off for real.
+/// The machine's acts, a seam for the tests: they never sync, power off or
+/// restart for real.
 pub trait Power {
     /// `sync()`, which may never return.
     fn sync(&self);
@@ -59,6 +62,9 @@ pub trait Power {
     /// Clear a wake alarm the session set ([`clear_alarm_in`]), which may
     /// never return; what it finds never stops the power-off.
     fn clear_alarm(&self);
+    /// Start the limit of the power-off ([`limit::start`]), after which the
+    /// computer restarts.
+    fn limit(&self) -> Limited;
 }
 
 /// The running kernel.
@@ -80,6 +86,10 @@ impl Power for Real {
     fn clear_alarm(&self) {
         clear_alarm_in(Path::new("/"));
     }
+
+    fn limit(&self) -> Limited {
+        limit::start()
+    }
 }
 
 /// Clear the wake alarm below `root` when it differs from the one kept in
@@ -100,28 +110,15 @@ pub fn clear_alarm_in(root: &Path) {
 
 /// Sync and clear a wake alarm the session set, each on a thread of its own,
 /// for at most [`SYNC_WAIT`] in all, then power off: the power-off's error,
-/// if it returns at all.
+/// if it returns at all. When all of it takes longer than [`Power::limit`]
+/// gives, the computer restarts.
 pub fn panic_off<P: Power + Clone + Send + 'static>(power: &P) -> io::Error {
-    let (done, finished) = mpsc::channel();
-    let mut started = 0;
-    for act in [P::clear_alarm as fn(&P), P::sync] {
-        let (job, done) = (power.clone(), done.clone());
-        let spawned = std::thread::Builder::new().spawn(move || {
-            act(&job);
-            // The power-off may have stopped waiting already.
-            match done.send(()) {
-                Ok(()) | Err(_) => {}
-            }
-        });
-        started += usize::from(spawned.is_ok());
-    }
-    // Both done, or the wait is over: power off either way.
-    let deadline = Instant::now() + SYNC_WAIT;
-    for _ in 0..started {
-        if finished.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
-            break;
-        }
-    }
+    let _limited = power.limit();
+    let job = |act: fn(&P)| -> Job {
+        let power = power.clone();
+        Box::new(move || act(&power))
+    };
+    limit::at_most(SYNC_WAIT, vec![job(P::clear_alarm), job(P::sync)]);
     power.power_off()
 }
 

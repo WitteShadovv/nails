@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 25)
+        self.assertEqual(kinds.count("end"), 27)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -206,6 +206,18 @@ class NewCellsTest(unittest.TestCase):
         self.assertTrue(e23.update)
         self.assertEqual(e23.end_row, "end-reboot")
         self.assertFalse(lane.cells["kexec-fence-e2"].update)
+
+    def test_a_stuck_driver_ends_in_a_restart_and_every_other_end_in_a_power_off(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        ends = [c for c in lane.cells.values() if c.kind == "end"]
+        stuck = {c.name: c.end_row for c in ends if c.stuck_driver}
+        want = {"e26": "end-emergency", "e28": "end-tripwire"}
+        self.assertEqual(stuck, {f"kexec-fence-{k}": v for k, v in want.items()})
+        for cell in ends:
+            end = "guest-reset" if cell.stuck_driver else "guest-shutdown"
+            self.assertEqual(cells.expect(cell, LAYOUT).end, end, cell.name)
 
     def test_an_unplug_cell_gets_only_what_its_steps_plug_into(self) -> None:
         lane = cells.load(LAYOUT)

@@ -183,6 +183,14 @@ proof = ["kexec-fence-e15", "kexec-fence-e24", "kexec-fence-e25", "kexec-fence-e
 note = "E15 and E16 on NixOS, the chord there also on a USB keyboard (E24) and on one plugged in during the session (E25). The chord on a Debian clone at a text console on a USB keyboard, the lid on a Fedora clone with KDE Plasma and logind's lid lock held."
 
 [[claim]]
+id = "tm-power-off-limit"
+doc = "docs/threat-model.md"
+anchor = "`nails emergency`, Ctrl+Alt+Backspace, the tripwire and `nails-init` then restart the computer into the decoy about 30 seconds after they began to power off."
+kind = "kexec-cell"
+proof = ["kexec-fence-e26", "kexec-fence-e28"]
+note = "NixOS, emergency and the tripwire, with a disk whose driver hangs in its shutdown. Ctrl+Alt+Backspace takes emergency's path. nails-fence/src/limit_tests.rs, nails-init/src/exit_tests.rs and nails-kexec/src/power_tests.rs hold the limit against fakes, and nails-init/src/posture_tests.rs the units' stop timeouts above it."
+
+[[claim]]
 id = "tm-arrival-bound"
 doc = "docs/threat-model.md"
 anchor = "The tripwire powers off when no normal user has logged in within ten minutes."

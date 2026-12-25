@@ -28,7 +28,7 @@
 //! | Invariant | What holds | Kept by |
 //! |---|---|---|
 //! | 1 | Only `nails-root` writes a physical disk, and `d0` lies inside the hidden partition | the device program, the device-mapper control node denied, `d0`'s claim and the read-only belts, nails-fence's range check |
-//! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort, a kernel panic or an oops (`oops=panic`) halts under `panic=0`, which the posture sets again after the hidden system's own sysctl files, and never reboots |
+//! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort, a kernel panic or an oops (`oops=panic`) halts under `panic=0`, which the posture sets again after the hidden system's own sysctl files, and never reboots. The one exception is a power-off that has not happened after 30 seconds: the computer restarts (`nails_fence::limit`) |
 //! | 3 | No kexec in the session | `kexec_load_disabled=1` on the command line and in the posture, the self-test's probe |
 //! | 4 | No EFI runtime and no pstore backend | `efi=noruntime`, `erst_disable` and `pstore.backend=none` on the command line, the self-test |
 //! | 5 | The command line is the constant plus output-only words, with `lockdown=integrity` exactly for an init that is no Nix profile's, and then the kernel in lockdown | the check right after the specials mount, then the configuration's init and `/sys/kernel/security/lockdown` |
@@ -53,11 +53,12 @@
 )]
 
 use nails_fence::dm::Control;
+use nails_fence::limit::{self, Job, Limited};
 use nails_fence::program::{self, Policy};
 use nails_fence::rtc::RtcTime;
 use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
-use nails_init::exit::{self, Kernel, SyncJob};
+use nails_init::exit::{self, Kernel};
 use nails_init::guard::{self, Facts, Mode};
 use nails_init::{hook, steps};
 use nails_tripwire as tripwire;
@@ -96,14 +97,17 @@ impl Kernel for Real {
         }
     }
 
-    fn sync(&self) -> SyncJob {
+    fn sync(&self) -> Job {
         Box::new(rustix::fs::sync)
     }
 
+    fn limit(&self) -> Limited {
+        limit::start()
+    }
+
     fn halt(&self) -> ! {
-        // reboot(2) returns only when it failed: halt, which never
-        // restarts either, then wait for the power button, never for the
-        // decoy.
+        // reboot(2) returns only when it failed: halt, then wait for the
+        // power button or the limit's restart.
         for command in [RebootCommand::PowerOff, RebootCommand::Halt] {
             match rustix::system::reboot(command) {
                 Ok(()) | Err(_) => {}

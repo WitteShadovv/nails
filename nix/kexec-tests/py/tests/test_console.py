@@ -255,23 +255,49 @@ class StopTest(NoSleep):
         [failure] = ends("", off=False)
         self.assertIn("no power-off within 60.0 s of a refence that failed", failure)
 
+    def end(self, cell: cells.Cell, text: str) -> list[str]:
+        window: Any = Window()
+        run = fence.Run()
+        with (
+            mock.patch.dict(fence.QUICK, clear=True),
+            mock.patch.object(fence, "keyboard", return_value=[]) as keyboard,
+        ):
+            fence._end(Machine(text), window, mock.Mock(), cell, run)
+        self.assertEqual(keyboard.called, cell.end_row == "end-chord")
+        return run.failures
+
+    def test_a_driver_that_hangs_must_end_in_the_last_resort(self) -> None:
+        def wrong(name: str, text: str, took: float = 31.0) -> int:
+            with mock.patch.object(fence.time, "monotonic", side_effect=[0.0, took]):
+                return len(self.end(LANE.cells[f"kexec-fence-{name}"], text))
+
+        reset = "[   60.0] sysrq: Resetting\n"
+        other = "[   60.0] reboot: Restarting system\n"
+        alarm = "nails-init: tripwire 2\n"
+        self.assertEqual([wrong("e26", reset), wrong("e26", other)], [0, 1])
+        self.assertEqual(wrong("e26", reset, took=29.0), 1)
+        self.assertEqual([wrong("e28", alarm + reset), wrong("e28", reset)], [0, 1])
+        self.assertEqual(wrong("e28", alarm.replace("2", "5") + reset), 1)
+        # A passing cell keeps its time and the lines of the end.
+        killed = "[   29.0] systemd-shutdown[1]: Sending SIGKILL to processes\n"
+        with mock.patch.object(Machine, "log") as log:
+            wrong("e26", "[   20.0] another line\n" + killed + reset)
+        start = "kexec oracle: kexec-fence-e26: "
+        said = ["the restart came 31.0 s after the end", killed.strip(), reset.strip()]
+        self.assertEqual([c.args[0] for c in log.mock_calls], [start + s for s in said])
+
     def test_every_end_of_a_session_looks_for_an_alarm(self) -> None:
         def end(row: str, text: str) -> list[str]:
-            cell = next(c for c in LANE.cells.values() if c.end_row == row)
-            window: Any = Window()
-            run = fence.Run()
-            with (
-                mock.patch.dict(fence.QUICK, clear=True),
-                mock.patch.object(fence, "keyboard", return_value=[]) as keyboard,
-            ):
-                fence._end(Machine(text), window, mock.Mock(), cell, run)
-            self.assertEqual(keyboard.called, row == "end-chord")
-            return run.failures
+            return self.end(
+                next(c for c in LANE.cells.values() if c.end_row == row), text
+            )
 
         ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}
         self.assertLess(attacks.DIRECT, ends)
         ended = "[   50.0] shutdown[1]: Sending SIGKILL to remaining processes...\n"
-        for row in sorted(ends & {c.end_row for c in LANE.cells.values()}):
+        # A driver that hangs ends otherwise (the test above).
+        rows = {c.end_row for c in LANE.cells.values() if not c.stuck_driver}
+        for row in sorted(ends & rows):
             with self.subTest(row=row):
                 self.assertEqual(end(row, ended + OFF), [])
                 self.assertEqual(len(end(row, OFF)), row not in attacks.DIRECT)

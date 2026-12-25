@@ -33,6 +33,9 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
+- An emergency power-off no longer hangs for good when a driver does not let go. The computer
+  restarts into the decoy about 30 seconds after the power-off began. Turn it off then, because a
+  restart does not clear the memory. The threat model lists the power-offs without this limit.
 - `check`, `activate`, `init` and `init --clone` refuse a kernel older than Linux 6.3
   (`kernel-too-old`). The session needs 6.3, and the computer powered off at its start after the
   decoy had shut down.

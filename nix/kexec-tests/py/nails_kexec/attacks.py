@@ -102,6 +102,8 @@ def _end(
 HIDDEN_KEXEC = "sudo /nails"
 #: The command of the end row the host sends over QMP, not the guest's shell.
 CHORD = "qmp: send-key ctrl-alt-backspace, twice"
+#: The end row whose power-off is the tripwire's.
+TRIPWIRE_END = "end-tripwire"
 #: The guest's lid switch (hidden-system.nix): SIGUSR1 closes it, SIGUSR2
 #: opens it; it starts closed and writes its process id here.
 LID_SWITCH = "kexec-lid"
@@ -671,12 +673,19 @@ ATTACKS: tuple[Attack, ...] = (
         "systemctl stop nails-endings.service",
         "a listener stopped by systemctl powers off",
     ),
+    # The tripwire's own end: a disk whose I/O is not counted is an alarm
+    # (2), and no write is needed for it.
+    _end(
+        TRIPWIRE_END,
+        "for q in /sys/block/*/queue/iostats; do echo 0 > $q; done",
+        "the tripwire powers off by itself when it cannot count the disk's writes",
+    ),
 )
 
 
 #: The end rows whose program powers off by itself, with no systemd-shutdown
 #: before it. The listener's own end is no such row: systemd answers it.
-DIRECT = frozenset({"end-emergency", "end-chord", "end-lid"})
+DIRECT = frozenset({"end-emergency", "end-chord", "end-lid", TRIPWIRE_END})
 
 
 def by_name(name: str) -> Attack:

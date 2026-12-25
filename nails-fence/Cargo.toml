@@ -25,7 +25,7 @@ path = "src/lib.rs"
 # rustix and libc only (nails-core/tests/core_crate_rules.rs): the crate runs
 # as part of PID 1 in a RAM disk, and every line it links is reviewed there.
 [dependencies]
-rustix = { workspace = true, features = ["fs", "system", "mount", "process"] }
+rustix = { workspace = true, features = ["fs", "mm", "system", "mount", "process"] }
 libc = "0.2"
 
 [dev-dependencies]

@@ -6,6 +6,7 @@ use crate::Cancel;
 use crate::finish::{Ended, Machine, finish};
 use crate::tests_child::{child, is_child, tool};
 use nails_enter::guard::{ARM_WITHIN, Act, POLL, decide, watch};
+use nails_fence::limit::Limited;
 use nails_sys::tools::Outcome;
 use rustix::process::{Signal, getpid, kill_process, kill_process_group, setpgid};
 use std::cell::{Cell, RefCell};
@@ -167,6 +168,9 @@ impl Power for Off {
         io::Error::other("fake")
     }
     fn clear_alarm(&self) {}
+    fn limit(&self) -> Limited {
+        std::sync::mpsc::channel().0
+    }
 }
 
 /// The guard powers off for [`End::PowerOff`] alone, and sends its unload

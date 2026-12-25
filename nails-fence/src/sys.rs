@@ -483,6 +483,19 @@ pub fn device_program_by_id(id: u32) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// Ignore every signal that can be ignored, in every thread and for good: a
+/// signal that only one thread blocks still ends the process through another.
+/// The kernel refuses SIGKILL and SIGSTOP. SIGCHLD ends nothing, and ignored
+/// it would hide the end of a program this process still waits for.
+#[allow(unsafe_code)]
+pub fn ignore_signals() {
+    for signal in (1..=64).filter(|&signal| signal != libc::SIGCHLD) {
+        // SAFETY: `signal(2)` with SIG_IGN installs no handler and touches
+        // no memory of this process; it only sets the signal's disposition.
+        unsafe { libc::signal(signal, libc::SIG_IGN) };
+    }
+}
+
 /// Block SIGTERM on the calling thread, so that [`wait_term`] takes it.
 /// Threads started later inherit the mask.
 #[allow(unsafe_code)]
