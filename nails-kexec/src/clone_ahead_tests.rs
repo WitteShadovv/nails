@@ -97,6 +97,23 @@ fn a_system_where_only_root_logs_in_is_refused_before_the_copy() {
     assert_eq!(someone(&normal, &[]), Ok(()));
 }
 
+#[test]
+fn a_login_defs_the_copy_could_not_use_is_refused_before_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let defs = dir.path().join("login.defs");
+    assert_eq!(hashable(&defs).expect_err("no file").id, "clone-password");
+    std::fs::write(&defs, "ENCRYPT_METHOD DES\n").expect("write");
+    let refusal = hashable(&defs).expect_err("a weak method");
+    assert_eq!(refusal.id, "clone-password");
+    assert!(refusal.text.contains("ENCRYPT_METHOD DES"), "{}", refusal.text);
+    assert!(refusal.text.contains("nothing was copied"), "{}", refusal.text);
+    // The method lines Debian, Ubuntu, Fedora and Arch ship.
+    for shipped in ["ENCRYPT_METHOD SHA512\n", "# hash\nENCRYPT_METHOD YESCRYPT\n"] {
+        std::fs::write(&defs, shipped).expect("write");
+        assert_eq!(hashable(&defs), Ok(()), "{shipped}");
+    }
+}
+
 /// The copy holds the link, not what it leads to.
 #[test]
 fn a_link_is_counted_as_itself() {
