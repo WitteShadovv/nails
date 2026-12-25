@@ -78,6 +78,8 @@ let
       openKernel = "False";
       # Its software centre is a snap and nothing asks PackageKit.
       packages = false;
+      # snapd reads its state every five minutes, counted from its start.
+      beforePhase = "systemctl restart snapd.service";
       writers = "${pkgs.fatrace}/bin/fatrace -t -t -f '+WD<>' -o";
       background = [
         "[d]ing.js"
@@ -238,6 +240,7 @@ let
             neutral="${parts.neutral}",
             focus="${desktop.focus}",
             background=${builtins.toJSON desktop.background},
+            before_phase="${desktop.beforePhase or ""}",
             shot="window-on-${name}",
             dbus_monitor="${pkgs.dbus}/bin/dbus-monitor",
             fatrace="${desktop.writers}",

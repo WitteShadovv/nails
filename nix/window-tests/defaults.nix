@@ -149,6 +149,9 @@ in
   # put back. snapd looks for newer snaps at a time of its own, which is a timer
   # like those the test masks. Last, what docs/kexec-install.md tells a user of
   # Ubuntu to turn off beside rsyslog (hidden-root.nix).
+  # The welcome of the first login counts as done, as a person finishes it once.
+  # Left open it starts whoopsie's settings service again each time that ends,
+  # about once a minute (ubuntu-insights page, whoopsie_bus_owner_changed).
   # The console names each step, as a failure says only that one failed.
   ubuntu-26-04-gnome = ''
     set -eux
@@ -165,5 +168,8 @@ in
     systemctl disable --now apport.service
     systemctl mask apport-coredump-hook@.service
     systemctl disable --now kdump-tools.service
+    su testuser -c 'umask 077; cd; mkdir -p .config/gnome-initial-setup;
+      echo yes > .config/gnome-initial-setup-done;
+      touch .config/gnome-initial-setup/upgrade-26.04-done'
   '';
 }

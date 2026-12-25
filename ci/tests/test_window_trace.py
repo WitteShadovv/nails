@@ -241,7 +241,7 @@ class StubMachine:
             return 0, self.saved if saves else self.saved_anyway
         if "xargs -0r grep -aHioE" in command:
             return 0, self.kept
-        if command.endswith("application_state 2>/dev/null || :'"):
+        if "cat /home/testuser/.local/share/gnome-shell/" in command:
             over = any("control2-aged.json" in c for c in self.commands)
             return 0, self.in_use[over]
         if command.startswith("grep tried"):
@@ -962,6 +962,7 @@ class TraceTest(unittest.TestCase):
         waits = [n for n, c in enumerate(commands) if "application_state -nt" in c]
         self.assertEqual(len(waits), 1)
         self.assertIn("seq 305", commands[waits[0]])
+        self.assertEqual(shell_problems(commands[waits[0]]), [])
         rehearsed = next(n for n, c in enumerate(commands) if "rehearsal-aged" in c)
         warmed = [n for n, c in enumerate(commands[:rehearsed]) if c[:5] == "kill "]
         self.assertTrue(warmed[-1] < waits[0] < rehearsed)
@@ -980,6 +981,18 @@ class TraceTest(unittest.TestCase):
                     continue
                 with self.assertRaisesRegex(AssertionError, "session.desktop"):
                     self.trace.verdict()
+
+    def test_the_desktops_periodic_work_starts_anew_before_each_aging(self) -> None:
+        self.trace.before_phase = "systemctl restart own.service"
+        self.trace.login()
+        self.trace.run_phases()
+        steps = [
+            "aged" if " age " in c else "anew"
+            for c in self.machine.commands
+            if " age " in c or c == self.trace.before_phase
+        ]
+        # The first aging is the shader warm-up's.
+        self.assertEqual(steps, ["aged", *["anew", "aged"] * 5])
 
     def test_a_full_minute_passes_between_the_aging_and_the_reference(self) -> None:
         self.trace.login()
