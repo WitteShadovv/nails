@@ -444,6 +444,43 @@ class ProbeTest(unittest.TestCase):
         for name, spec in cells.items():
             self.assertLessEqual(set(spec), kexec_distro.SPEC_KEYS, name)
 
+    def test_ubuntus_collector_is_refused_until_it_is_purged(self) -> None:
+        one = [n for n, spec in kexec_distro.DISTROS.items() if spec.get("collector")]
+        self.assertEqual(one, ["kexec-clone-u2604"])
+        ready = "ready   pre-entry: nothing that runs now would record the entry\n"
+        on = (
+            "refused log-accounting: sysstat keeps dated records of this computer's "
+            "activity on a disk (/var/log/sysstat/sa25); remove it (sudo apt purge "
+            "sysstat on Debian and Ubuntu), delete the records it kept (sudo rm -rf "
+            "/var/log/sysstat), then restart\n         fix: delete them\n"
+        )
+        acct = "refused log-accounting: the kernel's process accounting is on\n"
+        wrong = kexec_distro.collector_wrong
+        self.assertEqual(wrong(on, ready), [])
+        self.assertEqual(wrong(acct + on, ready), [])
+        for before in ("", ready, acct, on.replace("refused", "warning")):
+            self.assertIn("does not refuse", wrong(before, ready)[0], before)
+        for command in ("sudo apt purge sysstat", "sudo rm -rf /var/log/sysstat"):
+            self.assertIn(command, wrong(on.replace(command, "it"), ready)[0])
+        self.assertIn("still refuses", wrong(on, on)[-1])
+        # A report that never came to that check proves nothing.
+        self.assertIn("did not judge", wrong(on, "")[0])
+
+    def test_only_what_is_installed_is_purged(self) -> None:
+        with tempfile.TemporaryDirectory() as made:
+            tools = Path(made)
+            for name, body in {
+                "dpkg-query": '[ "$2" = sysstat ]',
+                "apt-get": f'echo "$@" >> {made}/purged',
+            }.items():
+                (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+                (tools / name).chmod(0o755)
+            command = kexec_distro.purge("plocate", "sysstat")
+            env = os.environ | {"PATH": f"{made}:{os.environ['PATH']}"}
+            subprocess.run(["bash", "-c", command], check=True, env=env)
+            purged = (tools / "purged").read_text()
+        self.assertEqual(purged, "-q purge -y sysstat\n")
+
     def test_the_calamares_decoy_has_the_stock_line(self) -> None:
         self.assertTrue(kexec_distro.DISTROS["kexec-clone-d13-calamares"]["calamares"])
         uuid = "0a1b2c3d-0000-4000-8000-000000000001"
@@ -607,6 +644,9 @@ class WindowTest(unittest.TestCase):
             self.assertIn(path, wrong[0])
         self.assertNotIn("/var/log/wtmp", wrong[0])
         self.assertEqual(kexec_distro.setup_verdict({"/var/log/wtmp", "/mnt/data"}), [])
+        # Every Ubuntu cell is rid of sysstat before the window opens.
+        sample = "/var/log/sysstat/sa25"
+        self.assertIn(sample, kexec_distro.setup_verdict({sample})[0])
         self.assertEqual(kexec_distro.changed(before, before), set())
 
     def test_the_session_writes_nothing_and_is_measured(self) -> None:

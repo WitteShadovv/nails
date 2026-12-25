@@ -1762,6 +1762,9 @@ refuse. These cells run on NixOS only.
   - `kexec-clone-u2404` and `kexec-clone-u2604` do the same as the Debian one,
     plus a clone refused while snapd runs, AppArmor on, the network netplan configures up
     and the decoy's SSH host key kept in the copy.
+  - The image of `kexec-clone-u2604` has sysstat on, as every default Ubuntu. Before the
+    clone `check` must name its record file (`log-accounting`), and no longer once sysstat
+    is purged. The other Ubuntu cells purge it first.
   - `kexec-clone-u2604-sb` runs with Secure Boot on (OVMF with Microsoft's keys). The
     decoy runs in lockdown and the copy runs on the decoy's own kernel.
   - `kexec-clone-u2404-upgrade` restarts the decoy into a newer kernel after the clone.
