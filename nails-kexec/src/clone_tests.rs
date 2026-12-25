@@ -1070,7 +1070,7 @@ fn init_installs_keeps_the_usr_time_relabels_and_then_checks() {
     let steps = [
         "install(&root, origin, &init)?;",
         "same_usr_time(Path::new(\"/usr\"), &root.join(\"usr\"))",
-        "crate::selinux::relabel(&root)?;",
+        "crate::selinux::relabel(&root).map_err(partial)?;",
         "check(&root, &init)?;",
     ];
     let places: Vec<usize> = steps.iter().map(|step| at(step)).collect();
@@ -1604,10 +1604,10 @@ fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let forgotten = at("    crate::init_nixos::forget_link(&top, program)?;\n");
     assert!(slot < forgotten);
     assert!(forgotten < at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)"));
-    let settled = at("    settle(&root, &top, program)?;\n");
+    let settled = at("    settle(&root, &top, program).map_err(partial)?;\n");
     for step in [
         "    install(&root, origin, &init)?;\n",
-        "    crate::selinux::relabel(&root)?;\n",
+        "    crate::selinux::relabel(&root).map_err(partial)?;\n",
         "    check(&root, &init)?;\n",
     ] {
         assert!(at(step) < settled, "{step}");
@@ -1818,6 +1818,28 @@ fn a_signal_stops_the_copy() {
     assert_eq!(refusal.id, "cancelled");
     assert!(refusal.text.contains("make a new file system"), "{}", refusal.text);
     assert_eq!(stopped(&crate::Cancel::default(), PARTIAL), Ok(()));
+}
+
+/// A copy that failed is no volume to go on with: every refusal after it began
+/// says so, and names the new file system it needs.
+#[test]
+fn every_failure_after_the_copy_began_names_the_way_on() {
+    let told = partial(Refusal::new("selinux", "not labelled"));
+    assert_eq!((told.id, told.text), ("selinux", format!("not labelled; {PARTIAL}")));
+    let volume = tempfile::tempdir().expect("a directory");
+    let missing = volume.path().join("missing");
+    let unread = install_as(volume.path(), &missing, b"init", mine()).expect_err("no program");
+    assert!(unread.text.ends_with(PARTIAL), "{unread}");
+    let unread = check(&missing, b"init").expect_err("no volume");
+    assert!(unread.id == "clone-check" && unread.text.ends_with(PARTIAL), "{unread}");
+    let source = include_str!("clone.rs");
+    let (_, after) = source.split_once("    let copied = ").expect("the copy");
+    let (after, _) = after.split_once("say(\"done: ").expect("the end");
+    // `read` is a `broken` one, and the last two say it themselves (above).
+    let told = ["(broken(", "(partial)", "PARTIAL", "&read(", "install(&root", "check(&root"];
+    for line in after.lines().filter(|line| line.contains(")?")) {
+        assert!(told.iter().any(|way| line.contains(way)), "{line}");
+    }
 }
 
 /// The clone's copy asked on real mounts, in a user and mount namespace.

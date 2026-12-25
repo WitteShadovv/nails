@@ -463,6 +463,11 @@ fn refused(id: &'static str) -> impl Fn(io::Error) -> Refusal {
     }
 }
 
+/// [`refused`] for a step after the copy began, with what that leaves.
+fn broken(id: &'static str) -> impl Fn(io::Error) -> Refusal {
+    move |e| Refusal::new(id, format!("the clone failed: {e}; {PARTIAL}"))
+}
+
 /// The entries of the decoy's directory `path`, read without changing its
 /// access time (`O_NOATIME`, root's), and each one's kind by `lstat`.
 fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
@@ -883,22 +888,22 @@ fn init_by(
         copy(tar, &list, Path::new("/"), &root, &cancel)
     });
     stopped(&cancel, PARTIAL)?;
-    copied.map_err(refused("clone-copy"))?;
-    let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
+    copied.map_err(broken("clone-copy"))?;
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(broken("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
-    homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
-    crate::marker::apply(&root, crate::marker::DCONF).map_err(refused("clone-copy"))?;
-    lock_and_set(&root, &accounts, CHPASSWD, &password)?;
+    homes(tar, &root, &accounts).map_err(broken("clone-copy"))?;
+    crate::marker::apply(&root, crate::marker::DCONF).map_err(broken("clone-copy"))?;
+    lock_and_set(&root, &accounts, CHPASSWD, &password).map_err(partial)?;
     drop(password);
     stopped(&cancel, PARTIAL)?;
     if accept {
-        ahead::accept_header(&root).map_err(refused("clone-copy"))?;
+        ahead::accept_header(&root).map_err(broken("clone-copy"))?;
     }
     install(&root, origin, &init)?;
-    same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
-    crate::selinux::relabel(&root)?;
+    same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(broken("clone-copy"))?;
+    crate::selinux::relabel(&root).map_err(partial)?;
     check(&root, &init)?;
-    settle(&root, &top, program)?;
+    settle(&root, &top, program).map_err(partial)?;
     say("done: the volume holds a copy of this system");
     if kind.is_some() && !accept {
         crate::terminal::say(crate::terminal::terminal!(
@@ -930,10 +935,15 @@ fn check_empty(root: &Path) -> Result<(), Refusal> {
 /// hash in the second field.
 pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-"];
 
-/// What a stopped copy leaves, and the way on.
+/// What a copy that stopped or failed leaves, and the way on.
 const PARTIAL: &str = "the copy is not complete: make a new file system on the volume, which \
                        erases everything on it, put this program and its start program back, then \
                        run this again";
+
+/// `refusal` of a step after the copy began, with what that leaves.
+fn partial(refusal: Refusal) -> Refusal {
+    Refusal::new(refusal.id, format!("{}; {PARTIAL}", refusal.text))
+}
 
 /// Refuse once a signal came, saying what the run `left`.
 fn stopped(cancel: &crate::Cancel, left: &str) -> Result<(), Refusal> {
@@ -1045,7 +1055,7 @@ fn install_as(
     init: &[u8],
     (uid, gid): (u32, u32),
 ) -> Result<(), Refusal> {
-    let write = refused("init-install");
+    let write = broken("init-install");
     let program = std::fs::read(origin).map_err(&write)?;
     let copy = InRoot::open(root).map_err(&write)?;
     let hooks =
@@ -1114,9 +1124,9 @@ fn settle(
 /// What `activate` will ask of the copy, its kernel's lockdown module
 /// ([`crate::kconfig`]) too.
 fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
-    let dir = std::fs::File::from(kernel::open_root(root).map_err(refused("clone-check"))?);
+    let dir = std::fs::File::from(kernel::open_root(root).map_err(broken("clone-check"))?);
     use rustix::fd::AsFd;
-    let (k, start) = kernel::volume_kernel(dir.as_fd(), None)?;
+    let (k, start) = kernel::volume_kernel(dir.as_fd(), None).map_err(partial)?;
     crate::kconfig::check(dir.as_fd(), &k).map_err(|refusal| {
         let text = format!(
             "{}; the copy is complete but cannot be entered: fix its kernel, empty the volume and run init --clone again",
@@ -1124,7 +1134,7 @@ fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
         );
         Refusal::new(refusal.id, text)
     })?;
-    crate::activate::check_hook(dir.as_fd(), init, kernel::hook_of(&start))
+    crate::activate::check_hook(dir.as_fd(), init, kernel::hook_of(&start)).map_err(partial)
 }
 
 #[path = "clone_busy.rs"]
