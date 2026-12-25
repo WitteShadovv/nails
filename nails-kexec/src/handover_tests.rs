@@ -269,6 +269,16 @@ fn a_power_off_that_runs_a_command_is_an_error() {
     let held = held.expect("held");
     assert!(held.names.last.ends_with("-1.service"));
     assert_eq!(held.program.pid(), pid);
+    // A unit that takes a moment to come up is waited for.
+    let looks = dir.path().join("looks");
+    let late = format!(
+        "echo x >> {0}; echo sysinit.target loaded active active S; \
+         [ $(wc -l < {0}) -lt 3 ] || cat {1}",
+        looks.display(),
+        units.display()
+    );
+    let late = tool("late", &late);
+    start(&bus("later", &format!("printf '{}'", none.repeat(6))), Some(&late)).expect("held");
     let nobody = tool("nobody", &format!("case $1 in get-property) echo u 0;; *) {note};; esac"));
     let error = start(&nobody, Some(&lists)).expect_err("no program").to_string();
     assert!(error.contains("did not name its program"), "{error}");

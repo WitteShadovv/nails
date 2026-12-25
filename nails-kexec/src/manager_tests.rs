@@ -54,6 +54,20 @@ fn a_stop_is_asked_for_after_the_greeting() {
     assert_eq!(said(), expected);
 }
 
+/// The longest greeting is taken, one byte more is not waited out.
+#[test]
+fn a_greeting_ends_within_its_limit() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let answer =
+        |id: usize| -> &'static [u8] { format!("OK {}\r\n", "0".repeat(id)).leak().as_bytes() };
+    let (path, said) = greets(dir.path(), answer(GREETING - 5));
+    drop(Manager::connect(&path).expect("greeted"));
+    said();
+    let (path, said) = greets(dir.path(), answer(GREETING - 4));
+    assert!(Manager::connect(&path).is_err());
+    said();
+}
+
 #[test]
 fn a_greeting_that_is_not_taken_is_an_error() {
     let dir = tempfile::tempdir().expect("a directory");
