@@ -64,10 +64,11 @@ fn a_fifo_in_a_home_does_not_hold_the_scan() {
         mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
     }
     let result = scan(root.path());
-    finding(
+    let history = finding(
         &result,
-        "History file exists (cannot read contents): /home/alice/.bash_history",
+        "Could not tell whether the shell history /home/alice/.bash_history contains nails commands",
     );
+    assert_eq!(history.severity, Severity::Warn);
     let recent = finding(
         &result,
         "Could not tell whether the desktop recency file \

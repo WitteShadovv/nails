@@ -73,7 +73,7 @@ impl<F: Filesystem> Verifier<F> {
 
     /// Scan one user's home for shell history containing nails commands and for
     /// desktop recency files that name the configured hidden root. A file
-    /// verify cannot look up is a warning that it cannot tell what the file
+    /// verify cannot look up or read is a warning that it cannot tell what the file
     /// holds ([`untold`]), and one that does not resolve inside the root of an
     /// offline scan, as a link that leads back through itself, is listed as
     /// not checked, as such a home is.
@@ -89,20 +89,23 @@ impl<F: Filesystem> Verifier<F> {
                 findings.push(not_resolved("Shell history", &path));
                 continue;
             };
+            let unread = |error| {
+                untold(
+                    Severity::Warn,
+                    "file",
+                    &format!(
+                        "Could not tell whether the shell history {} contains nails commands",
+                        path.display()
+                    ),
+                    &probe,
+                    &error,
+                )
+            };
             match self.filesystem.path_exists(&probe) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(error) => {
-                    findings.push(untold(
-                        Severity::Warn,
-                        "file",
-                        &format!(
-                            "Could not tell whether the shell history {} contains nails commands",
-                            path.display()
-                        ),
-                        &probe,
-                        &error,
-                    ));
+                    findings.push(unread(error));
                     continue;
                 }
             }
@@ -126,19 +129,7 @@ impl<F: Filesystem> Verifier<F> {
                     path.display()
                 ))),
                 Ok((_, false)) => {}
-                Err(_) => {
-                    findings.push(
-                        Finding::new(
-                            Severity::Info,
-                            "file",
-                            format!(
-                                "History file exists (cannot read contents): {}",
-                                path.display()
-                            ),
-                        )
-                        .with_fix_guidance("Review history manually if needed"),
-                    );
-                }
+                Err(error) => findings.push(unread(error)),
             }
         }
 
