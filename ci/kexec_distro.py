@@ -45,14 +45,15 @@ The Debian 13 cell also sets every access time of the decoy back three days
 and compares them around ``init --clone`` and, on the drive, after the session
 with those an ordinary power-off leaves ([`Times`]).
 
-The Ubuntu cells also make the clone refuse a running snapd first, and
-judge AppArmor, the network netplan configures and the decoy's SSH host
-key in the copy. The Secure Boot cell boots OVMF with Microsoft's keys, so
-the decoy runs in lockdown and the hidden system on the decoy's own
-kernel. Two cells end in a refusal of ``activate`` instead, the decoy
-staying up: the upgrade cell (the decoy restarted into a newer kernel the
-copy has no modules for, ``kernel-modules``) and the LOAD_KEXEC cell
-(``load-kexec``, EN-3). The checks cell clones and enters nothing: it runs
+The Ubuntu cells also make the clone refuse a running snapd first, enter
+with snapd running as on every day, and judge AppArmor, the network
+netplan configures and the decoy's SSH host key in the copy. The Secure
+Boot cell boots OVMF with Microsoft's keys, so the decoy runs in lockdown
+and the hidden system on the decoy's own kernel. Two cells end in a refusal
+of ``activate`` instead, the decoy staying up: the upgrade cell (the decoy
+restarted into a newer kernel the copy has no modules for,
+``kernel-modules``) and the LOAD_KEXEC cell (``load-kexec``, EN-3). The
+checks cell clones and enters nothing: it runs
 ``check``, ``activate`` and ``verify`` on a decoy with faults and leftovers
 (``ci/kexec_decoy.py``).
 
@@ -497,6 +498,19 @@ PVPANIC_STATE = (
     '[ "$(cat $d/vendor $d/device 2>/dev/null)" = "$(printf \'0x1b36\\n0x0011\')" ] '
     "|| case $d in */QEMU0001:*) [ -e $d ] ;; *) false ;; esac || continue; "
     "if [ -e $d/driver ]; then printf bound,; else printf unbound,; fi; done"
+)
+
+#: What snapd does on a default Ubuntu: it holds an audit socket that joined
+#: no group, to send messages, and a file open for writing.
+AUDIT_SENDER = (
+    "import socket, time; "
+    "s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 9); s.bind((0, 0)); "
+    "f = open('/var/lib/cell-audit-sender', 'w'); time.sleep(1e6)"
+)
+#: The audit sockets of programs that joined no group; fails with none.
+AUDIT_SENDERS = (
+    'awk \'$2 == 9 && $3 != 0 && $4 == "00000000" { print $3; n++ } '
+    "END { exit !n }' /proc/net/netlink"
 )
 
 #: What the local network sees of the running system, one ``id-key=value``
@@ -2518,6 +2532,17 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
     vm.must("sync; " + snapshot("after"))
+    if spec.get("ubuntu") and not images:
+        # snapd runs on every start of a default Ubuntu, and its audit socket
+        # once made `check` and `activate` refuse there. Only the copy needs
+        # it stopped, so the entry comes with it running. The image's snapd
+        # may be too old for that socket, or end with no snap installed: a
+        # second program holds one for certain.
+        vm.must("systemctl start snapd.socket snapd.service")
+        vm.must(
+            "systemd-run --quiet --unit=cell-audit-sender "
+            f"python3 -c {shlex.quote(AUDIT_SENDER)}; sleep 2"
+        )
     if aged:
         aged.judge("init --clone", aged.stamped(), idle)
         aged.tell_devices()
@@ -2604,6 +2629,10 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             raise CellFailed("; ".join(wrong))
         refused(vm, str(spec["refuse"]), work)
         return
+    if spec.get("ubuntu") and not images:
+        snapd = vm.ssh("systemctl is-active snapd.service").stdout.strip()
+        senders = vm.must(AUDIT_SENDERS).split()
+        log(f"snapd is {snapd}, ports of audit senders: {senders}")
     # The readiness report first, as the guide says: it must say ready.
     ready = vm.ssh(f"systemd-run --scope --quiet {MNT}/nails check 2>&1", timeout=600)
     (work / "check.log").write_text(ready.stdout)
