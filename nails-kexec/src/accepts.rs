@@ -18,6 +18,10 @@ use std::path::Path;
 /// as a text for the operator's terminal alone.
 const FILE: Text = terminal!("etc/nails/kexec.conf");
 
+/// When to write the file on a volume that holds no system yet.
+const WHEN: &str = ", before `init` with a configuration but after `init --clone`, which takes \
+                    only an empty volume";
+
 /// The refusals the settings do not lift yet, and the lines that would.
 #[derive(Debug, Default)]
 pub struct Accepts {
@@ -72,16 +76,23 @@ impl Accepts {
     }
 
     /// The block that lifts them all: the settings file of the volume
-    /// mounted at `root`, and each line to add. None when nothing refused.
+    /// mounted at `root`, and each line to add. A volume without `etc` holds
+    /// no system yet, and a clone refuses one that holds the file already, so
+    /// there the block says when to write it. None when nothing refused.
     pub fn block(&self, root: &Path) -> Option<String> {
+        let empty = matches!(nails_sys::nomount::file_type(&root.join("etc"), false), Ok(None));
+        self.block_when(root, if empty { WHEN } else { "" })
+    }
+
+    fn block_when(&self, root: &Path, when: &str) -> Option<String> {
         if self.refused.is_empty() {
             return None;
         }
         let lines: String = self.lines.iter().map(|line| format!("\n  {line}")).collect();
         let file = root.join(FILE.shown());
         Some(format!(
-            "to accept all of this at once, add to {} (make the file and its directory if they \
-             are missing):{lines}",
+            "to accept all of this at once, add to {}{when} (make the file and its directory if \
+             they are missing):{lines}",
             file.display().to_string().escape_debug()
         ))
     }
@@ -98,7 +109,7 @@ impl Accepts {
 
     /// The same as a warning, for a volume that is only being set up.
     pub fn warn(&self, root: &Path, say: impl Fn(&str)) {
-        if let Some(block) = self.block(root) {
+        if let Some(block) = self.block_when(root, "") {
             say("warning: this goes on, but `activate` will refuse until the settings accept:");
             self.refused.iter().for_each(|refusal| say(&refusal.to_string()));
             say(&format!("when this is done, {block}"));

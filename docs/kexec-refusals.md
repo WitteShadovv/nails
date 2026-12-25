@@ -79,7 +79,7 @@ the record. Set up a decoy's logging before the first unlock.
 | `mtdoops` has a flash partition to write a panic to | `crash-collector` | Remove `mtdoops.mtddev` from the kernel command line and from the modprobe configuration, then restart. |
 | The system runs under Hyper-V, which reports every panic to the host | `crash-collector` | Use NAILS on hardware or under another hypervisor. |
 | The volume was opened with its key in the kernel keyring, the default of `cryptsetup open` and of desktop disk tools | `crypt-keyring` | Open it with `cryptsetup open --disable-keyring`. On a terminal `activate` runs `cryptsetup refresh --disable-keyring` itself and asks for the passphrase. From a pipe it cannot do that and refuses. |
-| A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
+| A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | `init --clone` asks about it and adds the line itself. Otherwise add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
 | The volume's NVMe drive or another one of the computer keeps a persistent event log | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints for each drive to the settings file, or use a computer whose drives keep none. |
 | A server's management controller (IPMI), which logs every start and power-off | `management-log` | Add the `accept-controller-log <uuid>` line the refusal prints to the settings file, or use a computer without one. |
 | atop's daemon is installed and running and keeps lists of the running programs | `log-accounting` | Run `sudo systemctl mask --now atop.service atopacct.service`. Delete the files in `/var/log/atop` and restart. On NixOS set `programs.atop.enable = false`. |
@@ -321,7 +321,7 @@ check the advice.
 | `stack-unreadable` | The volume's crypt stack could not be read. | Read the text. |
 | `storage-attached` | A disk that can be unplugged holds media. | Unplug it or eject the disc. |
 | `storage-unreadable` | The attached disks could not be read. | Read the text. |
-| `visible-header` | A LUKS or BitLocker header at the start of the volume's partition. | Add `accept-visible-header` to the settings file, or use a volume with no header on the disk. |
+| `visible-header` | A LUKS or BitLocker header at the start of the volume's partition. | `init --clone` asks about it and adds the line itself. Otherwise add `accept-visible-header` to the settings file, or use a volume with no header on the disk. |
 | `vmd` | Intel VMD drives disks of this computer, and the volume's disk is not behind it. | Turn VMD off in the firmware. |
 
 ### The kernel to boot

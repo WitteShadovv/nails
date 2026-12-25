@@ -371,7 +371,7 @@ pub fn remedy(id: &str) -> Text {
         }
         "visible-header" => {
             terminal!(
-                "add the line `accept-visible-header` to etc/nails/kexec.conf on the volume (after `init --clone`, which needs an empty volume), or use a volume with no header on the disk"
+                "`init --clone` asks about this and adds the line itself. Otherwise add the line `accept-visible-header` to etc/nails/kexec.conf on the volume, or use a volume with no header on the disk"
             )
         }
         "kernel-lockdown-lsm" => {
