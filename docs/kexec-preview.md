@@ -1616,6 +1616,13 @@ card with no question. The size recorded is the one read then, which may
 differ from the size `media` listed. For a card put into a closed reader,
 `media` shows the size the kernel last read, which may be 0.
 
+The kernel reads a disk's partition table when it adds the disk, and the fence denies
+that read too. So when the disk named shows no partition, `unfence` asks the kernel to
+read the table again. It asks for that disk only, by its number and its sequence number,
+through a descriptor opened for reading. The kernel writes nothing to the disk for it.
+It does not read the table of a disk that is mounted whole. `unfence` then says that the
+disk is in use as a whole disk, and the disk stays open.
+
 nails-init's posture writes two things for every family. One is a udev rule in
 `/run/udev/rules.d` that asks systemd for an instance of `nails-refence@.service` per
 disk or partition. It does not ask for a loop, RAM, zram, device-mapper, md, optical, nbd
@@ -1683,7 +1690,8 @@ The kexec lane's cells E19, E20 and E22 plug a USB disk into a session. They che
 
 E22 then unplugs the opened reader while change events of it keep coming, and the
 session must stay up. E19 also plugs in a disk on an internal bus, which `unfence` must
-refuse. These cells run on NixOS only.
+refuse. It then plugs in a USB disk with a partition table whose partition must show and
+open after the `unfence`. These cells run on NixOS only.
 
 ## Its tests
 

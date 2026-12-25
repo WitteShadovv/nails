@@ -24,6 +24,7 @@ of this changelog for that version becomes the release notes word for word, and
   fence denies such a disk like every other one.
 - `check`, `activate` and the session work on an NVMe drive that Linux runs with its own multipath,
   and beside one. A drive with more than one controller is still refused.
+- `nails unfence` shows the partitions of a USB hard disk. Before, such a disk opened without them.
 
 ## [0.4.0-rc.1]
 
