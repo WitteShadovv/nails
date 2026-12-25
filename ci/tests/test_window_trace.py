@@ -593,6 +593,24 @@ class TraceTest(unittest.TestCase):
         }
         self.assertEqual(events(seen), {"/var/l.db-journal": [1.0, 2.0]})
 
+    def test_the_first_control_is_a_rehearsal_that_counts_for_nothing(self) -> None:
+        shader = "/home/testuser/.cache/mesa_shader_cache_db/part0/mesa_cache.db"
+        for label, why in (("rehearsal", None), ("control", "a control compiled")):
+            with self.subTest(label):
+                self.machine.changes = {label: shader}
+                self.trace.login()
+                self.trace.run_phases()
+                self.assertNotIn("rehearsal", self.trace.phases)
+                self.assertNotIn("rehearsal", self.trace.report["phases"])
+                found = [shader] if why is None else []
+                self.assertEqual(self.trace.report["rehearsal_shaders"], found)
+                self.trace.analyse()
+                if why is None:
+                    self.assertEqual(self.trace.report["shaders_of_controls"], [])
+                    continue
+                with self.assertRaisesRegex(AssertionError, why):
+                    self.trace.verdict()
+
     def test_only_the_change_time_tells_a_close_from_a_write(self) -> None:
         ref = 1_700_000_000 * 10**9
         phase = {
@@ -992,8 +1010,8 @@ class TraceTest(unittest.TestCase):
             self.trace.verdict()
 
     def test_a_file_left_open_since_the_window_fails_the_verdict(self) -> None:
-        # Two looks a phase; the window's phase is the second.
-        for first, clean in ((4, False), (3, True), (2, True)):
+        # Two looks a phase; the window's phase is the third.
+        for first, clean in ((6, False), (5, True), (4, True)):
             with self.subTest(first=first):
                 self.setUp()
                 self.machine.held_from = first

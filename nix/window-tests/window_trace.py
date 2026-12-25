@@ -1481,7 +1481,8 @@ class Trace:
     def run_phases(
         self, labels: Iterable[str] = ("control", "window", "control2", "unfocused")
     ) -> None:
-        """Run the phases ``labels``, ``control`` first."""
+        """Run the phases ``labels``, ``control`` first, after one that does
+        not count."""
         self.report["phases"] = {}
         # With the volume mounted: what is written on it is not the decoy's.
         self.mount_targets = self.machine.succeed("findmnt -rno TARGET").split()
@@ -1508,6 +1509,15 @@ class Trace:
             seconds = [self.second_konsole() for _ in range(2)]
             self.report["second_konsole"] = seconds
             print(f"FINDING: a second Konsole changes at first, then: {seconds}")
+        # A control in full that is compared with nothing. On Debian GNOME Shell
+        # compiles one more shader at the full minute of the first phase that
+        # has a window open then, whosever window it is, although the windows
+        # of the warm-up stayed open over full minutes too. In a control it
+        # could hide what NAILS' window compiles.
+        first = self.phase("rehearsal", self.control_action)
+        compiled = [path for path in first["changes"] if SHADERS in path]
+        self.report["rehearsal_shaders"] = compiled
+        print(f"FINDING: shaders the rehearsal compiled: {compiled}")
         for label in labels:
             action = actions[label]
             self._running(label)
