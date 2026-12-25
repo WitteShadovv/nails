@@ -2,8 +2,9 @@
 
 NAILS has a window for people who don't want to type every command. It is in the `gui/`
 folder of the 0.4.0 archive, and `nails gui` opens it. For now it opens only in a hidden
-session and not on the decoy ([why](#opening-the-window)). The automated tests do not yet
-run it through an entry on a desktop image.
+session and not on the decoy ([why](#opening-the-window)). An automated test clicks Enter
+by Restart on a NixOS desktop with GNOME and arrives in the hidden system. It ends there
+and does not open the window in the hidden session.
 
 Every action goes to a root helper (`nails helper --stdio`), which runs the same code as
 the command line. The window only shows what the helper answers.
