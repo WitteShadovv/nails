@@ -38,7 +38,7 @@ class DocumentedStatusTest(unittest.TestCase):
 
 class InputsTest(unittest.TestCase):
     def test_every_flag_lands_in_its_own_field(self) -> None:
-        flags = ("traffic", "session", "off", "nvme", "expiry", "crash")
+        flags = ("traffic", "session", "off", "nvme", "expiry", "crash", "multipath")
         text = {
             "cell": "c",
             "qemu": "q",
@@ -163,6 +163,59 @@ class HiddenNvmeTest(unittest.TestCase):
             path = Path(tmp) / "inputs.json"
             path.write_text(json.dumps(alone), encoding="utf-8")
             self.assertTrue(Inputs.load(path).traces_nvme())
+
+
+class MultipathTest(unittest.TestCase):
+    """A decoy and its volume on an NVMe drive with native multipath."""
+
+    PATH = "1\nno number\n/sys/devices/virtual/nvme-subsystem/nvme-subsys0/nvme0n1\n"
+
+    def test_the_flow_disk_is_a_namespace_of_a_controller_in_a_subsystem(self) -> None:
+        raw = dict(RaidDiskTest.RAW, multipath=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            inputs = Inputs.load(path)
+        command = flow.start_command(inputs, Path("/d"), Path("/v"), None, None)
+        self.assertIn("subsys=subsys0", command)
+        self.assertIn(f"nvme-ns,drive={flow.DISK},bus=flowctl", command)
+        self.assertNotIn("virtio-blk-pci", command)
+
+    def judge(self, path: str, said: str) -> list[str]:
+        class Machine:
+            def succeed(self, _: str) -> str:
+                return path
+
+            def execute(self, _: str) -> tuple[int, str]:
+                return 0, said
+
+            def log(self, _: str) -> None:
+                pass
+
+        return flow._multipath_decoy(Machine())
+
+    def test_the_decoy_must_show_the_hidden_path_and_pass_check(self) -> None:
+        ready = "Ready: every check passed"
+        self.assertEqual(self.judge(self.PATH, ready), [])
+        self.assertIn("check was", self.judge(self.PATH, "refused (iommu-off)")[0])
+        plain = "0\n/sys/devices/pci0000:00/0000:00:04.0/nvme/nvme0/nvme0n1\n"
+        self.assertIn("no native multipath", self.judge(plain, ready)[0])
+
+    def test_a_node_that_opens_in_the_session_is_red(self) -> None:
+        class Machine:
+            def succeed(self, _: str) -> str:
+                return "1\n"
+
+            def execute(self, command: str) -> tuple[int, str]:
+                if "/dev/ng0n1" in command:
+                    return 0, ""
+                return 1, "head: cannot open: Operation not permitted\n"
+
+            def log(self, _: str) -> None:
+                pass
+
+        [failure] = flow._multipath_session(Machine())
+        self.assertIn("/dev/ng0n1", failure)
 
 
 if __name__ == "__main__":

@@ -54,11 +54,6 @@ pub fn parse(text: &str) -> io::Result<Majors> {
     Ok(Majors { char: section(chars)?, block: section(blocks)? })
 }
 
-/// Read the running kernel's `/proc/devices`.
-pub fn read() -> io::Result<Majors> {
-    parse(&std::fs::read_to_string("/proc/devices")?)
-}
-
 #[cfg(test)]
 #[path = "devices_tests.rs"]
 pub(crate) mod tests;
