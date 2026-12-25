@@ -266,7 +266,7 @@ A volume that an earlier preview set up holds the program as `nails-kexec`.
 It also refuses a volume whose `/usr/local/sbin/nails` is another build than the
 program you run.
 On NixOS `init` replaces the old link and the old file. For a copied system,
-[kexec-install.md](kexec-install.md#after-an-update) has the commands.
+[kexec-install.md](kexec-install.md#a-new-release) has the commands.
 
 ### How `init` runs Nix
 
@@ -1809,7 +1809,9 @@ refuse. These cells run on NixOS only.
   in the session with the password given to `init --clone`. The Debian tests,
   `kexec-clone-u2404`, `kexec-clone-u2604`, `kexec-clone-arch-deactivate` and
   `kexec-clone-f44-deactivate` end the session with `sudo /nails deactivate` from
-  that account. `kexec-clone-u2604-sb` uses `sudo /nails emergency`. The two tests
+  that account. So do the three sessions of `kexec-clone-f44-update`, between which
+  `update` brings a later version onto the volume and `update --undo` takes it back.
+  `kexec-clone-u2604-sb` uses `sudo /nails emergency`. The two tests
   of the quick endings end it by those.
 - `kexec-clone-d13-posture` is the Debian cell with power-profiles-daemon and
   UPower on the decoy. In the session it checks the posture. The vendor and

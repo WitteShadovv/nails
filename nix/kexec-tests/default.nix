@@ -16,8 +16,10 @@
   init ? null,
   kexec ? null,
   # The release archive (`archive`, a path) and the name of the directory it
-  # holds (`name`): the init cells set their volume up from it.
+  # holds (`name`): the init and update cells set their volume up from it.
   release ? null,
+  # A later version of both programs and minisign, for the update cells.
+  update-test ? null,
   # A desktop for the hidden system (hidden-system.nix), and how many sectors
   # the disk "whole" then has: a desktop does not fit into the layout's 4 GiB.
   desktop ? null,
@@ -121,6 +123,8 @@ let
           lane
           decoys
           python
+          release
+          update-test
           ;
       }
       # The init cells: the real `init`, then a session of what it installed.
@@ -265,5 +269,6 @@ in
     python
     fence
     smoke
+    update-test
     ;
 }

@@ -230,6 +230,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-u2 | LTS | as U1 with the USB disk on Bulk-Only Transport (`usb-storage`); QEMU's SCSI trace (`scsi_req_parsed`) must show START STOP UNIT as the USB disk's last command, the stop sd sends when the hidden system's udev rule sets `manage_shutdown` (`hidden-module.nix`) |
 | kexec-flow-a1 | LTS | as U1 with the volume on a SATA disk on AHCI, and an empty SATA decoy disk on the controller's second port: QEMU's trace (`ide_bus_exec_cmd`, `py/nails_kexec/standby.py`) must show that both disks' last command of the entry is STANDBY IMMEDIATE (0xE0), so neither counts an unsafe shutdown, and the decoy disk takes no write |
 | kexec-flow-n2 | LTS | the volume on an NVMe drive of its own beside the cell's empty NVMe drive (as N1): the entry lists the empty drive's PCI function as `nobind`, nails-init keeps it from the NVMe driver with `driver_override`, and the session arrives with one NVMe controller bound (nails-init's invariant 9 powers off otherwise). The window judges the empty drive like every other: no write. QEMU's NVMe trace names no drive, so this cell does not count its commands |
+| kexec-flow-r1 | LTS | the update cell (below): the volume's programs go to a later version and back over three entries, and no session writes anything outside the data area |
 | kexec-init-n1 | LTS | the init cell (below): the real `nails init` as root in the decoy installs the operator's configuration onto an empty volume, refuses the decoy's password and two that differ, builds exactly the system the host expects, names the jobs it turns off, writes nothing on the decoy's disks beyond an idle decoy, and that system boots in the session, where the hidden password opens both accounts, the decoy's opens none, and neither the backup nor the cron job runs |
 
 The init cell (`kexec-init-n1`, marked `init` in `cells.json`,
@@ -253,6 +254,20 @@ backup's timer (`services.restic.backups`) nor the cron job left its marker, and
 The decoy sends a DHCP release at the entry as it does at the power-off that ends
 the first boot, by QEMU's record of the network.
 `activate`'s own `decoy-down` phase is the flow cells' to judge.
+
+The update cell (`kexec-flow-r1`, marked `update` in `cells.json`,
+`py/nails_kexec/update_cell.py`) runs the release's own programs with a key
+made for the test in place of a comment line of their key file
+(`py/nails_kexec/update_files.py`). The later version is the same source with
+another version number (`update-test` in `flake.nix`). The first session refuses
+an archive with changed bytes and lays the later version ready with
+`update --from`. Before the second entry the test makes the first two renames
+of the update by hand and fills the volume, and `check` must finish the
+update. `status` in the session names the later version, and `update --undo`
+there lays the first one ready again. The third entry runs that one. The
+distribution cell `kexec-clone-f44-update` does the same on Fedora with the
+window's folder, and undoes the update on the decoy. There the programs and the
+window must have the labels SELinux's policy gives them.
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off

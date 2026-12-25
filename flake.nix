@@ -471,6 +471,28 @@
         table = import ./nix/distro-tests/images.nix { inherit pkgs; };
       };
 
+      # What the update cells need beside the release archive: the two programs
+      # as a later version, and minisign for the test's own key. The programs
+      # differ from the release's in their version alone.
+      update-test =
+        let
+          version = "99.0.0";
+          later =
+            package:
+            package.overrideAttrs {
+              postConfigure = ''
+                sed -i 's/^version = "${workspaceVersion}"$/version = "${version}"/' Cargo.toml
+                sed -i '/^name = "nails-/{n;s/^version = .*/version = "${version}"/}' Cargo.lock
+              '';
+            };
+        in
+        pkgs.linkFarm "nails-update-test" {
+          nails = "${later nails}/bin/nails";
+          nails-init = "${later nails-init}/bin/nails-init";
+          minisign = "${pkgs.minisign}/bin/minisign";
+          version = pkgs.writeText "version" "${version}\n";
+        };
+
       # The kexec harness, the VM tests of the entry: its cells boot the
       # packaged nails-init, the static build above, and the flow and clone
       # cells run the entry program beside it.
@@ -478,7 +500,8 @@
         inherit pkgs nixpkgs;
         init = nails-init;
         kexec = nails;
-        # The init cell sets its volume up from the release archive.
+        inherit update-test;
+        # The init and update cells set their volume up from the release archive.
         release = {
           name = releaseName;
           archive = "${nails-release}/${releaseArchiveName}";

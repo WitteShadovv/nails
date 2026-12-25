@@ -10,12 +10,16 @@
 # after a boot that powers off as usual with none. A cell marked `crash`
 # crashes the decoy twice more at its end, as an `off` cell does. Both name in
 # `pstore_switch` whether their decoy's kernel lets efi_pstore be switched off.
+# A cell marked `update` updates the volume's programs and goes back
+# (`update_cell.py`), with two versions signed by a key of its own.
 # `decoy` names the decoy (default.nix's `decoys`), the LTS one without it.
 {
   pkgs,
   lane,
   decoys,
   python,
+  release,
+  update-test,
 }:
 let
   inherit (pkgs) lib;
@@ -69,11 +73,21 @@ let
       nodes = { };
       globalTimeout = 2400;
       extraPythonPackages = python;
-      testScript = ''
-        from pathlib import Path
-        from nails_kexec import flow
-        flow.run(create_machine, flow.Inputs.load(Path("${inputs}")))
-      '';
+      # The driver's build refuses an import that a script does not use.
+      testScript =
+        if flow.update or false then
+          ''
+            from pathlib import Path
+            from nails_kexec import flow, update_cell
+            inputs = flow.Inputs.load(Path("${inputs}"))
+            update_cell.run(create_machine, inputs, Path("${release.archive}"), Path("${update-test}"))
+          ''
+        else
+          ''
+            from pathlib import Path
+            from nails_kexec import flow
+            flow.run(create_machine, flow.Inputs.load(Path("${inputs}")))
+          '';
     };
 in
 lib.mapAttrs test (lib.filterAttrs (_: flow: !(flow.init or false)) (lane.flows or { }))

@@ -390,9 +390,15 @@ jobs:
           [ "${#archive[@]}" = 1 ] || { echo "::error::Not one release archive: ${archive[*]}"; exit 1; }
           # A distribution cell's job holds that cell alone (ci/kexec.py).
           read -ra cells <<< "$CELLS"
+          later=()
+          if [[ "$CELLS" == *-update* ]]; then
+            nix build -L .#legacyPackages.x86_64-linux.kexec.update-test \
+              -o "$RUNNER_TEMP/later" --option accept-flake-config false
+            later=(--later "$RUNNER_TEMP/later")
+          fi
           for cell in "${cells[@]}"; do
             python3 -m ci.kexec_distro run "$cell" --archive "${archive[0]}" \
-              --work "$RUNNER_TEMP/kexec-logs/$cell"
+              --work "$RUNNER_TEMP/kexec-logs/$cell" "${later[@]}"
           done
 
       # A window cell is a host driver (nix/window-tests), run outside the

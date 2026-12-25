@@ -59,7 +59,8 @@ restarted into a newer kernel the copy has no modules for,
 ``kernel-modules``) and the LOAD_KEXEC cell (``load-kexec``, EN-3). The
 checks cell clones and enters nothing: it runs
 ``check``, ``activate`` and ``verify`` on a decoy with faults and leftovers
-(``ci/kexec_decoy.py``).
+(``ci/kexec_decoy.py``). A cell marked ``update`` enters three times and
+updates the volume's programs in between (``ci/kexec_update.py``).
 
 Every cell that enters also compares the firmware's variable store before
 ``activate`` with the one after the session's power-off: not one byte may
@@ -97,7 +98,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from ci import kexec_calamares, kexec_decoy
+from ci import kexec_calamares, kexec_decoy, kexec_update
 
 #: Makes the decoy's card one of ifupdown's ``allow-hotplug`` cards, which
 #: Debian's installer writes: ``ifup@<card>.service`` is bound to the device,
@@ -256,6 +257,15 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
     },
+    # The volume's programs go to a later version and back (ci/kexec_update.py).
+    "kexec-clone-f44-update": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        "update": True,
+    },
     "kexec-clone-f45": {
         "index": FEDORA.format(45),
         "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
@@ -412,6 +422,8 @@ SPEC_KEYS = {
     "atimes",
     # The decoy is installed encrypted, as Calamares does it on Debian.
     "calamares",
+    # Two more entries: a later version, then back (:func:`update_and_back`).
+    "update",
     # `check`, then the entry, by the page's daily line (:func:`daily_line`).
     "daily",
     # The session runs `config` and `verify` too.
@@ -690,6 +702,8 @@ if [ -e /etc/cell-verbs ]; then
   done
   out status-finished=$(grep -c "^This session's start finished " /run/cell-status)
 fi
+# A cell's own part, from its volume.
+if [ -e /etc/cell-run ]; then . /etc/cell-run; fi
 # For the forensic oracle's images: what the session writes on its own disk
 # and the decoy's image must not hold.
 if [ -e /etc/cell-images ]; then
@@ -2218,15 +2232,17 @@ def verdict(
     return wrong
 
 
-def unpack_command(archive: str) -> str:
+def unpack_command(archive: str, window: bool = False) -> str:
     """The guest's command that puts the two programs of the release archive
-    at ``MNT``/release.tar.gz, named ``archive``, at the volume's top."""
+    at ``MNT``/release.tar.gz, named ``archive``, at the volume's top, and the
+    ``window``'s folder where that is asked for."""
     directory = archive.removesuffix(".tar.gz")
     if directory == archive or not re.fullmatch(r"nails-[0-9A-Za-z._-]+", directory):
         raise CellFailed(f"{archive} is no release archive's name")
     return (
         f"set -e; tar -xzf {MNT}/release.tar.gz -C {MNT} --strip-components=1 "
-        f"{directory}/nails {directory}/nails-init; rm {MNT}/release.tar.gz; "
+        f"{directory}/nails {directory}/nails-init"
+        f"{f' {directory}/gui' if window else ''}; rm {MNT}/release.tar.gz; "
         f'test "$(stat -c %u:%g:%a {MNT}/nails {MNT}/nails-init | sort -u)" = 0:0:755'
     )
 
@@ -2463,9 +2479,91 @@ def take_images(vm: VM, qmp: Qmp, images: Path, whole: bool) -> Qmp:
     return qmp
 
 
-def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> None:
+def lay_update(vm: VM, files: Any) -> None:
+    """Put the later archive of ``files`` on the volume, with its signature
+    and a changed copy, and what the first session does with them."""
+    at = f"{MNT}{kexec_update.ARCHIVE}"
+    vm.put(files.update.read_bytes(), at)
+    vm.put(Path(f"{files.update}.minisig").read_bytes(), f"{at}.minisig")
+    vm.must(harness("update_files").changed(at, f"{MNT}{kexec_update.CHANGED}"))
+    script = kexec_update.LAY + kexec_update.TOLD
+    vm.must(f"cat > {kexec_update.RUN}; sync", stdin=script)
+
+
+def update_and_back(
+    vm: VM, spec: Mapping[str, object], files: Any, decoy: Mapping[str, str]
+) -> None:
+    """The update cell's boots after its first session: ``check`` puts the
+    later version in place, and then ``update --undo`` the first one. Each is
+    entered and judged as the first session was."""
+    for command, version, window in (
+        (kexec_update.CHECK, files.later, "later"),
+        (kexec_update.UNDO, files.own, "own"),
+    ):
+        qmp = start_again(vm, clock=ZONE)
+        vm.must(OPEN)
+        eject_seed(vm, qmp)
+        vm.must("dmesg -n 8")
+        vm.must(f"cat > {kexec_update.RUN}; sync", stdin=kexec_update.TOLD)
+        done = vm.ssh(command, timeout=600)
+        log(command, str(done.returncode), done.stdout.strip())
+        wrong = kexec_update.decoy_wrong(done, command, version)
+        if wrong:
+            raise CellFailed("; ".join(wrong))
+        found = enter(vm, qmp)
+        log("probe", json.dumps(found))
+        wrong = (
+            verdict(found, wants(dict(spec), dict(decoy)))
+            + selinux_wrong(found, spec["denials"])  # type: ignore[arg-type]
+            + kexec_update.wrong(found, kexec_update.wants(version, window, False))
+        )
+        if wrong:
+            raise CellFailed(f"the session of {version}: " + "; ".join(wrong))
+
+
+def enter(vm: VM, qmp: Qmp) -> dict[str, list[str]]:
+    """Enter with the volume open, wait until the session has powered off and
+    end QEMU: what the probe told."""
+    started = len(vm.lines)
+    line = (
+        f"echo yes | systemd-run --scope --quiet {MNT}/nails activate; "
+        "echo activate-ended=$?"
+    )
+    vm.ssh(
+        f"nohup sh -c {shlex.quote(line)} > /run/activate.log 2>&1 < /dev/null &",
+        timeout=60,
+    )
+    end = time.time() + 1800
+    while qmp.call("query-status").get("status") != "shutdown":  # type: ignore[attr-defined]
+        if vm.wait_exit(5) is not None or time.time() > end:
+            raise CellFailed("the session did not power off")
+        if any("PROBE begin" in line for line in vm.lines[started:]):
+            continue
+        try:
+            said = vm.ssh(READ_LOG, timeout=20).stdout
+        except subprocess.TimeoutExpired:
+            continue
+        if stuck := entry_wrong(said, 0):
+            raise CellFailed(stuck)
+    quit_qemu(vm, qmp)
+    return probe_results(vm.lines[started:])
+
+
+def cell(
+    name: str,
+    archive: Path,
+    work: Path,
+    images: Path | None = None,
+    later: Path | None = None,
+) -> None:
     spec = DISTROS[name]
     work.mkdir(parents=True, exist_ok=True)
+    files = None
+    if spec.get("update"):
+        if later is None:
+            raise CellFailed("an update cell needs --later")
+        files = harness("update_files").make(archive, later, work / "update")
+        archive = files.release
     image = work / "base.qcow2"
     if spec.get("desktop"):
         fetch_desktop(str(spec["desktop"]), image)
@@ -2617,7 +2715,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         run(["sha256sum", str(archive)], capture_output=True).stdout.split()[0],
     )
     vm.put(archive.read_bytes(), f"{MNT}/release.tar.gz")
-    vm.must(unpack_command(archive.name))
+    vm.must(unpack_command(archive.name, window=files is not None))
     if spec.get("collector"):
         collector(vm)
     if spec.get("ubuntu"):
@@ -2717,6 +2815,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         f"set -e; mkdir -p {MNT}/etc/nails; "
         f"echo accept-visible-header >> {MNT}/etc/nails/kexec.conf; sync"
     )
+    if files:
+        lay_update(vm, files)
     if spec.get("setup"):
         vm.must(str(spec["setup"]))
     if spec.get("upgrade"):
@@ -2906,10 +3006,20 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             else []
         )
         + (["no session data"] if images and "session-data" not in found else [])
+        + (
+            kexec_update.wrong(
+                found, kexec_update.wants(files.own, "own", True) | kexec_update.LAID
+            )
+            if files
+            else []
+        )
         + (aged.wrong if aged else [])
     )
     if wrong:
         raise CellFailed("; ".join(wrong))
+    if files:
+        known = {key: decoy[key] for key in ("release", "hostkey")}
+        update_and_back(vm, spec, files, known)
     if spec.get("calamares"):
         # And back: the decoy starts as before, its files as it left them.
         qmp = start_again(vm, clock=ZONE)
@@ -3119,9 +3229,14 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument(
         "--images", type=Path, help="keep the decoy's images here for the oracle"
     )
+    runner.add_argument(
+        "--later",
+        type=Path,
+        help="a later version for an update cell (legacyPackages' kexec.update-test)",
+    )
     args = parser.parse_args(argv)
     try:
-        cell(args.cell, args.archive, args.work, args.images)
+        cell(args.cell, args.archive, args.work, args.images, args.later)
     except (CellFailed, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         log("FAIL", args.cell, e)
         return 1
@@ -3130,6 +3245,7 @@ def main(argv: list[str] | None = None) -> int:
         for pattern in ("*.qcow2", "*.fd", "*.iso", "id", "id.pub"):
             for path in args.work.glob(pattern):
                 path.unlink()
+        shutil.rmtree(args.work / "update", ignore_errors=True)
     log("PASS", args.cell)
     return 0
 
