@@ -161,6 +161,8 @@ class StubMachine:
         #: What changed in a phase beside LISTING, by the phase.
         self.changes: dict[str, str] = {}
         self.timers = {"system": ["fwupd-refresh.timer"], "session": ["clean.timer"]}
+        #: GNOME Shell's file of the programs in use, before and after the phases.
+        self.in_use = {False: "", True: ""}
         #: The access time of what Konsole's name has read once one opened.
         self.konsole_read = 5
 
@@ -237,6 +239,9 @@ class StubMachine:
             return 0, self.saved if saves else self.saved_anyway
         if "xargs -0r grep -aHioE" in command:
             return 0, self.kept
+        if command.endswith("application_state 2>/dev/null || :'"):
+            over = any("control2-aged.json" in c for c in self.commands)
+            return 0, self.in_use[over]
         if command.startswith("grep tried"):
             readable = int(any("chmod 0755" in c for c in self.commands))
             return 0, f"tried 9 attached {readable} pipes {readable}\n"
@@ -934,6 +939,38 @@ class TraceTest(unittest.TestCase):
                 read = next(n for n, c in enumerate(commands) if own in c)
                 self.assertTrue(aged < read < cursor, (aged, read, cursor))
         self.assertTrue(any(c.startswith("for own in ") for c in commands))
+
+    def _gnome_phases(self) -> None:
+        self.trace.focus = "gnome"
+        self.trace.login()
+        self.trace.gate()
+        with mock.patch.object(self.trace, "_focus"):
+            self.trace.run_phases()
+
+    def test_the_shell_saves_what_the_warm_up_closed_before_the_phases(self) -> None:
+        self._gnome_phases()
+        commands = self.machine.commands
+        waits = [n for n, c in enumerate(commands) if "application_state -nt" in c]
+        self.assertEqual(len(waits), 1)
+        self.assertIn("seq 305", commands[waits[0]])
+        rehearsed = next(n for n, c in enumerate(commands) if "rehearsal-aged" in c)
+        warmed = [n for n, c in enumerate(commands[:rehearsed]) if c[:5] == "kill "]
+        self.assertTrue(warmed[-1] < waits[0] < rehearsed)
+
+    def test_a_program_the_shell_saved_a_use_of_in_the_phases_fails(self) -> None:
+        line = '<application id="{}.desktop" score="1" last-seen="2"/>\n'
+        old, new = line.format("org.old"), line.format("session")
+        for after, clean in ((old, True), (old + new, False)):
+            with self.subTest(clean=clean):
+                self.setUp()
+                self.machine.in_use = {False: old, True: after}
+                self._gnome_phases()
+                self.trace.analyse()
+                if clean:
+                    self.trace.verdict()
+                    continue
+                with self.assertRaisesRegex(AssertionError, "session.desktop"):
+                    self.trace.verdict()
 
     def test_a_full_minute_passes_between_the_aging_and_the_reference(self) -> None:
         self.trace.login()

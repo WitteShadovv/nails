@@ -154,6 +154,11 @@ SETTLE_SECONDS = 30
 #: How long after a full minute what the desktop does at each one is done.
 #: Plasma's reminders read the machine's id then, for example.
 MINUTE_SECONDS = 5
+#: Where GNOME Shell keeps which programs were in use, below the home. It saves
+#: that so many seconds after the first window lost the focus since the last
+#: time (SAVE_APPS_TIMEOUT_SECONDS in its src/shell-app-usage.c).
+SHELL_USE = ".local/share/gnome-shell/application_state"
+SHELL_USE_SECONDS = 300
 #: How often the ordinary window opens and closes before the phases, at least
 #: and at most. The desktop compiles what it draws an opening and a closing
 #: window with at the first of each and keeps it in Mesa's cache on the disk.
@@ -1509,6 +1514,31 @@ class Trace:
             if status != 0:
                 absent.append(f"{label}: {pattern}")
 
+    def _settle_shell(self) -> None:
+        """Wait until GNOME Shell has saved the use of what the warm-up closed.
+        Else it depended on how long that took whether the next save, which a
+        window of any kind sets off, fell into the controls or into the
+        window's phase alone. When the time is over none is left to come."""
+        if self.focus != "gnome":
+            return
+        mark = f"{self.work}/warmed"
+        self.machine.succeed(
+            self.quiet(
+                f"touch {mark}; for _ in $(seq {SHELL_USE_SECONDS + MINUTE_SECONDS});"
+                f" do test /home/{self.user}/{SHELL_USE} -nt {mark} && break;"
+                " sleep 1; done"
+            )
+        )
+
+    def _programs_in_use(self) -> set[str]:
+        """The programs GNOME Shell saved a use of."""
+        if self.focus != "gnome":
+            return set()
+        said = self.machine.succeed(
+            self.quiet(f"cat /home/{self.user}/{SHELL_USE} 2>/dev/null || :")
+        )
+        return set(re.findall(r'<application id="([^"]*)"', said))
+
     def run_phases(
         self, labels: Iterable[str] = ("control", "window", "control2", "unfocused")
     ) -> None:
@@ -1540,6 +1570,8 @@ class Trace:
             seconds = [self.second_konsole() for _ in range(2)]
             self.report["second_konsole"] = seconds
             print(f"FINDING: a second Konsole changes at first, then: {seconds}")
+        self._settle_shell()
+        in_use = self._programs_in_use()
         # A control in full that is compared with nothing. On Debian GNOME Shell
         # compiled one more shader at the full minute of the first phase that
         # had a window open then, whosever window it was, when the warm-up
@@ -1559,6 +1591,12 @@ class Trace:
             self.report["phases"][label] = self._told(self.phases[label])
             self.keep()
         self.report["window_group_entries"] = sorted(self._group_entries() - grouped)
+        # The save after the window's phase falls into the second control, so
+        # its content counts and not its time. No phase opens another program.
+        now = self._programs_in_use()
+        self.report["programs_in_use"] = sorted(now)
+        self.report["new_programs_in_use"] = sorted(now - in_use)
+        print(f"FINDING: programs GNOME Shell saved a use of: {sorted(now)}")
 
     @staticmethod
     def _told(phase: dict[str, Any]) -> dict[str, Any]:
@@ -2148,6 +2186,7 @@ class Trace:
             ),
             "resource use that stands out in the journal": r["window_use_stands_out"],
             "entries of the window's group": r["window_group_entries"],
+            "programs GNOME Shell saved a use of": r["new_programs_in_use"],
             "session bus calls": r["window_unexplained_calls"],
             "system bus messages from the window": r["window_system_bus"],
             "bus messages from the helper": r["helper_bus"],
