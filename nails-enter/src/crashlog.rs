@@ -9,8 +9,9 @@
 //! pstore is muted on every kernel: its one superblock is configured with
 //! `kmsg_bytes=0` (reconfigured where it is mounted at `/sys/fs/pstore`,
 //! made unmounted otherwise), so a crash dump writes no byte, and the
-//! value is read back. Where efi_pstore has its `pstore_disable` switch,
-//! it is set and read back. Then the backend must be none (by name too), efi_pstore
+//! value is read back. Where efi_pstore has its `pstore_disable` switch and
+//! the kernel lets it be set, it is set and read back. Since Linux 6.18.69
+//! and 7.3.10 the kernel does not, and the size alone mutes efi_pstore. Then the backend must be none (by name too), efi_pstore
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
 //! backend refuse, as does an ACPI ERST table without `erst_disable`, an
@@ -51,6 +52,12 @@ fn refused(text: &str) -> Refusal {
     Refusal::new("crash-collector", text)
 }
 
+/// The refusal for a store that [`mute`], or [`trial`] before it, could not
+/// reach or set: `e` names the step.
+pub fn not_muted(e: &io::Error) -> Refusal {
+    refused(&format!("the crash store did not take the mute: {e}"))
+}
+
 /// Refuse unless the facts show no crash report can be stored; on a kernel
 /// tainted by a warning alone, the note to print.
 pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
@@ -84,10 +91,20 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
 /// `proc` (`/sys`, `/proc`; nails-sys's `crash_store::mute`), then read
 /// the facts back.
 pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
-    Ok(Facts {
-        store: crash_store::mute(sys, proc)?,
-        tainted: std::fs::read_to_string(proc.join("sys/kernel/tainted"))?,
-    })
+    with_taint(crash_store::mute(sys, proc)?, proc)
+}
+
+/// [`mute`] up to its writes, which it does not make (nails-sys's
+/// `crash_store::trial`): the facts as they are now.
+pub fn trial(sys: &Path, proc: &Path) -> io::Result<Facts> {
+    with_taint(crash_store::trial(sys, proc)?, proc)
+}
+
+fn with_taint(store: crash_store::Facts, proc: &Path) -> io::Result<Facts> {
+    let path = proc.join("sys/kernel/tainted");
+    let tainted = std::fs::read_to_string(&path)
+        .map_err(|e| io::Error::new(e.kind(), format!("reading {}: {e}", path.display())))?;
+    Ok(Facts { store, tainted })
 }
 
 #[cfg(test)]

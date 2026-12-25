@@ -15,13 +15,23 @@
 //! otherwise), so a dump writes no byte to any backend. The value is
 //! pstore's own and outlives every later mount of it, which takes the value
 //! it finds unless it names another. Where `efi_pstore` has its
-//! `pstore_disable` switch, [`mute`] sets it too (from Linux 6.12 on that
-//! unregisters the backend). Each step reads its fact first and writes only
-//! when the fact is not yet what the mute wants: a kernel built with
-//! `CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE` shows the switch read-only and
-//! already `Y`, and a write there fails although nothing is left to do.
-//! Where the fact is not yet set, a write that fails is still an error. Then
-//! it reads the facts back.
+//! `pstore_disable` switch and the kernel lets it be set, [`mute`] sets it
+//! too (from Linux 6.12 on that unregisters the backend). Each step reads its
+//! fact first and writes only when the fact is not yet what the mute wants.
+//! Where the fact is not yet set, a write that fails is an error that names
+//! the step. Then it reads the facts back. [`trial`] makes the same steps up
+//! to the write and changes nothing.
+//!
+//! Linux 6.18.69, 7.3.10 and 7.4 made the switch read-only (mode 0444), and
+//! kernels with `CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE` had it so before,
+//! already `Y`. A switch without a write bit ([`Facts::efi_fixed`]) is not
+//! written, whatever it reads, and the mute then rests on `kmsg_bytes`:
+//! `pstore_dump` (`fs/pstore/platform.c`) calls the backend's write only
+//! inside `while (total < remaining)`, with `remaining` read from
+//! `kmsg_bytes`, so at 0 it is never called. The switch speaks for
+//! `efi_pstore` alone, which keeps dumps only (`PSTORE_FLAGS_DMESG`), and it
+//! reads `N` as well where that backend never registered, so the backend's
+//! name is judged and not the switch.
 //!
 //! [`keeps`] says what could still keep a report: a mute that did not read
 //! back, and the backends the mute does not reach. `efi_pstore` keeps dumps
@@ -69,7 +79,7 @@
 
 use rustix::mount::{FsOpenFlags, FsPickFlags};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// pstore's superblock magic (`PSTOREFS_MAGIC`).
 const PSTOREFS_MAGIC: i64 = 0x6165_676c;
@@ -85,6 +95,8 @@ pub struct Facts {
     pub console_size: Option<String>,
     /// `efi_pstore`'s `pstore_disable`, `None` without the switch.
     pub efi_disable: Option<String>,
+    /// That switch has no write bit: the kernel lets nobody set it.
+    pub efi_fixed: bool,
     /// The firmware has an ACPI ERST table and the running kernel was not
     /// booted with `erst_disable`.
     pub erst_open: bool,
@@ -133,7 +145,7 @@ pub const HYPERV_REFUSAL: &str = "this system runs under Hyper-V, which takes a 
 pub enum Keeps {
     /// pstore's `kmsg_bytes` does not read 0, so a dump would write.
     Unmuted,
-    /// `efi_pstore`'s `pstore_disable` does not read `Y`.
+    /// `efi_pstore`'s `pstore_disable` can be set and does not read `Y`.
     EfiOn,
     /// `ramoops` keeps a console region, which a warm reboot keeps.
     RamoopsConsole,
@@ -187,8 +199,8 @@ fn past_pstore(facts: &Facts) -> Option<Keeps> {
 
 /// What could keep a crash report, from the facts [`mute`] read back: what
 /// writes past pstore ([`past_pstore`]); else nothing without pstore;
-/// otherwise `kmsg_bytes` must read 0 and `pstore_disable`, where it
-/// exists, `Y`, and then the backend decides ([`backend_keeps`]).
+/// otherwise `kmsg_bytes` must read 0 and `pstore_disable`, where it can be
+/// set, `Y`, and then the backend decides ([`backend_keeps`]).
 pub fn keeps(facts: &Facts) -> Option<Keeps> {
     // These are written past pstore: asked before anything of pstore's.
     if let Some(kept) = past_pstore(facts) {
@@ -198,11 +210,11 @@ pub fn keeps(facts: &Facts) -> Option<Keeps> {
     if facts.kmsg_bytes.as_deref().map(str::trim) != Some("0") {
         return Some(Keeps::Unmuted);
     }
-    if facts
+    let on = facts
         .efi_disable
         .as_deref()
-        .is_some_and(|value| value.trim() != "Y")
-    {
+        .is_some_and(|v| v.trim() != "Y");
+    if on && !facts.efi_fixed {
         return Some(Keeps::EfiOn);
     }
     backend_keeps(facts)
@@ -217,12 +229,13 @@ const FACT_MAX: u64 = 64 * 1024;
 /// read to its end.
 fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     use std::io::Read;
+    let name = format!("reading {}", path.display());
     let file = match std::fs::File::open(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        open => open?,
+        open => step(&name, open)?,
     };
     let mut bytes = Vec::new();
-    file.take(FACT_MAX + 1).read_to_end(&mut bytes)?;
+    step(&name, file.take(FACT_MAX + 1).read_to_end(&mut bytes))?;
     if bytes.len() as u64 > FACT_MAX {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -377,6 +390,24 @@ fn hyperv(sys: &Path, proc: &Path) -> io::Result<bool> {
         || sys.join("bus/vmbus").try_exists()?)
 }
 
+/// `efi_pstore`'s `pstore_disable` below the sysfs at `sys`.
+fn efi_switch(sys: &Path) -> PathBuf {
+    sys.join("module/efi_pstore/parameters/pstore_disable")
+}
+
+/// Whether the file at `path` is there without any write bit. The mode says
+/// it and no failed write does: root writes past the mode of an ordinary
+/// file, and a write can fail for another reason.
+// sysfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
+fn fixed(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        meta => Ok(meta?.permissions().mode() & 0o222 == 0),
+    }
+}
+
 /// The facts as they are, below the sysfs at `sys` (`/sys`) and the procfs
 /// at `proc` (`/proc`), muting nothing. A fact that is there but does not
 /// read is an error.
@@ -386,7 +417,8 @@ pub fn read(sys: &Path, proc: &Path) -> io::Result<Facts> {
         kmsg_bytes: read_text(&params.join("kmsg_bytes"))?,
         backend: read_text(&params.join("backend"))?,
         console_size: read_text(&sys.join("module/ramoops/parameters/console_size"))?,
-        efi_disable: read_text(&sys.join("module/efi_pstore/parameters/pstore_disable"))?,
+        efi_disable: read_text(&efi_switch(sys))?,
+        efi_fixed: fixed(&efi_switch(sys))?,
         erst_open: erst_open(sys, proc)?,
         ipmi_panic_op: read_text(&sys.join("module/ipmi_msghandler/parameters/panic_op"))?,
         mtdoops_dev: read_text(&sys.join("module/mtdoops/parameters/mtddev"))?,
@@ -396,37 +428,72 @@ pub fn read(sys: &Path, proc: &Path) -> io::Result<Facts> {
 
 /// Mute pstore and `efi_pstore` below the sysfs at `sys` (`/sys`), then read
 /// the facts back ([`read`]). A fact that already reads as muted is not
-/// written; one that does not and takes no write is an error.
+/// written, nor is a switch without a write bit. One that can be set and
+/// takes no write is an error that names it.
+pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
+    steps(sys, true)?;
+    read(sys, proc)
+}
+
+/// The steps of [`mute`] without a write: each opens what it would set and
+/// lets go of it, so a store that cannot be reached fails here as it would
+/// there. That pstore then takes the value shows only once it is set. The
+/// facts are those of the store as it is.
+pub fn trial(sys: &Path, proc: &Path) -> io::Result<Facts> {
+    steps(sys, false)?;
+    read(sys, proc)
+}
+
+/// `result` with the step `what` in front of its error.
+fn step<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
+    result.map_err(|e| io::Error::new(e.kind(), format!("{what}: {e}")))
+}
+
+/// The steps of [`mute`], or with no `write` those of [`trial`].
 // sysfs and efivarfs hold no automount points.
 #[allow(clippy::disallowed_methods)]
-pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
+fn steps(sys: &Path, write: bool) -> io::Result<()> {
+    use std::io::Write;
     let params = sys.join("module/pstore/parameters");
     let kmsg_muted =
         read_text(&params.join("kmsg_bytes"))?.is_some_and(|value| value.trim() == "0");
     if params.try_exists()? && !kmsg_muted {
-        let mount = sys.join("fs/pstore");
-        let mounted = match rustix::fs::statfs(&mount) {
-            Ok(fs) => fs.f_type == PSTOREFS_MAGIC,
-            Err(rustix::io::Errno::NOENT) => false,
-            Err(e) => return Err(e.into()),
-        };
-        let fs = if mounted {
-            rustix::mount::fspick(rustix::fs::CWD, &mount, FsPickFlags::FSPICK_CLOEXEC)?
-        } else {
-            rustix::mount::fsopen("pstore", FsOpenFlags::FSOPEN_CLOEXEC)?
-        };
-        rustix::mount::fsconfig_set_string(&fs, "kmsg_bytes", "0")?;
-        if mounted {
-            rustix::mount::fsconfig_reconfigure(&fs)?;
-        } else {
-            rustix::mount::fsconfig_create(&fs)?;
-        }
+        step("setting pstore's kmsg_bytes to 0", dump_size(sys, write))?;
     }
-    let efi = sys.join("module/efi_pstore/parameters/pstore_disable");
-    if read_text(&efi)?.is_some_and(|value| value.trim() != "Y") {
-        std::fs::write(&efi, "Y")?;
+    let efi = efi_switch(sys);
+    if read_text(&efi)?.is_some_and(|value| value.trim() != "Y") && !fixed(&efi)? {
+        let mut open = std::fs::OpenOptions::new();
+        let opened = open.write(true).truncate(write).open(&efi);
+        let set = opened.and_then(|mut file| if write { file.write_all(b"Y") } else { Ok(()) });
+        step("setting efi_pstore's pstore_disable to Y", set)?;
     }
-    read(sys, proc)
+    Ok(())
+}
+
+/// Set pstore's `kmsg_bytes` to 0 through its superblock, or with no `write`
+/// only open that.
+fn dump_size(sys: &Path, write: bool) -> io::Result<()> {
+    let mount = sys.join("fs/pstore");
+    let mounted = match rustix::fs::statfs(&mount) {
+        Ok(fs) => fs.f_type == PSTOREFS_MAGIC,
+        Err(rustix::io::Errno::NOENT) => false,
+        Err(e) => return Err(e.into()),
+    };
+    let fs = if mounted {
+        rustix::mount::fspick(rustix::fs::CWD, &mount, FsPickFlags::FSPICK_CLOEXEC)?
+    } else {
+        rustix::mount::fsopen("pstore", FsOpenFlags::FSOPEN_CLOEXEC)?
+    };
+    if !write {
+        return Ok(());
+    }
+    rustix::mount::fsconfig_set_string(&fs, "kmsg_bytes", "0")?;
+    if mounted {
+        rustix::mount::fsconfig_reconfigure(&fs)?;
+    } else {
+        rustix::mount::fsconfig_create(&fs)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

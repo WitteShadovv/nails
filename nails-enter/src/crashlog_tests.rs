@@ -110,10 +110,38 @@ fn the_firmware_store_is_switched_off_and_the_switch_read_back() {
 }
 
 #[test]
+fn the_trial_reads_the_same_facts_and_switches_nothing() {
+    let switch = "sys/module/efi_pstore/parameters/pstore_disable";
+    let dir = tree(&[(switch, "N\n")]);
+    let facts = trial(&dir.path().join("sys"), &dir.path().join("proc")).expect("read");
+    let expected =
+        crash_store::Facts { efi_disable: Some("N\n".into()), ..crash_store::Facts::default() };
+    assert_eq!(facts, clean(expected));
+    assert_eq!(std::fs::read_to_string(dir.path().join(switch)).expect("read"), "N\n");
+}
+
+#[test]
+fn a_switch_the_kernel_lets_nobody_set_counts_with_the_dump_size_at_0() {
+    let fixed = |kmsg: &str| {
+        judge(&clean(crash_store::Facts {
+            kmsg_bytes: Some(kmsg.into()),
+            efi_disable: Some("N\n".into()),
+            efi_fixed: true,
+            ..store("efi_pstore")
+        }))
+    };
+    assert_eq!(fixed("0\n"), Ok(None));
+    assert_eq!(fixed("10240\n").map_err(|r| r.id), Err("crash-collector"));
+}
+
+#[test]
 fn a_missing_taint_file_is_an_error_not_a_clean_kernel() {
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(dir.path().join("proc/sys/kernel")).expect("mkdir");
-    assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+    for run in [mute, trial] {
+        let err = run(&dir.path().join("sys"), &dir.path().join("proc")).expect_err("missing");
+        assert!(not_muted(&err).text.contains("sys/kernel/tainted"), "{err}");
+    }
     std::fs::create_dir(dir.path().join("proc/sys/kernel/tainted")).expect("a directory there");
     assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
 }

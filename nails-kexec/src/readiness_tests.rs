@@ -232,6 +232,7 @@ fn the_crash_stores_are_judged_as_the_mute_leaves_them() {
         backend: backend.map(String::from),
         console_size: Some("4096".into()),
         efi_disable: efi.map(String::from),
+        efi_fixed: false,
         erst_open: false,
         ipmi_panic_op: None,
         mtdoops_dev: None,
@@ -242,6 +243,11 @@ fn the_crash_stores_are_judged_as_the_mute_leaves_them() {
     assert_eq!(muted.store.efi_disable.as_deref(), Some("Y"));
     assert_eq!(muted.tainted, "0\n");
     assert_eq!(crashlog::judge(&muted), Ok(None));
+    // A switch the kernel lets nobody set stays as it is.
+    let kept = crash_store::Facts { efi_fixed: true, ..store(Some("efi_pstore"), Some("N")) };
+    let kept = as_muted(kept, "0\n".into());
+    assert_eq!(kept.store.efi_disable.as_deref(), Some("N"));
+    assert_eq!(crashlog::judge(&kept), Ok(None));
     let none = as_muted(store(None, None), "0".into());
     assert_eq!((none.store.kmsg_bytes, none.store.efi_disable), (None, None));
     let ramoops = as_muted(store(Some("ramoops"), None), "0".into());

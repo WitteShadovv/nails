@@ -14,6 +14,7 @@ fn muted(backend: &str) -> Facts {
         backend: Some(format!("{backend}\n")),
         console_size: None,
         efi_disable: None,
+        efi_fixed: false,
         erst_open: false,
         ipmi_panic_op: None,
         mtdoops_dev: None,
@@ -278,8 +279,10 @@ fn a_fact_that_does_not_read_is_an_error_not_an_absent_store() {
     // A directory where the console size should be: there, but unreadable.
     let at = dir.path().join("module/ramoops/parameters/console_size");
     std::fs::create_dir_all(at).unwrap();
-    assert!(read(dir.path(), &dir.path().join("proc")).is_err());
-    assert!(mute(dir.path(), &dir.path().join("proc")).is_err());
+    for run in [read, mute, trial] {
+        let err = run(dir.path(), &dir.path().join("proc")).unwrap_err();
+        assert!(err.to_string().contains("console_size: "), "{err}");
+    }
 }
 
 /// Make the file at `path` read-only, as the kernel shows a parameter it
@@ -301,21 +304,95 @@ fn a_read_only_switch_that_already_reads_y_is_muted_without_a_write() {
     assert_eq!(keeps(&facts), None);
 }
 
+const SWITCH: &str = "module/efi_pstore/parameters/pstore_disable";
+const SIZE: &str = "module/pstore/parameters/kmsg_bytes";
+const BACKEND: &str = "module/pstore/parameters/backend";
+const CONSOLE: &str = "module/ramoops/parameters/console_size";
+
 #[test]
-fn a_read_only_switch_that_reads_n_refuses() {
+fn a_switch_without_a_write_bit_is_left_and_the_backend_decides() {
+    // Linux 6.18.69 and 7.3.10 on: 0444, and N unless the module was loaded
+    // switched off, also where efi_pstore never registered.
+    let judged = |backend: &str, console: Option<&str>| {
+        let mut files = vec![(SWITCH, "N\n"), (SIZE, "0\n"), (BACKEND, backend)];
+        files.extend(console.map(|size| (CONSOLE, size)));
+        let dir = tree(&files);
+        read_only(&dir.path().join(SWITCH));
+        let facts = mute(dir.path(), &dir.path().join("proc")).unwrap();
+        assert_eq!(facts.efi_disable.as_deref(), Some("N\n"));
+        assert!(facts.efi_fixed);
+        let now = std::fs::read_to_string(dir.path().join(SWITCH)).unwrap();
+        assert_eq!(now, "N\n", "the switch is not written");
+        keeps(&facts)
+    };
+    for backend in ["efi_pstore\n", "none\n", "(null)\n", "\n", ""] {
+        assert_eq!(judged(backend, None), None, "{backend:?}");
+    }
+    assert_eq!(judged("ramoops\n", Some("0\n")), None);
+    for console in [None, Some("65536\n")] {
+        assert_eq!(judged("ramoops\n", console), Some(Keeps::RamoopsConsole));
+    }
+    for name in ["erst", "pstore_blk", "mtdpstore"] {
+        assert_eq!(judged(name, None), Some(Keeps::Backend(name.into())));
+    }
+}
+
+#[test]
+fn a_switch_without_a_write_bit_does_not_stand_in_for_the_dump_size() {
+    for size in [Some("10240\n".to_string()), None] {
+        let facts = Facts {
+            kmsg_bytes: size,
+            efi_disable: Some("N\n".into()),
+            efi_fixed: true,
+            ..muted("efi_pstore")
+        };
+        assert_eq!(keeps(&facts), Some(Keeps::Unmuted), "{facts:?}");
+    }
+}
+
+#[test]
+fn a_writable_switch_that_stays_n_refuses() {
+    // The write was taken and the switch still reads N.
+    let facts = Facts {
+        efi_disable: Some("N\n".into()),
+        ..muted("efi_pstore")
+    };
+    assert_eq!(keeps(&facts), Some(Keeps::EfiOn));
+}
+
+#[test]
+fn a_write_bit_makes_a_failed_write_an_error_that_names_the_step() {
+    use std::os::unix::fs::PermissionsExt;
     if rustix::process::geteuid().is_root() {
-        // Root writes through a 0444 file: the case cannot be built here.
+        // Root writes past the mode: the case cannot be built here.
         return;
     }
-    let switch = "module/efi_pstore/parameters/pstore_disable";
-    let dir = tree(&[(switch, "N\n")]);
-    read_only(&dir.path().join(switch));
-    let err = mute(dir.path(), &dir.path().join("proc")).unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join(switch)).unwrap(),
-        "N\n"
+    // The group may write, this process may not: EACCES, with a write bit.
+    let dir = tree(&[(SWITCH, "N\n")]);
+    let switch = dir.path().join(SWITCH);
+    std::fs::set_permissions(&switch, std::fs::Permissions::from_mode(0o464)).unwrap();
+    assert!(
+        !read(dir.path(), &dir.path().join("proc"))
+            .unwrap()
+            .efi_fixed
     );
+    for run in [mute, trial] {
+        let err = run(dir.path(), &dir.path().join("proc")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+        assert!(err.to_string().contains("pstore_disable to Y"), "{err}");
+    }
+    assert_eq!(std::fs::read_to_string(&switch).unwrap(), "N\n");
+}
+
+#[test]
+fn the_trial_changes_nothing_and_answers_the_facts_as_they_are() {
+    let dir = tree(&[(SWITCH, "N\n"), (SIZE, "0\n"), (BACKEND, "efi_pstore\n")]);
+    let proc = dir.path().join("proc");
+    let before = read(dir.path(), &proc).unwrap();
+    assert_eq!(trial(dir.path(), &proc).unwrap(), before);
+    let now = std::fs::read_to_string(dir.path().join(SWITCH)).unwrap();
+    assert_eq!(now, "N\n");
+    assert_eq!(read(dir.path(), &proc).unwrap(), before);
 }
 
 #[test]
