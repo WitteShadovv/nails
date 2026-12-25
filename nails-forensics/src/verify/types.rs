@@ -179,6 +179,28 @@ impl VerifyResult {
             .count()
     }
 
+    /// Escape in every text of the report what could change how the text
+    /// around it is shown ([`disturbs`]). A report quotes the names of files
+    /// and lines of histories, and whoever made them chose what they hold: a
+    /// line break would forge a line of the report, and a terminal sequence
+    /// could hide one.
+    pub(super) fn escape_quoted(&mut self) {
+        for finding in &mut self.findings {
+            escape(&mut finding.message);
+            if let Some(guidance) = &mut finding.fix_guidance {
+                escape(guidance);
+            }
+        }
+        self.areas_not_checked.iter_mut().for_each(escape);
+        if let Some(report) = &mut self.examiner {
+            report.not_checked.iter_mut().for_each(escape);
+            for finding in report.groups.iter_mut().flat_map(|g| &mut g.findings) {
+                escape(&mut finding.location);
+                escape(&mut finding.evidence);
+            }
+        }
+    }
+
     /// Create a secure result (no findings)
     pub fn secure(scan_depth: ScanDepth) -> Self {
         Self {
@@ -192,5 +214,34 @@ impl VerifyResult {
             areas_not_checked: Vec::new(),
             examiner: None,
         }
+    }
+}
+
+/// Whether `c` could change how the text around it is shown: a control
+/// character, a line or paragraph break, a mark that turns the direction of
+/// the text, or a character of no width.
+fn disturbs(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{61c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}')
+}
+
+/// Write each character of `text` that [`disturbs`] as Rust writes it in a
+/// string: a line break as `\n`, an escape as `\u{1b}`.
+fn escape(text: &mut String) {
+    if text.contains(disturbs) {
+        let mut plain = String::with_capacity(text.len() + 8);
+        for c in text.chars() {
+            if disturbs(c) {
+                plain.extend(c.escape_default());
+            } else {
+                plain.push(c);
+            }
+        }
+        *text = plain;
     }
 }
