@@ -20,6 +20,7 @@
   pkgs,
   nixpkgs,
   layout,
+  linuxPackages ? pkgs.linuxPackages_6_12,
   # A module added to the decoy's configuration (the init cell's).
   extra ? { },
 }:
@@ -65,7 +66,7 @@ let
             efi.canTouchEfiVariables = false;
             timeout = 0;
           };
-          kernelPackages = pkgs.linuxPackages_6_12;
+          kernelPackages = linuxPackages;
           initrd.availableKernelModules = [
             "virtio_pci"
             "virtio_blk"
