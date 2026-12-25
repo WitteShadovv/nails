@@ -75,11 +75,12 @@ lock-check:
     cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
 
 # Run the unit and integration suite through nextest; the setup and gui crates
-# too, the gui crate's with the dev shell's fonts (`gui_fonts`).
+# too, the gui crate's with the dev shell's fonts (`gui_fonts`). A run that leaves
+# a file in TMPDIR fails, as in CI.
 test:
-    cargo nextest run --workspace --all-features --locked --no-fail-fast
-    cargo nextest run --manifest-path setup/Cargo.toml --all-features --locked --no-fail-fast
-    {{ gui_fonts }} cargo nextest run --manifest-path gui/Cargo.toml --all-features --locked --no-fail-fast
+    ./scripts/empty-tmpdir.sh cargo nextest run --workspace --all-features --locked --no-fail-fast
+    ./scripts/empty-tmpdir.sh cargo nextest run --manifest-path setup/Cargo.toml --all-features --locked --no-fail-fast
+    {{ gui_fonts }} ./scripts/empty-tmpdir.sh cargo nextest run --manifest-path gui/Cargo.toml --all-features --locked --no-fail-fast
 
 # Long property-based run of the parser tests (the `fuzz_` proptests): the
 # same properties `test` runs with the default case count, here with `cases`
@@ -305,9 +306,9 @@ coverage workspace=".":
 # the CLI's write paths on a tmpfs hidden root and entry's network record in
 # a network namespace; see docs/testing-strategy.md). They run in
 # `just test` too, where a host without user namespaces skips them; here a skip
-# fails.
+# fails, and so does a file left in TMPDIR.
 kernel-tests:
-    NAILS_REQUIRE_USERNS=1 cargo nextest run --workspace --all-features --locked \
+    NAILS_REQUIRE_USERNS=1 ./scripts/empty-tmpdir.sh cargo nextest run --workspace --all-features --locked \
         -E 'test(/kernel_tests::|test_support::/) | binary(kernel_semantics) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(boot_mounts)'
 
 # The pre-push gate: formatting, lints, file sizes, fuzz-target wiring, the
