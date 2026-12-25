@@ -73,17 +73,12 @@ fn eperm(result: io::Result<()>) -> bool {
 /// The names in the directory `dir`; none when it does not exist.
 fn names(dir: &Path) -> io::Result<Vec<String>> {
     let Some(entries) = optional(std::fs::read_dir(dir))? else { return Ok(Vec::new()) };
-    let mut names = Vec::new();
-    for entry in entries {
-        names.push(entry?.file_name().to_string_lossy().into_owned());
-    }
-    Ok(names)
+    entries.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned())).collect()
 }
 
 /// The NVMe functions bound now.
 pub fn nvme_bound(w: &impl Watch) -> io::Result<usize> {
-    let names = names(&at(w, "/sys/bus/pci/drivers/nvme"))?;
-    Ok(names.iter().filter(|name| name.contains(':')).count())
+    Ok(names(&at(w, "/sys/bus/pci/drivers/nvme"))?.iter().filter(|n| n.contains(':')).count())
 }
 
 /// Fail with effect row `row` unless `holds`.
@@ -99,11 +94,9 @@ pub fn check(w: &impl Watch, base: &Baseline, nvme: usize) -> Result<(), Alarm> 
     row(1, sys.dir(disk).is_ok())?;
     let text = std::fs::read_to_string(at(w, "/proc/devices"));
     let majors = text.and_then(|text| devices::parse(&text)).map_err(|_| Alarm::Effect(2))?;
-    let held = DENIED_NAMES.split(' ').flat_map(|name| majors.char_named(name));
-    let fresh: Vec<DevNum> = held.map(|major| DevNum { major, minor: 0 }).collect();
     row(2, eperm(w.open_node(true, disk)) && eperm(w.open_node(false, CONTROL)))?;
-    for dev in fresh {
-        row(2, eperm(w.open_node(false, dev)))?;
+    for major in DENIED_NAMES.split(' ').flat_map(|name| majors.char_named(name)) {
+        row(2, eperm(w.open_node(false, DevNum { major, minor: 0 })))?;
     }
     row(3, [disk, d0].iter().all(|&dev| matches!(sys.number(dev, "ro"), Ok(1))))?;
     let read =
@@ -173,7 +166,7 @@ fn writable(device: &Path, has_force_ro: bool) -> io::Result<Vec<(PathBuf, u32)>
 }
 
 /// `Ok(None)` for a file that is not there.
-fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+pub(crate) fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         other => other.map(Some),
@@ -257,13 +250,11 @@ pub fn record(w: &impl Watch, line: &str) -> mpsc::Receiver<()> {
         file.write_all(text.as_bytes())?;
         file.sync_data()
     };
-    match std::thread::Builder::new().spawn(move || {
+    // No thread, no record.
+    drop(std::thread::Builder::new().spawn(move || {
         drop(write());
         done.send(())
-    }) {
-        // No thread, no record.
-        Ok(_) | Err(_) => {}
-    }
+    }));
     finished
 }
 

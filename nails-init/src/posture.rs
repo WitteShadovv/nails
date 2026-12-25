@@ -85,10 +85,6 @@ use crate::tripwire::{self, MASKS, PROFILE_ETC, RULE_DIRS, RULE_WORDS, TMPFS, mo
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
 use std::{ffi::OsStr, io, os::unix::ffi::OsStrExt, os::unix::fs::symlink, path::Path};
 
-/// The reboot-like targets, each a copy of [`POWEROFF`].
-const TARGETS: [&str; 5] =
-    ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
-
 /// The drop-in with the job timeout every power-off target runs under.
 const JOB_TIMEOUT: &str = "[Unit]\nJobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n";
 
@@ -154,7 +150,7 @@ ExecStopPost=/usr/local/sbin/nails refence
 /// own. Any end of the unit powers off too; it has no default dependencies,
 /// so an orderly shutdown never stops it.
 pub const ENDINGS_UNIT: (&str, &str) = (
-    "nails-endings.service",
+    tripwire::ENDINGS,
     "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
      SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails listen\n\
      Restart=no\nStandardOutput=null\nStandardError=journal\n",
@@ -207,7 +203,7 @@ pub fn write(run: &Path) -> Result<(), Why> {
     let write = || -> io::Result<()> {
         let control = run.join("systemd/system.control");
         std::fs::create_dir_all(control.join("sysinit.target.wants"))?;
-        for target in TARGETS {
+        for target in tripwire::TARGETS {
             std::fs::write(control.join(target), POWEROFF)?;
         }
         for unit in MASKS.split_whitespace() {
@@ -240,21 +236,13 @@ pub fn write(run: &Path) -> Result<(), Why> {
     write().map_err(|_| Why::Posture)
 }
 
-/// Stop unless the hidden root at `sysroot` leaves the posture alone: its
-/// `/etc/systemd/system.control` must hold neither a unit of the posture,
-/// `poweroff.target` included, nor a drop-in directory of one. The names
-/// are looked up inside the hidden root, so a link there cannot lead out of
-/// it. `sysroot` itself must be a directory, not a link to one.
-pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
+/// Stop unless the hidden root at `sysroot` leaves the posture alone: none of
+/// the paths of [`tripwire::overrides`] may exist in it. They are looked up
+/// inside the hidden root, so a link there cannot lead out of it. `sysroot`
+/// itself must be a directory, not a link to one.
+pub fn refuse_overrides(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;
-    let fixed = TARGETS.into_iter().chain(MASKS.split_whitespace());
-    let fixed = fixed.chain(["poweroff.target", tripwire::UNIT, ENDINGS_UNIT.0]).map(String::from);
-    for unit in fixed.chain(TMPFS.split_whitespace().map(mount_unit)) {
-        for name in [unit.clone(), format!("{unit}.d")] {
-            absent(&root, &format!("etc/systemd/system.control/{name}"))?;
-        }
-    }
-    absent(&root, "etc/systemd/system.control/local-fs.target.wants")
+    tripwire::overrides().iter().try_for_each(|path| absent(&root, path))
 }
 
 /// Mask every udev rule of the hidden root's distribution whose name holds
@@ -295,26 +283,6 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
         }
     }
     if read { Ok(()) } else { Err(Why::Posture) }
-}
-
-/// Stop unless the hidden root leaves the tripwire's and the listener's
-/// units alone: no `nails-tripwire.service.d`, `nails-endings.service.d`
-/// or `nails-.service.d` in any of its unit
-/// directories, and no `service.d` in the administrator's (`/etc` and
-/// `/usr/local`). Distributions ship a `service.d` in their own directories
-/// (Fedora's `10-timeout-abort.conf`), so that one is a named limit
-/// (the `nails-tripwire` crate). Looked up inside the hidden root, as [`refuse_masks`]
-/// does.
-pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
-    let root = open_root(sysroot)?;
-    let names = [tripwire::UNIT, ENDINGS_UNIT.0, "nails-.service", "service"];
-    for dir in tripwire::UNIT_DIRS.split_whitespace().filter(|dir| !dir.starts_with("/run/")) {
-        let admin = dir.starts_with("/etc/") || dir.starts_with("/usr/local/");
-        for name in names.iter().take(if admin { 4 } else { 3 }) {
-            absent(&root, &format!("{}/{name}.d", dir.trim_start_matches('/')))?;
-        }
-    }
-    Ok(())
 }
 
 /// The hidden root at `sysroot`, which must be a directory, not a link to

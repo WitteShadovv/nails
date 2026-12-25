@@ -223,8 +223,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
     switch::mount_root(k, session.root)?;
     let sysroot = at(k, switch::SYSROOT);
     hook::same_binary(k, &sysroot, &session.hook)?;
-    posture::refuse_masks(&sysroot)?;
-    posture::refuse_drop_ins(&sysroot)?;
+    posture::refuse_overrides(&sysroot)?;
     let nvmem = at(k, "/sys/bus/nvmem/devices");
     effects::force_nvmem_read_only(&nvmem).map_err(|_| Why::Posture)?;
     stop_if(!matches!(effects::nvmem_read_only(&nvmem), Ok(true)), Why::Posture)?;

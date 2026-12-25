@@ -13,6 +13,12 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Fixed
+
+- `check` and `activate` refuse a volume whose system would change the session's units, for example
+  with `/etc/systemd/system/service.d`, and name the path (`platform`). Such a session was powered
+  off after the decoy had shut down, and nothing said why.
+
 ## [0.4.0-rc.1]
 
 This release has a new design. NAILS now enters the hidden system by kexec, and the soft-reboot
