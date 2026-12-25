@@ -34,13 +34,13 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
         return ExitCode::from(2);
     };
     if let Some(refusal) = core_dumps.and_then(|error| dump_refusal(&verb, &error)) {
-        let recorded = || unrecorded_root().map(drop);
+        let recorded = || unrecorded_here().map(drop);
         crate::readiness::say_refused(&first_refusal(&verb, refusal, recorded));
         return ExitCode::FAILURE;
     }
     let done = match verb {
         Verb::Activate { kernel } => return activate(arg0, rest, kernel.as_deref()),
-        Verb::Cancel => root().and_then(|()| {
+        Verb::Cancel => unrecorded_here().and_then(|_quiet| {
             let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
             // `emergency` never asks. This does: it is no ending of a session.
             let confirm = || {
@@ -71,7 +71,7 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
                 Err(_) => ExitCode::FAILURE,
             };
         }
-        Verb::Status => root().and_then(|()| {
+        Verb::Status => unrecorded_here().and_then(|_quiet| {
             let systemctl = tools::find(None, "systemctl");
             let active = |unit: &str| unit_active(systemctl.as_deref(), unit);
             let rows = crate::network::running_status(Path::new("/"), active)?;
@@ -80,7 +80,7 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             status(session, status_on_decoy)?.iter().for_each(|line| say(line));
             Ok(())
         }),
-        Verb::Media => root().and_then(|()| {
+        Verb::Media => unrecorded_here().and_then(|_quiet| {
             // The lines go to standard error: a person's where that is a
             // terminal, else the ones a program reads.
             let places = Places::running()?;
@@ -149,8 +149,9 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
 }
 
 /// Which refusal `verb` says where core dumps stay on ([`dump_refusal`]
-/// gave `dumps`): a verb that asks `recorded` first of all ([`unrecorded_root`])
-/// asks it here too, so nothing is said on a terminal that is recorded.
+/// gave `dumps`): a verb that asks `recorded` first of all ([`unrecorded_root`],
+/// [`unrecorded_here`]) asks it here too, so nothing is said on a terminal
+/// that is recorded.
 fn first_refusal(
     verb: &Verb,
     dumps: Refusal,
@@ -158,7 +159,12 @@ fn first_refusal(
 ) -> Refusal {
     let asks = matches!(
         verb,
-        Verb::Activate { .. } | Verb::Check { .. } | Verb::Init { .. } | Verb::Clone { .. }
+        Verb::Activate { .. }
+            | Verb::Check { .. }
+            | Verb::Status
+            | Verb::Media
+            | Verb::Init { .. }
+            | Verb::Clone { .. }
     );
     if asks { recorded().err().unwrap_or(dumps) } else { dumps }
 }
@@ -238,6 +244,20 @@ fn unrecorded_root() -> Result<nails_sys::decoy::Quiet, Refusal> {
     let quiet = activate::quiet()?;
     crate::recorded::by_settings()?;
     Ok(quiet)
+}
+
+/// [`unrecorded_root`] for the verbs a session has too ([`on_the_decoy`]).
+fn unrecorded_here() -> Result<Option<nails_sys::decoy::Quiet>, Refusal> {
+    on_the_decoy(in_session(), unrecorded_root)
+}
+
+/// `recorded` on the decoy, and [`root`] alone in a `session`: what records a
+/// terminal there writes to the volume.
+fn on_the_decoy<T>(
+    session: bool,
+    recorded: impl FnOnce() -> Result<T, Refusal>,
+) -> Result<Option<T>, Refusal> {
+    if session { root().map(|()| None) } else { recorded().map(Some) }
 }
 
 /// `activate`: run again from a copy in RAM, then enter from there.

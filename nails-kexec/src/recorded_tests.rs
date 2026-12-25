@@ -160,6 +160,15 @@ fn it_is_asked_before_the_verbs_first_word() {
         let at = |call: &str| from + source[from..].find(call).expect(call);
         assert!(at("unrecorded_root()") < at(says), "{verb}");
     }
+    for (verb, says) in [
+        ("Verb::Cancel =>", "power::cancel("),
+        ("Verb::Status =>", "crate::network::running_status("),
+        ("Verb::Media =>", "Places::running()"),
+    ] {
+        let from = source.find(verb).expect(verb);
+        let at = |call: &str| from + source[from..].find(call).expect(call);
+        assert!(at("unrecorded_here()") < at(says), "{verb}");
+    }
     // sudo's settings are the decoy's files: no read of them stamps one.
     let from = source.find("fn unrecorded_root(").expect("its body");
     let at = |call: &str| from + source[from..].find(call).expect(call);

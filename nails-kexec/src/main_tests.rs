@@ -95,6 +95,8 @@ fn a_recorded_terminal_is_refused_before_the_core_dumps() {
     for verb in [
         Verb::Activate { kernel: None },
         Verb::Check { kernel: None },
+        Verb::Status,
+        Verb::Media,
         Verb::Init { source: "/x#y".into() },
         Verb::Clone { with: Vec::new() },
     ] {
@@ -103,7 +105,20 @@ fn a_recorded_terminal_is_refused_before_the_core_dumps() {
     }
     // The others never ask, so neither does this.
     let asked = || -> Result<(), Refusal> { panic!("asked") };
-    assert_eq!(first_refusal(&Verb::Status, dumps(), asked).id, "core-dump");
+    let unfence = Verb::Unfence { identity: "8:0:1".into() };
+    assert_eq!(first_refusal(&unfence, dumps(), asked).id, "core-dump");
+}
+
+/// `status` and `media` run in a session too, where a recorder writes to the
+/// volume: there only root is asked for.
+#[test]
+fn a_recorded_terminal_is_asked_about_on_the_decoy_alone() {
+    let recorded = || -> Result<(), Refusal> { Err(Refusal::new("terminal-recorded", "sudo")) };
+    let refused = on_the_decoy(false, recorded).expect_err("the decoy");
+    assert_eq!(refused.id, "terminal-recorded");
+    assert_eq!(on_the_decoy(false, || Ok(7)), Ok(Some(7)), "what it gives is kept");
+    let asked = || -> Result<(), Refusal> { panic!("asked in a session") };
+    assert_eq!(on_the_decoy(true, asked), root().map(|()| None));
 }
 
 mod kernel_tests {
