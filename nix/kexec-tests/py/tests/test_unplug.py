@@ -136,6 +136,27 @@ class StepsTest(unittest.TestCase):
                     [failure] = self.failures(step, Guest(listed))
                     self.assertIn(f"did not take {DISK} off", failure)
 
+    def test_the_tripwire_is_stopped_before_a_refence_fails(self) -> None:
+        guest = Guest("")
+        with (
+            mock.patch.object(guest, "succeed") as ran,
+            mock.patch.multiple(
+                unplug,
+                ask=mock.DEFAULT,
+                stick=mock.Mock(return_value="sda"),
+                opened=mock.Mock(return_value=DISK),
+            ) as asked,
+        ):
+            asked["ask"].side_effect = lambda *_: ran("unplugged")
+            found: list[str] = []
+            self.assertTrue(unplug.run(guest, mock.Mock(), "fail", found.append))
+        self.assertEqual(found, [])
+        steps = [step for call in ran.call_args_list for step in call.args]
+        [watchdog, stop, broken, unplugged] = steps[-4:]
+        self.assertEqual((watchdog, stop), unplug.BLIND)
+        self.assertIn(f"> {unplug.LIST}", broken)
+        self.assertEqual(unplugged, "unplugged")
+
     def test_a_write_to_the_second_stick_must_be_refused(self) -> None:
         for wrote in ("", "rc=0\n", "no-node\n", "dd: Input/output error\n"):
             [failure] = self.failures("revoke", Guest("", wrote))

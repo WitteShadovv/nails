@@ -19,7 +19,7 @@ card), so the steps also show a disk it must never open:
 - ``fail``: a stick is opened, then ``/run/fence-open`` is made unreadable
   for ``refence`` (a line that is no opened disk's), so the run at the
   removal fails, and the power-off must come within :data:`FAIL_POWER_OFF`
-  seconds;
+  seconds. The tripwire is stopped before that (:data:`BLIND`);
 - ``late``: the cell's SATA drive, whose driver the initrd does not carry,
   is found by the hidden system after the fence (its sequence number is
   above ``nails-root``'s, or the cell shows nothing and fails). It must be
@@ -99,6 +99,12 @@ SETTLE = 60
 #: The bound on the power-off after a failed refence: the unit's run, its
 #: power-off of at most a second's sync, and slack for QMP.
 FAIL_POWER_OFF = 60.0
+#: Stop the tripwire, with systemd's watchdog off, which would power off for a
+#: process that is stopped. The power-off after this is not the tripwire's.
+BLIND = (
+    "systemctl service-watchdogs off",
+    "systemctl kill --kill-whom=main --signal=STOP nails-tripwire.service",
+)
 
 
 def devices(mode: str) -> tuple[str, ...]:
@@ -544,6 +550,7 @@ def run(
         # the one that fails is the removal's.
         machine.succeed("udevadm settle --timeout=30")
         machine.sleep(3)
+        machine.succeed(*BLIND)
         machine.succeed(f"printf 'no identity\\n' > {LIST}")
     ask(qmp, fail, "device_del", {"id": READER})
     # The guest's own view decides (below): QEMU's DEVICE_DELETED did not

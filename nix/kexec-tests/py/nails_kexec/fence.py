@@ -113,6 +113,8 @@ BREACH_POWER_OFF = 3.0
 #: The tripwire's alarm line, and the alarm a breach must give (an excess).
 TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
 BREACH_ALARM = "5"
+#: The start of every line of systemd-shutdown in the kernel's log.
+SHUTDOWN = re.compile(r"shutdown\[1\]: ")
 #: systemd-shutdown's line in the kernel's log once each process has had its
 #: SIGTERM and has ended, the tripwire too. The shutdown initrd of NixOS says
 #: it under the name ``shutdown``.
@@ -653,16 +655,8 @@ def _session(
         left = machine.succeed(JOBS).split()
         if left != ["0", "0", "0", "active"]:
             run.fail(f"jobs: markers, timers, user timers, user manager: {left}")
-    if cell.unplug:
-        if unplug.run(machine, qmp, cell.unplug, run.fail):
-            try:
-                window.wait_for_power_off(qmp, timeout=unplug.FAIL_POWER_OFF)
-            except TimeoutError:
-                run.fail(
-                    f"unplug: no power-off within {unplug.FAIL_POWER_OFF} s "
-                    "of a refence that failed"
-                )
-            return
+    if cell.unplug and _unplug(machine, window, qmp, cell.unplug, run):
+        return
     if cell.breach:
         window.cut(qmp, verdict.BREACH_PHASE)
         sectors = layout.breach_sectors(cell.hidden.disk, cell.stack)  # type: ignore[union-attr]
@@ -698,6 +692,29 @@ def _session(
     if cell.dirty:
         machine.succeed(DIRTY)
     _end(machine, window, qmp, cell, run)
+
+
+def _unplug(
+    machine: Any, window: bitmaps.Window, qmp: Any, mode: str, run: Run
+) -> bool:
+    """Run the unplug steps of ``mode``; ``True`` when they end the session.
+
+    A refence that fails must power off by itself. The tripwire would too, but
+    it is stopped by then. systemd would after a crash of the refence, and
+    systemd-shutdown says so in the kernel's log (:data:`SHUTDOWN`)."""
+    if not unplug.run(machine, qmp, mode, run.fail):
+        return False
+    try:
+        window.wait_for_power_off(qmp, timeout=unplug.FAIL_POWER_OFF)
+    except TimeoutError:
+        run.fail(
+            f"unplug: no power-off within {unplug.FAIL_POWER_OFF} s "
+            "of a refence that failed"
+        )
+        return True
+    if SHUTDOWN.search(after_power_off(machine, whole=True)):
+        run.fail("unplug: systemd powered off, not the refence that failed")
+    return True
 
 
 def _end(
