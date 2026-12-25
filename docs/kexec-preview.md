@@ -486,6 +486,7 @@ It is asked before the copy, up to three times, so a refused answer costs nothin
 It stays in that buffer during the copy. Some refusals come only after the copy and
 leave a written volume, which the next run refuses as not empty. They are for:
 
+- a package manager that ran during the copy
 - a `login.defs` without a hash method it takes
 - a copy whose SELinux configuration it cannot read for certain
 - a kernel of the copy without a lockdown module that starts (`kernel-lockdown-lsm`)

@@ -203,7 +203,7 @@ check the advice.
 |---|---|---|
 | `clone-busy` | A package manager is at work or an offline update is pending. A package manager counts as at work while a lock of dpkg, rpm or snapd is held or pacman's `db.lck` is there. | Wait until it is done. Stop snapd with `systemctl stop snapd.socket snapd.service`. Let an offline update run at a boot first. |
 | `clone-check` | The finished copy could not be opened for the final check. | Make a new file system on the volume and clone again. |
-| `clone-copy` | The copy failed after it began, for example because a file was removed between the walk and tar's read. | Make a new file system on the volume and clone again, best with such programs stopped. |
+| `clone-copy` | The copy failed after it began, for example because a file was removed between the walk and tar's read. Or a package manager ran during the copy, so it can hold old and new files of one package. | Make a new file system on the volume and clone again, best with such programs stopped. |
 | `clone-image-based` | The system is image-based (Silverblue, Kinoite, CoreOS, a bootc image). | There is no fix. Use a system installed from packages. |
 | `clone-not-empty` | The volume already holds what the copy writes (`etc`, `usr`, `var`, `home` and the like). | Clone onto an empty file system. Write the settings file after the clone. |
 | `clone-password` | The new password was not taken in three tries. It was empty, the two differed or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with. Nothing was copied, unless setting the password failed after the copy. | Clone again, on a new file system if the copy was made. Choose a password that opens no account of this computer and type it twice the same. |
