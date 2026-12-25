@@ -9,11 +9,11 @@
 //! starts with the configuration's 4 KiB. nails-init looks every 100 ms for
 //! 60 s, since a real disk can take that long to link up after the kexec
 //! (a SATA disk waking from a low-power link state, a controller retrying
-//! its reset), and waits for no other disk. No such disk within the wait,
-//! or two, stops. A disk of the configuration's capacity whose layout or
-//! first bytes are final and differ stops at once with its own reason: no
-//! longer wait would change it. Only a partition the kernel does not show
-//! yet is waited for.
+//! its reset), and waits for no other disk. Two such disks stop at once. No
+//! such disk within the wait stops, with a reason of its own when a disk of
+//! the configuration's capacity was there whose layout or first bytes
+//! differ. Such a disk ends no wait: it can be another disk of the same
+//! size, there before the hidden disk on USB is.
 
 use crate::exit::{Kernel, Why, stop_if};
 use crate::{at, modules, node, sysfs};
@@ -64,20 +64,21 @@ pub fn whole_disks(sys: &Sysfs) -> io::Result<Vec<DevNum>> {
 /// configuration loads the NVMe driver, the hidden disk's controller must be
 /// the one NVMe controller bound.
 pub fn find(k: &impl Kernel, conf: &Conf) -> Result<Hidden, Why> {
+    let mut why = Why::NoDisk;
     for poll in 0..POLLS {
         if poll > 0 {
             k.sleep(POLL);
         }
         if let Ok((found, differs)) = look(k, conf) {
             match found.as_slice() {
-                [] if differs => return Err(Why::Mismatch),
+                [] if differs => why = Why::Mismatch,
                 [] => {}
                 [hidden] => return one_controller(k, conf).map(|()| *hidden),
                 _ => return Err(Why::TwoDisks),
             }
         }
     }
-    Err(Why::NoDisk)
+    Err(why)
 }
 
 /// Invariant 9: with the NVMe driver loaded, exactly one NVMe controller is
@@ -100,12 +101,12 @@ enum Shows {
     Holds(HiddenRange),
     /// Its partition of the configuration's number is not shown (yet).
     Absent,
-    /// Its layout or first bytes differ, and will not change by waiting.
+    /// Its layout or first bytes differ: another disk of the same size.
     Differs,
 }
 
 /// Every disk that holds the hidden range now, and whether a disk of the
-/// configuration's capacity differs for good.
+/// configuration's capacity differs.
 fn look(k: &impl Kernel, conf: &Conf) -> io::Result<(Vec<Hidden>, bool)> {
     let sys = sysfs(k);
     let (mut found, mut differs) = (Vec::new(), false);

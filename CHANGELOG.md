@@ -18,6 +18,8 @@ of this changelog for that version becomes the release notes word for word, and
 - `check` and `activate` refuse a volume whose system would change the session's units, for example
   with `/etc/systemd/system/service.d`, and name the path (`platform`). Such a session was powered
   off after the decoy had shut down, and nothing said why.
+- nails-init waits its full time for the volume's disk when another disk of the same size is there.
+  Before, it stopped at once (stop 21) and a volume on USB could come too late.
 
 ## [0.4.0-rc.1]
 
