@@ -242,7 +242,9 @@ export component AppWindow inherits Window {
                     column := VerticalLayout {
                         x: max(0px, (flick.width - 600px) / 2);
                         width: min(600px, flick.width);
-                        // Its own, so that the end does not depend on itself.
+                        // A height of its own, so that the end does not depend
+                        // on itself, and with it a position.
+                        y: 0px;
                         height: self.preferred-height;
                         padding-top: 18px;
                         padding-left: 16px;
