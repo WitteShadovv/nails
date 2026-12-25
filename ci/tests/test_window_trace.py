@@ -666,6 +666,16 @@ class TraceTest(unittest.TestCase):
             problems = [p for c in self.machine.commands for p in shell_problems(c)]
             self.assertEqual(problems, [], focus)
 
+    def test_the_login_leaves_the_overview_gnome_opens(self) -> None:
+        for focus, asked in (("gnome", 1), ("kde", 0)):
+            self.machine.commands.clear()
+            self.trace.focus = focus
+            self.trace.login()
+            leaves = [c for c in self.machine.commands if "OverviewActive b false" in c]
+            self.assertEqual(len(leaves), asked, focus)
+            problems = [p for c in self.machine.commands for p in shell_problems(c)]
+            self.assertEqual(problems, [], focus)
+
     def test_the_operators_shell_ends_on_a_line_of_its_own(self) -> None:
         command = self.trace.operator("setsid x < /dev/null > /dev/null 2>&1 &")
         self.assertEqual(shell_problems(command), [])

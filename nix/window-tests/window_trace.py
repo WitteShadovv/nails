@@ -85,6 +85,8 @@ BUS_POLL_SECONDS = 3
 #: many seconds that program tries.
 ATTACH_STARTS = 5
 ATTACH_SECONDS = 60
+#: How long after the login GNOME may take to open its overview.
+OVERVIEW_SECONDS = 60
 #: How long after the login the desktop may take to start its portal.
 PORTAL_SECONDS = 180
 #: The group the launcher runs the window in (WINDOW_GID, nails-cli).
@@ -528,8 +530,7 @@ class Trace:
         display = self.session_env.get("WAYLAND_DISPLAY")
         assert display, self.session_env
         m.succeed(f"test -S /run/user/{uid}/{display}")
-        # Close an overview the desktop opens at login, so the window shows.
-        m.send_key("esc")
+        self._leave_overview()
         m.succeed(f"mkdir -p {self.work}")
         # The canary files, on the decoy disk (see CANARY_DIR).
         m.succeed(
@@ -543,6 +544,29 @@ class Trace:
             line.split("=", 1)[0] for line in kept if "=" in line
         )
         print(f"sudo keeps: {self.report['sudo_keeps']}")
+
+    def _leave_overview(self) -> None:
+        """Leave the overview GNOME opens once the login is done. A window in
+        it is drawn small, and the first click only leaves it. The shell is
+        asked, since it loses a key that comes before it reads the keyboard."""
+        if self.focus != "gnome":
+            return
+        ask = f"{self.as_user} busctl --user"
+        what = "org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive"
+        shown = f"{ask} get-property {what}"
+        self.machine.succeed(
+            self.quiet(
+                f"for i in $(seq {OVERVIEW_SECONDS}); do "
+                f"{shown} | grep -q true && break; sleep 1; done; true"
+            )
+        )
+        self.machine.wait_until_succeeds(
+            self.quiet(
+                f"{ask} set-property {what} b false && sleep 1 && "
+                f"{shown} | grep -q false"
+            ),
+            timeout=OVERVIEW_SECONDS,
+        )
 
     def install(self, engine: str, window: str) -> None:
         """Put the engine, the window's folder and a configuration on the
