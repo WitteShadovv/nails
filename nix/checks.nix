@@ -469,6 +469,7 @@ in
       pkgs.ruff
       pkgs.mypy
       pkgs.shellcheck
+      pkgs.util-linux
     ];
     script = ''
       export HOME="$PWD"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import time
 import unittest
 from typing import Any
@@ -537,6 +538,24 @@ class QuickEndingTest(unittest.TestCase):
             self.assertEqual(failed == [], ok, answer)
         dead = fence.prepare_lid(self.Machine(good, alive=False), self.Qmp())
         self.assertEqual(len(dead), 2)
+
+    def test_a_manager_that_does_not_answer_has_no_count_of_timers(self) -> None:
+        """:data:`fence.JOBS` where a manager prints its timers or fails."""
+        for timers, counts in (
+            (":", ["0", "0"]),
+            ("printf 'a.timer active\\nb.timer active\\n'", ["2", "2"]),
+            ("return 1", ["unread", "unread"]),
+            ('[ "$1" = --system ]', ["0", "unread"]),
+        ):
+            script = (
+                'systemctl() { if [ "$1" = is-active ]; then echo active; '
+                f"else {timers}; fi; }}; {fence.JOBS}"
+            )
+            with self.subTest(timers=timers):
+                done = subprocess.run(
+                    ["bash", "-c", script], capture_output=True, text=True, check=True
+                )
+                self.assertEqual(done.stdout.split()[1:], [*counts, "active"])
 
     def test_the_lid_row_closes_the_switch(self) -> None:
         self.assertEqual(

@@ -463,7 +463,8 @@ class ScanTest(unittest.TestCase):
             )
             empty = Path(tmp) / "empty.raw"
             empty.write_bytes(b"")
-            self.assertEqual(verdict.scan(empty, ["secret-1"]), set())
+            with self.assertRaises(ValueError):
+                verdict.scan(empty, ["secret-1"])
 
 
 class CrashTest(unittest.TestCase):

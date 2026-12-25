@@ -138,10 +138,14 @@ def round_command(state: str, user: str, sport: int) -> str:
 
 
 class Rounds:
-    """The rounds a run made, by prefix, with their first source ports."""
+    """The rounds a run made, by prefix, with their first source ports. The
+    probe says what came of each of its tries. One it says nothing of was not
+    made, and that no frame of it left the guest would prove nothing: that goes
+    to ``failures``."""
 
-    def __init__(self, machine: Any) -> None:
+    def __init__(self, machine: Any, failures: list[str]) -> None:
         self.machine = machine
+        self.failures = failures
         self.ports: dict[str, int] = {}
 
     def run(self, state: str) -> None:
@@ -152,6 +156,13 @@ class Rounds:
                 round_command(state, user, sport), check_return=False
             )[1]
             self.machine.log(f"kexec net {state} {user}: {out.strip()}")
+            silent = [
+                name for name, *_ in wire.NET_PROBES if f"net-{name} errno=" not in out
+            ]
+            if silent:
+                self.failures.append(
+                    f"{state} {user}: the probe says nothing of {', '.join(silent)}"
+                )
             self.ports[wire.prefix(state, user)] = sport
 
 
@@ -160,6 +171,14 @@ def _rules_hold(machine: Any, failures: list[str], when: str) -> None:
         status, _ = machine.execute(check)
         if status != 0:
             failures.append(f"{when}: the rules are not loaded ({check})")
+
+
+def _no_tor(machine: Any, failures: list[str], found: str) -> None:
+    """No tor process may run. Only pgrep's 1 says that: 0 names one, and any
+    other status says that nobody looked."""
+    status, _ = machine.execute("pgrep -x tor")
+    if status != 1:
+        failures.append(f"tor killed: {found}, or pgrep failed: {status}")
 
 
 def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> None:
@@ -195,11 +214,9 @@ def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> No
         "systemctl kill -s KILL tor.service",
         "systemctl stop tor.service",
     )
-    if machine.execute("pgrep -x tor")[0] == 0:
-        failures.append("tor killed: a tor process still runs")
+    _no_tor(machine, failures, "a tor process still runs")
     rounds.run("killed")
-    if machine.execute("pgrep -x tor")[0] == 0:
-        failures.append("tor killed: tor came back during the round")
+    _no_tor(machine, failures, "tor came back during the round")
     machine.succeed("systemctl stop ferm.service")
     _rules_hold(machine, failures, "fence unit stopped")
     rounds.run("stopped")
@@ -253,8 +270,8 @@ def run(
     whole(machine).start()
     log(WINDOW_OPENED)
     qmp = bitmaps.DriverQmp(machine)
-    rounds = Rounds(machine)
     failures: list[str] = []
+    rounds = Rounds(machine, failures)
     wrote = False
     try:
         if inputs.networkmanager:

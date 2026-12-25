@@ -85,6 +85,14 @@ def holds(line: str) -> str:
     return f"flock -s {LIST} grep -q '^{line}' {LIST}"
 
 
+def lacks(line: str) -> str:
+    """The guest command that succeeds when the opened disks' file was read
+    and holds no line that starts with ``line``. grep ends with 1 then. Any
+    other status is a file or a lock that could not be read. flock makes a file
+    that is not there, so the command looks for it first."""
+    return f"test -e {LIST} && if {holds(line)}; then false; else [ $? -eq 1 ]; fi"
+
+
 #: How long a plug, an unplug or a change of medium may take to show in the
 #: guest: the kernel asks a reader for its medium every two seconds.
 SETTLE = 60
@@ -412,7 +420,7 @@ def closed_again(
 ) -> None:
     """After ``what``, ``refence`` must have taken ``first`` off the list,
     and the node the unfence made must take no write."""
-    if not waits(machine, f"! {holds(first + ' ')}"):
+    if not waits(machine, lacks(first + " ")):
         fail(f"unplug: refence did not take {first} off {LIST} after {what}")
     _, units = machine.execute(
         f"journalctl -b -o cat -u 'nails-refence@{name}.service' 2>&1 | tail -20"
@@ -489,7 +497,7 @@ def storm(
     ask(qmp, fail, "device_del", {"id": READER})
     if not waits(machine, f"! test -e /sys/block/{name}"):
         fail(f"unplug: the reader's disk {name} did not go")
-    if not waits(machine, f"! {holds(held + ' ')}"):
+    if not waits(machine, lacks(held + " ")):
         fail(f"unplug: refence did not take {held} off {LIST} at the unplug")
     machine.sleep(STORM_AFTER)
     # The guest still answers, and no instance of the unit failed.
@@ -544,7 +552,7 @@ def run(
     if mode == "fail":
         return True
     if not waits(machine, f"! test -e /sys/block/{name}") or not waits(
-        machine, f"! {holds(first + ' ')}"
+        machine, lacks(first + " ")
     ):
         fail(f"unplug: refence did not take {first} off {LIST}")
     _, units = machine.execute(
@@ -565,8 +573,11 @@ def run(
         fail(f"unplug: the freed number's second stick was not refused: {out.strip()}")
     # The first stick's node, left in /dev, leads to the fenced number now.
     _, out = machine.execute(product_write(second))
-    if "rc=0" in out:
-        fail(f"unplug: /dev/{second} wrote to the second stick: {out.strip()}")
+    if not refused(out):
+        fail(
+            f"unplug: a write to the second stick through /dev/{second} was not "
+            f"refused: {out.strip()!r}"
+        )
     loop_comes_and_goes(machine, fail)
     return False
 
@@ -578,16 +589,16 @@ LOOP_FILE = "/root/kexec-loop.img"
 def loop_comes_and_goes(machine: Any, fail: Callable[[str], None]) -> None:
     """A loop device set up and torn down in the session (as a snap's
     squashfs mounts) must start no revocation and power nothing off: the
-    rule leaves loop devices alone."""
+    rule leaves loop devices alone. A loop device's unit would be gone again
+    by the look at it, so the journal is read, where another disk's must show."""
     loop = machine.succeed(
         f"truncate -s 8M {LOOP_FILE} && losetup -f --show {LOOP_FILE}"
     ).strip()
     machine.succeed(f"losetup -d {shlex.quote(loop)}")
     machine.sleep(5)
-    # The guest still answers, and no instance of the unit is there.
-    _, units = machine.execute(
-        "systemctl list-units --all --plain 'nails-refence@loop*'"
-    )
-    machine.log(f"kexec unplug loop {loop}: {units.strip()}")
-    if "nails-refence@loop" in units:
-        fail(f"unplug: {loop} started a revocation: {units.strip()}")
+    _, said = machine.execute("journalctl -b -o cat --no-pager | grep nails-refence@")
+    machine.log(f"kexec unplug loop {loop}: {said.strip()}")
+    if "nails-refence@" not in said:
+        fail(f"unplug: the journal shows no revocation, not even a disk's: {said!r}")
+    if "nails-refence@loop" in said:
+        fail(f"unplug: {loop} started a revocation: {said.strip()}")

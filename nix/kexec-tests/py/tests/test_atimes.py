@@ -214,7 +214,22 @@ class AtimesTest(unittest.TestCase):
         self.assertEqual(found, ["check changed 1 access times: /etc/x"])
 
     def test_another_programs_read_does_not_count(self) -> None:
-        self.assertEqual(scan(FakeMachine([CONTROL, CONTROL | {"/a"}, {"/b"}])), [])
+        runs = [CONTROL | {"/a"}, CONTROL | {"/b"}]
+        self.assertEqual(scan(FakeMachine([CONTROL, *runs])), [])
+
+    def test_a_scan_that_is_blind_after_a_command_fails(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        self.assertEqual(scan(machine), [])
+        reads = machine.ran.count(f"read -r _ < {atimes.PROBE}")
+        self.assertEqual(reads, atimes.TRIES + 1)
+        found = scan(FakeMachine([CONTROL, set()]))
+        self.assertEqual(
+            found, [f"check 1: the scan does not show the read of {atimes.PROBE}"]
+        )
+        found = scan(FakeMachine([CONTROL, CONTROL | {"/a"}, set()]))
+        self.assertEqual(
+            found, [f"check 2: the scan does not show the read of {atimes.PROBE}"]
+        )
 
     def test_a_blind_or_hiding_control_fails(self) -> None:
         self.assertIn("does not show", scan(FakeMachine([set(), set()]))[0])

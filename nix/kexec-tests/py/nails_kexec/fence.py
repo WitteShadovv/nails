@@ -180,13 +180,16 @@ def power_off_bound(cell: cells.Cell) -> float:
 
 #: What the hidden system's planted jobs left: the markers of the cron job,
 #: the system timer and the user timer, the active timers of the system and
-#: of the lingering user's manager, which must be running.
+#: of the lingering user's manager, which must be running. A manager that does
+#: not answer lists no timers either, so it counts as ``unread``.
 JOBS = (
     "set +e +o pipefail; "
+    'timers() { if t=$(systemctl "$@" list-units --type=timer --state=active '
+    '--no-legend 2>/dev/null); then printf %s "$t" | grep -c .; '
+    "else echo unread; fi; }; "
     "ls /root/kexec-marker-* /home/kexec/kexec-marker-* 2>/dev/null | wc -l; "
-    "systemctl list-units --type=timer --state=active --no-legend | wc -l; "
-    "systemctl --user -M kexec@ list-units --type=timer --state=active "
-    "--no-legend 2>/dev/null | wc -l; "
+    "timers --system; "
+    "timers --user -M kexec@; "
     "systemctl is-active user@$(id -u kexec).service"
 )
 

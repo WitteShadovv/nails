@@ -897,8 +897,12 @@ def _unscoped(machine: Any) -> list[str]:
         failures.append(f"the unscoped entry left kexec_loaded at {loaded}")
     if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
         failures.append("the unscoped entry did not leave the volume mounted")
-    if machine.execute("pgrep -x -f 'copy guard'")[0] == 0:
-        failures.append("the unscoped entry started a guard")
+    # Only 1 says that no process matched: pgrep itself can fail too.
+    status, _ = machine.execute("pgrep -x -f 'copy guard'")
+    if status != 1:
+        failures.append(
+            f"the unscoped entry started a guard, or pgrep failed: {status}"
+        )
     return failures
 
 
@@ -2051,6 +2055,20 @@ def _muted_by_the_entry(machine: Any, switch: str) -> list[str]:
     return failures + judge_mute(switch, before, checked, after)
 
 
+def _wait_for_restart(qmp: Any) -> None:
+    """Wait for QEMU's pause at the panic's restart. The kernel writes its
+    crash dump before it, so a guest that still runs may still write, and an
+    empty store would say nothing."""
+    end = time.monotonic() + PANIC_SETTLE
+    while (qmp.send("query-status") or {}).get("status", "running") == "running":
+        if time.monotonic() >= end:
+            raise FlowError(
+                f"the guest still ran {PANIC_SETTLE} s after its panic: its crash "
+                "dump may still be on its way"
+            )
+        time.sleep(1)
+
+
 def _crash_row(
     create_machine: Callable[..., Any],
     inputs: Inputs,
@@ -2106,12 +2124,7 @@ def _crash_row(
             "(sleep 1; echo c > /proc/sysrq-trigger) </dev/null >/dev/null 2>&1 &"
         )
         machine.wait_for_console_text(PANIC_LINE, timeout=PANIC_WAIT)
-        end = time.monotonic() + PANIC_SETTLE
-        while time.monotonic() < end:
-            status = (boot.qmp.send("query-status") or {}).get("status")
-            if status != "running":
-                break
-            time.sleep(1)
+        _wait_for_restart(boot.qmp)
         boot.window.stop_at_panic(boot.qmp)
     except Exception as e:  # noqa: BLE001 - the window is read and judged all the same
         failures.append(f"the {name} row broke off: {type(e).__name__}: {e}")
@@ -2288,6 +2301,10 @@ def _session_times(
         log(f"{bitmaps.MARK}: atimes: {said} recorded {logins.get(atimes.WTMP)}")
         failures.extend(atimes.judge_link(name, stamps, entry))
         failures.extend(atimes.judge_logins(name, records[0], logins))
+        # A drive read blind has no stamps. A later power-off's would then hide
+        # what a session leaves out.
+        if atimes.PROBE not in stamps:
+            failures.append(f"{name}: the drive does not show the probe's read")
         return stamps - {atimes.GONE, atimes.GETTY}
 
     try:
@@ -2307,8 +2324,6 @@ def _session_times(
                 f"{bitmaps.MARK}: atimes: a session stamped "
                 f"{sorted(runs[-1] - control)} alone"
             )
-            if atimes.PROBE not in runs[-1]:
-                failures.append("the session's drive does not show the probe's read")
         own = set.intersection(*runs) - control
         known, rest = known_open.split(inputs.cell, own)
         for line in known_open.told(inputs.cell, known):
@@ -2336,16 +2351,18 @@ def _cold_boot(
     machine.start()
     try:
         machine.wait_for_unit("multi-user.target")
-        recovered = machine.succeed(
-            "dmesg | grep -c 'recovery complete' || true"
-        ).strip()
+        # The root's own mount is there in every boot, so grep fails when the
+        # kernel log cannot be read.
+        said = machine.succeed("dmesg | grep 'EXT4-fs (.*): '")
     finally:
         try:
             machine.send_monitor_command("quit")
             machine.wait_for_shutdown()
         finally:
             ends.end()
-    if recovered != "0":
+    if "mounted filesystem" not in said:
+        return [f"the cold boot's log does not show the root's mount: {said.strip()}"]
+    if "recovery complete" in said:
         return ["the decoy's cold boot recovered its root's journal"]
     return []
 
