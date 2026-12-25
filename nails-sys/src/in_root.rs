@@ -9,9 +9,10 @@ use crate::noatime::with_noatime;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 fn to_io(e: rustix::io::Errno) -> io::Error {
     io::Error::from_raw_os_error(e.raw_os_error())
@@ -26,21 +27,60 @@ fn open_root(root: &Path) -> io::Result<OwnedFd> {
         .unwrap_or_else(|| rustix::fs::open(root, flags, Mode::empty()).map_err(to_io))
 }
 
-/// How often an in-root lookup is tried again after the kernel gave it up.
-const LOOKUP_RETRIES: usize = 32;
+/// How often a raced lookup is tried again at once, then for how long, and
+/// the pause before each of those later tries.
+const AT_ONCE: u32 = 32;
+const WAIT: Duration = Duration::from_secs(1);
+const PAUSE: Duration = Duration::from_millis(1);
 
-/// Run the in-root lookup `open` again while the kernel reports `EAGAIN`,
-/// [`LOOKUP_RETRIES`] times at most. With `RESOLVE_IN_ROOT` the kernel gives
-/// up a lookup through a `..` component when a rename or a mount anywhere on
-/// the system races it, and leaves the retry to the caller: a link such as
-/// `/etc/os-release -> ../usr/lib/os-release`, or a dotfile link a tool such
-/// as GNU stow makes (`~/.config -> ../dotfiles/config`), would otherwise
-/// fail now and then on a busy system.
-fn retry_lookup<T>(mut open: impl FnMut() -> rustix::io::Result<T>) -> rustix::io::Result<T> {
+/// Run the scoped lookup `open` again while the kernel reports `EAGAIN`: at
+/// once a few times, then with a short pause for about a second, after which
+/// the `EAGAIN` is the answer. With `RESOLVE_IN_ROOT` or `RESOLVE_BENEATH`
+/// the kernel gives up a lookup through a `..` component when a rename or a
+/// mount anywhere on the system races it, and leaves the retry to the
+/// caller: a link such as `/etc/os-release -> ../usr/lib/os-release`, or a
+/// dotfile link a tool such as GNU stow makes (`~/.config ->
+/// ../dotfiles/config`), would otherwise fail now and then on a busy system.
+/// The kernel gives up on the way there, before it creates anything.
+pub fn retry_lookup<T>(open: impl FnMut() -> rustix::io::Result<T>) -> rustix::io::Result<T> {
+    retry_raced(AT_ONCE, WAIT, open)
+}
+
+/// `openat2` with close-on-exec set, tried again as [`retry_lookup`] does. A
+/// file it creates gets mode 0600.
+pub fn open_scoped(
+    dir: impl AsFd,
+    path: impl rustix::path::Arg + Copy,
+    flags: OFlags,
+    resolve: ResolveFlags,
+) -> rustix::io::Result<OwnedFd> {
+    // openat2 refuses a mode without O_CREAT.
+    let mode = if flags.contains(OFlags::CREATE) {
+        Mode::RUSR | Mode::WUSR
+    } else {
+        Mode::empty()
+    };
+    let flags = flags | OFlags::CLOEXEC;
+    retry_lookup(|| rustix::fs::openat2(dir.as_fd(), path, flags, mode, resolve))
+}
+
+/// [`retry_lookup`] with its bounds given: `at_once` more tries without a
+/// pause, then tries with one until `wait` has passed.
+fn retry_raced<T>(
+    at_once: u32,
+    wait: Duration,
+    mut open: impl FnMut() -> rustix::io::Result<T>,
+) -> rustix::io::Result<T> {
     let mut tries = 0;
+    let mut paused_since = None;
     loop {
         match open() {
-            Err(rustix::io::Errno::AGAIN) if tries < LOOKUP_RETRIES => tries += 1,
+            Err(rustix::io::Errno::AGAIN) if tries < at_once => tries += 1,
+            Err(rustix::io::Errno::AGAIN)
+                if paused_since.get_or_insert_with(Instant::now).elapsed() < wait =>
+            {
+                std::thread::sleep(PAUSE);
+            }
             result => return result,
         }
     }
@@ -55,16 +95,7 @@ fn open_in_root(root: &Path, path: &Path, flags: OFlags) -> io::Result<OwnedFd> 
     } else {
         relative
     };
-    retry_lookup(|| {
-        rustix::fs::openat2(
-            &dir,
-            relative,
-            flags | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::IN_ROOT,
-        )
-    })
-    .map_err(to_io)
+    open_scoped(&dir, relative, flags, ResolveFlags::IN_ROOT).map_err(to_io)
 }
 
 /// The path the kernel reports for `fd`: absolute, with no symlink in it, so

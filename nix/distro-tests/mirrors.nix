@@ -4,9 +4,8 @@
 # every night in CI from pinned inputs (an upstream cloud image or installer
 # ISO, and a package snapshot), and each result is published as a release asset of a separate public
 # assets repository (every asset stays under the 2 GiB release-asset limit).
-# An entry whose own upstream carries a bootable cloud image (Debian and Ubuntu
-# through nix-vm-test, Fedora and arch-boxes through a hash-pinned `fetchurl`)
-# needs no mirror; an entry that has no upstream URL of its own -- the
+# An entry whose own upstream carries a bootable cloud image (Debian, Ubuntu,
+# Fedora and arch-boxes) needs no mirror; an entry that has no upstream URL of its own -- the
 # archinstall image, which is assembled rather than downloaded -- can only come
 # from this mirror.
 #

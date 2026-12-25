@@ -193,7 +193,7 @@ fn scratch_config() -> (tempfile::TempDir, PathBuf) {
     std::fs::write(
         &config,
         format!(
-            "hidden_volume_root = {:?}\nstate_file_path = {:?}\nshow_opsec_reminders = false\n",
+            "hidden_volume_root = {:?}\nstate_file_path = {:?}\n",
             root.display().to_string(),
             root.join("state.json").display().to_string()
         ),
@@ -209,16 +209,7 @@ fn the_helper_answers_as_the_cli_does_for_config() {
     for (op, args) in [
         (Op::ConfigPath, vec!["config", "path"]),
         (Op::ConfigValidate, vec!["config", "validate"]),
-        (
-            Op::ConfigShow(ConfigShowArgs { nixos_flake: None }),
-            vec!["config", "show"],
-        ),
-        (
-            Op::ConfigShow(ConfigShowArgs {
-                nixos_flake: Some("/srv/cfg#host".to_string()),
-            }),
-            vec!["config", "show", "--nixos-flake", "/srv/cfg#host"],
-        ),
+        (Op::ConfigShow(ConfigShowArgs {}), vec!["config", "show"]),
     ] {
         assert_eq!(helper.result(op), cli_json(&config, &args), "{args:?}");
     }
@@ -522,13 +513,13 @@ mod kernel_tests {
                 let plan = change_plan(
                     &mut helper,
                     change(
-                        &[("persona.mode", SettingValue::Text("fresh-home".into()))],
-                        &["nixos_flake"],
+                        &[("window.emergency", SettingValue::Text("reboot".into()))],
+                        &["log_path"],
                     ),
                 );
                 assert_eq!(plan.path, volume.config().display().to_string());
                 assert_eq!(plan.changes.len(), 2, "{plan:?}");
-                assert_eq!(plan.changes[0].after, Some(serde_json::json!("fresh-home")));
+                assert_eq!(plan.changes[0].after, Some(serde_json::json!("reboot")));
                 assert_eq!(volume.text(), template, "a plan writes nothing");
 
                 let (exit, envelope) = helper.result(change_apply(&plan.token));
@@ -537,7 +528,7 @@ mod kernel_tests {
                 assert_eq!(envelope["data"]["written"], true, "{envelope}");
                 assert_eq!(
                     volume.text(),
-                    format!("{template}\n[persona]\nmode = \"fresh-home\"\n")
+                    format!("{template}\n[window]\nemergency = \"reboot\"\n")
                 );
                 // The token was spent.
                 refused_token(&mut helper, change_apply(&plan.token));
@@ -545,19 +536,22 @@ mod kernel_tests {
                 // A change the file already holds answers as the CLI does,
                 // with no token.
                 let answer = helper.result(change(
-                    &[("persona.mode", SettingValue::Text("fresh-home".into()))],
+                    &[("window.emergency", SettingValue::Text("reboot".into()))],
                     &[],
                 ));
                 assert_eq!(answer.1["data"]["written"], false, "{}", answer.1);
                 assert_eq!(
                     answer,
-                    volume.cli(&["config", "set", "persona.mode", "fresh-home"])
+                    volume.cli(&["config", "set", "window.emergency", "reboot"])
                 );
 
                 // A plan of a file that changed since is not applied.
                 let plan = change_plan(
                     &mut helper,
-                    change(&[("minimum_space_mb", SettingValue::Integer(2000))], &[]),
+                    change(
+                        &[("session_mounts.read_only", SettingValue::Bool(true))],
+                        &[],
+                    ),
                 );
                 let changed = format!("{}# changed meanwhile\n", volume.text());
                 std::fs::write(volume.config(), &changed).unwrap();
@@ -569,7 +563,10 @@ mod kernel_tests {
                 // Any other request withdraws a plan.
                 let plan = change_plan(
                     &mut helper,
-                    change(&[("minimum_space_mb", SettingValue::Integer(2000))], &[]),
+                    change(
+                        &[("session_mounts.read_only", SettingValue::Bool(true))],
+                        &[],
+                    ),
                 );
                 helper.result(Op::ConfigPath);
                 refused_token(&mut helper, change_apply(&plan.token));

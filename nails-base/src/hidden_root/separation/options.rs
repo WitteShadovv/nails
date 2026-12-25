@@ -130,6 +130,12 @@ pub(super) fn opens_as_luks(entry: &CrypttabEntry) -> bool {
     crypt_type(entry) == CryptType::Luks && !any_named(&entry.options, &["swap", "tmp"])
 }
 
+/// Whether `systemd-cryptsetup` opens the crypttab line `entry` as plain
+/// dm-crypt ([`crypt_type`]), with the key it is given and no header.
+pub(crate) fn opens_plain(entry: &CrypttabEntry) -> bool {
+    crypt_type(entry) == CryptType::Plain
+}
+
 /// How the boot writes over the device a crypttab line opens, its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Overwrite {

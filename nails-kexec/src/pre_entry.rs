@@ -44,7 +44,8 @@
 //!   in [`SMARTD_DIR`], or a running smartd that names a prefix with `-s`):
 //!   each holds the drive's counters, power-on hours among them, as of a
 //!   time its write dates, so the drive's hours since then measure what no
-//!   decoy record explains.
+//!   decoy record explains. So does the JSON state of a smartd after 7.5
+//!   (`-j`), where a running one names a place for it or has a default one.
 //!   A running smartd that names no place still writes where its build has a
 //!   default one (Debian's and Ubuntu's do, for `-A` and `-s`; Fedora's,
 //!   Arch's and NixOS's have none), at the latest when it stops: its
@@ -55,6 +56,12 @@
 //!   clear, and KWallet's files the MD5 of each folder's name (the folder
 //!   `SolidLuks`). A home's keyring is looked into with `O_NOATIME`,
 //!   never across a mount, and a home on an idle automount refuses.
+//!
+//! - `mount-elsewhere`: run in a mount namespace of its own (the daily
+//!   line of docs/kexec-preview.md), the volume is also mounted in the
+//!   system's first namespace, as a desktop's automount does. This
+//!   namespace's own mount table does not show that mount. `activate` asks
+//!   once more after the question, right before the close.
 //!
 //! What these checks do not see: a logger in a network namespace of its
 //! own (the sockets are read from this one's), a daemon that closes its
@@ -358,15 +365,28 @@ fn logger(process: &Process, inputs: &Inputs) -> Option<(&'static str, String)> 
 
 /// The loggers among `processes` that keep a record on a disk.
 pub fn judge_logs(processes: &[Process], inputs: &Inputs) -> Vec<Refusal> {
-    const JOURNAL_FIX: &str = "set Storage=volatile in journald's settings (journald.conf or a \
-                               drop-in), then restart this computer, and unlock the volume only \
-                               after that";
-    let syslog_fix = format!("stop and disable that program and its socket, {LATER}");
-    let audit_fix = format!("stop and disable the audit daemon, {LATER}");
+    // What each wrote before stays on the disk when it is off.
+    let fix = |off: &str, kept: &str| {
+        format!(
+            "{off}, then restart this computer, delete what it kept so far ({kept}), since that \
+             holds the commands you ran with sudo, the volume's path among them, and unlock the \
+             volume only after that; on an SSD deleted data can stay readable"
+        )
+    };
+    let journal_fix = fix(
+        "set Storage=volatile in journald's settings (journald.conf or a drop-in)",
+        "sudo rm -r /var/log/journal",
+    );
+    let syslog_fix = fix(
+        "stop and disable that program and its socket",
+        "its files in /var/log, the rotated ones too: auth.log, syslog, kern.log, messages, secure \
+         and the others that `check` names",
+    );
+    let audit_fix = fix("stop and disable the audit daemon", "sudo rm -r /var/log/audit");
     let mut refused = Vec::new();
     for (id, text) in processes.iter().filter_map(|process| logger(process, inputs)) {
         refused.push(match id {
-            "log-journal" => Refusal::new("log-journal", with_fix(text, JOURNAL_FIX)),
+            "log-journal" => Refusal::new("log-journal", with_fix(text, &journal_fix)),
             "log-audit" => Refusal::new("log-audit", with_fix(text, &audit_fix)),
             _ => Refusal::new("log-syslog", with_fix(text, &syslog_fix)),
         });
@@ -454,8 +474,17 @@ pub fn saved_state(cmdline: &[String]) -> Option<&str> {
     smartd_option(cmdline, "-s", "--savestates")
 }
 
+/// The JSON state prefix of a smartd command line, `-j` or `--jsonstate`,
+/// which smartd has in no release up to 7.5.
+pub fn json_state(cmdline: &[String]) -> Option<&str> {
+    smartd_option(cmdline, "-j", "--jsonstate")
+}
+
 /// smartd's kinds of record, by the ending of their files.
-const SMARTD_KINDS: [&str; 2] = ["csv", "state"];
+const SMARTD_KINDS: [&str; 3] = ["csv", "state", "json"];
+/// The kinds a smartd whose program does not read counts as writing: those
+/// every release has the options for.
+const SMARTD_UNREAD: [&str; 2] = ["csv", "state"];
 
 /// The kinds of record a smartd whose program holds `program` writes with no
 /// option: its help text ends the line of each default place with
@@ -466,7 +495,7 @@ pub fn smartd_defaults(program: &[u8]) -> Vec<&'static str> {
 }
 
 /// [`smartd_defaults`] of the program file `exe` (`/proc/<pid>/exe`), read
-/// with `O_NOATIME`; every kind when it does not read.
+/// with `O_NOATIME`; [`SMARTD_UNREAD`] when it does not read.
 fn defaults_of(exe: &Path) -> Vec<&'static str> {
     let read = || -> io::Result<Vec<u8>> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
@@ -475,13 +504,16 @@ fn defaults_of(exe: &Path) -> Vec<&'static str> {
         std::fs::File::from(fd).read_to_end(&mut bytes)?;
         Ok(bytes)
     };
-    read().map_or_else(|_| SMARTD_KINDS.to_vec(), |bytes| smartd_defaults(&bytes))
+    read().map_or_else(|_| SMARTD_UNREAD.to_vec(), |bytes| smartd_defaults(&bytes))
 }
 
 /// smartd's record of the drive's counters: a running smartd that names a
 /// place for one or writes one by its build's default, or the files
 /// `attrlogs` and `states` in [`SMARTD_DIR`] unless every running
-/// smartd turns that kind off with `-`.
+/// smartd turns that kind off with `-`. A JSON state counts where a running
+/// smartd names a place for it or has a default one. smartd stops at an
+/// option it does not know, so the remedy names `-j` only where a running
+/// smartd was started with it or shows it in its program.
 pub fn judge_smartd(
     processes: &[Process],
     attrlogs: &[String],
@@ -502,10 +534,18 @@ pub fn judge_smartd(
     };
     let (verb, place) = found(attribute_log, "csv", attrlogs)
         .map(|place| ("keeps a log of", place))
-        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))?;
+        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))
+        .or_else(|| found(json_state, "json", &[]).map(|place| ("saves", place)))?;
+    let knows_json =
+        smartd.iter().any(|p| json_state(&p.cmdline).is_some() || p.defaults.contains(&"json"));
+    let (options, files) = if knows_json {
+        ("-A -, -s - and -j -", "attrlog, state and json")
+    } else {
+        ("-A - and -s -", "attrlog and state")
+    };
     let fix = format!(
-        "turn smartd's attribute log and saved state off (its options -A - and -s -) and remove \
-         the attrlog and state files in {SMARTD_DIR}, {LATER}"
+        "turn smartd's attribute log and saved state off (its options {options}) and remove \
+         the {files} files in {SMARTD_DIR}, {LATER}"
     );
     let text = format!("smartd {verb} the drive's counters ({place})");
     Some(Refusal::new("smartd-log", with_fix(text, &fix)))
@@ -1016,15 +1056,63 @@ pub fn target(root: &Path, dev: DevNum) -> Result<Target, Refusal> {
     Ok(Target { dev, root_ino: fd.st_ino })
 }
 
-/// The marks on the volume `target`, read now under `places`.
+/// What can come up while the operator reads the question: the marks on the
+/// volume `target`, its mount in the first namespace and the programs that
+/// hold it, read now under `places`. The mount first: the desktop's own holds
+/// the volume too, and its fix is the one that helps.
 pub fn marks_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
     let processes = processes(&places.proc, &Inputs::default())?;
-    Ok(judge_marks(&processes, target))
+    let mut refused = judge_marks(&processes, target);
+    refused.extend(elsewhere(&places.proc, target.dev)?);
+    refused.extend(crate::holders::check(&places.proc, &processes, target.dev));
+    Ok(refused)
 }
 
-/// The marks on the volume `target`, read now.
+/// [`marks_at`] of this system.
 pub fn marks(target: Target) -> Result<Vec<Refusal>, Refusal> {
     marks_at(&Places::real(), target)
+}
+
+/// The mount of the device `dev` in `pid1_mounts` (the first mount
+/// namespace's table), when this program runs in another (`own_ns` and
+/// `pid1_ns`, the links `ns/mnt`): a desktop that automounts mounts the
+/// volume there, out of sight of this namespace's own checks.
+pub fn judge_elsewhere(
+    own_ns: &str,
+    pid1_ns: &str,
+    pid1_mounts: &[MountEntry],
+    dev: DevNum,
+) -> Option<Refusal> {
+    if own_ns == pid1_ns {
+        return None;
+    }
+    let mount = pid1_mounts.iter().find(|m| DevNum::parse(&m.dev).is_ok_and(|d| d == dev))?;
+    let text = format!(
+        "the volume is mounted at {} in the system's first mount namespace too, where the \
+         desktop and its indexers reach its files",
+        mount.mount_point.display().to_string().escape_debug()
+    );
+    let fix = "unmount it there (udisksctl unmount), then try again; turn the desktop's \
+               automount of encrypted and removable disks off long before the next entry, not \
+               now, since the change leaves a date";
+    Some(Refusal::new("mount-elsewhere", with_fix(text, fix)))
+}
+
+/// [`judge_elsewhere`] for the volume of `dev`, read under `proc`.
+fn elsewhere(proc: &Path, dev: DevNum) -> Result<Option<Refusal>, Refusal> {
+    let link = |path: PathBuf| {
+        std::fs::read_link(&path)
+            .map(|link| link.to_string_lossy().into_owned())
+            .map_err(unreadable(path.display()))
+    };
+    let own = link(proc.join("self/ns/mnt"))?;
+    let first = link(proc.join("1/ns/mnt"))?;
+    if own == first {
+        return Ok(None);
+    }
+    let at = proc.join("1/mountinfo");
+    let mounts = mountinfo::read_mountinfo_at(&at).map_err(unreadable(at.display()))?;
+    Ok(judge_elsewhere(&own, &first, &mounts, dev))
 }
 
 /// Every refusal of this module for the volume `target`, read under
@@ -1043,6 +1131,8 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
     refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
+    refused.extend(elsewhere(&places.proc, target.dev)?);
+    refused.extend(crate::holders::check(&places.proc, &processes, target.dev));
     Ok(refused)
 }
 

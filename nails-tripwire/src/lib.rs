@@ -29,8 +29,8 @@
 //! - Discards on either device, a counter that goes down, and a device whose
 //!   I/O is not counted are alarms too.
 //!
-//! Each second it also runs the effect probes, and until a user's process
-//! comes it waits for the session's arrival (`effects.rs`).
+//! Each second it also runs the effect probes, and until a user logs in it
+//! waits for the session's arrival (`effects.rs`).
 //!
 //! Every alarm and every error powers off: one line with the alarm's number,
 //! on the console too (`StandardError=journal+console`), then the one way
@@ -213,7 +213,7 @@ pub enum Alarm {
     Overridden,
     /// This effect row failed (`effects.rs`).
     Effect(u8),
-    /// No user's process came within [`effects::ARRIVAL`] seconds.
+    /// No user logged in within [`effects::limit`] seconds.
     NoArrival,
 }
 
@@ -453,6 +453,7 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
     let nvme = effects::nvme_bound(w).map_err(|_| Alarm::Effect(7))?;
     effects::check(w, &base, nvme)?;
     w.notify("READY=1").map_err(|_| Alarm::Unread)?;
+    let limit = effects::limit(w);
     let (mut tick, mut handed_over, mut arrived) = (0u64, None, false);
     loop {
         let term = w.wait_term(TICK).map_err(|_| Alarm::Unread)?;
@@ -464,7 +465,7 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
             arrived = effects::arrived(w).map_err(|_| Alarm::Unread)?;
             if arrived {
                 drop(effects::record(w, &effects::arrival(w)));
-            } else if tick >= effects::ARRIVAL {
+            } else if tick >= limit {
                 match effects::record(w, "no-arrival").recv_timeout(Duration::from_secs(2)) {
                     // The power-off goes on, recorded or not.
                     Ok(()) | Err(_) => {}

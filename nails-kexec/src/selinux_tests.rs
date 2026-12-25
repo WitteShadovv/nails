@@ -3,6 +3,7 @@
 
 use super::*;
 use std::fs;
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 
 const FEDORA: &str = "# This file controls the state of SELinux on the system.\n\
@@ -345,6 +346,8 @@ fn one_entry_is_labelled_by_the_copys_policy_too() {
     );
     let none = tempfile::tempdir().expect("a temporary directory");
     assert_eq!(relabel_one(none.path(), "nails"), Ok(()), "no SELinux, nothing to label");
+    let gone = none.path().join("gone");
+    assert_eq!(relabel_one(&gone, "nails").expect_err("no copy").id, "selinux");
 }
 
 #[test]
@@ -435,6 +438,31 @@ fn the_domain_is_set_exactly_where_selinux_runs() {
     let mut command = std::process::Command::new("true");
     let runs = Path::new(ENFORCE).exists();
     assert_eq!(same_domain(&mut command).ok(), Some(runs));
+}
+
+/// With an attribute any user may set in place of the label.
+#[test]
+fn a_memory_file_gets_the_label_of_a_program_where_selinux_runs() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (enforce, like) = (dir.path().join("enforce"), dir.path().join("like"));
+    let name = "user.nails.label";
+    let copy = fs::File::create(dir.path().join("copy")).unwrap();
+    let label = |file: &fs::File| {
+        let mut read = [0u8; 64];
+        let size = rustix::fs::fgetxattr(file, name, &mut read).ok()?;
+        read.get(..size).map(<[u8]>::to_vec)
+    };
+    fs::write(&like, "").unwrap();
+    assert!(!label_as_with(&enforce, name, copy.as_fd(), &like).unwrap(), "no SELinux");
+    fs::write(&enforce, "1").unwrap();
+    assert!(label_as_with(&enforce, name, copy.as_fd(), &like).is_err(), "nothing to copy");
+    let set = rustix::fs::XattrFlags::empty();
+    rustix::fs::setxattr(&like, name, b"", set).unwrap();
+    assert!(label_as_with(&enforce, name, copy.as_fd(), &like).is_err(), "an empty one");
+    assert_eq!(label(&copy), None);
+    rustix::fs::setxattr(&like, name, b"system_u:object_r:bin_t:s0\0", set).unwrap();
+    assert!(label_as_with(&enforce, name, copy.as_fd(), &like).unwrap());
+    assert_eq!(label(&copy).as_deref(), Some(&b"system_u:object_r:bin_t:s0\0"[..]));
 }
 
 #[test]

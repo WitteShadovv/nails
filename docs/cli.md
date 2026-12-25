@@ -28,7 +28,7 @@ Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
 checks the decoy, shuts it down and starts the volume's own kernel with kexec.
-The decoy's disks stay closed while the hidden system runs; what the decoy held
+The decoy's disks stay closed while the hidden system runs. What the decoy held
 in memory stays there until it is overwritten or the power is off. A hidden
 session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
@@ -99,7 +99,7 @@ EXIT STATUS:
 
 * `--ascii` — Use ASCII markers instead of Unicode symbols and box drawing
 * `--json` — Print machine-readable JSON on stdout
-* `--no-log-file` — Accepted for the window, which passes it; no command writes a log file
+* `--no-log-file` — Accepted for the window, which passes it. No command writes a log file
 
 
 
@@ -133,10 +133,15 @@ EXAMPLES:
 
 The readiness report: activate's checks, entering nothing
 
-**Usage:** `nails check`
+**Usage:** `nails check [OPTIONS]`
 
 EXAMPLES:
-  sudo /mnt/data/nails check          Each check, its result and its fix
+  sudo /mnt/data/nails check                   Each check, its result and its fix
+  sudo /mnt/data/nails check --kernel 6.18.2   The same for this kernel release
+
+###### **Options:**
+
+* `--kernel <RELEASE>` — Check for this kernel release of the volume's system
 
 
 
@@ -170,7 +175,7 @@ Show the last entry and whether a kernel is loaded
 
 EXAMPLES:
   sudo /mnt/data/nails status         On the decoy: how the last entry ended
-  sudo /nails status                  In the hidden session: its network mode
+  sudo /nails status                  In the hidden session: its start, its network mode
 
 
 
@@ -242,11 +247,11 @@ EXAMPLES:
 ###### **Options:**
 
 * `--deep` — Perform deep scan (slower, more thorough)
-* `--offline` — Scan a decoy image or partition, mounted so that nothing can write to it (see `--root`), instead of the live host. Requires `--root`; live checks (processes, mounts, block devices) are skipped and every path is read from under the image root
+* `--offline` — Scan a decoy image or partition, mounted so that nothing can write to it (see `--root`), instead of the live host. Requires `--root`. Live checks (processes, mounts, block devices) are skipped and every path is read from under the image root
 * `--root <MOUNT>` — Root of the mounted decoy image to scan in `--offline` mode: the decoy's root filesystem, with what its /etc/fstab mounts on the folders below it
 
-   Mount them so that nothing can write to the disk: a plain `ro` mount can replay a journal onto it. A device that findmnt shows mounted already, as the decoy root is in a hidden session, is mounted again and that mount made read-only (`mount -o remount,bind,ro <mount>`), or mounted with `ro` where its filesystem is read-only already. Any other device is made read-only first (`blockdev --setro`), then mounted with `ro,noload` for ext4, `ro,rescue=nologreplay` and the `subvol=` of the system for btrfs, or `ro,norecovery` for XFS and f2fs. A path that does not exist, is not a folder or holds no etc folder is refused, since nothing would be scanned, and a place the decoy's fstab mounts or a login account's home that holds nothing under the root is listed as not checked, with how to mount it.
-* `--examiner` — Also report setup traces an examiner looks for (encryption headers, containers, crypttab, LVM archives, tooling and history), grouped by what they suggest. Reports only; changes nothing. Needs `--offline`
+   Mount them so that nothing can write to the disk: a plain `ro` mount can replay a journal onto it. A device that findmnt shows mounted already is mounted again and that mount made read-only (`mount -o remount,bind,ro <mount>`), or mounted with `ro` where its filesystem is read-only already. Any other device is made read-only first (`blockdev --setro`), then mounted with `ro,noload` for ext4, `ro,rescue=nologreplay` and the `subvol=` of the system for btrfs, or `ro,norecovery` for XFS and f2fs. A path that does not exist, is not a folder or holds no etc folder is refused, since nothing would be scanned, and a place the decoy's fstab mounts or a login account's home that holds nothing under the root is listed as not checked, with how to mount it.
+* `--examiner` — Also report setup traces an examiner looks for (encryption headers, containers, crypttab, LVM archives, tooling and history), grouped by what they suggest. Reports only. Changes nothing. Needs `--offline`
 * `--disk <DEVICE>` — The raw disk or disk image behind `--root`, read-only, for the partition-level examiner checks (LUKS headers, random-looking space)
 
 
@@ -262,8 +267,8 @@ EXAMPLES:
   nails config show                         Print the effective configuration
   nails config show --example               Print a commented example config
   nails config validate ./nails.toml        Strictly check a config file
-  nails config set persona.mode fresh-home  Change a key, keeping the comments
-  nails config unset nixos_flake            Remove a key, so its default applies
+  nails config set window.emergency reboot  Change a key, keeping the comments
+  nails config unset window.emergency       Remove a key, so its default applies
 
 ###### **Subcommands:**
 
@@ -292,7 +297,6 @@ Print the effective configuration and where each value comes from
 ###### **Options:**
 
 * `--example` — Print a commented example configuration instead (not with --json)
-* `--nixos-flake <FLAKE_REF>` — Show the configuration with nixos_flake set to FLAKE_REF
 
 
 
@@ -324,19 +328,18 @@ WHAT IT CHANGES:
   of its volume writes only once the file names that volume's mount point as
   hidden_volume_root, and no edit moves that key away. The entry (activate,
   check, deactivate, emergency, status, init) does not read this file: only
-  `verify` and `config` do, so most keys, those of the soft-reboot engine,
-  change nothing.
+  `verify` and `config` do. A key that nothing reads any more is left out
+  with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set persona.mode fresh-home
-  nails config set minimum_space_mb 2000
-  nails config set persona.mask_inherited dropbox syncthing.service
-  nails config unset persona.mode nixos_flake
+  nails config set window.emergency reboot
+  nails config set log_path /mnt/data/logs
+  nails config unset window.emergency log_path
 
 ###### **Arguments:**
 
-* `<KEY>` — The key, as docs/configuration.md lists it (`persona.mode`)
-* `<VALUE>` — The value; a list such as `persona.mask_inherited` takes one per entry
+* `<KEY>` — The key, as docs/configuration.md lists it (`window.emergency`)
+* `<VALUE>` — The value
 
 
 
@@ -356,14 +359,13 @@ WHAT IT CHANGES:
   of its volume writes only once the file names that volume's mount point as
   hidden_volume_root, and no edit moves that key away. The entry (activate,
   check, deactivate, emergency, status, init) does not read this file: only
-  `verify` and `config` do, so most keys, those of the soft-reboot engine,
-  change nothing.
+  `verify` and `config` do. A key that nothing reads any more is left out
+  with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set persona.mode fresh-home
-  nails config set minimum_space_mb 2000
-  nails config set persona.mask_inherited dropbox syncthing.service
-  nails config unset persona.mode nixos_flake
+  nails config set window.emergency reboot
+  nails config set log_path /mnt/data/logs
+  nails config unset window.emergency log_path
 
 ###### **Arguments:**
 
@@ -382,7 +384,7 @@ EXAMPLES:
   nails completions zsh               Print the zsh completion script
   nails completions fish              Print the fish completion script
 
-The script is written to stdout only; nothing is installed, so running this from
+The script is written to stdout only. Nothing is installed, so running this from
 the hidden session leaves no completion file on the decoy.
 
 ###### **Arguments:**
@@ -415,14 +417,14 @@ A code means the same for every command, and each command returns only its own.
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found |
+| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found but notes |
 | 1 | The operation failed or was refused. A refusal of the first row's commands ends with its id in parentheses |
 | 2 | Command-line usage error |
 | 3 | The configuration file or the environment could not be used |
-| 4 | Refused: for `config`, for where the file lies; for `gui`, because this computer keeps records |
+| 4 | Refused: for `config`, for where the file lies. For `gui`, because this computer keeps records |
 | 5 | `gui` was not started as root |
-| 8 | `gui` was not tested on this desktop |
-| 10 | `verify` found warnings |
+| 8 | `gui` does not open on this desktop yet |
+| 10 | `verify` found warnings. The setup traces of `--examiner` count |
 | 11 | `verify` found critical artifacts |
 | 130 | Stopped by Ctrl+C |
 
@@ -443,5 +445,5 @@ window may open here, and starts the root helper (`nails helper --stdio`) and
 the window (`<root>/gui/bin/session`, as the calling user) on one socket pair.
 Its prompt comes back at once. In a hidden session the window always opens. On
 the decoy it opens only where the decoy keeps no persistent record and the
-desktop's trace test has passed; no desktop has passed yet. With `--json` it
+desktop's trace test has passed. No desktop has passed yet. With `--json` it
 reports the two process ids. [docs/gui.md](gui.md) describes the window.

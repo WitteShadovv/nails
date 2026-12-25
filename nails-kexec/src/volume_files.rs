@@ -15,11 +15,22 @@
 //! there.
 
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags, XattrFlags};
 use rustix::io::Errno;
+use rustix::process::{Gid, Uid};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// What a file written gets beside its bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attributes {
+    pub mode: u32,
+    /// Its user and group, this program's where `None`.
+    pub owner: Option<(u32, u32)>,
+    /// Its SELinux label, its directory's rule where `None`.
+    pub label: Option<Vec<u8>>,
+}
 
 /// The volume's top, held open.
 pub struct Top(OwnedFd);
@@ -80,9 +91,25 @@ fn unlink_if_there(dir: BorrowedFd<'_>, name: &str) -> io::Result<()> {
 /// link is made there exclusively, so nothing already there is ever removed
 /// or written through.
 fn spare(name: &str) -> String {
+    unused(name, "new")
+}
+
+/// [`spare`] with the ending `end`.
+fn unused(name: &str, end: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!(".{name}.{}-{n}.new", rustix::process::getpid().as_raw_nonzero())
+    format!(".{name}.{}-{n}.{end}", rustix::process::getpid().as_raw_nonzero())
+}
+
+/// Give what lies at `new` in `dir`, which is not init's, a name that no
+/// clean-up of init's touches (`.<name>.<process>-<number>.kept`), and say
+/// which name it has now: `new` still, should the rename fail.
+fn park(dir: BorrowedFd<'_>, new: &str, name: &str) -> String {
+    let kept = unused(name, "kept");
+    match rustix::fs::renameat_with(dir, new, dir, &kept, RenameFlags::NOREPLACE) {
+        Ok(()) => kept,
+        Err(_) => new.to_string(),
+    }
 }
 
 fn refused(what: &str) -> io::Error {
@@ -104,9 +131,23 @@ impl Top {
         Ok(Self(rustix::fs::open(root, flags, Mode::empty())?))
     }
 
+    /// The volume's top already open as `root`, held by a descriptor of its
+    /// own: the same mount, whatever its path leads to by now.
+    pub fn of(root: BorrowedFd<'_>) -> io::Result<Self> {
+        Ok(Self(root.try_clone_to_owned()?))
+    }
+
     /// The top's own descriptor.
     pub fn fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
+    }
+
+    /// Write everything the volume's file system still holds in memory to the
+    /// disk, whoever wrote it, and report a write that failed.
+    pub fn sync(&self) -> io::Result<()> {
+        // syncfs(2) refuses the top's own descriptor, which is O_PATH.
+        let top = beneath(self.fd(), ".", OFlags::RDONLY | OFlags::DIRECTORY)?;
+        Ok(rustix::fs::syncfs(top)?)
     }
 
     /// The directory `rel` below the top, made with mode 0755 where it is
@@ -143,11 +184,36 @@ impl Top {
     /// Write `bytes` with `mode` as `name` in the directory `rel`, through a
     /// new file of a name of its own, flushed, renamed over it.
     pub fn write(&self, rel: &str, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+        self.write_as(rel, name, bytes, &Attributes { mode, ..Attributes::default() })
+    }
+
+    /// [`Top::write`] with the attributes `with`, all set before the file has
+    /// its name.
+    pub fn write_as(
+        &self,
+        rel: &str,
+        name: &str,
+        bytes: &[u8],
+        with: &Attributes,
+    ) -> io::Result<()> {
         let dir = self.dir(rel)?;
         let new = spare(name);
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
         let file = beneath(dir.as_fd(), &new, flags)?;
-        let written = rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))
+        // The owner first: a change of it can clear mode bits.
+        let written = with
+            .owner
+            .map_or(Ok(()), |(user, group)| {
+                let (user, group) = (Uid::from_raw(user), Gid::from_raw(group));
+                rustix::fs::fchown(&file, Some(user), Some(group))
+            })
+            .and_then(|()| rustix::fs::fchmod(&file, Mode::from_raw_mode(with.mode)))
+            .and_then(|()| {
+                with.label.as_ref().map_or(Ok(()), |label| {
+                    let flags = XattrFlags::empty();
+                    rustix::fs::fsetxattr(&file, "security.selinux", label, flags)
+                })
+            })
             .map_err(io::Error::from)
             .and_then(|()| {
                 // Flushed before the rename: a password hash must not be
@@ -177,8 +243,8 @@ impl Top {
     /// replaces. A link of ours is replaced by swapping a new link in
     /// (RENAME_EXCHANGE) and removing what came out only when that is still a
     /// link of ours: anything that took the name meanwhile is swapped back,
-    /// or, should that fail, left at the new link's name, which the refusal
-    /// names. Nothing is removed blind.
+    /// or, should that fail, left beside it under a name nothing of init's
+    /// removes ([`park`]), which the refusal names. Nothing is removed blind.
     pub fn put_link(
         &self,
         rel: &str,
@@ -214,39 +280,73 @@ impl Top {
         target: &str,
         ours: &dyn Fn(&Found) -> bool,
     ) -> io::Result<()> {
-        let dir = self.dir(rel)?;
-        let foreign =
-            || refused(&format!("{rel}/{name} holds nothing init may replace, and stays"));
-        if !ours(&look(dir.as_fd(), name)?) {
-            return Err(foreign());
+        if !ours(&look(self.dir(rel)?.as_fd(), name)?) {
+            return Err(refused(&format!(
+                "{rel}/{name} holds nothing init may replace, and stays"
+            )));
         }
+        let new = self.new_link(rel, name, target)?;
+        self.swap_in(rel, &new, name, target, ours)
+    }
+
+    /// Make a link to `target` beside `name` in the directory `rel`, under
+    /// the name of its own that this returns, for [`Top::swap_in`] or
+    /// [`Top::drop_link`].
+    pub fn new_link(&self, rel: &str, name: &str, target: &str) -> io::Result<String> {
         let new = spare(name);
-        rustix::fs::symlinkat(target, &dir, &new)?;
-        let mine = |dir: &OwnedFd| -> io::Result<()> {
-            match look(dir.as_fd(), &new)? {
-                Found::Link(text) if text == target.as_bytes() => {
-                    unlink_if_there(dir.as_fd(), &new)
-                }
-                _ => Ok(()),
-            }
-        };
-        if let Err(e) = rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
-            mine(&dir)?;
+        rustix::fs::symlinkat(target, self.dir(rel)?, &new)?;
+        Ok(new)
+    }
+
+    /// Remove `new` from the directory `rel` when it is still a link to
+    /// `target`.
+    pub fn drop_link(&self, rel: &str, new: &str, target: &str) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        match look(dir.as_fd(), new)? {
+            Found::Link(text) if text == target.as_bytes() => unlink_if_there(dir.as_fd(), new),
+            _ => Ok(()),
+        }
+    }
+
+    /// Give the link `new` to `target` ([`Top::new_link`]) the name `name`
+    /// where that is free: nothing is ever replaced.
+    pub fn name_link(&self, rel: &str, new: &str, name: &str, target: &str) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        if let Err(e) = rustix::fs::renameat_with(&dir, new, &dir, name, RenameFlags::NOREPLACE) {
+            self.drop_link(rel, new, target)?;
             return Err(e.into());
         }
-        if ours(&look(dir.as_fd(), &new)?) {
-            return unlink_if_there(dir.as_fd(), &new);
+        Ok(())
+    }
+
+    /// Swap the link `new` to `target` ([`Top::new_link`]) with what `name`
+    /// in the directory `rel` holds, as [`Top::swap_link`] says.
+    pub fn swap_in(
+        &self,
+        rel: &str,
+        new: &str,
+        name: &str,
+        target: &str,
+        ours: &dyn Fn(&Found) -> bool,
+    ) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        let swap = || rustix::fs::renameat_with(&dir, new, &dir, name, RenameFlags::EXCHANGE);
+        if let Err(e) = swap() {
+            self.drop_link(rel, new, target)?;
+            return Err(e.into());
         }
-        match rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
-            Ok(()) => {
-                mine(&dir)?;
-                Err(foreign())
-            }
-            Err(e) => Err(refused(&format!(
+        if ours(&look(dir.as_fd(), new)?) {
+            return unlink_if_there(dir.as_fd(), new);
+        }
+        if let Err(e) = swap() {
+            let kept = park(dir.as_fd(), new, name);
+            return Err(refused(&format!(
                 "{rel}/{name} changed while init replaced its link: what took the name now \
-                 lies at {rel}/{new} ({e})"
-            ))),
+                 lies at {rel}/{kept} ({e})"
+            )));
         }
+        self.drop_link(rel, new, target)?;
+        Err(refused(&format!("{rel}/{name} holds nothing init may replace, and stays")))
     }
 
     /// Make the empty regular file `name` in the directory `rel` unless one

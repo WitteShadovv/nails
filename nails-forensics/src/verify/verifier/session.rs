@@ -92,7 +92,7 @@ impl<F: Filesystem> Verifier<F> {
     /// The live mount table, read through the filesystem seam byte for byte.
     /// One that cannot be read is an error, and so is one that is not there
     /// (no `/proc`): the kernel always gives a process its table.
-    fn mount_table(&self) -> Result<Vec<MountEntry>> {
+    pub(super) fn mount_table(&self) -> Result<Vec<MountEntry>> {
         self.filesystem
             .read_file_bytes(Path::new(SELF_MOUNTINFO))
             .map(|bytes| parse_mountinfo(&bytes))

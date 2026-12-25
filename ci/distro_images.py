@@ -1,13 +1,12 @@
 """Tend the distribution image table: schema, link health, and pin bumps.
 
-The table is plain data in ``nix/distro-tests/images.json``; the flake turns it
-into VM tests (nix/distro-tests/images.nix). This module is the other half of
-the mirror seam: it validates the table, it is the weekly link check that fails
-before a pinned upstream image is due to lapse or once its URL is gone (a staged
-entry's as well as an enabled one's), and it bumps a pin to the latest upstream
-build (an SHA256 the distribution publishes, converted to the
-subresource-integrity form ``fetchurl`` expects -- the image itself is never
-downloaded here).
+The table is plain data in ``nix/distro-tests/images.json``, which
+``nix/distro-tests/images.nix`` checks at evaluation. This module validates the
+table, it is the weekly link check that fails before a pinned upstream image is
+due to lapse or once its URL is gone (a staged entry's as well as an enabled
+one's), and it bumps a pin to the latest upstream build (an SHA256 the
+distribution publishes, converted to the subresource-integrity form ``fetchurl``
+expects -- the image itself is never downloaded here).
 
 Subcommands::
 
@@ -18,14 +17,6 @@ Subcommands::
 ``check`` and ``link-check`` are what CI runs; ``repin`` is the pin bump, run
 from a networked host (or the scheduled lane) and committed as a one-line diff.
 
-A ``nix-vm-test`` entry is a dated upstream URL as well: nix-vm-test pins it in
-its own ``<distro>/images.json``, at the revision ``flake.lock`` locks, and the
-upstream mirror can prune it like any other build. The link check reads that
-list and probes the URL. The flake no longer takes nix-vm-test as an input, so
-no entry is of this kind now: the Debian and Ubuntu images it pinned are
-``upstream`` entries with the URLs and hashes of its last locked revision, and
-the kind is read only for a table that brings the input back.
-
 A ``mirror`` entry is an image the project builds itself and publishes to the
 assets repository that ``nix/distro-tests/mirrors.nix`` names (the archinstall
 image). The link check probes the asset it pins there, and ``repin`` moves it
@@ -35,10 +26,9 @@ names.
 A ``desktop`` entry (``"role": "desktop"``) pins a desktop test image
 (nix/distro-tests/desktop) the same way: a mirror source, never enabled,
 which keeps the build from the prune of the test-images workflow. It is no
-row of the distribution table: images.nix leaves it out, so no smoke test,
-probe or gate boots it. An image of 2 GiB or more is published in parts,
-which its ``parts`` lists in order; the link check probes each part, and
-``cat`` of the parts is the file ``sha256`` names.
+row of the distribution table: images.nix leaves it out. An image of 2 GiB or
+more is published in parts, which its ``parts`` lists in order; the link check
+probes each part, and ``cat`` of the parts is the file ``sha256`` names.
 """
 
 from __future__ import annotations
@@ -58,7 +48,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 TABLE_PATH = REPO / "nix" / "distro-tests" / "images.json"
-LOCK_PATH = REPO / "flake.lock"
 MIRRORS_PATH = REPO / "nix" / "distro-tests" / "mirrors.nix"
 # The pinned inputs of each image the project builds itself, by mirror family:
 # the test-images workflow rebuilds it from them every night, so the link
@@ -73,8 +62,7 @@ BUILDER_INPUTS = {
 FAKE_HASH = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 KNOWN_OS_IDS = frozenset({"debian", "ubuntu", "fedora", "arch"})
-KNOWN_PREPARE = frozenset({"nix-vm-test", "fedora", "archlinux"})
-KNOWN_KINDS = frozenset({"nix-vm-test", "upstream", "mirror", "pending"})
+KNOWN_KINDS = frozenset({"upstream", "mirror", "pending"})
 KNOWN_FIRMWARE = frozenset({"bios", "uefi"})
 
 # How far before an entry's upstreamUntil the link check starts failing, so
@@ -87,11 +75,6 @@ USER_AGENT = "nails-distro-images/1"
 
 FEDORA_RELEASES = "https://download.fedoraproject.org/pub/fedora/linux/releases"
 ARCH_IMAGES = "https://geo.mirror.pkgbuild.com/images"
-
-# Where a locked GitHub revision's files are served raw, and the system whose
-# image a nix-vm-test pin names (the VM tests are x86_64-linux only).
-RAW_GITHUB = "https://raw.githubusercontent.com"
-NIX_VM_TEST_SYSTEM = "x86_64-linux"
 
 
 class RepinError(Exception):
@@ -172,14 +155,13 @@ _FIELD_TYPES: dict[str, type] = {
     "enforcing": bool,
     "memory": int,
     "enabled": bool,
-    "prepare": str,
     "source": Mapping,
 }
 
 
 #: The roles an entry can have besides a distribution's (no ``role``).
 KNOWN_ROLES = frozenset({"desktop"})
-#: The keys of a desktop entry: a pin, nothing a smoke test reads.
+#: The keys of a desktop entry: a pin and nothing else.
 _DESKTOP_KEYS = frozenset({"role", "enabled", "upstreamUntil", "source"})
 
 
@@ -219,8 +201,6 @@ def _problems_for_entry(name: str, entry: object) -> list[str]:
         return out
     if entry["osId"] not in KNOWN_OS_IDS:
         out.append(f"{name}: unknown osId {entry['osId']!r}")
-    if entry["prepare"] not in KNOWN_PREPARE:
-        out.append(f"{name}: unknown prepare {entry['prepare']!r}")
     memory = entry["memory"]
     if isinstance(memory, bool) or memory <= 0:
         out.append(f"{name}: memory must be a positive integer")
@@ -234,69 +214,6 @@ def _problems_for_entry(name: str, entry: object) -> list[str]:
     if not isinstance(firmware, str) or firmware not in KNOWN_FIRMWARE:
         out.append(f"{name}: firmware must be \"bios\" or \"uefi\", not {firmware!r}")
     out.extend(_source_problems(name, entry, entry["source"]))
-    out.extend(_known_failed_problems(name, entry.get("knownFailedUnits")))
-    return out
-
-
-# The optional ``knownFailedUnits`` of an entry: the units the smoke scenario
-# must find failed in each phase, mapped to a line their failed start logs, and
-# the units the release's warning names that the image does not install
-# (nix/distro-tests/images.nix describes it and asserts the same shape).
-KNOWN_FAILED_PHASES = ("hiddenSession", "afterReturn")
-KNOWN_FAILED_KEYS = frozenset({*KNOWN_FAILED_PHASES, "notInImage"})
-
-# A systemd unit name: no slash or space, and a unit type as its suffix. The
-# space class is POSIX's [:space:], which images.nix matches with.
-_UNIT_NAME = re.compile(
-    r"[^/ \t\n\v\f\r]+\."
-    r"(?:automount|device|mount|path|scope|service|slice|socket|swap|target|timer)"
-)
-
-
-def _is_unit_name(unit: object) -> bool:
-    return isinstance(unit, str) and _UNIT_NAME.fullmatch(unit) is not None
-
-
-def _known_failed_problems(name: str, known: object) -> list[str]:
-    if known is None:
-        return []
-    if not isinstance(known, Mapping) or set(known) != KNOWN_FAILED_KEYS:
-        return [
-            f"{name}: knownFailedUnits must be null or have exactly the keys"
-            " hiddenSession, afterReturn and notInImage"
-        ]
-    out: list[str] = []
-    named: set[str] = set()
-    for phase in KNOWN_FAILED_PHASES:
-        units = known[phase]
-        if not isinstance(units, Mapping):
-            out.append(f"{name}: knownFailedUnits.{phase} must be an object")
-            continue
-        for unit, line in units.items():
-            if not _is_unit_name(unit):
-                out.append(
-                    f"{name}: knownFailedUnits.{phase}: {unit!r} is not a unit name"
-                )
-            if not isinstance(line, str) or not line:
-                out.append(
-                    f"{name}: knownFailedUnits.{phase}.{unit} must be the non-empty"
-                    " line its failed start logs"
-                )
-            named.add(unit)
-    absent = known["notInImage"]
-    if not isinstance(absent, list):
-        return [*out, f"{name}: knownFailedUnits.notInImage must be a list"]
-    for unit in absent:
-        if not _is_unit_name(unit):
-            out.append(
-                f"{name}: knownFailedUnits.notInImage: {unit!r} is not a unit name"
-            )
-    both = sorted(named.intersection(unit for unit in absent if isinstance(unit, str)))
-    if both:
-        out.append(
-            f"{name}: knownFailedUnits names {', '.join(both)}"
-            " in notInImage and in a phase"
-        )
     return out
 
 
@@ -307,11 +224,7 @@ def _source_problems(name: str, entry: Mapping, source: object) -> list[str]:
     kind = source.get("kind")
     if kind not in KNOWN_KINDS:
         return [f"{name}: unknown source.kind {kind!r}"]
-    if kind == "nix-vm-test":
-        for field in ("distro", "image"):
-            if not source.get(field):
-                out.append(f"{name}: a nix-vm-test source needs {field!r}")
-    elif kind == "upstream":
+    if kind == "upstream":
         for field in ("url", "name", "sha256"):
             if not source.get(field):
                 out.append(f"{name}: an upstream source needs {field!r}")
@@ -413,76 +326,6 @@ def _url_ok(url: str, *, timeout: float = 30.0) -> bool:
 # --- link check ---------------------------------------------------------------
 
 
-def load_lock(path: Path = LOCK_PATH) -> dict:
-    """Read the flake lock, which pins the nix-vm-test revision."""
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def nix_vm_test_list_url(lock: Mapping, distro: str) -> str:
-    """Where the nix-vm-test revision ``flake.lock`` locks lists a distro's images."""
-    try:
-        locked = lock["nodes"]["nix-vm-test"]["locked"]
-        kind, owner, repo, rev = (
-            locked["type"],
-            locked["owner"],
-            locked["repo"],
-            locked["rev"],
-        )
-    except (KeyError, TypeError):
-        raise LinkError("flake.lock locks no nix-vm-test revision") from None
-    if kind != "github":
-        raise LinkError(f"flake.lock locks nix-vm-test as {kind!r}, not on GitHub")
-    return f"{RAW_GITHUB}/{owner}/{repo}/{rev}/{distro}/images.json"
-
-
-def nix_vm_test_url(source: Mapping, lock: Mapping, fetch: Fetcher) -> str:
-    """The upstream image URL a nix-vm-test pin stands for.
-
-    nix-vm-test lists its images per system as ``{image: {"name": <url>,
-    "hash": <sha256>}}`` and fetches ``name`` with ``fetchurl``.
-    """
-    listing = nix_vm_test_list_url(lock, str(source.get("distro")))
-    image = str(source.get("image"))
-    try:
-        url = json.loads(fetch(listing))[NIX_VM_TEST_SYSTEM][image]["name"]
-    except (OSError, http.client.HTTPException, ValueError) as error:
-        raise LinkError(f"cannot read {listing}: {error}") from None
-    except (KeyError, TypeError):
-        raise LinkError(
-            f"{listing} pins no {NIX_VM_TEST_SYSTEM} image {image!r}"
-        ) from None
-    if not isinstance(url, str) or not url:
-        raise LinkError(f"{listing} names no URL for image {image!r}")
-    return url
-
-
-def _locked_nix_vm_test_url() -> Callable[[Mapping], str]:
-    """Resolve nix-vm-test pins against flake.lock, read once on first use."""
-    lock: dict | None = None
-
-    def resolve(source: Mapping) -> str:
-        nonlocal lock
-        if lock is None:
-            try:
-                lock = load_lock()
-            except (OSError, ValueError) as error:
-                raise LinkError(f"cannot read {LOCK_PATH.name}: {error}") from None
-        return nix_vm_test_url(source, lock, _fetch)
-
-    return resolve
-
-
-def _pinned_url(source: Mapping, resolve: Callable[[Mapping], str]) -> str:
-    """The image URL an upstream or a nix-vm-test source pins."""
-    if source.get("kind") == "nix-vm-test":
-        return resolve(source)
-    url = source.get("url")
-    if not url:
-        raise LinkError("its upstream source names no URL")
-    return str(url)
-
-
 @dataclass
 class LinkReport:
     """The link check's failures, and which entries it checked.
@@ -503,7 +346,6 @@ def link_check(
     today: datetime.date | None = None,
     offline: bool = False,
     url_ok: Callable[[str], bool] = _url_ok,
-    pin_url: Callable[[Mapping], str] | None = None,
     mirror: Mirror | None = None,
     builder_inputs: Mapping[str, Path] | None = None,
 ) -> LinkReport:
@@ -512,14 +354,10 @@ def link_check(
     An entry fails when its pin is within ``LEAD_DAYS`` of ``upstreamUntil`` or
     past it (so there is time to repin before the image drops off its mirror)
     and, unless ``offline``, when the image URL it pins does not answer: an
-    upstream entry's own URL, or the one nix-vm-test pins for a nix-vm-test
-    entry (``pin_url``, by default read from nix-vm-test's image list at the
-    revision ``flake.lock`` locks). A staged (disabled) entry stays out of the
-    smoke matrix until a change enables it, and the probes boot the Fedora and
-    Arch ones before then; its pin lapses all the same, so it is checked like
-    an enabled one. A mirror entry is probed at the asset it pins in the
-    assets repository (``mirror``, by default read from mirrors.nix). The
-    inputs its builder pins (``builder_inputs``, by default
+    upstream entry's own URL. A staged (disabled) entry's pin lapses all the
+    same, so it is checked like an enabled one. A mirror entry is probed at the
+    asset it pins in the assets repository (``mirror``, by default read
+    from mirrors.nix). The inputs its builder pins (``builder_inputs``, by default
     ``BUILDER_INPUTS``) are probed too, the installer ISO and the package
     snapshot, since the nightly rebuild fails once either is gone; that
     happens before its first asset is pinned as well. An entry that pins no
@@ -528,11 +366,9 @@ def link_check(
     ones when nothing of it was probed; where a probe failed, the entry is
     among the checked ones and the run fails. A
     run that could check no enabled entry fails as well: a pass would claim a
-    check of the images CI boots that never happened, whatever it found for
-    the staged ones.
+    check that never happened, whatever it found for the staged ones.
     """
     today = today or datetime.date.today()
-    resolve = pin_url or _locked_nix_vm_test_url()
     report = LinkReport()
     no_probe: dict[str, str] = {}
     inputs = BUILDER_INPUTS if builder_inputs is None else builder_inputs
@@ -560,12 +396,12 @@ def link_check(
                         f" (within {LEAD_DAYS} days or past); repin it"
                     )
         urls: list[str] = []
-        if not offline and kind in ("upstream", "nix-vm-test"):
-            try:
-                urls = [_pinned_url(source, resolve)]
-            except LinkError as error:
+        if not offline and kind == "upstream":
+            if source.get("url"):
+                urls = [str(source["url"])]
+            else:
                 done.append("its pin unreadable")
-                report.failures.append(f"{label}: {error}")
+                report.failures.append(f"{label}: its upstream source names no URL")
         elif not offline and kind == "mirror":
             try:
                 mirror = mirror or load_mirror()
@@ -601,7 +437,7 @@ def link_check(
         if done:
             report.checked.append(f"{label}: {', '.join(done)}")
             checked_enabled = checked_enabled or enabled
-        elif offline and kind in ("upstream", "nix-vm-test", "mirror"):
+        elif offline and kind in ("upstream", "mirror"):
             report.unchecked.append(f"{label}: offline, and no upstreamUntil")
         elif name in no_probe:
             report.unchecked.append(f"{label}: {no_probe[name]}")
@@ -609,7 +445,7 @@ def link_check(
             report.unchecked.append(f"{label}: a {kind} source has no URL to probe")
     if not checked_enabled:
         report.failures.append(
-            "no enabled entry could be checked, so no image CI boots is known"
+            "no enabled entry could be checked, so no enabled image is known"
             " to be current"
         )
     return report

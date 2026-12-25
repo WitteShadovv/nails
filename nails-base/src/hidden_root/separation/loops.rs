@@ -16,6 +16,38 @@ use super::judge::{hidden_stack, is_ram, is_stacked};
 use super::{DeviceMap, LoopFile, NodeKind};
 use crate::filesystem::mountinfo::MountEntry;
 
+/// The other devices of the btrfs filesystem that the device `top` is one
+/// of.
+pub(super) fn btrfs_members<'a>(devices: &'a DeviceMap, top: Option<&str>) -> Vec<&'a String> {
+    let Some(top) = top else {
+        return Vec::new();
+    };
+    devices
+        .btrfs
+        .iter()
+        .filter(|members| members.contains(top))
+        .flatten()
+        .filter(|member| member.as_str() != top)
+        .collect()
+}
+
+/// `stack`, then each device below `members` that it does not hold yet.
+pub(super) fn with_stacks_of(
+    devices: &DeviceMap,
+    stack: &[String],
+    members: &[&String],
+) -> Vec<String> {
+    let mut all = stack.to_vec();
+    for member in members {
+        for node in devices.full_stack(member) {
+            if !all.contains(&node) {
+                all.push(node);
+            }
+        }
+    }
+    all
+}
+
 /// `stack`, then each other loop device over a file a loop device of
 /// `stack` reads, as the loop driver names it by its path or recorded it by
 /// its device and inode: what such a loop device reads is the same storage.

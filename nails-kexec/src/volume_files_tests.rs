@@ -138,7 +138,8 @@ fn a_link_replaces_only_a_link_of_ours() {
         let name = what.replace(' ', "-");
         let path = root.join("etc").join(&name);
         make(&path);
-        assert!(top.put_link("etc", &name, "/nix/store/c-x/etc", OURS).is_err(), "{what}");
+        let refused = top.put_link("etc", &name, "/nix/store/c-x/etc", OURS).expect_err(what);
+        assert!(refused.to_string().contains("no link init made"), "{what}: {refused}");
         assert!(intact(&path), "{what} was changed");
     }
     // A file at a name like a new one's is never removed.
@@ -200,11 +201,15 @@ fn a_file_moved_onto_the_name_meanwhile_is_never_lost() {
                     // The name is gone: the file must lie somewhere in etc.
                 }
                 // Names come and go while this looks: a link put_link
-                // removes is no file of this thread's.
-                let found = std::fs::read_dir(&etc).unwrap().flatten().any(|entry| {
-                    let path = entry.path();
-                    std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
-                        && std::fs::read_to_string(&path).is_ok_and(|t| t == rounds.to_string())
+                // removes is no file of this thread's, and a file put_link
+                // renames can miss one listing. A lost file misses them all:
+                // only this thread writes one.
+                let found = (0..200).any(|_| {
+                    std::fs::read_dir(&etc).unwrap().flatten().any(|entry| {
+                        let path = entry.path();
+                        std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+                            && std::fs::read_to_string(&path).is_ok_and(|t| t == rounds.to_string())
+                    })
                 });
                 if !found {
                     lost.push(rounds);
@@ -380,4 +385,47 @@ fn a_swap_replaces_only_what_the_caller_accepts() {
     top.swap_link("", "p", "target", &|found| *found == Found::File(id)).unwrap();
     assert_eq!(std::fs::read_link(&at).unwrap(), Path::new("target"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left over");
+}
+
+/// What a failed swap back leaves gets a name that no clean-up removes, even
+/// when it holds the very bytes of the installed program.
+#[test]
+fn a_foreign_file_is_parked_where_no_clean_up_looks() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = Top::open(dir.path()).unwrap();
+    std::fs::create_dir_all(dir.path().join(crate::init_nixos::SBIN)).unwrap();
+    std::fs::write(dir.path().join(crate::init_nixos::LINK_TARGET), b"program").unwrap();
+    std::fs::write(dir.path().join(".nails.1-2.new"), b"program").unwrap();
+    let kept = park(top.fd(), ".nails.1-2.new", "nails");
+    assert!(kept.ends_with(".kept"), "{kept}");
+    crate::installed::tidy(&top).unwrap();
+    assert_eq!(std::fs::read(dir.path().join(&kept)).unwrap(), b"program");
+    assert_eq!(park(top.fd(), "absent", "nails"), "absent", "the name it still has");
+}
+
+/// Another program puts its own link at the name between the swap and the
+/// look at what came out: the swap back leaves that link at the new name,
+/// and it is not removed.
+#[test]
+fn a_link_that_took_the_name_after_the_swap_is_not_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = Top::open(dir.path()).unwrap();
+    let at = dir.path().join("p");
+    std::fs::write(&at, b"one").unwrap();
+    let looks = std::cell::Cell::new(0);
+    let once = |_: &Found| {
+        looks.set(looks.get() + 1);
+        if looks.get() == 2 {
+            std::fs::remove_file(&at).unwrap();
+            symlink("theirs", &at).unwrap();
+        }
+        looks.get() == 1
+    };
+    assert!(top.swap_link("", "p", "target", &once).is_err());
+    assert_eq!(std::fs::read(&at).unwrap(), b"one");
+    let links: Vec<PathBuf> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.unwrap().path()).ok())
+        .collect();
+    assert_eq!(links, [Path::new("theirs")]);
 }

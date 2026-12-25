@@ -261,6 +261,31 @@ fn a_storage_drivers_parameter_is_carried_and_nothing_else() {
     assert!(!is_carried("libata.force"));
 }
 
+/// The words that decide the network cards' names are carried, each with its
+/// plain values only.
+#[test]
+fn the_words_that_name_the_network_cards_are_carried() {
+    let decoy = "root=x net.ifnames=0 biosdevname=0 net.naming_scheme=rhel-9.0 ro";
+    let line = compose(decoy, ",vmd", PROFILE_INIT);
+    let tail = "net.ifnames=0 biosdevname=0 net.naming_scheme=rhel-9.0";
+    assert_eq!(line, format!("{HIDDEN},vmd {tail}"));
+    assert_eq!(check(&line).unwrap(), (",vmd", false));
+    for word in ["net.ifnames", "net.ifnames=no", "net.ifnames=off", "net.ifnames=False"] {
+        assert!(is_carried(word), "{word}");
+        assert!(compose(word, "", PROFILE_INIT).ends_with(&format!(" {word}")));
+    }
+    for dropped in [
+        "net.ifnames=",
+        "net.ifnames=\"0\"",
+        "net.ifnamesx",
+        "net.naming_scheme=\"v257\"",
+        "net.x=1",
+    ] {
+        assert!(!is_carried(dropped), "{dropped}");
+        assert!(check(&format!("{line} {dropped}")).is_err(), "{dropped}");
+    }
+}
+
 #[test]
 fn a_modules_parameters_are_its_carried_words_without_its_name() {
     let line = "quiet nvme-core.io_timeout=30 usb_storage.quirks=152d:0578:u nvme_core.x=1 \

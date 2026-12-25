@@ -230,6 +230,7 @@ impl World {
                 mounts: &mounts,
                 fstab: &fstab,
                 crypttab: &crypttab,
+                initramfs_lines: 0,
                 devices: &self.devices,
                 unreadable: &self.unreadable,
                 paths: &paths,
@@ -718,7 +719,7 @@ fn a_logical_volume_beside_an_encrypted_one_the_decoy_opens_is_refused() {
     );
     assert_eq!(
         verdict.reason(),
-        "it is stored on a device this computer unlocks through /etc/crypttab"
+        "it is stored on a device this computer unlocks through its crypttab"
     );
 }
 

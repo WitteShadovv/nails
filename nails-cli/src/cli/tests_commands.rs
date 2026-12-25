@@ -58,8 +58,8 @@ fn test_only_the_commands_that_change_the_system_count_as_mutating() {
     // handlers and sheds OOM priority. Every other command keeps the default
     // signal behaviour, so an interrupt stops it at once.
     let mutating: &[&[&str]] = &[
-        &["config", "set", "minimum_space_mb", "600"],
-        &["config", "unset", "minimum_space_mb"],
+        &["config", "set", "window.emergency", "reboot"],
+        &["config", "unset", "window.emergency"],
         #[cfg(feature = "gui")]
         &["helper", "--stdio"],
     ];

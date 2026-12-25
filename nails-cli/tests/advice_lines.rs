@@ -121,6 +121,7 @@ const FOREIGN: &[(&str, &[&str])] = &[
             "--attributelog",
             "--check-hash-based-pycs",
             "--debug",
+            "--jsonstate",
             "--log-file",
             "--log-target",
             "--savestates",
@@ -413,6 +414,7 @@ fn filled(line: &str) -> String {
         .replace("<mount>", "/mnt")
         .replace("<image>", "/mnt")
         .replace("<directory>", "/srv")
+        .replace("<key>", "window.emergency")
 }
 
 /// The command lines of the program that `text` names in backticks: the words

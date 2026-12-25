@@ -38,6 +38,40 @@ fn the_last_entry_is_read_from_the_lines_after_its_attempt() {
 }
 
 #[test]
+fn a_start_into_an_offline_update_is_no_failed_start() {
+    let arrived = format!("{}arrived display=1 wifi=1\n", attempted("6.18.2"));
+    let update = format!("{arrived}{}\nupdate\n", attempted("6.19.0"));
+    assert_eq!(last(&update), Last::Update);
+    // Its kernel is not blamed, and no older one is offered in its place.
+    assert!(!failed(&update, "6.19.0"));
+    assert_eq!(offer(&update, "6.19.0"), None);
+    assert_eq!(about_last(&update).as_deref(), Some(UPDATED));
+    assert_eq!(status(&update, false)[0], UPDATED);
+    // Nor does it count as an arrival.
+    assert!(!known(&update, &key("6.19.0")));
+    assert_eq!(last_arrived_kernel(&update).as_deref(), Some("6.18.2"));
+    // One that ran into its limit is named, and its kernel is not blamed either.
+    let hung = format!("{update}\nno-arrival\n");
+    assert_eq!(last(&hung), Last::CutOff);
+    assert!(!failed(&hung, "6.19.0"));
+    assert_eq!(offer(&hung, "6.19.0"), None);
+    assert_eq!(about_last(&hung).as_deref(), Some(CUT_OFF));
+    assert_eq!(status(&hung, false)[0], CUT_OFF);
+    assert_eq!(nails_tripwire::effects::UPDATE, 2 * 60 * 60, "the sentence's two hours");
+    assert!(!known(&hung, &key("6.19.0")));
+    // The start after it is judged by itself again.
+    let next = format!("{hung}{}no-arrival\n", attempted("6.19.0"));
+    assert_eq!(last(&next), Last::NoArrival);
+    assert_eq!(offer(&next, "6.19.0").as_deref(), Some("6.18.2"));
+    // A login still counts.
+    let login = format!("{update}arrived display=1 wifi=1\n");
+    assert_eq!(last(&login), Last::Arrived("display=1 wifi=1".into()));
+    // After a settled entry, or with no attempt, the line changes nothing.
+    assert_eq!(last(&format!("{arrived}update\n")), Last::Arrived("display=1 wifi=1".into()));
+    assert_eq!(last("update\n"), Last::None);
+}
+
+#[test]
 fn after_an_entry_that_did_not_arrive_the_last_one_that_did_is_named() {
     let text = format!(
         "{}arrived display=1 wifi=1\n{}no-arrival\n",
@@ -259,4 +293,69 @@ fn the_offer_asks_once_and_takes_an_empty_answer_as_yes() {
     for no in ["n", "no\n", "N", "yess", "x"] {
         assert!(!accepts(no), "{no:?}");
     }
+}
+
+#[test]
+fn a_volume_with_no_room_or_no_write_refuses_before_the_question() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let good = rustix::fs::statvfs(dir.path()).expect("statvfs");
+    let judged = |change: &dyn Fn(&mut StatVfs)| {
+        let mut stat = StatVfs { f_flag: StatVfsMountFlags::empty(), ..good };
+        (stat.f_frsize, stat.f_blocks, stat.f_bfree) = (4096, 49, 16);
+        (stat.f_files, stat.f_ffree) = (100, INODES);
+        change(&mut stat);
+        judge_room(&stat).err().map(|refusal| refusal.id)
+    };
+    assert_eq!(judged(&|_| {}), None, "exactly enough");
+    assert_eq!(judged(&|stat| stat.f_bfree = 15), Some("volume-full"));
+    assert_eq!(judged(&|stat| stat.f_ffree = INODES - 1), Some("volume-full"));
+    // ext4 counts what it keeps back as free: a fiftieth, 4096 blocks at most.
+    let sized = |blocks, free| judged(&|stat| (stat.f_blocks, stat.f_bfree) = (blocks, free));
+    assert_eq!(sized(5000, 115), Some("volume-full"));
+    assert_eq!(sized(5000, 116), None);
+    assert_eq!(sized(100_000_000, 4111), Some("volume-full"));
+    assert_eq!(sized(100_000_000, 4112), None);
+    // btrfs counts no inodes.
+    assert_eq!(judged(&|stat| (stat.f_files, stat.f_ffree) = (0, 0)), None);
+    // Only root may use the rest, and root it is.
+    assert_eq!(judged(&|stat| stat.f_bavail = 0), None);
+    assert_eq!(judged(&|stat| stat.f_flag = StatVfsMountFlags::RDONLY), Some("journal-write"));
+}
+
+#[test]
+fn a_start_whose_close_failed_counts_as_none() {
+    let old = "attempted running=a entered=6.1 firmware=c\narrived display=1 wifi=1\n";
+    let text = format!("{old}attempted running=a entered=6.2 firmware=c\nstopped\n");
+    assert_eq!(last(&text), last(old));
+    assert!(!failed(&text, "6.2"));
+    assert_eq!(offer(&text, "6.2"), None, "no older kernel for a program that held the volume");
+    // Only the attempt right before it: what arrived, or did not, stays.
+    assert_eq!(last(&format!("{old}stopped\n")), last(old));
+    let lost = "attempted running=a entered=6.2 firmware=c\nno-arrival\n";
+    assert!(failed(&format!("{lost}stopped\n"), "6.2"));
+}
+
+#[test]
+fn an_attempt_is_taken_back_only_on_the_volume_itself() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let key = Key { running: "a".into(), entered: "6.2".into(), firmware: "c".into() };
+    let root = File::open(dir.path()).expect("the root");
+    attempt(root.as_fd(), &key).expect("the attempt");
+    let stat = rustix::fs::fstat(&root).expect("stat");
+    let dev =
+        DevNum { major: rustix::fs::major(stat.st_dev), minor: rustix::fs::minor(stat.st_dev) };
+    let other = DevNum { major: dev.major, minor: dev.minor + 1 };
+    let busy = || Refusal::new("close", "busy");
+    // Unmounted, the path is the decoy's own folder: nothing is written.
+    let gone = Volume { root: dir.path().to_path_buf(), dev: other };
+    assert_eq!(take_back(&gone, busy()).id, "close");
+    assert!(failed(&read(root.as_fd()).expect("reads").0, "6.2"));
+    let volume = Volume { root: dir.path().to_path_buf(), dev };
+    assert_eq!(take_back(&volume, busy()).id, "close");
+    assert_eq!(last(&read(root.as_fd()).expect("reads").0), Last::None);
+    // No journal: none is made.
+    let empty = tempfile::tempdir().expect("a directory");
+    let volume = Volume { root: empty.path().to_path_buf(), dev };
+    take_back(&volume, busy());
+    assert_eq!(std::fs::read_dir(empty.path()).expect("reads").count(), 0);
 }

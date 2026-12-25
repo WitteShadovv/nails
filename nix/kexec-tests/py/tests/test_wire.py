@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from nails_kexec import wire
@@ -172,6 +173,81 @@ class ControlJudgeTest(unittest.TestCase):
     def test_prefix_and_ports(self) -> None:
         self.assertEqual(wire.prefix("boot", "u1000"), "nn-boot-u1000")
         self.assertEqual(wire.source_port(2, 1), 40220)
+
+
+def dhcp(mac: bytes, options: list[tuple[int, bytes]]) -> bytes:
+    """A DHCPv4 message of a client, as an Ethernet frame."""
+    body = struct.pack("!BBBB", 1, 1, 6, 0) + b"\x00" * 24 + mac + b"\x00" * 202
+    body += wire.DHCP_COOKIE
+    for code, value in options:
+        body += bytes([code, len(value)]) + value
+    body += b"\xff\x00\x00"
+    udp = struct.pack("!HHHH", 68, 67, 8 + len(body), 0) + body
+    ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0)
+    return b"\xff" * 6 + mac + b"\x08\x00" + ip + b"\x00" * 4 + b"\xff" * 4 + udp
+
+
+class ApartTest(unittest.TestCase):
+    MAC = bytes.fromhex("025a17c4093e")
+    OPTIONS = [(53, b"\x01"), (61, b"\xffiaid"), (12, b"laptop"), (55, b"\x01\x03")]
+
+    def side(
+        self, mac: bytes = MAC, options: list[tuple[int, bytes]] = OPTIONS
+    ) -> wire.Seen:
+        neighbour = b"\x33\x33" + b"\x00" * 4 + mac + b"\x86\xdd"
+        neighbour += ipv6(58, b"\x00" * 16, b"\x87\x00")
+        return wire.seen([dhcp(mac, options), neighbour])
+
+    def test_a_message_reads_by_name(self) -> None:
+        got = wire.dhcp_message(dhcp(self.MAC, self.OPTIONS))
+        assert got is not None
+        self.assertEqual(got["chaddr"], "02:5a:17:c4:09:3e")
+        self.assertEqual(bytes.fromhex(got["hostname"]), b"laptop")
+        self.assertEqual((got["type"], got["options"]), ("1", "53 61 12 55"))
+        self.assertIsNone(wire.dhcp_message(b"\x00" * 60))
+        with self.assertRaises(ValueError):
+            wire.dhcp_message(dhcp(self.MAC, self.OPTIONS)[:-12])
+
+    def test_equal_sides_pass_and_silent_ones_do_not(self) -> None:
+        self.assertEqual(wire.seen_apart(self.side(), self.side()), [])
+        nothing = wire.seen([])
+        self.assertEqual(len(wire.seen_apart(nothing, nothing)), 4)
+
+    def test_each_difference_is_named(self) -> None:
+        for at, name, documented in (
+            (1, "client-id", False),
+            (2, "hostname", False),
+            (3, "parameter-list", True),
+        ):
+            options = list(self.OPTIONS)
+            options[at] = (options[at][0], b"x")
+            (wrong,) = wire.seen_apart(self.side(), self.side(options=options))
+            self.assertIn(f": {name} is ", wrong)
+            self.assertEqual("(documented: " in wrong, documented, wrong)
+        other = wire.seen_apart(self.side(), self.side(mac=b"\x52\x54\x00\x12\x34\x56"))
+        self.assertIn("wire: a frame of the session came from 52:54:00:12:34:56", other)
+        offer = self.side(options=[(53, b"\x03"), *self.OPTIONS[1:]])
+        self.assertIn("none to compare", wire.seen_apart(self.side(), offer)[0])
+
+    def test_of_the_ipv6_sources_only_the_link_local_one_counts(self) -> None:
+        decoy, routed = self.side(), {"fec0::1", "2001:db8::7"}
+        session = replace(decoy, ipv6=decoy.ipv6 | routed)
+        self.assertEqual(wire.seen_apart(decoy, session), [])
+        other = replace(decoy, ipv6=decoy.ipv6 | {"fe80::7"})
+        self.assertEqual(
+            wire.seen_apart(decoy, other),
+            ["wire: a frame of the session came from fe80::7"],
+        )
+        only = replace(decoy, ipv6=frozenset(routed))
+        self.assertIn("the session sent no IPv6", wire.seen_apart(decoy, only)[0])
+
+    def test_only_the_decoys_last_address_counts(self) -> None:
+        old = dhcp(b"\x52\x54\x00\x12\x34\x56", self.OPTIONS)
+        got = wire.seen([old, dhcp(self.MAC, self.OPTIONS)], "02:5a:17:c4:09:3e")
+        self.assertEqual(got.macs, {"02:5a:17:c4:09:3e"})
+        self.assertFalse(wire.from_qemu(old))
+        gateway = b"\x00" * 6 + bytes.fromhex("52550a000202") + b"\x08\x00"
+        self.assertTrue(wire.from_qemu(gateway))
 
 
 if __name__ == "__main__":

@@ -790,6 +790,7 @@ fn a_path_that_was_not_looked_up_cannot_be_told() {
         mounts: &mounts,
         fstab: &[],
         crypttab: &[],
+        initramfs_lines: 0,
         devices: &DeviceMap::default(),
         unreadable: &[],
         paths: &paths,

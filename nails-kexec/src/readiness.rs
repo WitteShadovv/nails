@@ -22,8 +22,10 @@
 //!   its unload; but only when no check before it refused, and with
 //!   SIGINT and SIGTERM read as a cancel between the steps, as in
 //!   `activate`, so the load never stays without its unload;
+//! - the network settings `activate` puts on the volume are read and judged,
+//!   not written;
 //! - the entry journal is read, and the line `activate` appends is not
-//!   written: a volume mounted read-only refuses instead.
+//!   written: a volume mounted read-only or full refuses instead.
 //!
 //! The report fails closed: a check that refused, and one that was not
 //! made because an earlier one refused, both mean "not ready".
@@ -32,14 +34,15 @@ use crate::accepts::Accepts;
 use crate::activate::{self, read_opt, unreadable};
 use crate::terminal::{Text, terminal};
 use crate::words::MODPROBE_DIRS;
-use crate::{Cancel, Refusal, checks, firmware, iommu, journal, platform, volume};
+use crate::{
+    Cancel, Refusal, checks, firmware, iommu, journal, network, platform, settings, volume,
+};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
 use nails_fence::sys;
 use nails_fence::sysfs::Sysfs;
 use nails_sys::crash_store;
 use nails_sys::tools;
-use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -159,8 +162,10 @@ impl Report {
         self.0.iter().all(|line| matches!(line.mark, Mark::Ready | Mark::Warning))
     }
 
-    /// The report as the operator reads it.
-    pub fn render(&self) -> String {
+    /// The report as the operator reads it, with the kernel release `wanted`
+    /// where `--kernel` names one: the ready line names the `activate` that
+    /// takes the kernel checked.
+    pub fn render(&self, wanted: Option<&str>) -> String {
         let mut out = String::new();
         for line in &self.0 {
             let mark = match line.mark {
@@ -180,7 +185,12 @@ impl Report {
         }
         let count = |mark| self.0.iter().filter(|line| line.mark == mark).count();
         if self.is_ready() {
-            out.push_str("Ready: every check passed; `activate` may still refuse on what changes before it runs.\n");
+            let option = wanted
+                .map(|release| format!(" --kernel {}", release.escape_debug()))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "Ready: every check passed; `activate{option}` may still refuse on what changes before it runs.\n"
+            ));
         } else {
             let (refused, skipped) = (count(Mark::Refused), count(Mark::Skipped));
             out.push_str(&format!(
@@ -221,7 +231,17 @@ pub fn remedy(id: &str) -> Text {
         }
         "volume-mount" | "copy" | "binary-location" => {
             terminal!(
-                "mount the volume read-write and run the program from its own file on it, by its path, with no link on the way"
+                "mount the volume read-write and run the program from it by its path below the mount point, not through a link outside the volume"
+            )
+        }
+        "journal-write" => {
+            terminal!(
+                "mount the volume read-write, and see that var/lib/entry/journal on it is a file root can write"
+            )
+        }
+        "volume-full" => {
+            terminal!(
+                "free space on the volume: delete files you no longer need there, then check again"
             )
         }
         "init-missing" | "init-version" => {
@@ -229,8 +249,12 @@ pub fn remedy(id: &str) -> Text {
                 "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/migration.md says how to set it up"
             )
         }
-        "platform"
-        | "unreadable"
+        "platform" => {
+            terminal!(
+                "if the text names a file to take off the volume, do what it says there: on NixOS change the volume's configuration and run `init` again; otherwise make what it names readable as root; then check again"
+            )
+        }
+        "unreadable"
         | "stack-unreadable"
         | "storage-unreadable"
         | "settings-unreadable"
@@ -251,12 +275,17 @@ pub fn remedy(id: &str) -> Text {
         "crash-kernel" => {
             terminal!("turn kdump off (unload its kernel and disable its service), then restart")
         }
-        "kexec-limit" => terminal!("a kexec count limit is set: restart this computer to reset it"),
+        "kexec-limit" => terminal!(
+            "a kexec count limit is set: take `kernel.kexec_load_limit_reboot` out of /etc/sysctl.conf, /etc/sysctl.d and the kernel command line if it is set there, then restart this computer, which resets it"
+        ),
         "load-kexec" => terminal!("set LOAD_KEXEC=false in /etc/default/kexec"),
         "kexec-target" => {
             terminal!(
-                "unmask both units: systemctl unmask kexec.target systemd-kexec.service; if one is missing, install the systemd package that holds it"
+                "unmask both units: systemctl unmask poweroff.target systemd-poweroff.service; if one is missing, install the systemd package that holds it"
             )
+        }
+        "systemd-version" => {
+            terminal!("use a release of this system that comes with systemd 254 or newer")
         }
         "watchdog" => terminal!("remove the systemd watchdog setting the text names and restart"),
         "hardware-watchdog" => {
@@ -324,7 +353,9 @@ pub fn remedy(id: &str) -> Text {
             terminal!("this display hardware cannot start again warm: use another computer")
         }
         "kernel-amd-graphics" => {
-            terminal!("install a kernel older than Linux 7.4 in the volume's system")
+            terminal!(
+                "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install a kernel older than Linux 7.4 in the volume's system"
+            )
         }
         "display-nvidia-only" => {
             terminal!(
@@ -343,7 +374,9 @@ pub fn remedy(id: &str) -> Text {
             )
         }
         "kernel-lockdown-lsm" => {
-            terminal!("install a kernel in the volume's system that starts the lockdown module")
+            terminal!(
+                "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that starts the lockdown module"
+            )
         }
         "signals" => terminal!("run the check from a terminal where it may handle its signals"),
         "cancelled" => terminal!("the check was stopped by a signal: run it again"),
@@ -368,7 +401,7 @@ fn record_remedy(id: &str) -> Option<Text> {
             "accept the controller's log: add the `accept-controller-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer without one"
         )),
         "log-audit" => Some(terminal!(
-            "turn the audit daemon off, restart, and unlock the volume only after that"
+            "turn the audit daemon off, restart, delete the records it kept in /var/log/audit, and unlock the volume only after that"
         )),
         "core-dump" => Some(terminal!(
             "run it as root on the computer itself, outside a container or sandbox that forbids the setting"
@@ -380,10 +413,10 @@ fn record_remedy(id: &str) -> Option<Text> {
             "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
         )),
         "log-journal" => Some(terminal!(
-            "make the journal volatile, restart, and unlock the volume only after that"
+            "make the journal volatile, restart, delete the old journal in /var/log/journal, and unlock the volume only after that"
         )),
         "log-syslog" => Some(terminal!(
-            "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
+            "turn the syslog daemon and its socket off, restart, delete the files it kept in /var/log, and unlock the volume only after that"
         )),
         "secret-store" => Some(terminal!("remove the saved disk passphrase from the keyring")),
         "smartd-log" => Some(terminal!(
@@ -392,6 +425,12 @@ fn record_remedy(id: &str) -> Option<Text> {
         "watch-mark" => {
             Some(terminal!("close the window or end the program that watches the volume's files"))
         }
+        "mount-elsewhere" => Some(terminal!(
+            "unmount the volume where the desktop mounted it; turn the desktop's automount of encrypted and removable disks off long before the next entry, not now, since the change leaves a date"
+        )),
+        "volume-busy" => Some(terminal!(
+            "type `cd /` in the terminal that stands in the volume, close the other programs the text names, then check again"
+        )),
         _ => None,
     }
 }
@@ -399,6 +438,9 @@ fn record_remedy(id: &str) -> Option<Text> {
 /// [`remedy`] for what the volume's system, its kernel and its modules refuse.
 fn system_remedy(id: &str) -> Option<Text> {
     match id {
+        "identity" => Some(terminal!(
+            "run `init` again, or accept a computer of its own on the network with the line `identity own` in etc/nails/kexec.conf on the volume"
+        )),
         "kernel-none" | "kernel-init" => Some(terminal!(
             "if the volume holds no system yet, install one with `init`; otherwise install a kernel with its modules in the volume's system"
         )),
@@ -409,14 +451,26 @@ fn system_remedy(id: &str) -> Option<Text> {
             "install the kernel and its modules the text names into the volume's system"
         )),
         "kernel-hook" => Some(terminal!(
-            "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files"
+            "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says, but only if you entered that copy before: one whose `init --clone` was stopped must be made again on a new file system. Do not empty the volume for this: that erases its files"
+        )),
+        "init-evaluate" => Some(terminal!(
+            "correct the configuration where Nix's output above names the error (or, when Nix did not start, what the text gives as the reason), then run `init` again"
+        )),
+        "init-unfinished" => Some(terminal!(
+            "on NixOS run `init` again. A copy whose `init --clone` was stopped is not complete: make it again on a new file system. A copy that you entered before is complete: put the new program there as docs/kexec-install.md says, and do not empty the volume, which erases its files"
         )),
         "module-missing" => Some(terminal!(
             "install the distribution's extra kernel modules for that kernel (on Ubuntu \
              linux-modules-extra-<kernel version>), then check again"
         )),
         "vmd" => Some(terminal!("turn Intel VMD off in the firmware")),
-        "kernel-storage" | "disk-driver" | "module-name" => {
+        "kernel-storage" => Some(terminal!(
+            "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install your distribution's generic kernel there, which has the drivers the text names as modules"
+        )),
+        "kernel-pci-stub" => Some(terminal!(
+            "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that builds pci-stub in"
+        )),
+        "disk-driver" | "module-name" => {
             Some(terminal!("build the volume's kernel with the drivers the text names as modules"))
         }
         _ => None,
@@ -497,6 +551,7 @@ fn volume_checks(
     root_dir: &Path,
     dev: nails_fence::sysfs::DevNum,
     init: &[u8],
+    wanted: Option<&str>,
     cancel: &Cancel,
 ) -> Result<(), Refusal> {
     let sys = Sysfs { root: PathBuf::from("/sys") };
@@ -509,18 +564,33 @@ fn volume_checks(
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
     computer_checks(report, &sys, (stack.disk, stack.range.partition), &root, root_dir);
+    let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
+    let shown = crate::settings::read(&settings)?.identity;
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
-    let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
+    let (k, start, view) = activate::pick(&root, locked, wanted, activate::running_kernel)?;
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     iommu::check_volume(&sys.root, &k.release)?;
     report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");
+    let fits = volume::settings(rustix::fd::AsFd::as_fd(&root))
+        .and_then(|text| settings::read(&text))
+        .and_then(|set| network::check(rustix::fd::AsFd::as_fd(&root), set.network, &start));
+    report.step("network-mode", "the volume's system was built with its network setting", fits);
+    crate::installed::check_finished(rustix::fd::AsFd::as_fd(&root))?;
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     let running = Path::new(nails_enter::memfd::SELF_EXE);
     crate::installed::check_program(rustix::fd::AsFd::as_fd(&root), running)?;
     report.ready("kernel-hook", "the volume's programs and power-off hook match");
     let clock = activate::clock_for(&start, activate::decoy_clock)?;
+    let identity = crate::identity::decide(rustix::fd::AsFd::as_fd(&root), &start, shown)?;
+    match (shown, identity.notes.as_slice()) {
+        (crate::settings::Identity::Own, _) => report.warn("identity", crate::identity::OWN_NOTE),
+        (_, []) => {
+            report.ready("identity", "the network will see this computer's name and addresses")
+        }
+        (_, notes) => notes.iter().for_each(|note| report.warn("identity", note)),
+    }
     let mut found =
         activate::resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     drop(view);
@@ -547,8 +617,8 @@ fn volume_checks(
         Path::new("/sys/class/rtc/rtc0/wakealarm"),
     )?;
     report.ready("platform", "the volume's system holds nothing the session's posture cannot stop");
-    if activate::update_waiting(rustix::fd::AsFd::as_fd(&root))? {
-        report.warn("update", activate::UPDATE_NOTE);
+    if crate::waiting::update_waiting(rustix::fd::AsFd::as_fd(&root))? {
+        report.warn("update", crate::waiting::UPDATE_NOTE);
     }
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let dropped = crate::words::dropped(&decoy, &listed, &MODPROBE_DIRS)
@@ -577,9 +647,15 @@ pub fn trial(
     Ok(())
 }
 
+/// Whether the volume would take the attempt's line, which the report does
+/// not write: a volume mounted read-only or full refuses.
+fn journal_room(report: &mut Report, root: &Path) {
+    let text = "the volume is mounted read-write and has room for the entry's journal line, which the check does not write";
+    report.step("journal-write", text, journal::room(root));
+}
+
 /// The entry journal on the volume, as `activate` reads it before its
-/// question, and whether the volume would take the attempt's line, which
-/// the report does not write: a volume mounted read-only refuses.
+/// question.
 fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(), Refusal> {
     let (past, skipped) =
         journal::read(rustix::fd::AsFd::as_fd(root)).map_err(unreadable("the entry journal"))?;
@@ -595,24 +671,12 @@ fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(),
         report.ready("journal", "the entry journal reads");
     }
     notices.iter().for_each(|line| report.warn("journal", line));
-    let flags = rustix::fs::fstatvfs(root).map_err(|e| unreadable("the volume")(e.into()))?.f_flag;
-    if read_only(flags) {
-        return Err(Refusal::new(
-            "unreadable",
-            "the volume is mounted read-only, and the entry writes its journal there: mount it read-write",
-        ));
-    }
-    report.ready("journal-write", "the volume is mounted read-write for the entry's journal line, which the check does not write");
     Ok(())
 }
 
-/// Whether the mount flags `flags` say read-only.
-pub fn read_only(flags: rustix::fs::StatVfsMountFlags) -> bool {
-    flags.contains(rustix::fs::StatVfsMountFlags::RDONLY)
-}
-
-/// The report for the program whose file is `origin`, started as `arg0`.
-pub fn run(origin: &Path, arg0: &OsStr) -> Report {
+/// The report for the program whose file is `origin`, with the kernel
+/// release `wanted` where `--kernel` names one.
+pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
     let mut report = Report::default();
     // SIGINT and SIGTERM become a flag read between the steps, as in
     // `activate`, so the trial load and its unload always come as a pair.
@@ -641,10 +705,7 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
             return report;
         }
     };
-    if let Some(note) = volume::reachable(&volume.root) {
-        report.warn("volume-access", &note);
-    }
-    report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root, Some(arg0)));
+    report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root));
     let init =
         volume::init_beside(origin).and_then(|init| initrd::check_init(&init).map(|()| init));
     let init = report.step("init-missing", "the start program beside this one reads", init);
@@ -659,6 +720,7 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
         Err(refusal) => report.refused(&refusal),
     }
+    journal_room(&mut report, &volume.root);
     // The window before the entry, judged as `activate` judges it with the
     // kexec facts.
     match crate::pre_entry::target(&volume.root, volume.dev).and_then(crate::pre_entry::check) {
@@ -667,6 +729,10 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         }
         Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
         Err(refusal) => report.refused(&refusal),
+    }
+    match crate::old_records::check() {
+        Some(note) => report.warn("old-records", &note),
+        None => report.ready("old-records", "no journal file, no audit log and no syslog file of a name this check knows is on this system's disk"),
     }
     let read = clock::read(Path::new(clock::RTC)).map_err(|e| activate::clock_unread(&e));
     report.step("clock", "the hardware clock reads", read);
@@ -684,7 +750,8 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         report.skipped("stack, disk and kernel", "init-missing");
         return report;
     };
-    if let Err(refusal) = volume_checks(&mut report, &volume.root, volume.dev, &init, &cancel) {
+    let checked = volume_checks(&mut report, &volume.root, volume.dev, &init, wanted, &cancel);
+    if let Err(refusal) = checked {
         report.refused(&refusal);
         report.skipped("the checks after it", refusal.id);
         return report;

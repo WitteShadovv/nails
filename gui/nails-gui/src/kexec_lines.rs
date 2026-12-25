@@ -67,7 +67,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "cancelled",
-        "The entry was stopped. The volume is still open; start again when ready.",
+        "The entry was stopped. The volume is still open. Start again when ready.",
     ),
     (
         "clock",
@@ -103,7 +103,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "close",
-        "The volume could not be closed. Close every program that uses it, then mount it again and try again.",
+        "The volume could not be closed. Close every program that uses it, then open and mount it again and try again.",
     ),
     (
         "close-align",
@@ -111,7 +111,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "copy",
-        "The program could not run from a copy in memory. Start it from the volume itself, not through a link.",
+        "The program could not run from a copy in memory. Start it as root from the mounted volume, by its path.",
     ),
     (
         "core-dump",
@@ -179,7 +179,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "end",
-        "See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: mount it again to try again.",
+        "See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: open and mount it again to try again.",
     ),
     (
         "ending",
@@ -200,6 +200,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "init-build",
         "The volume's system could not be built. See the text.",
+    ),
+    (
+        "init-evaluate",
+        "Nix did not start or could not evaluate the configuration. Correct the error in the text, then install again.",
     ),
     (
         "init-install",
@@ -238,6 +242,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The volume has too little free space to install the system, or it could not be read. See the text.",
     ),
     (
+        "init-unfinished",
+        "The volume was not set up to the end, or its program at the top was replaced since. On NixOS install the system again. A copy that was stopped must be made again on a new file system. A copy you entered before is complete: put both programs there as docs/kexec-install.md says and do not empty the volume.",
+    ),
+    (
         "init-version",
         "nails-init on the volume is not the version this program boots. Copy both from one build.",
     ),
@@ -246,8 +254,16 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Set up could not write to the volume. See the text.",
     ),
     (
+        "identity",
+        "The network would see the volume's system as another computer, or this computer's network identity could not be read. Run init again, and see the text.",
+    ),
+    (
         "iommu-off",
         "This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware. With AMD graphics on Linux 7.4 or newer, start an older kernel instead, as the text says.",
+    ),
+    (
+        "journal-write",
+        "The volume does not take the entry's own record. Mount it read-write, then try again. See the text.",
     ),
     (
         "kept-check",
@@ -255,7 +271,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-amd-graphics",
-        "The volume's kernel would leave this computer's AMD graphics out of the IOMMU. Install a kernel older than Linux 7.4 in the volume's system. See the text.",
+        "The volume's kernel would leave this computer's AMD graphics out of the IOMMU. If the volume's system holds another kernel, name its release above. Otherwise install a kernel older than Linux 7.4 there. See the text.",
     ),
     (
         "kernel-header",
@@ -263,7 +279,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-hook",
-        "The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files.",
+        "The volume's programs are not the ones this entry runs, or its power-off hook is not. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files.",
     ),
     (
         "kernel-init",
@@ -275,7 +291,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-lockdown-lsm",
-        "The copy's kernel would not start the lockdown module. See the text.",
+        "The copy's kernel would not start the lockdown module. If the volume's system holds another kernel, name its release above. See the text.",
     ),
     (
         "kernel-modules",
@@ -283,7 +299,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-none",
-        "No kernel was found on the volume. If it holds no system yet, install one; otherwise install a kernel in its system. Emptying a volume erases its files.",
+        "No kernel was found on the volume. If it holds no system yet, install one. Otherwise install a kernel in its system. Emptying a volume erases its files.",
     ),
     (
         "kernel-pci-stub",
@@ -295,7 +311,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-storage",
-        "The volume's kernel cannot drive the volume's disk. See the text.",
+        "The volume's kernel cannot drive the volume's disk. If the volume's system holds another kernel, name its release above. See the text.",
     ),
     (
         "kernel-unreadable",
@@ -307,7 +323,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kexec-limit",
-        "A kexec load limit is set on this system. Remove it and restart.",
+        "A kexec load limit is set on this system. Take kernel.kexec_load_limit_reboot out of its sysctl settings if it is there, then restart.",
     ),
     ("kexec-load", "The kernel did not load. See the text."),
     (
@@ -316,7 +332,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kexec-target",
-        "systemd's kexec units are masked or missing. Unmask kexec.target and systemd-kexec.service.",
+        "systemd's power-off units are masked or missing. Unmask poweroff.target and systemd-poweroff.service.",
     ),
     (
         "kexec-unload",
@@ -343,6 +359,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "A module could not be read. See the text.",
     ),
     (
+        "mount-elsewhere",
+        "The desktop mounted the volume a second time. Unmount it there, then try again. Turn the automount of encrypted and removable disks off long before the next entry, not now: the change leaves a date.",
+    ),
+    (
         "network-mode",
         "The volume's system was built without its network setting. Run init again.",
     ),
@@ -360,7 +380,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "platform",
-        "This system could not be identified. See the text.",
+        "This computer's system could not be told, or the volume's system holds something the session cannot stop. See the text for what to change on the volume.",
     ),
     (
         "root",
@@ -431,6 +451,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Intel VMD drives other disks on this computer, and the volume's disk is not behind it. Turn VMD off in the firmware.",
     ),
     (
+        "volume-full",
+        "The volume is full. Delete files you no longer need on it, then try again.",
+    ),
+    (
         "volume-mount",
         "The program does not run from the mounted volume. Mount the volume and start the window from it.",
     ),
@@ -438,6 +462,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "fapolicyd",
         "fapolicyd runs or starts at boot. Turn it off for good, restart, and unlock the volume only after that.",
+    ),
+    (
+        "systemd-version",
+        "This system's systemd is too old or did not tell its version. Use a release with systemd 254 or newer.",
     ),
     (
         "terminal-recorded",
@@ -453,15 +481,15 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "log-audit",
-        "An audit daemon writes its records to a disk. Turn it off, restart, and unlock the volume only after that.",
+        "An audit daemon writes its records to a disk. Turn it off, restart, delete the records it kept in /var/log/audit, and unlock the volume only after that.",
     ),
     (
         "log-journal",
-        "The journal is kept on a disk. Make it volatile, restart, and unlock the volume only after that.",
+        "The journal is kept on a disk. Make it volatile, restart, delete the old journal in /var/log/journal, and unlock the volume only after that.",
     ),
     (
         "log-syslog",
-        "A syslog daemon takes the system's messages. Turn it and its socket off, restart, and unlock the volume only after that.",
+        "A syslog daemon takes the system's messages. Turn it and its socket off, restart, delete the files it kept in /var/log, and unlock the volume only after that.",
     ),
     (
         "secret-store",
@@ -470,6 +498,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "smartd-log",
         "smartd keeps a record of the drive's counters. Turn its log and saved state off, remove their files, restart, and try again.",
+    ),
+    (
+        "volume-busy",
+        "Programs named in the text use the volume, so it cannot be closed. Type cd / in a terminal that stands there and close the others. If the text names this window's own programs, close the window and start from a terminal: sudo <path>/nails activate.",
     ),
     (
         "watch-mark",
@@ -493,7 +525,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "media-fence",
-        "The session's fence did not change, so the disk stays closed. See the text; if it says the power-off returned, switch the computer off by hand now.",
+        "The session's fence did not change, so the disk stays closed. See the text. If it says the power-off returned, switch the computer off by hand now.",
     ),
     (
         "media-identity",
@@ -650,7 +682,7 @@ pub fn read(lines: &[String]) -> Vec<Line> {
                 }) => *slot = Some(fix.to_string()),
                 Some(Line::Refusal { .. }) => {}
                 Some(Line::Unknown(said)) => {
-                    said.push_str("; ");
+                    said.push_str(". Fix: ");
                     said.push_str(fix);
                 }
                 _ => out.push(Line::Note(line.clone())),

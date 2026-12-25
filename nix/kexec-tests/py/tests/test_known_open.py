@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from nails_kexec import known_open
 
@@ -15,12 +16,16 @@ class KnownOpenTest(unittest.TestCase):
             for path in paths:
                 self.assertRegex(path, r"^/[^*?\[\]]+[^/*?\[\]]$")
 
-    def test_a_cell_without_a_list_knows_nothing(self) -> None:
-        paths = {path for own in known_open.KNOWN_OPEN.values() for path in own}
-        self.assertEqual(known_open.split("kexec-clone-d13", paths), ([], paths))
-
-    def test_nixos_knows_the_login_prompts_read_alone(self) -> None:
-        seen = {"/etc/issue", "/etc/issue.d", "/usr/lib/systemd/system/kexec.target"}
-        known, rest = known_open.split("kexec-flow-p1", seen)
-        self.assertEqual(known, ["/etc/issue"])
-        self.assertEqual(rest, seen - {"/etc/issue"})
+    def test_only_a_cells_own_paths_are_known(self) -> None:
+        lists = {"kexec-a": ("/etc/issue",), "kexec-b": ()}
+        seen = {"/etc/issue", "/etc/issue.d"}
+        with mock.patch.object(known_open, "KNOWN_OPEN", lists):
+            self.assertEqual(
+                known_open.split("kexec-a", seen), (["/etc/issue"], {"/etc/issue.d"})
+            )
+            for other in ("kexec-b", "kexec-c"):
+                self.assertEqual(known_open.split(other, seen), ([], seen))
+        self.assertEqual(
+            known_open.told("kexec-a", ["/etc/issue"]),
+            [f"{known_open.LABEL}: kexec-a /etc/issue"],
+        )

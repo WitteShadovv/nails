@@ -1,5 +1,5 @@
 name: Distribution report
-description: Tell us how NAILS behaved on a distribution, release or edition, tested or not.
+description: Tell us how NAILS behaved on a distribution, release or edition.
 title: "distro: "
 body:
   - type: markdown
@@ -7,7 +7,7 @@ body:
       value: |
         **This issue is public and permanent, and it links your GitHub account to NAILS.**
 
-        NAILS 0.4.0, which is not released yet, supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, and Arch. The [requirements](https://github.com/WitteShadovv/nails/blob/main/docs/using-nails.md#requirements) list what it needs. The 0.2.x line, the current stable release, runs on NixOS only. The automated tests run in virtual machines, so a report from a real computer helps a lot.
+        NAILS 0.4.0 supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, and Arch. The [requirements](https://github.com/WitteShadovv/nails/blob/main/docs/using-nails.md#requirements) list what it needs. Only the newest version is supported. A report from your own computer helps a lot.
 
         - **Vulnerabilities:** do not report them here. Use [private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new) as described in [SECURITY.md](https://github.com/WitteShadovv/nails/blob/main/SECURITY.md).
         - **A bug on a supported release:** use the bug report form.
@@ -86,7 +86,7 @@ body:
     id: backend
     attributes:
       label: Storage setup
-      description: How the hidden volume is stored (for example LUKS2 on a drive of its own, or a VeraCrypt hidden volume), in general terms. [docs/backends.md](https://github.com/WitteShadovv/nails/blob/main/docs/backends.md) lists what is tested. No labels, paths or device serials.
+      description: How the hidden volume is stored (for example LUKS2 on a drive of its own, or a VeraCrypt hidden volume), in general terms. [docs/backends.md](https://github.com/WitteShadovv/nails/blob/main/docs/backends.md) lists what is supported. No labels, paths or device serials.
 
   - type: dropdown
     id: outcome

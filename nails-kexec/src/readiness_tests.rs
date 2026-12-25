@@ -20,6 +20,7 @@ const CHECKED: &[&str] = &[
     "kexec-limit",
     "load-kexec",
     "kexec-target",
+    "systemd-version",
     "watchdog",
     "hardware-watchdog",
     "pid-namespace",
@@ -58,19 +59,34 @@ const CHECKED: &[&str] = &[
     "kernel-init",
     "kernel-unreadable",
     "kernel-amd-graphics",
+    "init-evaluate",
+    "init-unfinished",
     "kernel-hook",
     "kernel-storage",
     "disk-driver",
     "module-missing",
     "module-name",
     "module-unreadable",
+    "mount-elsewhere",
     "vmd",
     "kexec-load",
     "kexec-unload",
     "close-align",
+    "journal-write",
+    "volume-full",
     "tools",
     "shutdown-blockers",
     "shutdown-under-way",
+    "fapolicyd",
+    "kernel-lockdown-lsm",
+    "signals",
+    "cancelled",
+    "log-audit",
+    "log-journal",
+    "log-syslog",
+    "secret-store",
+    "smartd-log",
+    "watch-mark",
 ];
 
 #[test]
@@ -98,7 +114,7 @@ fn a_refusal_carries_its_id_text_and_remedy() {
     assert_eq!(line.id, "crash-kernel");
     assert_eq!(line.text, "a crash kernel is loaded");
     assert!(line.remedy == Some(Fix::Own(remedy("crash-kernel"))));
-    let shown = report.render();
+    let shown = report.render(None);
     assert!(shown.contains("refused  crash-kernel: a crash kernel is loaded\n"), "{shown}");
     assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel").shown())), "{shown}");
     assert!(
@@ -116,15 +132,18 @@ fn only_ready_and_warning_lines_are_ready_and_a_skip_is_not() {
     report.ready("clock", "the hardware clock reads");
     report.warn("crash-reporter", "abrt runs");
     assert!(report.is_ready());
-    assert!(report.render().ends_with(
+    assert!(report.render(None).ends_with(
         "Ready: every check passed; `activate` may still refuse on what changes before it runs.\n"
+    ));
+    assert!(report.render(Some("6.18.2")).ends_with(
+        "Ready: every check passed; `activate --kernel 6.18.2` may still refuse on what changes before it runs.\n"
     ));
     let mut skipped = Report::default();
     skipped.ready("clock", "reads");
     skipped.skipped("the checks after it", "stack-disk");
     assert!(!skipped.is_ready(), "a check not made fails closed");
     assert_eq!(skipped.0[1].text, "not checked, since stack-disk refused");
-    assert!(skipped.render().contains("Not ready: 0 refused, 1 not checked."));
+    assert!(skipped.render(None).contains("Not ready: 0 refused, 1 not checked."));
     let mut refused = Report::default();
     refused.refused(&Refusal::new("clock", "no"));
     assert!(!refused.is_ready());
@@ -174,6 +193,7 @@ fn the_remedies_name_the_step_that_helps() {
     assert!(remedy("display-nvidia-only").shown().contains("hybrid"));
     assert!(remedy("kernel-none").shown().contains("`init`"));
     assert!(remedy("kernel-hook").shown().contains("Do not empty the volume"));
+    assert!(remedy("init-unfinished").shown().contains("do not empty the volume"));
     for id in ["drive-log", "settings-line", "visible-header"] {
         assert!(
             remedy(id).shown().contains(nails_enter::drive::SETTINGS),
@@ -202,7 +222,7 @@ fn a_kept_check_keeps_its_name_and_remediation() {
         (Mark::Refused, "other", Some(Fix::Own(remedy("other")))),
     ];
     assert!(lines == wanted, "{lines:?}");
-    assert!(report.render().contains("fix: turn it off\n"));
+    assert!(report.render(None).contains("fix: turn it off\n"));
 }
 
 #[test]
@@ -258,15 +278,6 @@ fn the_trial_load_runs_only_on_a_clean_report() {
     assert_eq!(refused.map_err(|r| r.id), Err("kexec-load"));
 }
 
-#[test]
-fn a_read_only_mount_is_told_apart() {
-    use rustix::fs::StatVfsMountFlags as F;
-    assert!(read_only(F::RDONLY));
-    assert!(read_only(F::RDONLY | F::NOSUID));
-    assert!(!read_only(F::NOSUID));
-    assert!(!read_only(F::empty()));
-}
-
 /// Tests that mount a tmpfs in a user and mount namespace.
 mod kernel_tests {
     use super::*;
@@ -299,7 +310,8 @@ mod kernel_tests {
             let before = files(volume.path());
             let root = File::open(volume.path()).expect("open the volume");
             let mut report = Report::default();
-            journal_checks(&mut report, &root, "6.18.2").expect("a writable volume passes");
+            journal_checks(&mut report, &root, "6.18.2").expect("the journal reads");
+            journal_room(&mut report, volume.path());
             assert!(
                 report.0.iter().any(|l| l.id == "journal-write" && l.mark == Mark::Ready),
                 "{report:?}"
@@ -315,13 +327,39 @@ mod kernel_tests {
             )
             .expect("remount the volume read-only");
             // Read-only: refused, as `activate` would refuse at its attempt.
-            let root = File::open(volume.path()).expect("open the volume");
             let mut report = Report::default();
-            let refusal = journal_checks(&mut report, &root, "6.18.2").unwrap_err();
-            assert_eq!(refusal.id, "unreadable", "{}", refusal.text);
-            assert!(refusal.text.contains("read-only"), "{}", refusal.text);
-            assert!(!report.0.iter().any(|l| l.id == "journal-write"), "{report:?}");
+            journal_room(&mut report, volume.path());
+            let [line] = report.0.as_slice() else { panic!("{report:?}") };
+            assert_eq!((line.id.as_str(), line.mark), ("journal-write", Mark::Refused));
+            assert!(line.text.contains("read-only"), "{line:?}");
             assert_eq!(files(volume.path()), before);
         });
+    }
+}
+
+#[test]
+fn the_settings_line_is_ready_only_with_nothing_left_to_accept() {
+    let mut report = Report::default();
+    assert!(report.accepts(&Accepts::default(), Path::new("/mnt/data")));
+    assert!(report.is_ready());
+    let refused = vec![Refusal::new("drive-log", "a drive keeps a log")];
+    let accepts = Accepts { refused, lines: vec!["accept-drive-log x".into()] };
+    assert!(!report.accepts(&accepts, Path::new("/mnt/data")));
+    assert!(!report.is_ready());
+}
+
+/// A text of the terminal's leaves only through a printer, so not here.
+#[test]
+fn a_fix_does_not_show_its_words_when_debugged() {
+    assert_eq!(format!("{:?}", Fix::Own(remedy("clock"))), "Fix");
+}
+
+#[test]
+fn what_another_kernel_settles_names_the_option_of_both_commands() {
+    for id in ["kernel-storage", "kernel-amd-graphics", "kernel-lockdown-lsm", "kernel-pci-stub"] {
+        let fix = remedy(id).shown();
+        for command in ["`check --kernel <release>`", "`activate --kernel <release>`"] {
+            assert!(fix.contains(command), "{id}: {fix}");
+        }
     }
 }

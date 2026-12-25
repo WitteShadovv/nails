@@ -10,10 +10,11 @@ night its `produce-kexec` job runs a kexec session on a stock Debian 13 and a
 stock Fedora 44 cloud image, set up from the release archive
 (`ci/kexec_distro.py --images`), and its `scan-kexec` job runs `run-scan.sh`
 over the decoy's disk before, after a restart without a session (control) and
-after the session, in `ORACLE_IMAGES_DIR` mode. Its `scan-btrfs` job runs
+after the session, in `ORACLE_IMAGES_DIR` mode. The decoy keeps its name and
+address in these runs. The same tests change both before the session when they
+keep no images, and the scan would take that change for a trace of the session.
+Its `scan-btrfs` job runs
 `run-scan.sh` over the synthetic btrfs images `make-sample-images.sh` builds.
-The sections on real btrfs images below describe the images of the soft-reboot
-entry's sessions, which are no longer made.
 plaso cannot open btrfs, so a btrfs scan runs no timeline and its verdict is
 `partial` at best, never `clean` (see [btrfs: no timeline](#btrfs-no-timeline)). `oracle-nightly.yml` in this
 directory is a template for the synthetic run alone; it is not installed under
@@ -144,9 +145,7 @@ tool (exit `2`), and `run-scan.sh` stops when `sqlite3` is missing or cannot
 read the database.
 No channel stands in for another: the restore channel leaves the journal files
 to plaso, and every self-check the committed controls hold is a bulk_extractor
-finding. The scans of the real btrfs decoys add live controls of the restore
-channel, which their driver plants (see
-[Real btrfs images](#real-btrfs-images-fedora-44-and-45-decoys)).
+finding.
 `run-scan.sh` drops the plaso channel whole when docker is missing, its pinned
 image cannot be pulled, or any image's timeline fails, runs past 20 minutes or
 does not show that plaso read the image (see below), so such a run fails. There
@@ -261,7 +260,7 @@ some not stops the run. `nails-oracle` then:
 What a partial run does not see beyond a full one is what only plaso reads:
 the records it parses out of a file, such as the login records of `wtmp`
 (bulk_extractor still carves those where they are stored uncompressed: see
-[Real btrfs images](#real-btrfs-images-fedora-44-and-45-decoys)) and the messages of
+[Real btrfs images](#real-btrfs-images-a-fedora-44-decoy)) and the messages of
 a journal (whose file the restore channel then compares whole). A file a reboot rewrites that only
 plaso read records of is named under `reboot_rewritten` instead.
 
@@ -273,64 +272,21 @@ does not take a partial run for one.
 
 On a real btrfs `after` image the positive controls `run-scan.sh` plants go
 into device space no btrfs chunk is allocated in (see
-[controls.json](#controlsjson--the-scan-self-checks)). The live controls of
-the real btrfs decoys are files the decoy wrote itself (see below).
+[controls.json](#controlsjson--the-scan-self-checks)).
 
-### Real btrfs images: Fedora 44 and 45 decoys
+### Real btrfs images: a Fedora 44 decoy
 
-The `produce-btrfs` job of the nightly runs `<image>-oracle-images` for
-`fedora-44` and for `fedora-45`, each a host
-driver of the distribution tests (`nix/distro-tests/oracle-images.nix`), on a
-KVM runner. It boots the stock Fedora 44 or Fedora 45 Cloud image, whose root
-is a btrfs filesystem compressed with zstd, with `root`, `boot`, `home` and
-`var` subvolumes and a vfat ESP beside it on both releases (the probes of the
-two images record the same layout), and keeps the whole disk four times,
-powered off: before, after one plain reboot (control), after a second plain
-reboot (control2), and after one more boot, a hidden session and its power-off
-(after). The run stays in one QEMU process, which pauses at the guest's
-power-off instead of exiting, so the images are one disk's lineage: each is a
-copy of the paused disk, and a reset boots it again.
+The `kexec-clone-f44` leg of `produce-kexec` boots the stock Fedora 44 Cloud
+image, whose root is a btrfs filesystem compressed with zstd, and keeps the
+whole disk three times, powered off: before any session, after a restart that
+opened and closed the volume without a session (control), and after the
+session's power-off (after). The decoy's periodic jobs are masked in all three,
+so that none falls into one of the boots alone, and cloud-init is off, which
+would write each boot's timings to the disk. The canary's file is written
+before the first image, with btrfs compression turned off for it.
 
-Fedora is admitted and the image table enables both images, so the driver
-runs the release binary on them, its `lsm-status` check included, and the
-decoys boot with SELinux enforcing, as the image table pins them. The verdict
-on the images says what the oracle's channels see of a session on a Fedora
-Cloud decoy of that release, with what they do not see listed under
-[What it does not see](#what-it-does-not-see).
-
-Before the first image the driver makes the decoy's journal volatile and turns
-auditd off (the posture NAILS requires), creates `/mnt/data` and writes the
-coverage canary, with btrfs compression turned off for its file and its bytes
-checked on the partition in clear. The hidden root is a file on a tmpfs, and
-inside the session the driver writes, syncs and deletes a token whose bytes it
-then finds on the hidden root's device.
-
-After the control image, before the second reboot is imaged, the driver
-plants the restore channel's own positive controls in the live tree: the
-decoy's kernel writes `/var/lib/nails-oracle/restore-control`, a file of
-fixed contents, and on Arch adds a line to `/var/log/pacman.log`. control2
-and after hold them, and before and control do not. The driver lists each in
-`controls-live.json` beside the raws, by its path in the top level, where the
-carve keys it, and the SHA-256 the decoy read back, and `run-scan.sh` adds
-them to its controls (`ORACLE_EXTRA_CONTROLS`, through `merge-controls.sh`,
-which takes exact restore-channel controls of files and nothing else). Each
-scan must find them, so a carve that left the file out or read it otherwise
-makes the scan blind and fails it. They are planted before the session: a
-session that changed one would leave it with another digest, and the scan
-would fail instead of taking the change for the control.
-
-For each image `scan-btrfs-real` runs `run-scan.sh` three times. The first
-two run over before,
-control and after,
-and over before, control and control2 in the place of after. No session ran
-on control2, so the second scan has nothing to find but the live controls:
-whatever else it calls residue, plain reboots made, and it fails the job as a
-leak would. Each scan
-passes only on the partial verdict that names the timeline, as `scan-btrfs`
-does. A diagnostic job, `btrfs-wtmp-extents`, shows how each of the four
-images stores `/var/log/wtmp`: its size and which of its bytes btrfs keeps
-inline, compressed or plain (`btrfs-file-extents.sh`, which reads the image
-through a read-only loop device mounted read-only).
+`scan-kexec` passes only on the partial verdict that names the timeline, as
+`scan-btrfs` does.
 
 Three things read differently from the ext4 images:
 
@@ -356,37 +312,9 @@ Three things read differently from the ext4 images:
   compressed in the earlier images and partly in
   plain blocks in a later one shows bulk_extractor those blocks in the later
   image alone. The decoy's `/var/log/wtmp` does this: it stays inline and
-  compressed through before and control, with two boots' records, and once it
-  grows past 4 KiB a write of a single block of it is stored plain, so
-  bulk_extractor carves the getty, boot and shutdown records of that block
-  from control2 and after, and none from before and control.
-
-The third, `records`, runs over before, control and a copy of after into
-which `plant-records.sh` has planted the record-level positive controls,
-before the scan's free-space controls: a row in
-`/var/lib/lastlog/lastlog2.db`, the table pam_lastlog2 keeps (the file made
-where the image has none), a login row in wtmpdb's database where the image
-has one, and a file below `/var/lib/dnf`, each with a plain value no image
-holds, no address, domain or URL. It mounts the copy's btrfs read-write from its top
-level for that, which rewrites the filesystem's own metadata, so the copy is
-this scan's alone. The verdict must fail, not blind, with residue of the
-restore channel at exactly the planted paths (a folder the planting had to
-make among them) and nothing else, as the free-space controls cannot show.
-The oracle's Fedora decoys hold neither database, since nothing logs in on
-them through PAM, so on them the planting makes `lastlog2.db` new, in the
-`/var/lib/lastlog` the images already have, and plants no wtmpdb row. The
-file below `/var/lib/dnf`, the folder older dnf kept its state in, is new
-too, and so is that folder on Fedora 44, where it is missing; dnf5 keeps its
-history in `/usr/lib/sysimage/libdnf5`, which no control touches. So the scan
-shows that the collector sees a new login database and a new file where
-there was none, not a row added to a database or a change to where dnf5
-writes. It compares a file by its digest, not a database by its
-rows, so a row added to a database the control cycle changed as well would
-read as noise; the distribution tests' records checks judge the rows of the
-decoy's login records instead
-(the gate).
-`planted.json`, beside the verdict, names each planted path with whether the
-planting made it new or changed it, and the databases it found absent.
+  compressed while it is small, and once it grows past 4 KiB a write of a
+  single block of it is stored plain, so bulk_extractor can carve the getty,
+  boot and shutdown records of that block from a later image alone.
 
 #### Login records the control holds
 
@@ -406,25 +334,24 @@ that the digest manifest recorded as holding data stops the scan, since its
 records would be lost. The same holds on ext4, where whether a record is
 carved also depends on where its blocks lie.
 
-### Real btrfs images: an arch-boxes decoy
+### The scan that must fail
 
-The `produce-btrfs` job runs `arch-boxes-oracle-images` as well, the same
-driver on the stock arch-boxes basic image. Its root is a btrfs filesystem
-compressed with zstd and mounted from its top level, next to a vfat ESP that
-systemd's GPT auto-generator mounts on demand at `/efi` and a BIOS boot
-partition. Arch is not admitted yet, so the driver runs a test-only build of
-the release binary in which only the Arch row of the family table is admitted
-(`nix/distro-tests/lib/admitted.nix`), never released: Arch's derivatives
-follow that row there, and the release binary takes its place once the image
-table enables the image. The decoy is prepared and imaged as the Fedora one
-is, and before the first image the driver also makes the swap line of its fstab
-(`/swap/swapfile`) `noauto` and turns the swap off: the swap check refuses an
-active disk swap, and no boot of the run turns it on again. Its live controls
-hold the line added to pacman's log as well. `scan-btrfs-real` scans its
-images as it scans Fedora's, but for the records scan, which plants a Fedora
-decoy's record controls and runs on the Fedora images alone. With the root
-mounted from the top level, the restore channel keys a file by its own path
-(`/etc/fstab`), and the disk's partitions are compared as on Fedora.
+A verdict that finds nothing is worth something only when the same scan finds
+what is there. So once real images passed, `run-scan.sh` scans before, control
+and a copy of after into which `plant-leaks.sh` planted one trace for each
+channel, each naming a hidden system:
+
+- a new file, for the restore carve;
+- a file written, flushed and deleted again through the file system, whose text
+  bulk_extractor must find in free space;
+- a log record of an installed package at the end of `/var/log/dpkg.log`, for
+  plaso. On btrfs, where no timeline runs, the changed log file is the restore
+  carve's to report.
+
+`leaks-found.sh` passes only a verdict that fails, is not blind and names every
+one of them. The copy is mounted read-write for the planting, which rewrites
+the file system's own metadata, so it is this scan's alone.
+`verdict-planted.json` and `planted.json` lie beside the verdict.
 
 ### What it does not see
 
@@ -451,7 +378,7 @@ class with its `kind`, and a clean summary line ends with the same classes
   with `compress`, as Fedora's is), and content a file left there is unseen
   whatever value it carries. The restore carve reads the live tree's files
   decompressed (see
-  [Real btrfs images](#real-btrfs-images-fedora-44-and-45-decoys)).
+  [Real btrfs images](#real-btrfs-images-a-fedora-44-decoy)).
 - `skipped_carvers`: a database carved from free space (`sqlite_carved`, named
   in `feature_types`), unless its content carries an e-mail address, a URL or
   a domain the value recorders find.
@@ -556,11 +483,7 @@ widen into a blanket residue exemption.
   that reads free space sees an e-mail address planted there, as it would one
   a leaked-then-deleted trace holds. It proves neither that a format-aware
   parser understood a record nor that deleted content without such a feature
-  is seen.) The scans of the real btrfs decoys also take the live controls
-  their driver planted, each a file of the live tree pinned by its path and
-  its SHA-256 for the restore channel (see
-  [Real btrfs images](#real-btrfs-images-fedora-44-and-45-decoys)): they prove that
-  the carve recovers a file the decoy wrote or changed, with its contents.
+  is seen.)
 - The **canary** is a reserved address planted on every image at an
   otherwise-uncovered path. Finding it proves the scan read the image's
   contents. The scan may rotate it per run (`ORACLE_SEED`) and pins whatever it
@@ -569,14 +492,11 @@ widen into a blanket residue exemption.
 `tool` pins the channel that must surface a check (any channel when `null`).
 Keep these in step with what `make-sample-images.sh` and `run-scan.sh` plant.
 
-The real images also carry session data the oracle must **not** find: inside
-the hidden session the e2e tests (`nix/e2e-tests/lib/oracle-images.nix`, run as
-`forensic/13-oracle-images.nix` and `forensic/14-oracle-images-veracrypt.nix`)
-writes an address and a URL under `session.oracle.example` into a file, syncs
-it to disk and deletes it, then checks the bytes are still on the hidden
-volume's block device. If a regression put the session's writes on the decoy
-disk, bulk_extractor would carve them from `after`'s free space, and the run
-would fail on them as unexplained residue.
+The real images also carry session data the oracle must **not** find: in the
+session, the clone cell (`ci/kexec_distro.py`) writes an address and a URL under
+`session.oracle.example` into a file and syncs it to disk. If a regression put
+the session's writes on the decoy disk, the scan would find them in `after`, and
+the run would fail on them as unexplained residue.
 
 ## Running it
 

@@ -57,7 +57,7 @@
           "items": { "type": "string", "minLength": 1 }
         },
         "examiner": {
-          "description": "Present only for verify --offline --examiner: setup traces grouped by what an examiner would conclude. Report only; never changes status.",
+          "description": "Present only for verify --offline --examiner: setup traces grouped by what an examiner would conclude. Report only; its findings count for status by their severity.",
           "type": "object",
           "additionalProperties": false,
           "required": ["groups", "not_checked"],

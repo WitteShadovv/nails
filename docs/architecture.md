@@ -1,56 +1,52 @@
 # Architecture overview
 
-How NAILS is put together: why a session is a system of its own, the steps of
-an entry, and the crates. It is a map, not a specification. The code is right
-where it disagrees with this page. The entry in detail is in
-[How the entry works](kexec-preview.md), and what the design claims is in the
-[threat model](threat-model.md).
+This page shows how NAILS is put together. Where it disagrees with the code, the
+code is right. [How the entry works](kexec-preview.md) has the entry in detail, and
+the [threat model](threat-model.md) says what the design claims.
 
 ## Why a system of its own
 
-Earlier releases ran the hidden session on the decoy's own system, behind an
-overlay: first directory by directory, then over the whole root, entered with a
-soft-reboot. Both kept the decoy's kernel running and its disks attached. So
-every service, mount, network setting and kernel record that crossed from one
-side to the other had to be found and handled, distribution by distribution.
-Each review found another one.
+Earlier releases ran the hidden session on the decoy's own system behind an
+overlay. The decoy's kernel kept running and its disks stayed attached. Every
+service, mount, network setting and kernel record that crossed from one side to
+the other had to be found and handled for each distribution.
 
-A kexec removes that class of problem. The session gets a kernel, a userland
-and accounts of its own from the volume. No program of the decoy runs in it,
-none of the decoy's disks is mounted, and what is left to protect is short:
+With a kexec the session gets a kernel, a userland and accounts of its own from
+the volume. No program of the decoy runs in it, and none of the decoy's disks is
+mounted. Three things are left to protect:
 
-- the time up to the kexec, in which the decoy still runs;
-- the disks, which are still attached to the computer: the write fence;
-- the end, which has to be a power-off.
+- the time up to the kexec, in which the decoy still runs
+- the disks, which are still attached to the computer (the write fence)
+- the end, which has to be a power-off
 
-The price:
+This has a price:
 
 - The volume holds a whole system, which you install once and update yourself.
 - The entry shuts the decoy down, and there is no way back without a power-off.
-- The computer has to survive a warm restart: its graphics, its watchdogs, its
-  IOMMU. Not every computer does.
+- The computer's graphics, watchdogs and IOMMU have to survive a warm restart. Not
+  every computer does that.
 - Under Secure Boot the session is tied to the decoy's running kernel.
 
 ## The steps of an entry
 
 1. **`nails activate`** (`nails-kexec`, `nails-enter`) runs from a sealed copy
-   of itself in RAM. It makes its checks, asks once, closes the volume and
-   forms the RAM disk: `nails-init`, the modules for the volume's disk, and a
+   of itself in RAM. It makes its checks, asks once and closes the volume. Then it
+   forms the RAM disk from `nails-init`, the modules for the volume's disk and a
    configuration with the volume's keys and place. It loads the kernel and that
-   RAM disk, and asks logind for a restart into it. A second process, the
-   guard, powers off if that restart does not come.
+   RAM disk and asks logind for a restart into it. A second process, the guard,
+   powers off if that restart does not come.
 2. **The decoy shuts down** in its own order, and its systemd starts the loaded
    kernel.
 3. **`nails-init`** is the first program of that kernel. It checks its command
-   line, the age of the image and the disks, puts up the write fence
-   (`nails-fence`), sets the volume's crypt layers up again, mounts the volume
-   and starts the volume's systemd. Anything it does not expect ends in a
+   line, the age of the image and the disks. It puts up the write fence
+   (`nails-fence`) and sets the volume's crypt layers up again. Then it mounts the
+   volume and starts the volume's systemd. Anything it does not expect ends in a
    power-off.
 4. **In the session** the tripwire (`nails-tripwire`) watches the volume's
    disk. A listener waits for the chord and the lid. A hook
    turns every kind of shutdown into a power-off.
 
-The programs that run while keys are in memory are kept small on purpose:
+The programs that run while keys are in memory are kept small.
 `nails-core/tests/core_crate_rules.rs` limits the size, the dependencies and
 the `unsafe` code of `nails-fence`, `nails-init` and `nails-enter`.
 

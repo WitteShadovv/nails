@@ -9,7 +9,6 @@
 
 use std::path::PathBuf;
 
-use super::defaults::default_show_opsec_reminders;
 use super::types::{Config, DEFAULT_HIDDEN_VOLUME_ROOT};
 
 impl Config {
@@ -23,16 +22,9 @@ impl Config {
         Self {
             hidden_volume_root: hidden_root.clone(),
             state_file_path: hidden_root.join("state.json"),
-            minimum_space_mb: 500,
-            rebuild_space_mb: 4096,
-            show_opsec_reminders: default_show_opsec_reminders(),
             log_path: hidden_root.join("logs"), // Derived from hidden_volume_root
             loaded_config_path: None,
-            persona: super::persona::PersonaConfig::default(),
-            backend_watch: super::backend_watch::BackendWatchConfig::default(),
             session_mounts: super::session_mounts::SessionMountsConfig::default(),
-            nixos_flake: None,
-            sleep_policy: super::types::SleepPolicyConfig::default(),
             window: super::window::WindowConfig::default(),
         }
     }

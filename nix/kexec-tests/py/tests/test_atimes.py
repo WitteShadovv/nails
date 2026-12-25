@@ -12,18 +12,41 @@ from pathlib import Path
 from typing import Any
 
 from nails_kexec import atimes
+from nails_kexec.bitmaps import MARK
 
 CONTROL = {atimes.PROBE, "/nix/store/x/bin/nsenter"}
 
 
+#: A record as the kernel prints it: systemd reads the link before and after the
+#: times are set back, the harness reads it on its ``noatime`` mounts, a program
+#: that ended looks a name up, and the driver's shell reads the probe.
+TRACED = """# tracer: nop
+   systemd-1  [000] d..2.  1.0: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x20
+   systemd-1  [000] .....  1.1: sched_process_fork: comm=systemd pid=1 child_comm=systemd child_pid=7
+        sh-7  [001] .....  1.2: sched_process_exec: filename=/bin/sh pid=7 old_pid=7
+      find-8  [001] .....  2.0: sched_process_exec: filename=/bin/find pid=8 old_pid=8
+      find-8  [001] d..2.  2.1: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x28
+      find-8  [001] .....  2.5: sched_process_exec: filename=/bin/find pid=8 old_pid=8
+   systemd-1  [000] d..2.  3.0: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x20
+   systemd-1  [000] d..2.  3.1: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x20
+        sh-7  [001] .....  3.9: sched_process_fork: comm=sh pid=7 child_comm=sh child_pid=9
+       a b-9  [001] d..2.  4.0: name: (a+0x1/0x2 <- getname_flags) name="/etc/group"
+      bash-20 [001] d..2.  5.0: read: (touch_atime+0x0/0x2) name="kexec-atimes-probe" parent="etc" flags=0x20
+"""  # noqa: E501
+
+
 class FakeMachine:
-    """A decoy whose every scan answers the next of ``scans``."""
+    """A decoy whose scans answer ``scans`` in turn, the first of them, the
+    control's, for each of its runs."""
 
     def __init__(
         self, scans: list[set[str]], options: str = "rw,relatime", said: str = "ok"
     ) -> None:
-        self.scans = list(scans)
+        self.scans = scans[:1] * atimes.TRIES + scans[1:]
         self.options = options
+        self.trace = TRACED
+        self.read = 0
+        self.logged: list[str] = []
         self.said = said
         self.ran: list[str] = []
 
@@ -32,17 +55,21 @@ class FakeMachine:
         if commands[0].startswith("findmnt"):
             return self.options + "\n"
         if "awk" in commands[0]:
-            return "\n".join(sorted(self.scans.pop(0)))
+            # The last scan is the idle stretch's.
+            return "\n".join(sorted(self.scans.pop(0) if self.scans else ()))
         return ""
 
     def execute(self, command: str, timeout: int | None = None) -> tuple[int, str]:
+        if atimes.READERS in command.replace("'\"'\"'", "'"):
+            self.ran.append(command)
+            return self.read, self.trace
         return 0, self.said
 
     def wait_until_succeeds(self, command: str, timeout: int) -> None:
         self.ran.append(command)
 
     def log(self, text: str) -> None:
-        pass
+        self.logged.append(text)
 
 
 def scan(machine: FakeMachine) -> list[str]:
@@ -65,22 +92,32 @@ class AtimesTest(unittest.TestCase):
                 "> /etc/modprobe.d/kexec-atimes.conf",
                 atimes.AT_REST,
                 atimes.DEVICE_EVENT,
-                atimes.quiet(atimes.AGE),
+                atimes.aged("true"),
             )
         ]
         self.assertEqual(order, sorted(order))
 
     def test_a_decoy_is_at_rest_only_when_nothing_is_under_way(self) -> None:
-        rest = {"jobs": "", "comm": "agetty", "global": "4", "tentative": "", "mon": ""}
+        rest = {
+            "jobs": "",
+            "comm": "agetty",
+            "global": "4",
+            "tentative": "",
+            "mon": "",
+            "events": "KERNEL - the kernel uevent",
+        }
         busy = {
             "jobs": "1",
             "comm": "login",
             "global": "",
             "tentative": "6",
             "mon": "x",
+            "events": "KERNEL[22.536318] change /devices/platform/regulatory.0",
         }
         script = (
-            'systemctl() { printf %s "$jobs"; }; timeout() { printf %s "$mon"; }; '
+            'set -euo pipefail; systemctl() { printf %s "$jobs"; }; '
+            'timeout() { case "$2" in ip) printf %s "$mon";; '
+            '*) printf %s "$events"; return 124;; esac; }; '
             'ip() { case "$*" in *global) printf %s "$global";; '
             '*tentative) printf %s "$tentative";; esac; }; '
         )
@@ -92,7 +129,7 @@ class AtimesTest(unittest.TestCase):
                 Path(tmp, "1", "comm").write_text(now["comm"] + "\n")
                 with self.subTest(change=change):
                     env = {"PATH": os.environ["PATH"], **now}
-                    done = subprocess.run(["sh", "-c", script], env=env, check=False)
+                    done = subprocess.run(["bash", "-c", script], env=env, check=False)
                     self.assertEqual(done.returncode == 0, not change)
 
     def test_a_path_stamped_every_time_fails(self) -> None:
@@ -107,6 +144,195 @@ class AtimesTest(unittest.TestCase):
         self.assertIn("does not show", scan(FakeMachine([set(), set()]))[0])
         hiding = CONTROL | {"/etc/systemd/system.conf"}
         self.assertIn("system.conf", scan(FakeMachine([hiding, set()]))[0])
+
+    def test_a_read_only_one_control_saw_hides_nothing(self) -> None:
+        machine = FakeMachine([CONTROL])
+        machine.scans = [CONTROL | {"/a"}, CONTROL, CONTROL, *[CONTROL | {"/a"}] * 3]
+        self.assertIn("/a", scan(machine)[0])
+
+    def test_the_log_names_who_read_what_a_run_stamped(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        self.assertEqual(scan(machine), [])
+        kept = [line for line in machine.logged if line.startswith(MARK)]
+        # A green cell keeps these lines alone.
+        runs = ["control 1", "control 2", "control 3", "check 1", "idle for 1 s"]
+        for run in runs:
+            with self.subTest(run=run):
+                self.assertTrue(any(f"atimes: {run} stamped" in k for k in kept))
+                self.assertTrue(
+                    any(f"atimes: {run}: 3.0 after: systemd-1" in k for k in kept)
+                )
+
+    def test_a_trace_that_records_nothing_breaks_off(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        machine.trace = ""
+        with self.assertRaisesRegex(atimes.AtimeError, "recorded no read"):
+            scan(machine)
+
+    def test_a_trace_that_cannot_be_read_is_said_and_fails_nothing(self) -> None:
+        for read, trace, said in (
+            (124, "", "was not read (124)"),
+            (0, f"{TRACED}{atimes.ENDED} 124\n", f"(0): {atimes.ENDED} 124"),
+            (0, "x" * atimes.READ_BYTES, "was cut at"),
+        ):
+            with self.subTest(said=said):
+                machine = FakeMachine([CONTROL, CONTROL])
+                machine.read, machine.trace = read, trace
+                self.assertEqual(scan(machine), [])
+                self.assertTrue(any(said in line for line in machine.logged))
+
+    def test_a_cut_line_and_a_fault_are_shown_as_they_are(self) -> None:
+        at = "systemd-1 [000] d..2. 3.5: read: (touch_atime+0x0/0x2) "
+        shown = "3.5 after: systemd-1 (in /init.scope) left a broken read: "
+        probe = "(touch_atime+0x0/0x2) "
+        for what in (
+            'name="static"',
+            'name="static" parent="e',
+            'name="static" parent=(fault) flags=0x20',
+            'name="static" parent="etc" flags=0x',
+            'name="static" parent="etc" flags=(fault)',
+        ):
+            with self.subTest(what=what):
+                lines = atimes.readers(f"{TRACED}{at}{what}\n", "1 /init.scope\n")
+                self.assertEqual(lines[-1], f"{shown}{probe}{what}")
+                self.assertEqual(lines[:-1], atimes.readers(TRACED, "1 /init.scope\n"))
+        name = "systemd-1 [000] d..2. 3.5: name: (a+0x1/0x2 <- b) name=(fault)\n"
+        self.assertIn("left a broken name", atimes.readers(TRACED + name, "")[-1])
+        # A start that lost its file name is no find and breaks nothing off.
+        cut = "find-8 [001] ..... 2.7: sched_process_exec: filena\n"
+        self.assertEqual(atimes.events(TRACED + cut), atimes.events(TRACED))
+
+    def test_a_line_that_is_no_event_is_shown_and_only_so_many(self) -> None:
+        lost = "CPU:1 [LOST 7 EVENTS]\n"
+        self.assertEqual(
+            atimes.readers(lost, ""), ["not a whole line: CPU:1 [LOST 7 EVENTS]"]
+        )
+        lines = atimes.readers(lost * (atimes.SHOWN + 2), "")
+        self.assertEqual(len(lines), atimes.SHOWN + 1)
+        self.assertEqual(lines[-1], "2 more lines that are not whole")
+
+    def test_the_record_stops_for_its_read_and_runs_again_after(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp, "instances/kexec-atimes")
+            base.mkdir(parents=True)
+            trace, on = base / "trace", base / "tracing_on"
+            trace.write_text("# a header\nan event\n")
+            on.write_text("1\n")
+
+            def run(script: str) -> str:
+                script = script.replace(atimes.TRACING, tmp)
+                script = script.replace(f"-k 5 {atimes.READ_LIMIT} ", "-k 5 1 ")
+                return subprocess.run(
+                    ["sh", "-c", script], check=True, capture_output=True, text=True
+                ).stdout
+
+            self.assertEqual(run(atimes.READERS), "an event\n")
+            self.assertEqual(on.read_text(), "0\n")
+            run(atimes.FORGET)
+            self.assertEqual((trace.read_text(), on.read_text()), ("\n", "1\n"))
+            # Longer than what is kept, and one that never comes to its end.
+            trace.write_text("an event\n" * (atimes.READ_BYTES // 8))
+            self.assertEqual(len(run(atimes.READERS)), atimes.READ_BYTES)
+            trace.unlink()
+            os.mkfifo(trace)
+            self.assertEqual(run(atimes.READERS), f"{atimes.ENDED} 124\n")
+
+    def test_a_reader_is_named_by_its_unit_or_by_who_started_it(self) -> None:
+        self.assertEqual(
+            atimes.readers(TRACED, "1 /init.scope\n"),
+            [
+                "1.0 before: systemd-1 (in /init.scope) read etc/static",
+                "3.0 after: systemd-1 (in /init.scope) read etc/static",
+                "4.0 after: a b-9 (from /bin/sh-7 < systemd-1 in /init.scope) "
+                "asked for /etc/group",
+                "5.0 after: bash-20 (ended) read etc/kexec-atimes-probe",
+            ],
+        )
+
+    def test_a_read_on_a_read_only_mount_says_so(self) -> None:
+        read = TRACED.replace("flags=0x20", "flags=0x60")
+        self.assertIn(
+            "3.0 after: systemd-1 (in /init.scope) read etc/static "
+            "on a read-only mount",
+            atimes.readers(read, "1 /init.scope\n"),
+        )
+
+    def test_a_scope_ends_only_after_its_times_and_reads_are_listed(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        scan(machine)
+        steps = [
+            step
+            for ran in machine.ran
+            for step in ("awk", "/^#/d", "kill", "sleep infinity")
+            if step in ran
+        ]
+        first = steps.index("sleep infinity")
+        self.assertEqual(
+            steps[first : first + 5],
+            ["sleep infinity", "awk", "/^#/d", "kill", "sleep infinity"],
+        )
+
+    def test_a_refused_probe_leaves_the_others(self) -> None:
+        # Each group stands on its own, and a refusal is said.
+        with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp, "instances/kexec-atimes/events")
+            for event in ("kexec_atimes/name", "sched/sched_process_exec"):
+                (events / event).mkdir(parents=True)
+            script = atimes.WATCH.replace(atimes.TRACING, tmp)
+            out = subprocess.run(
+                ["sh", "-c", f"mountpoint() {{ :; }}; {script}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+            on = sorted(
+                str(p.relative_to(events).parent) for p in events.rglob("enable")
+            )
+        self.assertEqual(on, ["kexec_atimes/name", "sched/sched_process_exec"])
+        self.assertIn("no probe read", out)
+        self.assertIn("no event fork", out)
+
+    def test_a_control_that_reads_the_static_link_fails(self) -> None:
+        hiding = CONTROL | {"/etc/static"}
+        self.assertIn("/etc/static", scan(FakeMachine([hiding, hiding]))[0])
+
+    def test_the_times_are_set_back_once_the_scope_is_up(self) -> None:
+        # The tools that need a decoy are stood in for: the scope's start
+        # reads the link, the command reads the file.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "root").mkdir()
+            for name in ("link", "file"):
+                (base / "root" / name).write_text("x")
+            for name, body in (
+                ("nsenter", 'shift 3; exec "$@"'),
+                ("systemd-run", f'cat {tmp}/root/link >/dev/null; shift 3; exec "$@"'),
+            ):
+                (base / name).write_text(f"#!/bin/sh\n{body}\n")
+                (base / name).chmod(0o755)
+            (base / "pid").write_text("1\n")
+            command = atimes.aged("sh -c 'cat; stat -c %X " + f"{tmp}/root/link'")
+            command = command.replace("/run/kexec-atimes", tmp)
+            out = subprocess.run(
+                ["sh", "-c", f"printf 'no\\n' | {command}"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"},
+            ).stdout.split()
+            begun = int((base / "begun").read_text())
+            # The scope outlives the command, whose output is closed all the
+            # same, and ends when it is let go of.
+            kept = Path("/proc", (base / "kept").read_text().strip())
+            up = (kept / "comm").read_text().strip()
+            release = atimes.RELEASE.replace("/run/kexec-atimes", tmp)
+            for _ in range(2):
+                subprocess.run(["sh", "-c", release], check=True)
+            self.assertFalse((base / "kept").exists())
+            gone = not kept.exists() or ") Z " in (kept / "stat").read_text()
+        self.assertEqual((up, gone), ("sleep", True))
+        self.assertEqual(out[0], "no", "the command gets its standard input")
+        self.assertLess(int(out[1]), begun - 200000, "set back after the start")
 
     def test_a_command_that_ended_early_fails(self) -> None:
         found = scan(FakeMachine([CONTROL, CONTROL], said="refused"))
@@ -183,6 +409,84 @@ class AtimesTest(unittest.TestCase):
         self.assertIn("/a", found)
         self.assertFalse({"/b", "/c"} & found, found)
 
+    def test_a_card_goes_only_in_an_entry_and_after_the_prompts(self) -> None:
+        self.assertEqual(atimes.judge_link("s", {atimes.GONE}, True), [])
+        self.assertEqual(atimes.judge_link("s", set(), False), [])
+        waited = {atimes.GONE, atimes.GETTY}
+        self.assertIn("still waited", atimes.judge_link("s", waited, True)[0])
+        self.assertIn("saw no", atimes.judge_link("s", set(), True)[0])
+        self.assertIn("went away", atimes.judge_link("s", {atimes.GONE}, False)[0])
+
+    def test_the_listener_tells_a_waiting_prompt_from_none(self) -> None:
+        events = "2: eth0: <BROADCAST>\\nDeleted 2: eth0: <BROADCAST>\\n"
+        names = {"agetty": True, ".agetty-wrapped": True, "login": False}
+        for name, wanted in names.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                comm = Path(tmp, "1", "comm")
+                comm.parent.mkdir()
+                comm.write_text(f"{name}\n")
+                script = atimes.LISTEN.replace("/proc/", f"{tmp}/")
+                script = script.replace("ip -o monitor link", f"printf '{events}'")
+                for path, read in ((atimes.GONE, "G"), (atimes.GETTY, "P")):
+                    script = script.replace(f"read -r _ < {path}", f"echo {read}")
+                    script = script.replace(path, f"{tmp}/{read}")
+                out = subprocess.run(
+                    ["sh", "-c", script], check=True, capture_output=True, text=True
+                )
+                self.assertEqual(out.stdout.split(), ["P", "G"] if wanted else ["G"])
+
+    def test_what_the_decoy_logs_before_the_request_is_told(self) -> None:
+        mark = f"[   12.900000] {atimes.ORDER_FROM}"
+        ask = "[   14.03] systemd-logind[466]: \x1b[0;1;39mkexec requested from client"
+        lines = [
+            "[   10.000000] systemd[1]: before the mark",
+            mark,
+            "no time, no line of the log",
+            "[   14.475509] e1000e 0000:00:02.0 eth0: NIC Link is Down",
+            "[   14.009615] systemd-networkd[327]: eth0: Link DOWN\x1b[0m",
+            ask,
+            "[   14.106842] systemd[1]: Stopping Getty on tty1...",
+        ]
+        wanted = [
+            "e1000e 0000:00:02.0 eth0: NIC Link is Down",
+            "systemd-networkd: eth0: Link DOWN",
+        ]
+        self.assertEqual(atimes.before_request(lines), wanted)
+        self.assertEqual(atimes.before_request([mark, ask]), [])
+        for broken in ([mark], [ask]):
+            with self.assertRaises(ValueError):
+                atimes.before_request(broken)
+
+    def test_a_stamp_every_power_off_sets_must_not_be_missing(self) -> None:
+        controls = [{"/a", "/b"}, {"/a"}]
+        self.assertEqual(atimes.missing("s", [{"/a"}], controls), [])
+        found = atimes.missing("s", [{"/b"}, set()], controls)
+        self.assertEqual(found, ["s leaves out 1 access times: /a"])
+
+    @staticmethod
+    def _record(kind: int, line: str = "", ended: tuple[int, int] = (0, 0)) -> bytes:
+        name = line[-4:].encode()
+        packed = atimes.RECORD.pack(kind, line.encode(), name, b"", *ended)
+        return packed.ljust(atimes.UTMP, b"\0")
+
+    def test_the_login_records_of_the_last_start_are_compared(self) -> None:
+        start, end = self._record(2), self._record(1)
+        one, two = (self._record(8, tty, (2, 15)) for tty in ("tty1", "tty2"))
+        old = start + self._record(8, "tty9", (2, 9))
+        control = {atimes.WTMP: atimes.last_boot(old + start + one + two + end)}
+        self.assertEqual(
+            control[atimes.WTMP][1], (8, "tty1", "tty1", "", 2, 15), control
+        )
+        same = {atimes.WTMP: atimes.last_boot(start + two + one + end)}
+        self.assertEqual(atimes.judge_logins("s", control, same), [])
+        killed = self._record(8, "tty2", (2, 9))
+        for data in (start + one + end, start + one + killed + end):
+            run = {atimes.WTMP: atimes.last_boot(data)}
+            self.assertIn("/var/log/wtmp", atimes.judge_logins("s", control, run)[0])
+        failed = {**control, "/var/log/btmp": b"x"}
+        self.assertIn("btmp", atimes.judge_logins("s", control, failed)[0])
+        self.assertIn("no end", atimes.judge_logins("s", {}, {})[0])
+
     def test_the_namespace_is_entered_in_a_form_every_sh_knows(self) -> None:
         # Debian's sh is dash: `$(< file)` is empty there, and nsenter got no
         # pid.
@@ -222,8 +526,15 @@ class AtimesTest(unittest.TestCase):
             atimes.watched("true"),
             atimes.AT_REST,
             atimes.DEVICE_EVENT,
+            atimes.WATCH,
+            atimes.FORGET,
+            atimes.RELEASE,
+            atimes.READERS,
+            atimes.UNITS.replace("PIDS", "1 2"),
             atimes.close("/v", "true"),
             atimes.close("/v", "true", nixos=False),
+            atimes.aged("true"),
+            atimes.LISTEN,
             *atimes.plant(),
         ]
         for line in lines:

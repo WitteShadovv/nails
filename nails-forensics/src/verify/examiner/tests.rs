@@ -5,7 +5,7 @@
 
 use super::*;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 fn random(len: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; len];
@@ -565,7 +565,7 @@ fn an_unreadable_disk_is_reported_as_not_checked() {
 }
 
 #[test]
-fn verify_carries_the_audit_without_changing_its_status() {
+fn verify_carries_the_audit_and_counts_its_findings() {
     let root = clean_root();
     write(root.path(), "/var/lib/udisks2/drive.conf", b"[Drive]\n");
     write(root.path(), "/home/alice/vault.hc", &container(2 << 20));
@@ -579,10 +579,11 @@ fn verify_carries_the_audit_without_changing_its_status() {
     let report = result.examiner.as_ref().expect("the audit ran");
     assert!(ids(report).contains("udisks2-state"));
     assert!(ids(report).contains("container-candidates"));
-    // The session-residue status is unaffected by setup traces.
-    assert_eq!(
-        result.status,
-        crate::VerifyStatus::Secure,
+    // No other finding: the container alone is why the scan warns.
+    assert_eq!(result.status, crate::VerifyStatus::Warning);
+    assert!(result.attention_count() > 0);
+    assert!(
+        result.findings.iter().all(|f| f.severity == Severity::Info),
         "{:?}",
         result.findings
     );
@@ -636,5 +637,127 @@ fn a_probe_path_that_cannot_be_looked_up_is_not_checked() {
              /image/var/lib/udisks2: Mock: the lookup fails here)"
                 .to_string()
         ]
+    );
+}
+
+#[test]
+fn every_table_of_mappings_the_decoy_sets_up_at_boot_is_reported() {
+    let root = clean_root();
+    for (file, text) in [
+        (
+            "/etc/crypttab.initramfs",
+            "root UUID=0a1b none luks\nvault /dev/sdb none tcrypt\n",
+        ),
+        // systemd ends the comment at the carriage return, and it ignores the
+        // one-field line, which is a record all the same.
+        (
+            "/etc/clonetab",
+            "# old\rcopy /dev/sdb1 /dev/sdc1 /dev/sdc2\nlonely\n",
+        ),
+        ("/etc/veritytab", "usr /srv/usr.img /dev/sdc3 ab12\n"),
+        ("/etc/integritytab", "\n  data /dev/sdb2 - noauto\n"),
+    ] {
+        write(root.path(), file, text.as_bytes());
+    }
+
+    let report = examine(root.path(), &ExaminerOptions::default());
+
+    let found: Vec<(Severity, &str, &str)> = report
+        .findings()
+        .filter(|f| f.catalog_id == "crypttab-fstab")
+        .map(|f| (f.severity, f.location.as_str(), f.evidence.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                Severity::Info,
+                "/etc/crypttab.initramfs",
+                "encrypted mapping root from UUID=0a1b (luks)"
+            ),
+            (
+                Severity::Warn,
+                "/etc/crypttab.initramfs",
+                "encrypted mapping vault from /dev/sdb (tcrypt)"
+            ),
+            (
+                Severity::Info,
+                "/etc/clonetab",
+                "device mapping copy /dev/sdb1 /dev/sdc1 /dev/sdc2"
+            ),
+            (Severity::Info, "/etc/clonetab", "device mapping lonely"),
+            (
+                Severity::Warn,
+                "/etc/veritytab",
+                "device mapping usr /srv/usr.img /dev/sdc3 ab12"
+            ),
+            (
+                Severity::Info,
+                "/etc/integritytab",
+                "device mapping data /dev/sdb2 - noauto"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_table_of_mappings_that_cannot_be_read_is_not_checked() {
+    let root = clean_root();
+    let files = [
+        "crypttab.initramfs",
+        "clonetab",
+        "veritytab",
+        "integritytab",
+    ];
+    for name in files {
+        std::os::unix::fs::symlink("/etc/static/gone", root.path().join("etc").join(name)).unwrap();
+    }
+    let report = examine(root.path(), &ExaminerOptions::default());
+    for name in files {
+        let area = format!("/etc/{name}, read for the crypttab and fstab entries (");
+        assert!(
+            report
+                .not_checked
+                .iter()
+                .any(|line| line.starts_with(&area)),
+            "{name}: {:#?}",
+            report.not_checked
+        );
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_looked_at_is_not_checked() {
+    // Of the histories in alice's home nothing can be told, where the report
+    // named none of them. bob's home is a file, so there is none below it.
+    let root = clean_root();
+    let passwd = b"alice:x:1000:100::/home/alice:/bin/bash\n\
+                   bob:x:1001:100::/home/bob:/bin/bash\n";
+    write(root.path(), "/etc/passwd", passwd);
+    write(root.path(), "/home/bob", b"");
+    let alice = root.path().join("home/alice");
+    let mode = |mode| std::fs::set_permissions(&alice, std::fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    let searched = std::fs::metadata(alice.join("notes.txt")).is_ok();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    mode(0o700).unwrap();
+    if searched {
+        // root searches any folder.
+        return;
+    }
+    let area = "/home/alice/.bash_history, read for history naming a container or unlock (it \
+                could not be looked at: Permission denied (os error 13))";
+    assert!(
+        report.not_checked.iter().any(|line| line == area),
+        "{:#?}",
+        report.not_checked
+    );
+    assert!(
+        !report
+            .not_checked
+            .iter()
+            .any(|line| line.starts_with("/home/bob")),
+        "{:#?}",
+        report.not_checked
     );
 }

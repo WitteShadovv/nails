@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `cryptsetup open` options that open a volume of the decoy's
-//! `/etc/crypttab` as `systemd-cryptsetup` opens it at boot, for the line of
+//! The `cryptsetup open` options that open a volume of one of the decoy's
+//! crypttabs as `systemd-cryptsetup` opens it at boot, for the line of
 //! a mapping that is not open here. systemd v260 reads the line so, as v245
 //! did. What the line opens the volume with that has no option here, such as
 //! a key file or a token, is named instead, as it needs parameters of its

@@ -72,7 +72,10 @@
 //! way. Such a line is no finding all the same where nothing else in it is
 //! unread, it opens a device that is there and is not the hidden drive's, and
 //! what it hands the program names nothing of that drive
-//! ([`keyscript_names_nothing`]).
+//! ([`keyscript_names_nothing`]), or the program is `/bin/cat`, which prints
+//! the key file the line names, so that the line reads what it reads without
+//! the option ([`cat_prints_the_key`]): the Calamares of Debian's live images
+//! writes that line for the encrypted root it installs.
 
 use super::judge::reach;
 use super::known::{
@@ -204,11 +207,7 @@ const KEY_SCRIPTS: &[&str] = &["/lib/cryptsetup/scripts/", "/usr/lib/cryptsetup/
 /// a `:` or a `=` may name a path or a device (`passdev`), and
 /// `decrypt_derived` takes the name of a mapping. The program gets a key field
 /// `none` or `-` as the line writes it, so these are words too.
-pub(super) fn keyscript_names_nothing(
-    entry: &CrypttabEntry,
-    why: &[Unplain],
-    names: &[&str],
-) -> bool {
+fn keyscript_names_nothing(entry: &CrypttabEntry, why: &[Unplain], names: &[&str]) -> bool {
     let word = |text: &str| {
         !text.is_empty()
             && text != ".."
@@ -235,6 +234,56 @@ pub(super) fn keyscript_names_nothing(
             Some(key) => word(key) && !names.contains(&key),
             None => !names.iter().any(|name| ["none", "-"].contains(name)),
         }
+}
+
+/// Folders whose paths lead to a device, or to a file of a process: no key
+/// file an installer writes lies there.
+const NOT_FOR_KEYS: &[&str] = &["dev", "proc", "sys", "run"];
+
+/// Whether `keyscript=/bin/cat` is all that keeps the crypttab line `entry`
+/// from being plain (`why`), on a key field that is empty, `none` or the
+/// plain path of a file. `cat` prints a file given by its path, so the boot
+/// reads the key from where the line without the option has it read, and the
+/// judge has judged that place. For `none` Debian's scripts run `cat none`,
+/// which reads a file of that name in the folder they run in, `/`: the line
+/// names it as a place no more than the one word a script of the cryptsetup
+/// package gets. For `-` it would read its input, which no installer has it
+/// do: such a line is refused ([`Unplain::CatInput`]). Debian's Calamares gives the option to every volume it
+/// makes (`crypttabOptions: luks,keyscript=/bin/cat`), with
+/// `/crypto_keyfile.bin` as the key where `/boot` is encrypted too, and so do
+/// those of Kubuntu, Lubuntu and Ubuntu Unity.
+///
+/// The path is written plainly: `cat` reads a `:` as part of the name, where
+/// systemd splits the field at it, and a `..` or an empty part can lead
+/// elsewhere than it says.
+fn cat_prints_the_key(entry: &CrypttabEntry, why: &[Unplain]) -> bool {
+    let plain_file = |key: &str| {
+        key.strip_prefix('/').is_some_and(|path| {
+            !path.contains(':')
+                && path.split('/').all(|part| !["", ".", ".."].contains(&part))
+                && path
+                    .split('/')
+                    .next()
+                    .is_some_and(|top| !NOT_FOR_KEYS.contains(&top))
+        })
+    };
+    let mut scripts = entry
+        .options
+        .iter()
+        .filter(|option| option_named(option, "keyscript").is_some());
+    why == [Unplain::Keyscript]
+        && scripts
+            .next()
+            .is_some_and(|option| option == "keyscript=/bin/cat")
+        && scripts.next().is_none()
+        && entry.key.as_deref().is_none_or(plain_file)
+}
+
+/// Whether `keyscript=` is all that keeps the crypttab line `entry` from being
+/// plain (`why`), and what it reads is told all the same: nothing of the
+/// hidden drive, whose mappings are `names`, or a key file the judge has judged.
+pub(super) fn keyscript_is_told(entry: &CrypttabEntry, why: &[Unplain], names: &[&str]) -> bool {
+    keyscript_names_nothing(entry, why, names) || cat_prints_the_key(entry, why)
 }
 
 /// The hidden drive, against which what a line reads is judged.
@@ -381,6 +430,9 @@ fn device_why(named: Named, root: &Path) -> String {
             "it opens the volume at {root} or a device it is stored on through its option \
              {option}="
         ),
+        Named::Opened | Named::Written => {
+            format!("it opens the volume at {root} or a device it is stored on")
+        }
         _ => format!("it reads its key file from the volume at {root} or a device it is stored on"),
     }
 }
@@ -445,6 +497,10 @@ pub(super) fn judge_reads<'a>(
                 Named::Header if reaches_a_disk_of(scene, node, drive.disks) => {
                     Some(header_on_drive_why(&hidden.mount_point))
                 }
+                Named::Written if reaches_a_disk_of(scene, node, drive.disks) => Some(format!(
+                    "it writes to a device of the drive the volume at {} is stored on",
+                    hidden.mount_point.display()
+                )),
                 _ => None,
             }
         }
@@ -479,8 +535,8 @@ pub(super) fn judge_reads<'a>(
     (findings, holders)
 }
 
-/// The findings of what the crypttab line `entry`, shown as `shown`, reads
-/// besides its source ([`reads`]), judged against `hidden`, the visible
+/// The findings of what the line `entry` of the crypttab `file`, shown as
+/// `shown`, reads besides its source ([`reads`]), judged against `hidden`, the visible
 /// mount at the hidden root, and its drive, `drive` ([`judge_reads`]), and
 /// the mounts that hold the files it reads, which the line claims.
 /// `boot_needs` tells whether the decoy's own boot needs the line.
@@ -488,13 +544,13 @@ pub(super) fn judged<'a>(
     scene: &Scene<'a>,
     hidden: &MountEntry,
     entry: &CrypttabEntry,
-    shown: &str,
+    (file, shown): (&'static str, &str),
     drive: &HiddenDrive<'_>,
     boot_needs: bool,
 ) -> (Vec<EntryFinding>, Vec<&'a MountEntry>) {
     let reads = Reads {
         line: Line {
-            file: super::CRYPTTAB,
+            file,
             shown: shown.to_string(),
             named: Named::KeyFile,
             boot_needs,

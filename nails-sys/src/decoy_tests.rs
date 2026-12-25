@@ -142,3 +142,140 @@ fn a_guard_makes_one_copy_for_every_read() {
     }
     assert_eq!(copies(), before);
 }
+
+/// Whether `fd` closes in a program this process starts.
+fn closes_on_exec(fd: &OwnedFd) -> bool {
+    let flags = rustix::io::fcntl_getfd(fd).unwrap();
+    flags.contains(rustix::io::FdFlags::CLOEXEC)
+}
+
+/// The flags a caller gives stay, and the descriptor never reaches a
+/// program this process starts, also where the caller asked for that itself.
+#[test]
+fn an_open_keeps_the_callers_flags_and_closes_on_exec() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    std::fs::write(&file, "text").unwrap();
+    let view = rustix::fs::open(dir.path(), OFlags::PATH, Mode::empty()).unwrap();
+    for more in [OFlags::empty(), OFlags::CLOEXEC] {
+        let flags = OFlags::PATH | more;
+        for fd in [
+            open(&file, flags).unwrap(),
+            open(Path::new("/proc/version"), flags).unwrap(),
+            open_in(&view, Path::new("/f"), flags).unwrap(),
+        ] {
+            assert!(closes_on_exec(&fd));
+            let set = rustix::fs::fcntl_getfl(&fd).unwrap();
+            assert!(set.contains(OFlags::PATH), "{set:?}");
+        }
+    }
+    let fd = open(&file, OFlags::RDONLY | OFlags::NOATIME).unwrap();
+    let set = rustix::fs::fcntl_getfl(&fd).unwrap();
+    assert!(set.contains(OFlags::NOATIME), "{set:?}");
+}
+
+#[test]
+fn a_device_other_than_null_is_no_file() {
+    let refused = read(Path::new("/dev/zero")).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+}
+
+/// A socket cannot be opened for reading (`ENXIO`), so the error shows that
+/// the open asked for a directory, and a FIFO there would not block it.
+#[test]
+fn only_a_directory_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s");
+    let _socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let refused = names(&path).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::NotADirectory);
+}
+
+/// The kernel gives a lookup through `..` up when a rename races it, about
+/// one in twenty here; none may fail.
+#[test]
+fn lookups_in_a_view_survive_concurrent_renames() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("etc")).unwrap();
+    std::fs::write(dir.path().join("real"), "").unwrap();
+    symlink("../real", dir.path().join("etc/up")).unwrap();
+    let view = rustix::fs::open(dir.path(), OFlags::PATH, Mode::empty()).unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    std::fs::write(&a, "").unwrap();
+    let stop = AtomicBool::new(false);
+    let failed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                std::fs::rename(&a, &b).unwrap();
+                std::fs::rename(&b, &a).unwrap();
+            }
+        });
+        let look = |_: &usize| open_in(&view, Path::new("/etc/up"), OFlags::PATH).is_err();
+        let looks = std::panic::AssertUnwindSafe(|| (0..20_000).filter(look).count());
+        // The renames end also when a lookup panics: the scope waits for them.
+        let failed = std::panic::catch_unwind(looks);
+        stop.store(true, Ordering::Relaxed);
+        failed.expect("no lookup panics")
+    });
+    assert_eq!(failed, 0);
+}
+
+/// Every reader goes through the copy while a guard keeps one, until the last
+/// guard goes, and makes its own after that. A directory opened by hand stands
+/// in for the copy. All of the process shares it, so the test runs in a
+/// process of its own.
+#[test]
+fn every_reader_uses_the_kept_copy_until_the_last_guard_goes() {
+    const CHILD: &str = "NAILS_SYS_KEPT_COPY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let name = std::thread::current().name().unwrap().to_string();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(top.join("etc")).unwrap();
+    std::fs::write(top.join("etc/only-here"), "mine").unwrap();
+    symlink("/etc/only-here", top.join("link")).unwrap();
+    let (file, link) = (Path::new("/etc/only-here"), Path::new("/link"));
+    let view = rustix::fs::open(&top, OFlags::PATH, Mode::empty()).unwrap();
+    *shared() = Some(Kept {
+        view: Some(Arc::new(view)),
+        guards: 1,
+    });
+    let first = Quiet(());
+    let second = quiet().unwrap();
+
+    assert_eq!(read(file).unwrap(), b"mine");
+    assert_eq!(read_link(link).unwrap(), file);
+    assert_eq!(read_link_kept(link).unwrap().unwrap(), file);
+    let real = canonicalize_kept(link).unwrap().unwrap();
+    assert_eq!(real, top.join("etc/only-here"));
+    let kind = |follow| {
+        let seen = look_kept(link, follow, StatxFlags::TYPE).unwrap().unwrap();
+        FileType::from_raw_mode(seen.stx_mode.into())
+    };
+    assert_eq!(kind(true), FileType::RegularFile);
+    assert_eq!(kind(false), FileType::Symlink);
+    // What is on no disk is read as it is.
+    assert!(open_kept(Path::new("/proc/version"), OFlags::PATH).is_none());
+
+    drop(second);
+    assert_eq!(read(file).unwrap(), b"mine", "the first guard still lives");
+    drop(first);
+    assert!(shared().is_none());
+    let own = top.join("etc/only-here");
+    let before = copies();
+    for made in 1..=3 {
+        read(&own).unwrap();
+        assert_eq!(copies(), before + made);
+    }
+}

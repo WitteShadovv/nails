@@ -7,8 +7,7 @@
 //! temporary directories or uses `MockFilesystem`, so the behaviour stays
 //! inspectable and runnable in the normal test suite without root.
 //!
-//! The mount counterparts — real overlay mounts, bind and tmpfs submounts, and
-//! their teardown — run in a user + mount namespace: the shared mount contract
+//! The mount counterparts run in a user + mount namespace: the shared mount contract
 //! in `nails-core/tests/filesystem_contract.rs` (tmpfs sizes, idempotent
 //! unmounts) and `nails-core/tests/privileged_mounts.rs`.
 
@@ -1553,4 +1552,47 @@ fn test_real_is_overlay_whiteout_is_a_character_device_0_0_only() {
     )
     .expect("an unprivileged whiteout (Linux 5.8)");
     assert!(RealFilesystem.is_overlay_whiteout(&whiteout).unwrap());
+}
+
+/// A process that runs this program is a strong match, and neither the
+/// caller nor a process it descends from is one: the child, which runs the
+/// same program as its parent, does not find the parent.
+#[test]
+fn a_process_of_this_program_is_found_but_no_ancestor() {
+    use std::io::{BufRead, Read, Write};
+    use std::process::{Command, Stdio};
+    const CHILD: &str = "NAILS_BASE_PROCESS_MATCH_CHILD";
+    let pids = || -> Vec<(u32, bool)> {
+        let found = RealFilesystem.nails_process_matches().unwrap();
+        found.iter().map(|m| (m.pid, m.strong)).collect()
+    };
+    if std::env::var_os(CHILD).is_some() {
+        let found = pids();
+        let ancestors = [std::process::id(), std::os::unix::process::parent_id()];
+        let none = !found.iter().any(|(pid, _)| ancestors.contains(pid));
+        println!("\nancestors left out: {none}");
+        std::io::stdout().flush().unwrap();
+        // Until the parent has looked.
+        let _ = std::io::stdin().read(&mut [0]);
+        return;
+    }
+    let name = std::thread::current().name().unwrap().to_string();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok);
+    let said = lines.find(|line| line.starts_with("ancestors left out"));
+    let found = pids();
+    drop(child.stdin.take());
+    // The child still prints its result: a closed pipe would fail it.
+    lines.for_each(drop);
+    child.wait().unwrap();
+    assert_eq!(said.as_deref(), Some("ancestors left out: true"));
+    assert!(found.contains(&(child.id(), true)), "{found:?}");
 }

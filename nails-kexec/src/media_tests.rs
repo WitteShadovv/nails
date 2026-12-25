@@ -372,6 +372,8 @@ fn unfence_opens_the_stick_and_its_partitions_and_warns() {
     assert_eq!(words, ["8:16:12 1048576 ACME Stick? 2", WARNING, ADVICE]);
     let policy = recorder.last();
     assert!(open(&policy, 8, 16) && open(&policy, 8, 17));
+    // The device mapper stays denied: no encrypted disk is unlocked there.
+    assert_eq!(policy.verdict(program::DEV_CHAR, 10, 236), Verdict::Deny);
     assert!(!open(&policy, 8, 0), "the entry disk stays closed");
     assert!(!open(&policy, 8, 32));
     assert!(open(&policy, 252, 1), "the root stays open");

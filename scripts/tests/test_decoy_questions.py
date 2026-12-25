@@ -51,8 +51,8 @@ ASKED: dict[str, tuple[int, str]] = {
     "nails-enter/src/gpu.rs": (1, WORD),
     "nails-enter/src/logind.rs": (
         5,
-        "logind's settings, logins and inhibitors, in memory; the reboot has "
-        "systemd load the units of a kexec restart, which is the entry itself",
+        "logind's settings, logins and inhibitors, in memory; the power-off has "
+        "systemd load what it loads at every power-off",
     ),
     "nails-forensics/src/verify/journal.rs": (1, "not reached by the entry"),
     "nails-kexec/src/activate.rs": (
@@ -62,19 +62,29 @@ ASKED: dict[str, tuple[int, str]] = {
     ),
     "nails-kexec/src/battery.rs": (1, WORD),
     "nails-kexec/src/checks.rs": (
-        5,
+        7,
         "list-units asks for what systemd holds; list-unit-files reads the "
-        "files itself, without access times",
+        "files itself, without access times; the version is a constant of "
+        "systemd's program",
     ),
     "nails-kexec/src/cli.rs": (2, WORD),
     "nails-kexec/src/clone.rs": (1, WORD),
     "nails-kexec/src/entry.rs": (2, SESSION),
     "nails-kexec/src/guard.rs": (1, "systemd's own state, in memory"),
+    "nails-kexec/src/handover.rs": (
+        4,
+        "the call that starts two units with no file, which has systemd read "
+        "systemd-poweroff.service as every power-off does; that unit's commands "
+        "and the jobs, in memory",
+    ),
+    "nails-kexec/src/manager.rs": (
+        1,
+        "systemd's own socket: the stop of systemd-udevd, which runs and is held",
+    ),
     "nails-kexec/src/power.rs": (1, SESSION),
     "nails-kexec/src/pre_entry.rs": (1, "the find of the tool checks.rs runs"),
     "nails-kexec/src/readiness.rs": (3, "the finds of tools"),
     "nails-platform/src/nixos/config/verify/nix_text.rs": (1, WORD),
-    "nails-tripwire/src/effects.rs": (1, WORD),
     "nails-tripwire/src/lib.rs": (1, SESSION),
 }
 
@@ -104,6 +114,17 @@ class DecoyQuestionsTest(unittest.TestCase):
                 if not is_test(path.relative_to(REPO_ROOT)):
                     text = production(path.read_text("utf-8"))
                     self.assertEqual(NEVER.findall(text), [], path)
+
+    def test_the_stop_of_the_first_unit_needs_no_message_bus(self) -> None:
+        """Arch, Fedora and NixOS stop the bus before that unit: a program
+        that calls over it (``busctl``) fails there, and the restart ends as an
+        ordinary power-off."""
+        text = (REPO_ROOT / "nails-kexec/src/handover.rs").read_text("utf-8")
+        for name in ("quiet", "run"):
+            found = re.search(rf"^(?:pub )?fn {name}\(.*?^}}$", text, re.M | re.S)
+            assert found is not None, name
+            self.assertNotRegex(found.group(), r"busctl|SYSTEMD\b|OBJECT\b", name)
+            self.assertIn("systemctl", found.group())
 
     def test_the_scan_sees_a_question(self) -> None:
         for text in ('find(None, "systemctl")', '["is-active", unit]', '"list-units"'):

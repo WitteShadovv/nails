@@ -3,8 +3,9 @@
 
 //! The judge's inputs, read through the [`Filesystem`] trait.
 //!
-//! `<etc_root>/etc/fstab` and `<etc_root>/etc/crypttab` (read with
-//! `O_NOATIME` by the real filesystem), and from the running system the block
+//! `<etc_root>/etc/fstab`, `<etc_root>/etc/crypttab` and
+//! `<etc_root>/etc/crypttab.initramfs` (read with `O_NOATIME` by the real
+//! filesystem), and from the running system the block
 //! devices in `/sys/class/block`, their stacks, the btrfs filesystems in
 //! `/sys/fs/btrfs`, the names in `/dev/disk`, the drivers `/proc/devices`
 //! lists and the ext3 and ext4 journals jbd2 lists in `/proc/fs/jbd2`, with
@@ -91,9 +92,9 @@
 #[path = "collect_tests.rs"]
 mod tests;
 
+use super::{CRYPTTABS, RootPlace, read_crypttab, read_fstab, root_place};
 use super::{DeviceMap, NamedPaths, SYS_CLASS_BLOCK, Served, UnplainLines, Untraced};
 use super::{FileHolder, FileId, FileIds, Judgement, LoopFile, Node, NodeKind, Scene, judge};
-use super::{RootPlace, read_crypttab, read_fstab, root_place};
 use crate::Filesystem;
 use crate::blockdev::{self, DmKind, Layer, LoopBacking, LoopFollow};
 use crate::crypttab::CrypttabEntry;
@@ -108,8 +109,10 @@ use std::path::{Component, Path, PathBuf};
 pub struct Collected {
     /// The parsed fstab.
     pub fstab: Vec<FstabEntry>,
-    /// The parsed crypttab.
+    /// The parsed crypttab, then the one for the initramfs.
     pub crypttab: Vec<CrypttabEntry>,
+    /// How many of the last entries of `crypttab` are the initramfs's.
+    pub initramfs_lines: usize,
     /// The block devices and the names that lead to them.
     pub devices: DeviceMap,
     /// Inputs that exist but could not be read.
@@ -133,6 +136,7 @@ impl Collected {
             mounts,
             fstab: &self.fstab,
             crypttab: &self.crypttab,
+            initramfs_lines: self.initramfs_lines,
             devices: &self.devices,
             unreadable: &self.unreadable,
             paths: &self.paths,
@@ -178,12 +182,18 @@ pub fn judge_storage_placing<F: Filesystem>(
 pub fn collect<F: Filesystem>(fs: &F, mounts: &[MountEntry], etc_root: &Path) -> Collected {
     let mut collected = Collected::default();
     let fstab_path = etc_root.join("etc/fstab");
-    let crypttab_path = etc_root.join("etc/crypttab");
     if let Some(text) = read_optional(fs, &fstab_path, &mut collected.unreadable) {
         (collected.fstab, collected.unplain) = read_fstab(&text);
     }
-    if let Some(text) = read_optional(fs, &crypttab_path, &mut collected.unreadable) {
-        (collected.crypttab, collected.unplain_crypttab) = read_crypttab(&text);
+    for file in CRYPTTABS {
+        let path = etc_root.join(file.trim_start_matches('/'));
+        let text = read_optional(fs, &path, &mut collected.unreadable);
+        let (entries, unplain) = read_crypttab(&text.unwrap_or_default());
+        let before = collected.crypttab.len();
+        let unplain = unplain.into_iter().map(|(at, line)| (before + at, line));
+        collected.unplain_crypttab.extend(unplain);
+        collected.initramfs_lines = entries.len();
+        collected.crypttab.extend(entries);
     }
 
     let devices = &mut collected.devices;
@@ -246,29 +256,7 @@ pub fn collect<F: Filesystem>(fs: &F, mounts: &[MountEntry], etc_root: &Path) ->
             collected.unreadable.push(mount.source.clone());
         }
     }
-    // A name whose link or device cannot be resolved may lead to the hidden
-    // root's device: it is unreadable, never a name of no device.
-    for spec in specs {
-        if devices.by_spec.contains_key(&spec) {
-            continue;
-        }
-        match blockdev::resolve_spec_or_unread(fs, &spec) {
-            Ok(dir) => {
-                if let Some(name) = dir
-                    .as_deref()
-                    .and_then(file_name)
-                    .or_else(|| devices.by_dev.get(&unlinked_number(fs, &spec)?).cloned())
-                {
-                    devices.by_spec.insert(spec, name);
-                }
-            }
-            Err(place) => {
-                if !collected.unreadable.contains(&place) {
-                    collected.unreadable.push(place);
-                }
-            }
-        }
-    }
+    resolve_names(fs, specs, devices, &mut collected.unreadable);
 
     // A btrfs filesystem whose devices cannot be listed could be any root's,
     // with devices nothing here names.
@@ -295,9 +283,41 @@ pub fn collect<F: Filesystem>(fs: &F, mounts: &[MountEntry], etc_root: &Path) ->
     collected
 }
 
+/// Add to `devices` the device each of `specs` leads to. A name whose link or
+/// device cannot be resolved may lead to the hidden root's device: it lands in
+/// `unreadable`, never as a name of no device.
+pub(super) fn resolve_names<F: Filesystem>(
+    fs: &F,
+    specs: Vec<String>,
+    devices: &mut DeviceMap,
+    unreadable: &mut Vec<PathBuf>,
+) {
+    for spec in specs {
+        if devices.by_spec.contains_key(&spec) {
+            continue;
+        }
+        match blockdev::resolve_spec_or_unread(fs, &spec) {
+            Ok(dir) => {
+                if let Some(name) = dir
+                    .as_deref()
+                    .and_then(file_name)
+                    .or_else(|| devices.by_dev.get(&unlinked_number(fs, &spec)?).cloned())
+                {
+                    devices.by_spec.insert(spec, name);
+                }
+            }
+            Err(place) => {
+                if !unreadable.contains(&place) {
+                    unreadable.push(place);
+                }
+            }
+        }
+    }
+}
+
 /// The contents of `path`; `None` when it does not exist, and also when it
 /// cannot be read, which lands in `unreadable`.
-fn read_optional<F: Filesystem>(
+pub(super) fn read_optional<F: Filesystem>(
     fs: &F,
     path: &Path,
     unreadable: &mut Vec<PathBuf>,

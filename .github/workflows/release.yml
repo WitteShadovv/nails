@@ -19,6 +19,8 @@ name: Release
 #                  boots instead of reusing a pass from an earlier run
 #   fence, clone   every fence and clone cell of the kexec harness
 #                  (kexec.yml), the clone cells from this run's archive
+#   oracle         the forensic oracle (oracle-real-nightly.yml) over the disks
+#                  of decoys after a kexec session from this run's archive
 #   attest         build provenance for the archive and the two programs, and the
 #                  SBOM as an attestation of its own
 #   verify-attestations
@@ -170,6 +172,7 @@ jobs:
           smoke=$(mktemp -d)
           tar -xzf "result/$name.tar.gz" -C "$smoke"
           test -f "$smoke/$name/LICENSE"
+          cmp result/THIRD-PARTY-LICENSES.txt "$smoke/$name/THIRD-PARTY-LICENSES.txt"
           test -f "$smoke/$name/README.md"
           cmp result/nails "$smoke/$name/nails"
           cmp result/nails-init "$smoke/$name/nails-init"
@@ -223,6 +226,7 @@ jobs:
     name: E2E
     needs: [version, sbom]
     permissions:
+      actions: read # declared by kexec.yml's plan job, used on next alone
       contents: read
       issues: write # declared by e2e.yml's report-status job, unused here
     uses: ./.github/workflows/e2e.yml
@@ -236,6 +240,7 @@ jobs:
     name: Fence cells
     needs: [version, sbom]
     permissions:
+      actions: read # declared by kexec.yml's plan job, used on next alone
       contents: read
       issues: write # declared by kexec.yml's report-status job, unused here
     uses: ./.github/workflows/kexec.yml
@@ -250,6 +255,7 @@ jobs:
     name: Clone cells
     needs: [version, build, sbom]
     permissions:
+      actions: read # declared by kexec.yml's plan job, used on next alone
       contents: read
       issues: write # declared by kexec.yml's report-status job, unused here
     uses: ./.github/workflows/kexec.yml
@@ -259,11 +265,25 @@ jobs:
       cache: false
       release-artifact: release-bundle
 
+  # What an examiner finds on a decoy's disk after a session from this run's
+  # own archive. A result from another commit, or a nightly one, does not
+  # count: it runs here, on the tag, and reads no cache.
+  oracle:
+    name: Forensic oracle
+    needs: [version, build, sbom]
+    permissions:
+      contents: read
+      issues: write # declared by its report-status job, unused here
+    uses: ./.github/workflows/oracle-real-nightly.yml
+    with:
+      fresh: true
+      release-artifact: release-bundle
+
   # Only a bundle that passed every gate is attested: an attestation is a
   # public statement, and it outlives a deleted draft.
   attest:
     name: Attest
-    needs: [version, build, rebuild, e2e, fence, clone, sbom]
+    needs: [version, build, rebuild, e2e, fence, clone, oracle, sbom]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -305,7 +325,7 @@ jobs:
           predicate-path: sbom/musl.openvex.json
 
       # SLSA build provenance for each file that checksums.txt lists: the
-      # archive and the binary.
+      # archive and the two programs.
       - name: Attest build provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -502,7 +522,7 @@ jobs:
   # 'CI red: Release' issue, and the next successful release closes it.
   report-status:
     name: Report status
-    needs: [version, build, rebuild, e2e, fence, clone, sbom, attest, verify-attestations, draft-release]
+    needs: [version, build, rebuild, e2e, fence, clone, oracle, sbom, attest, verify-attestations, draft-release]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

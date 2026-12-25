@@ -98,6 +98,11 @@ fn the_plan_copies_the_allowlist_and_only_the_skeleton_of_the_rest() {
     assert_eq!(plan.alone, alone);
     // The root's kernel links are not copied: the copy's own come from its /boot.
     assert!(!plan.alone.iter().any(|name| name == "vmlinuz" || name == "initrd.img"));
+    // No file directly in `/` is copied, so a relabel that waits on the decoy
+    // does not wait on the copy.
+    let relabel = entries(&[(".autorelabel", Kind::Other), ("etc", Kind::Dir)]);
+    let plan = super::plan(&relabel, &[], &[], &[]);
+    assert_eq!((plan.trees, plan.alone), (vec!["etc".to_string()], vec![]));
 }
 
 #[test]
@@ -373,6 +378,10 @@ fn source_tree(dir: &Path) {
         ("usr/lib/systemd/systemd", ""),
         ("etc/fstab", "fstab"),
         ("etc/crypttab", "crypttab"),
+        ("etc/crypttab.initramfs", "crypttab"),
+        ("etc/clonetab", "clonetab"),
+        ("etc/veritytab", "veritytab"),
+        ("etc/integritytab", "integritytab"),
         ("etc/hosts", "hosts"),
         ("boot/grub/grub.cfg", "grub"),
         ("var/lib/dpkg/status", "status"),
@@ -430,6 +439,10 @@ fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
         "usr/local",
         "etc/fstab",
         "etc/crypttab",
+        "etc/crypttab.initramfs",
+        "etc/clonetab",
+        "etc/veritytab",
+        "etc/integritytab",
         "boot/grub",
         "var/lib/systemd/random-seed",
         "var/lib/other/secret",
@@ -1151,6 +1164,46 @@ fn a_look_in_the_copy_fails_on_an_error_other_than_a_missing_name() {
     assert_eq!(through_a_file.kind(), std::io::ErrorKind::NotADirectory);
 }
 
+#[test]
+fn a_plain_way_has_no_link_or_nothing_there_yet() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("usr/bin")).expect("mkdir");
+    std::fs::write(dir.path().join("usr/f"), "text").expect("write");
+    std::os::unix::fs::symlink("bin", dir.path().join("usr/sbin")).expect("link");
+    let copy = InRoot::open(dir.path()).expect("open");
+    for rel in ["usr", "usr/bin", "usr/f", "usr/sbin", "usr/missing", "missing", "missing/x"] {
+        copy.plain_way(rel).expect(rel);
+    }
+}
+
+#[test]
+fn a_link_to_anything_but_a_directory_beside_it_is_no_plain_way() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("usr/bin/deep")).expect("mkdir");
+    std::fs::write(dir.path().join("usr/f"), "text").expect("write");
+    let copy = InRoot::open(dir.path()).expect("open");
+    // `../usr/bin` ends beside the link, but leaves its directory on the way.
+    for to in ["/usr/bin", "../usr/bin", "..", "bin/deep", "f", "missing"] {
+        let link = dir.path().join("usr/l");
+        std::os::unix::fs::symlink(to, &link).expect("link");
+        let refused = copy.plain_way("usr/l").expect_err(to).to_string();
+        assert_eq!(refused, "usr/l in the copy is a link that leads out of its directory", "{to}");
+        std::fs::remove_file(&link).expect("unlink");
+    }
+}
+
+/// Only a missing parent is a plain way. A socket in its place fails the
+/// look as no directory (`O_DIRECTORY`); an open for reading would fail
+/// with another error (`ENXIO`), and one of a pipe would wait for a writer.
+#[test]
+fn a_parent_that_is_no_directory_is_no_plain_way() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("s")).expect("a socket");
+    let copy = InRoot::open(dir.path()).expect("open");
+    let refused = copy.plain_way("s/x").expect_err("a socket is on the way");
+    assert_eq!(refused.kind(), std::io::ErrorKind::NotADirectory);
+}
+
 /// The walk to a directory only looks at the directories on its way
 /// (`O_PATH`): one this user may not read is no obstacle. Root reads every
 /// directory, so the test proves nothing there and is skipped.
@@ -1451,6 +1504,84 @@ fn a_clone_run_from_the_volumes_top_moves_both_programs_into_place() {
     assert!(!volume.path().join("nails-init").exists(), "one copy is left");
 }
 
+/// A clone is stopped after each of its steps in turn, as `init_by` runs them:
+/// `activate` takes the volume for set up only after the last one, also when
+/// an earlier run left its link there.
+#[test]
+fn a_clone_stopped_between_any_two_steps_never_counts_as_set_up() {
+    use rustix::fd::AsFd;
+    type Step<'a> = &'a dyn Fn() -> Result<(), Refusal>;
+    let finished = |volume: &Path| {
+        let root = kernel::open_root(volume).expect("open the volume");
+        crate::installed::check_finished(root.as_fd()).map_err(|refusal| refusal.id)
+    };
+    for earlier in [None, Some("usr/local/sbin/nails"), Some("usr/local/sbin/nails-kexec")] {
+        let volume = copied_system();
+        let volume = volume.path();
+        let origin = match earlier {
+            None => volume.join("nails"),
+            Some(target) => {
+                std::os::unix::fs::symlink(target, volume.join("nails")).expect("an earlier link");
+                volume.join("new/nails")
+            }
+        };
+        place(&origin);
+        let top = crate::volume_files::Top::open(volume).expect("the top");
+        let program = crate::init_nixos::program_id(&origin).expect("the program");
+        let steps: [(&str, Step<'_>); 5] = [
+            ("the old link", &|| crate::init_nixos::forget_link(&top, program)),
+            ("install", &|| install_as(volume, &origin, b"init", mine())),
+            ("relabel", &|| crate::selinux::relabel(volume)),
+            ("check", &|| check(volume, b"init")),
+            ("settle", &|| settle(volume, &top, program)),
+        ];
+        for (n, (step, run)) in steps.iter().enumerate() {
+            run().unwrap_or_else(|refusal| panic!("{step}: {refusal}"));
+            let wanted = if n + 1 == steps.len() { Ok(()) } else { Err("init-unfinished") };
+            assert_eq!(finished(volume), wanted, "stopped after: {step}, {earlier:?}");
+        }
+    }
+}
+
+/// The last step itself, stopped where the link gets its label.
+#[test]
+fn a_link_that_gets_no_label_never_takes_its_name() {
+    let volume = copied_system();
+    let origin = volume.path().join("nails");
+    place(&origin);
+    install_as(volume.path(), &origin, b"init", mine()).expect("installed");
+    let top = crate::volume_files::Top::open(volume.path()).expect("the top");
+    let program = crate::init_nixos::program_id(&origin).expect("the program");
+    let refused = crate::init_nixos::put_nails_link(&top, program, |new| {
+        let link = std::fs::read_link(volume.path().join(new)).expect("the new link");
+        assert_eq!(link, Path::new("usr/local/sbin/nails"));
+        Err(Refusal::new("selinux", "no label"))
+    });
+    assert_eq!(refused.err().map(|refusal| refusal.id), Some("selinux"));
+    assert!(!std::fs::symlink_metadata(&origin).expect("lstat").is_symlink());
+    let hidden = std::fs::read_dir(volume.path())
+        .expect("list")
+        .filter(|entry| entry.as_ref().expect("an entry").file_name().as_encoded_bytes()[0] == b'.')
+        .count();
+    assert_eq!(hidden, 0, "the unlabelled link is gone");
+}
+
+/// A power cut must not keep the link and lose the files it vouches for.
+#[test]
+fn what_was_written_reaches_the_disk_before_the_link_is_made() {
+    let volume = copied_system();
+    let top = crate::volume_files::Top::open(volume.path()).expect("the top");
+    top.sync().expect("a descriptor syncfs takes");
+    let source = include_str!("init_nixos.rs");
+    let (_, body) = source.split_once("fn put_nails_link(").expect("the function");
+    let (body, _) = body.split_once("\n}\n").expect("its end");
+    let at = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text}"));
+    let synced = at("    volume.sync().map_err(install_failed)?;\n");
+    for step in ["new_link(", "label(&new)", "take_free_name(", "swap_in(", "tidy("] {
+        assert!(synced < at(step), "{step}");
+    }
+}
+
 #[test]
 fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let source = include_str!("clone.rs");
@@ -1461,6 +1592,10 @@ fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     assert!(slot < at("new_password(&shadow, ask)?;"));
     assert!(!source.contains("unlinkat(&self.root"), "no link is made by removing a name");
     // The operator's two files are touched last, after every refusal.
+    // No link of an earlier run says "set up" while the copy is made.
+    let forgotten = at("    crate::init_nixos::forget_link(&top, program)?;\n");
+    assert!(slot < forgotten);
+    assert!(forgotten < at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)"));
     let settled = at("    settle(&root, &top, program)?;\n");
     for step in [
         "    install(&root, origin, &init)?;\n",
@@ -1584,24 +1719,8 @@ fn a_rename_racing_the_lookup_behind_rpms_link_is_no_refusal() {
     });
 }
 
-#[test]
-fn a_lookup_that_stays_raced_gives_its_last_eagain_after_the_cap() {
-    let mut calls = 0;
-    let always = asked_again(3, || {
-        calls += 1;
-        Err::<(), _>(rustix::io::Errno::AGAIN)
-    });
-    assert_eq!((always, calls), (Err(rustix::io::Errno::AGAIN), 4));
-    let mut calls = 0;
-    let late = asked_again(3, || {
-        calls += 1;
-        if calls < 3 { Err(rustix::io::Errno::AGAIN) } else { Ok(calls) }
-    });
-    assert_eq!(late, Ok(3));
-}
-
-/// A raced lookup asked again too often refuses (clone-busy) and says to
-/// try again, never reads as "no lock held": with no second ask, a rename
+/// A lookup that stays raced refuses (clone-busy) and says to try again,
+/// never reads as "no lock held": with no second ask, a rename
 /// racing the lookup behind rpm's `..` link soon gives that refusal.
 #[test]
 fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
@@ -1629,7 +1748,7 @@ fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let mut refusal = None;
         while refusal.is_none() && std::time::Instant::now() < until {
-            refusal = check_idle_asking(root.path(), &paths, view, 0).err();
+            refusal = check_idle_asking(root.path(), &paths, view, false).err();
         }
         stop.store(true, Ordering::Relaxed);
         refusal
@@ -1693,4 +1812,31 @@ fn a_signal_stops_the_copy() {
     assert_eq!(refusal.id, "cancelled");
     assert!(refusal.text.contains("make a new file system"), "{}", refusal.text);
     assert_eq!(stopped(&crate::Cancel::default(), PARTIAL), Ok(()));
+}
+
+/// The clone's copy asked on real mounts, in a user and mount namespace.
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_path;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    /// The way up from a mount's root is the directory it is mounted in, so
+    /// only `NO_XDEV` tells a mount beside the link from the copy's own
+    /// directory.
+    #[test]
+    fn a_link_to_a_mount_beside_it_is_no_plain_way() {
+        let test = test_path!(a_link_to_a_mount_beside_it_is_no_plain_way);
+        let _ = Rerun::new(test).in_user_mount_ns().run(|| {
+            let root = ScratchTmpfs::new("");
+            let beside = root.mkdir("usr/bin");
+            std::os::unix::fs::symlink("bin", root.path().join("usr/sbin")).expect("link");
+            let copy = InRoot::open(root.path()).expect("open");
+            copy.plain_way("usr/sbin").expect("a directory of the copy");
+            let flags = nix::mount::MsFlags::empty();
+            nix::mount::mount(Some("tmpfs"), &beside, Some("tmpfs"), flags, None::<&str>)
+                .expect("mount a tmpfs");
+            let refused = copy.plain_way("usr/sbin").expect_err("a mount").to_string();
+            assert!(refused.ends_with("is a link that leads out of its directory"), "{refused}");
+        });
+    }
 }

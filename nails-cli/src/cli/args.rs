@@ -19,7 +19,7 @@ Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
 checks the decoy, shuts it down and starts the volume's own kernel with kexec.
-The decoy's disks stay closed while the hidden system runs; what the decoy held
+The decoy's disks stay closed while the hidden system runs. What the decoy held
 in memory stays there until it is overwritten or the power is off. A hidden
 session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
@@ -146,7 +146,7 @@ pub struct GlobalArgs {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Accepted for the window, which passes it; no command writes a log file
+    /// Accepted for the window, which passes it. No command writes a log file
     #[arg(long, global = true)]
     pub no_log_file: bool,
 }
@@ -163,8 +163,9 @@ pub enum Commands {
     /// The readiness report: activate's checks, entering nothing
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo /mnt/data/nails check          Each check, its result and its fix")]
-    Check,
+  sudo /mnt/data/nails check                   Each check, its result and its fix
+  sudo /mnt/data/nails check --kernel 6.18.2   The same for this kernel release")]
+    Check(CheckArgs),
     /// End the hidden session and power off
     #[command(after_long_help = "\
 EXAMPLES:
@@ -179,7 +180,7 @@ EXAMPLES:
     #[command(after_long_help = "\
 EXAMPLES:
   sudo /mnt/data/nails status         On the decoy: how the last entry ended
-  sudo /nails status                  In the hidden session: its network mode")]
+  sudo /nails status                  In the hidden session: its start, its network mode")]
     Status,
     /// Install the hidden system onto the volume
     #[command(after_long_help = INIT_HELP)]
@@ -242,6 +243,14 @@ EXAMPLES:
   sudo /mnt/data/nails activate              Enter the hidden system
   sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
   sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, power off at once";
+
+/// `nails check` arguments (read by the entry, listed here for the help)
+#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckArgs {
+    /// Check for this kernel release of the volume's system
+    #[arg(long, value_name = "RELEASE")]
+    pub kernel: Option<String>,
+}
 
 /// `nails activate` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -308,7 +317,7 @@ pub struct VerifyArgs {
     pub deep: bool,
 
     /// Scan a decoy image or partition, mounted so that nothing can write to
-    /// it (see `--root`), instead of the live host. Requires `--root`; live
+    /// it (see `--root`), instead of the live host. Requires `--root`. Live
     /// checks (processes, mounts, block devices) are skipped and every path is
     /// read from under the image root.
     #[arg(long, requires = "root")]
@@ -320,8 +329,8 @@ pub struct VerifyArgs {
     ///
     /// Mount them so that nothing can write to the disk: a plain `ro` mount
     /// can replay a journal onto it. A device that findmnt shows mounted
-    /// already, as the decoy root is in a hidden session, is mounted again and
-    /// that mount made read-only (`mount -o remount,bind,ro <mount>`), or
+    /// already is mounted again and that mount made read-only
+    /// (`mount -o remount,bind,ro <mount>`), or
     /// mounted with `ro` where its filesystem is read-only already. Any other
     /// device is made read-only first (`blockdev --setro`), then mounted with
     /// `ro,noload` for ext4, `ro,rescue=nologreplay` and the `subvol=` of the
@@ -335,7 +344,7 @@ pub struct VerifyArgs {
 
     /// Also report setup traces an examiner looks for (encryption headers,
     /// containers, crypttab, LVM archives, tooling and history), grouped by
-    /// what they suggest. Reports only; changes nothing. Needs `--offline`.
+    /// what they suggest. Reports only. Changes nothing. Needs `--offline`.
     #[arg(long, requires = "offline")]
     pub examiner: bool,
 
@@ -353,8 +362,8 @@ EXAMPLES:
   nails config show                         Print the effective configuration
   nails config show --example               Print a commented example config
   nails config validate ./nails.toml        Strictly check a config file
-  nails config set persona.mode fresh-home  Change a key, keeping the comments
-  nails config unset nixos_flake            Remove a key, so its default applies")]
+  nails config set window.emergency reboot  Change a key, keeping the comments
+  nails config unset window.emergency       Remove a key, so its default applies")]
 pub enum ConfigCommand {
     /// Print the resolved configuration file path and whether it exists
     Path,
@@ -363,14 +372,6 @@ pub enum ConfigCommand {
         /// Print a commented example configuration instead (not with --json)
         #[arg(long)]
         example: bool,
-
-        /// Show the configuration with nixos_flake set to FLAKE_REF
-        #[arg(
-            long = "nixos-flake",
-            value_name = "FLAKE_REF",
-            conflicts_with = "example"
-        )]
-        nixos_flake: Option<String>,
     },
     /// Check a configuration file strictly (syntax, types, unknown keys)
     Validate {
@@ -381,10 +382,10 @@ pub enum ConfigCommand {
     /// Set a key in the configuration file, keeping its comments and other keys
     #[command(after_long_help = CONFIG_SET_HELP)]
     Set {
-        /// The key, as docs/configuration.md lists it (`persona.mode`)
+        /// The key, as docs/configuration.md lists it (`window.emergency`)
         key: String,
 
-        /// The value; a list such as `persona.mask_inherited` takes one per entry
+        /// The value
         #[arg(required = true, num_args = 1.., value_name = "VALUE")]
         values: Vec<String>,
     },
@@ -409,14 +410,13 @@ WHAT IT CHANGES:
   of its volume writes only once the file names that volume's mount point as
   hidden_volume_root, and no edit moves that key away. The entry (activate,
   check, deactivate, emergency, status, init) does not read this file: only
-  `verify` and `config` do, so most keys, those of the soft-reboot engine,
-  change nothing.
+  `verify` and `config` do. A key that nothing reads any more is left out
+  with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set persona.mode fresh-home
-  nails config set minimum_space_mb 2000
-  nails config set persona.mask_inherited dropbox syncthing.service
-  nails config unset persona.mode nixos_flake";
+  nails config set window.emergency reboot
+  nails config set log_path /mnt/data/logs
+  nails config unset window.emergency log_path";
 
 /// `nails completions` arguments
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
@@ -426,7 +426,7 @@ EXAMPLES:
   nails completions zsh               Print the zsh completion script
   nails completions fish              Print the fish completion script
 
-The script is written to stdout only; nothing is installed, so running this from
+The script is written to stdout only. Nothing is installed, so running this from
 the hidden session leaves no completion file on the decoy.")]
 pub struct CompletionsArgs {
     /// Shell to generate a completion script for

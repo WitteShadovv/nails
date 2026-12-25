@@ -64,14 +64,18 @@ fn the_refusals_and_one_block_are_said_before_the_first_refuses() {
     let first = judge().refuse(Path::new("/mnt/x"), say).expect_err("refused");
     assert_eq!(first.id, "drive-log");
     let lines = said.take();
-    assert_eq!(lines.len(), 4, "{lines:?}");
-    assert!(lines[3].contains(" /mnt/x/etc/nails/kexec.conf "), "{}", lines[3]);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    // The caller prints the first, so it is not said here too.
+    assert!(!lines.iter().any(|line| line.contains("(drive-log)")), "{lines:?}");
+    assert!(lines[0].ends_with("(management-log)"), "{lines:?}");
+    assert!(lines[1].ends_with("(visible-header)"), "{lines:?}");
+    assert!(lines[2].contains(" /mnt/x/etc/nails/kexec.conf "), "{}", lines[2]);
     assert!(
-        lines[3].ends_with(
+        lines[2].ends_with(
             ":\n  accept-drive-log S1\n  accept-controller-log abcd-1\n  accept-visible-header"
         ),
         "{}",
-        lines[3]
+        lines[2]
     );
     judge().warn(Path::new("/mnt/x"), |line| said.borrow_mut().push(line.to_string()));
     let warned = said.take();
@@ -94,7 +98,38 @@ fn only_what_is_not_accepted_is_listed_and_a_clean_computer_says_nothing() {
     let header = Err(Refusal::new("visible-header", "seen"));
     let asked = judge(&[drive("S1")], header, &Settings::default()).without_header();
     assert_eq!(asked.lines, ["accept-drive-log S1"], "the clone asks about the header");
-    assert_eq!(asked.refused.len(), 1);
+    let ids: Vec<&str> = asked.refused.iter().map(|refusal| refusal.id).collect();
+    assert_eq!(ids, ["drive-log"]);
+}
+
+/// The judgement on the computer's own files: what stands refused comes
+/// back, and an unknown line of the settings or a table that does not read
+/// refuses on its own.
+#[test]
+fn what_this_computer_must_accept_is_read_from_its_files() {
+    let server = sys(true);
+    std::fs::create_dir_all(server.path().join("dev/block/8:0")).expect("mkdir");
+    let below = nails_fence::sysfs::Sysfs { root: server.path().to_path_buf() };
+    let volume = tempfile::tempdir().expect("a directory");
+    let file = volume.path().join(nails_enter::drive::SETTINGS);
+    std::fs::create_dir_all(file.parent().expect("a parent")).expect("mkdir");
+    let judge = |settings: &str| {
+        std::fs::write(&file, settings).expect("write");
+        let root = std::fs::File::open(volume.path()).expect("open");
+        let disk = nails_fence::sysfs::DevNum { major: 8, minor: 0 };
+        crate::activate::to_accept(&below, (disk, 1), &root)
+    };
+    // The header is accepted, so no disk is read.
+    let (nobind, left) = judge("accept-visible-header\n").expect("judged");
+    assert!(nobind.is_empty(), "no NVMe drive");
+    assert_eq!(left.lines, ["accept-controller-log abcd-1"]);
+    let ids: Vec<&str> = left.refused.iter().map(|refusal| refusal.id).collect();
+    assert_eq!(ids, ["management-log"]);
+    let both = "accept-visible-header\naccept-controller-log abcd-1\n";
+    assert!(judge(both).expect("judged").1.refused.is_empty());
+    assert!(judge("accept-everything\n").is_err());
+    std::fs::remove_file(server.path().join("firmware/dmi/tables/DMI")).expect("unlink");
+    assert!(judge(both).is_err(), "a table that does not read");
 }
 
 #[test]
@@ -106,4 +141,9 @@ fn a_refusal_no_line_lifts_comes_back_alone() {
     let gone = laptop.path().join("nothing");
     let refused = Accepts::judge(&[], &gone, Ok(()), &Settings::default());
     assert_eq!(refused.expect_err("refused").id, "unreadable");
+}
+
+#[test]
+fn the_block_names_the_file_the_entry_reads() {
+    assert_eq!(FILE.shown(), nails_enter::drive::SETTINGS);
 }

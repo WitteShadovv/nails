@@ -33,21 +33,27 @@
 //!      nails-init it boots), and the modules it needs, the hardware clock's
 //!      driver first, which that kernel must have; a system built without
 //!      the network mode the volume's settings ask for refuses ([`network`]);
+//!      and what the local network knows this computer by is read, to be
+//!      handed to that system, or a system that sets its own host name
+//!      refuses ([`identity`]);
 //!   6. the RAM disk with `nails-init` and the modules, in a memory file;
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
 //!      listed, the operator confirms, and logind is asked once more whether
 //!      anything stands in the way of the reboot, the attached disks and
-//!      the marks on the volume's file system are judged again;
+//!      the marks on the volume's file system are judged again; then the
+//!      host name, the machine-id and the network settings are put on the
+//!      volume;
 //!   8. the close: flush, unmount, the crypt layers removed, the range's first
 //!      bytes read past the cache; logind asked a last time; then the
 //!      configuration, with the keys and the hardware clock's second
 //!      reading, which must have moved with the time since the first,
 //!      appended to the RAM disk, and the kernel's ring buffer emptied;
-//!   9. the end ([`finish`]): the guard started and its report
-//!      awaited, the operator's shells killed, the guard looked at, the final
-//!      load, every network function let go, the shells killed again, the
-//!      guard looked at again, and logind asked for the reboot that kexecs.
+//!   9. the end ([`finish`]): systemd starts the two units that turn a
+//!      power-off into the kexec ([`handover`]), the guard started and its
+//!      report awaited, the operator's shells killed, both looked at, the
+//!      final load, the shells killed again, both looked at again, and logind
+//!      asked for the power-off, in which the network functions are let go.
 //!      Up to the final load a way out refuses and the decoy keeps running;
 //!      from the final load on every way out is the kexec or a power-off,
 //!      since the running kernel may hold the keys by then and an unload
@@ -103,17 +109,22 @@ pub mod entry;
 pub mod finish;
 pub mod firmware;
 pub mod guard;
+pub mod handover;
 pub mod header;
+pub mod holders;
+pub mod identity;
 pub mod init_nixos;
 pub mod installed;
 pub mod iommu;
 pub mod journal;
 pub mod kconfig;
+pub mod manager;
 pub mod marker;
 pub mod media;
 pub mod network;
 pub mod nix_run;
 pub mod offer;
+pub mod old_records;
 pub mod password;
 pub mod platform;
 pub mod power;
@@ -128,6 +139,7 @@ pub mod stub;
 pub mod terminal;
 pub mod volume;
 pub mod volume_files;
+mod waiting;
 mod wiped;
 pub mod words;
 
@@ -185,7 +197,7 @@ impl Cancel {
     /// SIGTSTP, SIGTTIN and SIGTTOU are ignored the same way, so that the
     /// terminal cannot stop `activate` between two steps: stopped after the
     /// guard's start (the operator's Ctrl-Z before the shells are killed,
-    /// then `fg` later), it could go on past the guard's ten seconds, when
+    /// then `fg` later), it could go on past the guard's 30 seconds, when
     /// an unarmed guard has stopped watching. Nothing in `activate` stops
     /// itself or waits to be stopped. Its question to the operator then
     /// reads no answer from the background, where it would have stopped,

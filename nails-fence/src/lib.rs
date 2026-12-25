@@ -9,8 +9,8 @@
 //! kernel's command line, the hardware clock's reading and the
 //! configuration format the two hand over.
 //!
-//! The crate is an unreleased preview: no release contains it, and nothing
-//! here is a claim about what a session keeps off the decoy's disks.
+//! What a session keeps off the decoy's disks is in `docs/threat-model.md`.
+//! Nothing here is a claim about it.
 //!
 //! ## Rules
 //!

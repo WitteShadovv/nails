@@ -40,7 +40,7 @@ From those it judges each run:
 
 Every flow cell's entry, the session cell's among them, also times the
 guard's budget (:func:`guard_to_reboot`). An unarmed guard stops at
-its first look that begins ten seconds or more after its start and sees no
+its first look that begins thirty seconds or more after its start and sees no
 shutdown, and with the kernel loaded it powers the decoy off, so
 ``activate`` must ask for the reboot well inside that: a
 watch marks the guard's start (``guard``), and the time from there to
@@ -112,11 +112,11 @@ CONSUMED = re.compile(r"Consumed .*$")
 #: The session lines the entry may hold that the control does not, each in
 #: full, after :func:`normalize`, with why:
 KNOWN = (
-    # The entry asks logind for the reboot with busctl (RebootWithFlags);
-    # the control's systemctl kexec asks the same, and logind names the
-    # program that asked.
+    # The entry asks logind for a power-off with busctl, which two units turn
+    # into the kexec; the control's systemctl kexec asks for the kexec, and
+    # logind names both what was asked for and the program that asked.
     re.compile(
-        r"systemd-logind\[#\]: kexec requested from client PID # \('busctl'\) "
+        r"systemd-logind\[#\]: poweroff requested from client PID # \('busctl'\) "
         r"\(unit session-#\.scope\)\.\.\."
     ),
     # The entry kills the operator's interactive shell, so the ssh login
@@ -151,15 +151,15 @@ KNOWN = (
 )
 
 
-#: logind's note of a reboot request that kexecs, with the program that asked
-#: and the session scope it asked from.
+#: logind's note of a request to end, with what was asked for, the program that
+#: asked and the session scope it asked from.
 REQUESTED = re.compile(
-    r"systemd-logind\[\d+\]: kexec requested from client PID \d+ "
+    r"systemd-logind\[\d+\]: (?P<what>\w+) requested from client PID \d+ "
     r"\('(?P<program>[^']*)'\) \(unit (?P<scope>session-\d+\.scope)\)\.\.\."
 )
-#: The program each run asks logind with.
-CONTROL_ASKS = "systemctl"
-ENTRY_ASKS = "busctl"
+#: What each run asks logind for, and the program it asks with.
+CONTROL_ASKS = ("kexec", "systemctl")
+ENTRY_ASKS = ("poweroff", "busctl")
 #: PID 1's note of the SIGTERM the stop of the session scope ``{scope}``
 #: sends the guard, which runs as ``exe``.
 GUARD_TERM = r"systemd\[1\]: {scope}: Killing process \d+ \(exe\) with signal SIGTERM\."
@@ -337,17 +337,17 @@ def _records(line: str) -> list[str]:
     return [before, record] if SESSION.search(before) else [record]
 
 
-def lacking(shutdown: Shutdown, asks: str, guard: bool) -> list[str]:
+def lacking(shutdown: Shutdown, asks: tuple[str, str], guard: bool) -> list[str]:
     """What a run's span lacks of what each run must show: logind's note of
-    a reboot request by ``asks``, and with ``guard`` the guard's
+    the request ``asks`` names, and with ``guard`` the guard's
     SIGTERM in the stop of the session scope that request came from."""
     scopes = [
         found.group("scope")
         for found in map(REQUESTED.search, shutdown.session)
-        if found is not None and found.group("program") == asks
+        if found is not None and (found["what"], found["program"]) == asks
     ]
     if not scopes:
-        return [f"no note of logind's reboot request by {asks}"]
+        return [f"no note of logind's {asks[0]} request by {asks[1]}"]
     if not guard:
         return []
     terms = [re.compile(GUARD_TERM.format(scope=re.escape(scope))) for scope in scopes]

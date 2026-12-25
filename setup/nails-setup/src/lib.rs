@@ -9,4 +9,5 @@
 //! scaffold: the shared building blocks the flow will use, starting with the
 //! vendored word list the passphrase helper draws from.
 
+pub mod card;
 pub mod wordlist;

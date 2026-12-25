@@ -140,6 +140,14 @@
 //! the TrueCrypt options. The check names what it could not read, and the
 //! options it does not read, and says to write the line plainly.
 //!
+//! `/etc/crypttab.initramfs`, which mkinitcpio copies into the initramfs as
+//! its crypttab, is read by the same rules.
+//!
+//! The lines of the other tables of device mappings its boot sets up,
+//! `/etc/clonetab`, `/etc/veritytab` and `/etc/integritytab`, are judged by
+//! every device and path they name ([`separation::table_entries`]), and
+//! `--allow-decoy-storage` lets none of them be.
+//!
 //! An entry the decoy's own boot needs (one that mounts its root or another
 //! of its filesystems or its swap, or opens a device below one of them) cannot
 //! go: the hidden root lies on the decoy's own storage then, and the check says
@@ -214,8 +222,17 @@ pub const UNPLAIN_CRYPTTAB: &str = "Write such a crypttab line plainly long befo
      file and its header= name a device or a file in the same way, the path of a file on a device \
      (path:device) holds no .., and the line gives no keyscript=, but one of the \
      cryptsetup package's own on a line for an attached device that is not the volume's, with \
-     none or one word as its key field. Its options are ones NAILS reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
+     none or one word as its key field, or /bin/cat there with none or a file's plain absolute path. Its \
+     options are ones NAILS reads, in the forms its decoy requirements list: tpm2-device= and fido2-device= are auto or \
      an absolute path. Then run the command again.";
+
+/// What the operator does about a line of another table of device mappings
+/// ([`separation::TABLES`]) that is not plain.
+pub const UNPLAIN_TABLE: &str = "Write such a line of /etc/clonetab, /etc/veritytab or \
+     /etc/integritytab plainly long before the next use, or remove it: its fields apart by spaces \
+     or tabs, no quote and no backslash in them, and each device by its path that starts with \
+     /dev/ and holds no .., or by a UUID=, LABEL=, PARTUUID= or PARTLABEL= tag. Then run the \
+     command again.";
 
 /// What the operator does about the options, by their names, that make lines
 /// not plain: NAILS reads no other option, so the lines go without them.
@@ -307,7 +324,10 @@ impl<F: Filesystem> PreFlightCheck<F> for BackendEntriesCheck {
             )));
         }
 
-        let collected = separation::collect(fs, &table, Path::new("/"));
+        let mut collected = separation::collect(fs, &table, Path::new("/"));
+        let (tables, unread) =
+            separation::table_entries(fs, &table, Path::new("/"), &collected, hidden);
+        collected.unreadable.extend(unread);
         if !collected.unreadable.is_empty() {
             let files = collected
                 .unreadable
@@ -323,7 +343,8 @@ impl<F: Filesystem> PreFlightCheck<F> for BackendEntriesCheck {
                 "Run the command again with sudo.",
             ));
         }
-        let judgement = separation::judge(&collected.scene(&table), hidden);
+        let mut judgement = separation::judge(&collected.scene(&table), hidden);
+        judgement.entries.extend(tables);
         // A root the operator accepted on a filesystem the decoy uses lies on
         // it, and the decoy's own lines for / and its system folders mount
         // that filesystem for the decoy, or open the device it lies on: they
@@ -415,9 +436,15 @@ fn entries_failure(
         }
         if untold
             .iter()
-            .any(|f| f.not_plain && f.file == separation::CRYPTTAB)
+            .any(|f| f.not_plain && separation::CRYPTTABS.contains(&f.file))
         {
             fix.push(UNPLAIN_CRYPTTAB);
+        }
+        if untold
+            .iter()
+            .any(|f| f.not_plain && separation::TABLES.contains(&f.file))
+        {
+            fix.push(UNPLAIN_TABLE);
         }
         let mut options: Vec<String> = Vec::new();
         for option in untold.iter().flat_map(|f| &f.options) {
@@ -451,7 +478,7 @@ fn decoys_own_lines(root: &Path, own: &[&EntryFinding]) -> String {
         .collect();
     let unlocked: Vec<String> = own
         .iter()
-        .filter(|f| f.file == separation::CRYPTTAB)
+        .filter(|f| separation::CRYPTTABS.contains(&f.file))
         .map(|f| format!("'{}'", f.line))
         .collect();
     let lines = |count: usize| if count == 1 { "line" } else { "lines" };

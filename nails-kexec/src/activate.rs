@@ -9,17 +9,17 @@ use crate::accepts::Accepts;
 use crate::checks::{self, Facts};
 pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
+use crate::waiting::{UPDATE_NOTE, update_waiting};
 use crate::wiped::Wiped;
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, battery, drives, firmware, guard, header, iommu, journal, network, offer,
-    platform, pre_entry, report, settings, volume,
+    Cancel, Refusal, battery, drives, firmware, guard, handover, header, identity, iommu, journal,
+    network, offer, platform, pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{
-    attached, clock, close, crashlog, drive, gpu, initrd, kernel, load, logind, memfd, netdma,
-    stack,
+    attached, clock, close, crashlog, drive, gpu, initrd, kernel, load, logind, memfd, stack,
 };
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
@@ -273,8 +273,7 @@ fn read_link(path: &str) -> Result<String, Refusal> {
 fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
     let id = checks::innermost_unit(cgroup).and_then(checks::session_of)?;
     let busctl = busctl?;
-    let user = logind::session_user(busctl, id)?;
-    Some(checks::Login { user, kill: logind::kill(busctl)? })
+    checks::Login::of(logind::session_user(busctl, id)?, busctl)
 }
 
 /// Refuse a volume in a file of this system before anything else looks at it
@@ -292,6 +291,7 @@ fn check(volume: &volume::Volume) -> Result<(), Refusal> {
     let root = volume.root.as_path();
     checks::report(&checks::kept(root)?)?;
     let mut refused = judged()?;
+    refused.extend(journal::room(root).err());
     refused.extend(pre_entry::check(pre_entry::target(root, volume.dev)?)?);
     // The last is returned, and the caller prints it: each once, in order.
     let last = refused.pop();
@@ -322,10 +322,10 @@ pub(crate) fn judged() -> Result<Vec<Refusal>, Refusal> {
         cmdline,
         system_conf,
         pid_ns: read_link("/proc/self/ns/pid")?,
-        kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
+        power_off_units: checks::power_off_units(tools::find(None, "systemctl").as_deref()),
         watchdogs: checks::watchdogs(Path::new(checks::WATCHDOG_CLASS)).ok(),
     };
-    let mut refused = checks::judge(&facts);
+    let mut refused = checks::judge_here(&facts);
     let cgroup = read("/proc/self/cgroup")?;
     let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
     refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
@@ -771,25 +771,6 @@ fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
     Ok(false)
 }
 
-/// The link a pending offline update leaves at the root of a system
-/// (PackageKit's, read by systemd's system-update generator).
-pub const SYSTEM_UPDATE: &str = "system-update";
-
-/// Whether the system under the volume's root `root` has an offline update
-/// waiting: its link, looked at without following it. Any error but its
-/// absence refuses.
-pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal> {
-    match rustix::fs::statat(root, SYSTEM_UPDATE, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => Ok(true),
-        Err(rustix::io::Errno::NOENT) => Ok(false),
-        Err(e) => Err(unreadable("the volume's update link")(e.into())),
-    }
-}
-
-/// What the operator is told when an update waits: it installs at the
-/// next start, whose end then powers off.
-pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
-
 /// A line of standard input: the operator's answer, empty at its end.
 pub(crate) fn answer() -> io::Result<String> {
     let mut answer = String::new();
@@ -821,7 +802,7 @@ fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Resu
 /// The refusal of a step after the close, which failed with an error.
 fn closed(what: &'static str) -> impl Fn(io::Error) -> Refusal {
     move |e| {
-        let text = format!("{what}: {e}; the volume is closed, so mount it again to try again");
+        let text = format!("{what}: {e}; {}", finish::REOPEN);
         Refusal::new("end", text)
     }
 }
@@ -846,6 +827,7 @@ struct Real<'a> {
     busctl: &'a Path,
     systemctl: Option<&'a Path>,
     guard: Option<Child>,
+    units: Option<handover::Units>,
 }
 
 impl Machine for Real<'_> {
@@ -858,6 +840,13 @@ impl Machine for Real<'_> {
     fn start_guard(&mut self) -> io::Result<()> {
         self.guard = Some(guard::spawn(self.busctl, self.systemctl)?);
         Ok(())
+    }
+    fn hold_restart(&mut self) -> io::Result<()> {
+        self.units = Some(handover::start(self.busctl, self.systemctl)?);
+        Ok(())
+    }
+    fn restart_held(&mut self) -> bool {
+        self.units.as_ref().is_some_and(|held| handover::alive(self.systemctl, held))
     }
     fn guard_alive(&mut self) -> bool {
         self.guard.as_mut().is_some_and(guard::alive)
@@ -874,11 +863,8 @@ impl Machine for Real<'_> {
             Ok(()) | Err(_) => {}
         }
     }
-    fn unbind_network(&mut self) -> io::Result<()> {
-        netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)
-    }
-    fn reboot(&mut self) -> Outcome {
-        logind::reboot_via_kexec(self.busctl)
+    fn ask_power_off(&mut self) -> Outcome {
+        logind::power_off(self.busctl)
     }
     fn unload(&mut self) -> io::Result<bool> {
         load::unload().and_then(|()| load::loaded(Path::new(load::KEXEC_LOADED)))
@@ -896,7 +882,7 @@ fn configuration(
     (session, rtc): ([u8; 16], u64),
     stack: stack::Stack,
     first: Vec<u8>,
-    (init, hook): (String, &str),
+    init: String,
     [rtc_modules, modules, providers, noproviders, nobind]: [Vec<String>; 5],
 ) -> Conf {
     Conf {
@@ -905,22 +891,14 @@ fn configuration(
         disk: stack.range,
         first,
         crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
+        hook: kernel::hook_of(&init).into(),
         init,
-        hook: hook.into(),
         rtc_modules,
         modules,
         providers,
         noproviders,
         nobind,
     }
-}
-
-/// Write the entry's attempt to the journal on the volume at `root`. A
-/// volume mounted read-only cannot take it, and the entry is refused there.
-fn write_attempt(root: rustix::fd::BorrowedFd<'_>, key: &journal::Key) -> Result<(), Refusal> {
-    journal::attempt(root, key).map_err(|e| {
-        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
-    })
 }
 
 /// `activate` from the copy in RAM made from the file `origin`, with the
@@ -979,13 +957,12 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
     iommu::check_volume(&sys.root, &k.release)?;
-    if settings.network != settings::Network::None {
-        network::fits(settings.network, network::marker_of(root.as_fd(), &start)?.as_deref())?;
-    }
-    let hook = kernel::hook_of(&start);
-    check_hook(root.as_fd(), &init, hook)?;
+    network::check(root.as_fd(), settings.network, &start)?;
+    crate::installed::check_finished(root.as_fd())?;
+    check_hook(root.as_fd(), &init, kernel::hook_of(&start))?;
     crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
     let clock = clock_for(&start, decoy_clock)?;
+    let identity = identity::decide(root.as_fd(), &start, settings.identity)?;
     let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
     // here, or the volume's file system could not go away at the close.
@@ -1024,6 +1001,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let update = update_waiting(root.as_fd())?;
+    identity.notes.iter().for_each(|note| say(note));
     if let Some(note) = battery::note(&sys.root) {
         say(note);
     }
@@ -1032,21 +1010,22 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
     ready(&busctl, systemctl.as_deref())?;
-    // A disk plugged in, or a window opened on the volume, while the
-    // operator read the question.
+    // A disk plugged in, a window opened on the volume, or a mount of it by
+    // the desktop, while the operator read the question.
     attached::check(&sys, stack.disk)?;
     let target = pre_entry::target(&volume.root, volume.dev)?;
     if let Some(mark) = pre_entry::marks(target)?.into_iter().next() {
         return Err(mark);
     }
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
+    identity.write(root.as_fd())?;
     // The last write to the volume: the entry's attempt, which the session
-    // completes with its arrival. A volume mounted read-only refuses here.
-    write_attempt(root.as_fd(), &key)?;
+    // completes with its arrival. A volume that cannot take it refuses here.
+    journal::write_attempt(root.as_fd(), &key)?;
     drop(root);
     // The copy of the mounts holds the volume's too.
     drop(quiet);
-    close::close(&ctl, &volume.root, &names)?;
+    close::close(&ctl, &volume.root, &names).map_err(|e| journal::take_back(&volume, e))?;
     let handed = (|| -> Result<Secret, Refusal> {
         let first = close::read_first(&node, stack.range.start)
             .map_err(closed("the volume's first bytes did not read"))?;
@@ -1054,21 +1033,19 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         // own memory until the load, so each refusal here leaves the decoy
         // running.
         ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
-            let text =
-                format!("{}; the volume is closed, so mount it again to try again", refusal.text);
+            let text = format!("{}; {}", refusal.text, finish::REOPEN);
             Refusal::new(refusal.id, text)
         })?;
         // The hardware clock's reading as the image forms, which nails-init
         // compares with its own before it loads anything else.
         let rtc =
             formed(before, read_at.elapsed(), clock::read(Path::new(clock::RTC))).map_err(|r| {
-                let text =
-                    format!("{}; the volume is closed, so mount it again to try again", r.text);
+                let text = format!("{}; {}", r.text, finish::REOPEN);
                 Refusal::new(r.id, text)
             })?;
         let session = session_id().map_err(closed("no random session id"))?;
         let lists = [found.rtc, found.modules, found.providers, found.noproviders, nobind];
-        let conf = configuration((session, rtc), stack, first, (start, hook), lists);
+        let conf = configuration((session, rtc), stack, first, start, lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
         sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))?;
         Ok(bytes)
@@ -1083,6 +1060,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         busctl: &busctl,
         systemctl: systemctl.as_deref(),
         guard: None,
+        units: None,
     };
     Ok(finish::finish(&mut machine))
 }

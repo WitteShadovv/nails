@@ -115,7 +115,7 @@ pub struct VerifyData {
     /// What this run did not look at, one sentence each.
     pub areas_not_checked: Vec<String>,
     /// The examiner's view of an image scan that asked for it: setup traces
-    /// grouped by what they suggest. It never changes the verdict.
+    /// grouped by what they suggest. The verdict counts them.
     #[serde(default)]
     pub examiner: Option<ExaminerView>,
 }

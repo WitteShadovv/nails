@@ -8,7 +8,9 @@
 
 [tool.ruff]
 line-length = 88
-target-version = "py314"
+# The Python of the Ubuntu 24.04 runners, which run ci/ without the dev shell.
+# With a newer target ruff writes syntax 3.12 rejects (`except A, B:`).
+target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -21,7 +23,7 @@ select = [
 ]
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.12"
 # Non-strict: catch obvious mistakes without demanding annotations everywhere.
 warn_redundant_casts = true
 warn_unused_ignores = true

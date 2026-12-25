@@ -10,7 +10,10 @@ name: E2E
 #   or next               nix/, ci/, the flake or the locks, or the pull
 #                         request has the 'kexec' label; otherwise nothing,
 #                         and e2e-result says so
-#   push to main or next  every flow cell
+#   push to main          every flow cell
+#   push to next          every flow cell, unless a successful run of this
+#                         workflow has passed them all on the same tree
+#                         (ci/tree_skip.py): then none boots
 #   nightly schedule      every flow cell, and a red run opens an issue
 #   dispatch or call      `cells`: all (the default), rotating or cell names;
 #                         release.yml calls it with cache false for a tag,
@@ -84,6 +87,7 @@ jobs:
     # workflow declares; kexec.yml's report-status job (the weekly Secure
     # Boot run's alone) declares issues: write.
     permissions:
+      actions: read
       contents: read
       issues: write
     uses: ./.github/workflows/kexec.yml

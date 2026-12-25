@@ -56,15 +56,15 @@ fn built() -> PathBuf {
 fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("nails.toml");
-    std::fs::write(&config, "minimum_space_mb = 750\n").unwrap();
+    std::fs::write(&config, "session_mounts.read_only = false\n").unwrap();
     let config = config.to_str().unwrap();
     for args in [
-        vec!["config", "set", "persona.mod", "fresh-home"],
-        vec!["config", "set", "persona.mode", "separate-user"],
-        vec!["config", "set", "minimum_space_mb", "-1"],
-        vec!["config", "set", "show_opsec_reminders", "yes"],
-        vec!["config", "set", "nixos_flake", "/a#b", "/c#d"],
-        vec!["config", "unset", "persona.mode", "bogus"],
+        vec!["config", "set", "window.emergancy", "reboot"],
+        vec!["config", "set", "window.emergency", "halt"],
+        vec!["config", "set", "persona.mode", "fresh-home"],
+        vec!["config", "set", "session_mounts.read_only", "yes"],
+        vec!["config", "set", "log_path", "/a", "/c"],
+        vec!["config", "unset", "window.emergency", "bogus"],
     ] {
         let mut json = vec!["--config", config, "--json"];
         json.extend(&args);
@@ -85,12 +85,12 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     // clap's own refusal: a value is required.
     let output = nails(
         &built(),
-        &["--config", config, "config", "set", "persona.mode"],
+        &["--config", config, "config", "set", "window.emergency"],
     );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(
         std::fs::read_to_string(config).unwrap(),
-        "minimum_space_mb = 750\n"
+        "session_mounts.read_only = false\n"
     );
 }
 
@@ -101,7 +101,7 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
 fn a_binary_that_runs_from_no_volume_of_its_own_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let elsewhere = dir.path().join("nails.toml");
-    std::fs::write(&elsewhere, "minimum_space_mb = 750\n").unwrap();
+    std::fs::write(&elsewhere, "session_mounts.read_only = false\n").unwrap();
     let output = nails(
         &built(),
         &[
@@ -110,8 +110,8 @@ fn a_binary_that_runs_from_no_volume_of_its_own_writes_nothing() {
             "--json",
             "config",
             "set",
-            "minimum_space_mb",
-            "2000",
+            "session_mounts.read_only",
+            "true",
         ],
     );
     assert_eq!(output.status.code(), Some(4), "{output:?}");
@@ -126,7 +126,7 @@ fn a_binary_that_runs_from_no_volume_of_its_own_writes_nothing() {
     );
     assert_eq!(
         std::fs::read_to_string(&elsewhere).unwrap(),
-        "minimum_space_mb = 750\n"
+        "session_mounts.read_only = false\n"
     );
 
     let beside = built()
@@ -136,7 +136,7 @@ fn a_binary_that_runs_from_no_volume_of_its_own_writes_nothing() {
         .unwrap()
         .join("config/nails.toml");
     assert!(!beside.exists(), "the test needs no file beside the binary");
-    let output = nails(&built(), &["config", "set", "persona.mode", "fresh-home"]);
+    let output = nails(&built(), &["config", "set", "window.emergency", "reboot"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Nothing was written."), "{stderr}");
@@ -243,18 +243,18 @@ mod kernel_tests {
                 };
                 let before = mode();
 
-                let output = volume.run(&["config", "set", "persona.mode", "fresh-home"]);
+                let output = volume.run(&["config", "set", "window.emergency", "reboot"]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
                 assert_eq!(
                     String::from_utf8_lossy(&output.stdout),
                     format!(
-                        "persona.mode = \"fresh-home\" (was not set)\nWrote {}.\n",
+                        "window.emergency = \"reboot\" (was not set)\nWrote {}.\n",
                         volume.config().display()
                     )
                 );
                 assert_eq!(
                     volume.text(),
-                    format!("{template}\n[persona]\nmode = \"fresh-home\"\n")
+                    format!("{template}\n[window]\nemergency = \"reboot\"\n")
                 );
                 assert_eq!(mode(), before, "the file's own mode is kept");
 
@@ -262,9 +262,8 @@ mod kernel_tests {
                     "--json",
                     "config",
                     "set",
-                    "persona.mask_inherited",
-                    "dropbox",
-                    "syncthing.service",
+                    "session_mounts.read_only",
+                    "true",
                 ]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
                 let value = envelope(&output);
@@ -274,28 +273,87 @@ mod kernel_tests {
                 assert_eq!(
                     value["data"]["changes"],
                     serde_json::json!([{
-                        "key": "persona.mask_inherited",
+                        "key": "session_mounts.read_only",
                         "before": null,
-                        "after": ["dropbox", "syncthing.service"],
+                        "after": true,
                     }])
                 );
 
                 // Nothing to change: nothing is written.
-                let output = volume.run(&["--json", "config", "set", "persona.mode", "fresh-home"]);
+                let output = volume.run(&["--json", "config", "set", "window.emergency", "reboot"]);
                 let value = envelope(&output);
                 assert_eq!(value["data"]["written"], false, "{value}");
 
-                let output =
-                    volume.run(&["config", "unset", "persona.mode", "persona.mask_inherited"]);
+                let output = volume.run(&[
+                    "config",
+                    "unset",
+                    "window.emergency",
+                    "session_mounts.read_only",
+                ]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
-                assert_eq!(volume.text(), format!("{template}\n[persona]\n"));
+                assert_eq!(
+                    volume.text(),
+                    format!("{template}\n[window]\n\n[session_mounts]\n")
+                );
 
                 // What config show reports is what was written.
-                volume.run(&["config", "set", "minimum_space_mb", "2000"]);
+                volume.run(&["config", "set", "window.emergency", "reboot"]);
                 let output = volume.run(&["--json", "config", "show"]);
                 let value = envelope(&output);
-                assert_eq!(value["data"]["config"]["minimum_space_mb"], 2000);
-                assert_eq!(value["data"]["sources"]["minimum_space_mb"], "file");
+                assert_eq!(value["data"]["config"]["window"]["emergency"], "reboot");
+                assert_eq!(value["data"]["sources"]["window.emergency"], "file");
+
+                // A key of an older release is taken out, not set.
+                let text = format!("nixos_flake = \"/a#b\"  # old\n{}", volume.text());
+                std::fs::write(volume.config(), text).unwrap();
+                let output = volume.run(&["config", "unset", "nixos_flake"]);
+                assert_eq!(output.status.code(), Some(0), "{output:?}");
+                assert!(!volume.text().contains("nixos_flake"), "{}", volume.text());
+            },
+        );
+    }
+
+    /// The line the warning prints, run by a shell as it stands: it takes every
+    /// key the warning names out of the file it is about, and that file then
+    /// loads without a warning.
+    #[test]
+    fn the_printed_unset_line_cleans_the_file_it_is_about() {
+        in_namespace(
+            test_path!(the_printed_unset_line_cleans_the_file_it_is_about),
+            || {
+                let volume = Volume::new();
+                let old = "minimum_space_mb = 750\nsession_mounts.read_only = true  # keep\n\
+                           [persona]\nmode = \"fresh-home\"\nfoo = 1\n\"a b\" = 2\n\
+                           [persona.tone]\nx = 1\n";
+                let other = volume.root.join("config").join("my other's.toml");
+                std::fs::write(volume.config(), old).unwrap();
+                std::fs::write(&other, old).unwrap();
+
+                let clean = |given: &[&str], names_file: bool| {
+                    let mut validate = given.to_vec();
+                    validate.extend(["config", "validate"]);
+                    let output = volume.run(&validate);
+                    assert_eq!(output.status.code(), Some(0), "{output:?}");
+                    let said = String::from_utf8(output.stderr).unwrap();
+                    let line = said
+                        .split_once("to clean the file: `sudo ")
+                        .and_then(|(_, rest)| rest.rsplit_once('`'))
+                        .map(|(line, _)| line.to_string())
+                        .unwrap_or_else(|| panic!("no line in {said}"));
+                    assert!(line.contains(" persona.foo "), "{line}");
+                    assert_eq!(line.contains(" --config "), names_file, "{line}");
+                    let ran = Command::new("sh").args(["-c", &line]).output().unwrap();
+                    assert_eq!(ran.status.code(), Some(0), "{line}: {ran:?}");
+                    let output = volume.run(&validate);
+                    assert_eq!(output.status.code(), Some(0), "{output:?}");
+                    assert!(output.stderr.is_empty(), "{output:?}");
+                };
+                clean(&["-c", other.to_str().unwrap()], true);
+                assert_eq!(volume.text(), old, "the other file is not touched");
+                clean(&[], false);
+                for text in [volume.text(), std::fs::read_to_string(&other).unwrap()] {
+                    assert!(text.contains("read_only = true  # keep\n"), "{text}");
+                }
             },
         );
     }
@@ -318,21 +376,21 @@ mod kernel_tests {
                         .output()
                         .expect("run nails")
                 };
-                let output = run(&["--json", "config", "set", "minimum_space_mb", "600"]);
+                let output = run(&["--json", "config", "set", "window.emergency", "reboot"]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
                 let value = envelope(&output);
                 assert_eq!(value["data"]["written"], true, "{value}");
                 assert_eq!(value["data"]["path"], volume.config().display().to_string());
-                assert!(volume.text().contains("minimum_space_mb = 600\n"));
+                assert!(volume.text().contains("\nemergency = \"reboot\"\n"));
 
-                let output = run(&["config", "unset", "minimum_space_mb"]);
+                let output = run(&["config", "unset", "window.emergency"]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
                 assert!(
                     String::from_utf8_lossy(&output.stdout)
                         .ends_with(&format!("Wrote {}.\n", volume.config().display())),
                     "{output:?}"
                 );
-                assert!(!volume.text().contains("minimum_space_mb = 600"));
+                assert!(!volume.text().contains("\nemergency = \"reboot\"\n"));
             },
         );
     }
@@ -362,15 +420,21 @@ mod kernel_tests {
                 // A link at the file: the file it points to stays as it was.
                 let outside = tempfile::tempdir().unwrap();
                 let decoy = outside.path().join("nails.toml");
-                std::fs::write(&decoy, "minimum_space_mb = 1\n").unwrap();
+                std::fs::write(&decoy, "session_mounts.read_only = false\n").unwrap();
                 std::fs::remove_file(volume.config()).unwrap();
                 std::os::unix::fs::symlink(&decoy, volume.config()).unwrap();
-                let output = volume.run(&["--json", "config", "set", "minimum_space_mb", "2"]);
+                let output = volume.run(&[
+                    "--json",
+                    "config",
+                    "set",
+                    "session_mounts.read_only",
+                    "true",
+                ]);
                 assert_eq!(output.status.code(), Some(4), "{output:?}");
                 assert_eq!(envelope(&output)["error"]["code"], "config_off_volume");
                 assert_eq!(
                     std::fs::read_to_string(&decoy).unwrap(),
-                    "minimum_space_mb = 1\n"
+                    "session_mounts.read_only = false\n"
                 );
 
                 // A file `--config` names off the volume, as the decoy's would be.
@@ -379,7 +443,7 @@ mod kernel_tests {
                     decoy.to_str().unwrap(),
                     "config",
                     "unset",
-                    "minimum_space_mb",
+                    "session_mounts.read_only",
                 ]);
                 assert_eq!(output.status.code(), Some(4), "{output:?}");
                 let stderr = String::from_utf8_lossy(&output.stderr);
@@ -389,7 +453,7 @@ mod kernel_tests {
                 );
                 assert_eq!(
                     std::fs::read_to_string(&decoy).unwrap(),
-                    "minimum_space_mb = 1\n"
+                    "session_mounts.read_only = false\n"
                 );
             },
         );
@@ -401,15 +465,15 @@ mod kernel_tests {
             test_path!(concurrent_processes_each_land_their_change),
             || {
                 let volume = Volume::new();
+                let root = volume.root.display().to_string();
+                let state = format!("{root}/state.json");
+                let logs = format!("{root}/other-logs");
                 let edits = [
-                    ("minimum_space_mb", "1000"),
-                    ("rebuild_space_mb", "9000"),
-                    ("show_opsec_reminders", "false"),
-                    ("persona.mode", "fresh-home"),
-                    ("backend_watch.enabled", "false"),
-                    ("backend_watch.debounce_secs", "40"),
-                    ("session_mounts.alert", "false"),
-                    ("sleep_policy.mode", "teardown"),
+                    ("hidden_volume_root", root.as_str()),
+                    ("state_file_path", state.as_str()),
+                    ("log_path", logs.as_str()),
+                    ("session_mounts.read_only", "true"),
+                    ("window.emergency", "reboot"),
                 ];
                 let children: Vec<_> = edits
                     .iter()
@@ -428,14 +492,11 @@ mod kernel_tests {
                 }
                 let output = volume.run(&["--json", "config", "show"]);
                 let config = &envelope(&output)["data"]["config"];
-                assert_eq!(config["minimum_space_mb"], 1000);
-                assert_eq!(config["rebuild_space_mb"], 9000);
-                assert_eq!(config["show_opsec_reminders"], false);
-                assert_eq!(config["persona"]["mode"], "fresh-home");
-                assert_eq!(config["backend_watch"]["enabled"], false);
-                assert_eq!(config["backend_watch"]["debounce_secs"], 40);
-                assert_eq!(config["session_mounts"]["alert"], false);
-                assert_eq!(config["sleep_policy"]["mode"], "teardown");
+                assert_eq!(config["hidden_volume_root"], root);
+                assert_eq!(config["state_file_path"], state);
+                assert_eq!(config["log_path"], logs);
+                assert_eq!(config["session_mounts"]["read_only"], true);
+                assert_eq!(config["window"]["emergency"], "reboot");
                 let left: Vec<String> = std::fs::read_dir(volume.root.join("config"))
                     .unwrap()
                     .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

@@ -130,13 +130,9 @@ impl Dispatch for Engine<'_> {
         };
         match op {
             Op::ConfigPath => config(self.config(), &ConfigCommand::Path),
-            Op::ConfigShow(ConfigShowArgs { nixos_flake }) => config(
-                self.config(),
-                &ConfigCommand::Show {
-                    example: false,
-                    nixos_flake,
-                },
-            ),
+            Op::ConfigShow(ConfigShowArgs {}) => {
+                config(self.config(), &ConfigCommand::Show { example: false })
+            }
             Op::ConfigValidate => config(self.config(), &ConfigCommand::Validate { path: None }),
             // In a session `nails` entered, its own emergency, and the
             // helper's power-off after it. Refused anywhere else: no other
@@ -439,7 +435,9 @@ impl Engine<'_> {
     /// does, write nothing, and keep the plan behind a token. A change the
     /// file already holds answers as the CLI does and keeps nothing.
     fn config_edit_plan(&mut self, args: &ConfigEditArgs) -> Answer {
-        let plan = match edits(args).and_then(|edits| config_edit::plan(self.config(), &edits)) {
+        let plan = match edits(args, self.config())
+            .and_then(|edits| config_edit::plan(self.config(), &edits))
+        {
             Ok(plan) => plan,
             Err(failure) => return config_edit_failure(&failure),
         };
@@ -451,7 +449,7 @@ impl Engine<'_> {
             .change_data()
             .into_iter()
             .map(|change| ConfigChange {
-                key: change.key.to_string(),
+                key: change.key,
                 before: change.before,
                 after: change.after,
             })
@@ -480,10 +478,13 @@ fn config_edit_apply(plan: &config_edit::Plan) -> Answer {
 /// refuse them before any file is read. An empty list is refused too, in the
 /// words `config set` has for no value: it takes one name at least, and
 /// `config unset` is the way back to the default.
-fn edits(args: &ConfigEditArgs) -> Result<Vec<config_edit::Edit>, config_edit::Failure> {
+fn edits(
+    args: &ConfigEditArgs,
+    config: Option<&Path>,
+) -> Result<Vec<config_edit::Edit>, config_edit::Failure> {
     let known = |key: &str| {
         config_edit::setting(key)
-            .ok_or_else(|| config_edit::Failure::Usage(config_edit::unknown_key(key)))
+            .ok_or_else(|| config_edit::Failure::Usage(config_edit::unknown_key(key, config)))
     };
     let mut edits = Vec::with_capacity(args.set.len() + args.unset.len());
     for setting in &args.set {

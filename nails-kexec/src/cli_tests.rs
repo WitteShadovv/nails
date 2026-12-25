@@ -13,11 +13,23 @@ fn each_verb_parses_and_nothing_else_does() {
     let kernel = Some("6.12.112".to_string());
     assert_eq!(line(&["activate", "--kernel", "6.12.112"]), Some(Verb::Activate { kernel }));
     assert_eq!(line(&["activate", "--cancel"]), Some(Verb::Cancel));
-    assert_eq!(line(&["check"]), Some(Verb::Check));
+    assert_eq!(line(&["check"]), Some(Verb::Check { kernel: None }));
+    assert_eq!(
+        line(&["check", "--kernel", "6.18.2"]),
+        Some(Verb::Check { kernel: Some("6.18.2".into()) })
+    );
+    for wrong in
+        [&["check", "--kernel"][..], &["check", "--kernel", ""], &["check", "--kernel", "-x"]]
+    {
+        assert_eq!(line(wrong), None, "{wrong:?}");
+    }
     assert_eq!(line(&["deactivate"]), Some(Verb::Deactivate));
     assert_eq!(line(&["emergency"]), Some(Verb::Emergency));
     assert_eq!(line(&["listen"]), Some(Verb::Listen));
     assert_eq!(line(&["guard"]), Some(Verb::Guard));
+    let go = Verb::LetGo { entry: "7".into(), systemctl: "/s".into() };
+    assert_eq!(line(&["let-go", "7", "/s"]), Some(go));
+    assert_eq!(line(&["let-go"]), None);
     assert_eq!(line(&["status"]), Some(Verb::Status));
     assert_eq!(line(&["media"]), Some(Verb::Media));
     assert_eq!(line(&["refence"]), Some(Verb::Refence));
@@ -73,6 +85,7 @@ fn a_line_that_stops_short_says_what_it_needs() {
         ("init --clone --with", "/usr/local"),
         ("init --clone --with /opt --with", "/usr/local"),
         ("activate --kernel", "release"),
+        ("check --kernel", "release"),
         ("unfence", "`media`"),
     ] {
         let words: Vec<OsString> = line.split(' ').map(OsString::from).collect();

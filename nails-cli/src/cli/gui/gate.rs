@@ -146,7 +146,7 @@ pub(super) fn decide_on_decoy(
     }
     if !desktop_admitted {
         lines.push(format!(
-            "The window has not been tested on this desktop ({}) yet, so it does not open here. \
+            "The window does not open on this desktop ({}) yet. \
              On the decoy it opens only on a desktop whose disk, journal and D-Bus trace test \
              has passed.",
             desktop_name(facts.desktop.as_deref())

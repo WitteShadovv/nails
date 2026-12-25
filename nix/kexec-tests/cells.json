@@ -537,6 +537,11 @@
       "end": "end-poweroff",
       "kexec": true,
       "unplug": "swap"
+    },
+    "kexec-fence-e23": {
+      "like": "kexec-fence-f1",
+      "end": "end-reboot",
+      "update": true
     }
   },
   "flows": {

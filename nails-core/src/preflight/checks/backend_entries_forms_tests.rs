@@ -1343,6 +1343,149 @@ fn a_keyscript_line_for_another_drive_passes_only_where_it_names_nothing() {
     }
 }
 
+/// The crypttab line each distribution's installer writes for the encrypted
+/// system it installs passes, by the installers' sources: Calamares 3.2.61,
+/// 3.3.14 and 3.4.3 with Debian 12's, 13's and testing's settings, with
+/// `/boot` encrypted and not, and 3.3.5 and 3.3.14 with the Ubuntu flavours';
+/// Debian's own installer; curtin, for Ubuntu; anaconda, for Fedora; and
+/// archinstall.
+#[test]
+fn the_line_an_installer_writes_for_its_encrypted_system_passes() {
+    for rest in [
+        "/crypto_keyfile.bin luks,keyscript=/bin/cat",
+        "/crypto_keyfile.bin luks,discard,keyscript=/bin/cat",
+        "none luks,discard,keyscript=/bin/cat",
+        "none luks,keyscript=/bin/cat",
+        "none ",
+        "none luks,discard",
+        "none luks,discard,x-initrd.attach",
+        "/dev/urandom cipher=aes-xts-plain64,size=512,swap,discard,x-initrd.attach",
+        "none luks",
+        "none discard",
+        "none discard,x-initrd.attach",
+        "/etc/cryptsetup-keys.d/ainstvg.key luks,key-slot=1",
+    ] {
+        let decoy = decoy()
+            .encrypted()
+            .file("/etc/crypttab", &format!("luks-0a1b /dev/sdc {rest}\n"));
+        let result = decoy.run();
+        assert!(result.is_pass(), "{rest}: {result:?}");
+    }
+}
+
+/// The line of Debian's live installer as it stands on the decoy it installs:
+/// it names the decoy's own encrypted root by its UUID.
+#[test]
+fn the_calamares_line_of_the_decoys_own_encrypted_root_passes() {
+    const LUKS: &str = "luks-0a1b2c3d";
+    let decoy = Decoy::new(&format!(
+        "1 0 254:0 / / rw - ext4 /dev/mapper/{LUKS} rw\n\
+         5 1 254:9 / /mnt rw - ext4 /dev/mapper/data rw\n"
+    ))
+    .device(NVME, "nvme0n1", "259:0", &[])
+    .partition(P3, "nvme0n1p3", "259:3")
+    .device(SDB, "sdb", "8:16", &[])
+    .mapping("dm-0", "254:0", LUKS, ("nvme0n1p3", P3))
+    .mapping("dm-9", "254:9", "data", ("sdb", SDB))
+    .file(
+        "/etc/fstab",
+        &format!("/dev/mapper/{LUKS} / ext4 defaults 0 1\n"),
+    )
+    .file(
+        "/etc/crypttab",
+        &format!("{LUKS} UUID=0a1b2c3d /crypto_keyfile.bin luks,discard,keyscript=/bin/cat\n"),
+    )
+    .encrypted();
+    decoy.link("/dev/disk/by-uuid/0a1b2c3d", "/dev/nvme0n1p3");
+    let result = decoy.run();
+    assert!(result.is_pass(), "{result:?}");
+}
+
+/// `keyscript=/bin/cat` passes for a key that is a file's plain path, on a
+/// line for a device that is there and is not the volume's, and in no other
+/// case.
+#[test]
+fn a_cat_keyscript_line_passes_only_for_a_plain_key_file() {
+    for line in [
+        // Another program, or `/bin/cat` written another way or twice.
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/usr/local/bin/cat",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/../mnt/cat",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=//bin/cat",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat/",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat2",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat,keyscript=/mnt/open.sh",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat,keyscript=/bin/cat",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat,some-new-option",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat more",
+        // A key in the volume, on a device, or by a path that says less than
+        // it leads to.
+        "x /dev/sdc /mnt/key luks,keyscript=/bin/cat",
+        "x /dev/sdc /dev/sdb luks,keyscript=/bin/cat",
+        "x /dev/sdc /dev/mapper/data luks,keyscript=/bin/cat",
+        "x /dev/sdc /key:/dev/mapper/data luks,keyscript=/bin/cat",
+        "x /dev/sdc /a:b luks,keyscript=/bin/cat",
+        "x /dev/sdc /etc/../mnt/key luks,keyscript=/bin/cat",
+        "x /dev/sdc //mnt/key luks,keyscript=/bin/cat",
+        "x /dev/sdc /etc/./key luks,keyscript=/bin/cat",
+        "x /dev/sdc /proc/1/root/mnt/key luks,keyscript=/bin/cat",
+        "x /dev/sdc /run/key luks,keyscript=/bin/cat",
+        "x /dev/sdc /dev/urandom luks,keyscript=/bin/cat",
+        "x /dev/sdc /sys/key luks,keyscript=/bin/cat",
+        "x /dev/sdc - luks,keyscript=/bin/cat",
+        "x /dev/sdc mnt/key luks,keyscript=/bin/cat",
+        "x /dev/sdc UUID=0a1b luks,keyscript=/bin/cat",
+        // The volume's own device or mapping, or a device that is not there.
+        "x /dev/sdb /crypto_keyfile.bin luks,keyscript=/bin/cat",
+        "data /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat",
+        "x /dev/sdz /crypto_keyfile.bin luks,keyscript=/bin/cat",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat,header=/mnt/hdr",
+    ] {
+        let decoy = decoy()
+            .encrypted()
+            .file("/etc/crypttab", &format!("{line}\n"));
+        let result = decoy.run();
+        assert!(result.is_fail(), "{line}: {result:?}");
+    }
+    // A key file that is a link leads where NAILS does not follow.
+    let decoy = decoy().encrypted().file(
+        "/etc/crypttab",
+        "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat\n",
+    );
+    decoy.link("/crypto_keyfile.bin", "/mnt/key");
+    assert!(decoy.run().is_fail(), "{:?}", decoy.run());
+}
+
+/// `keyscript=/bin/cat` is judged in the crypttab for the initramfs as in the
+/// other one, by the same lines, and the finding names the file it is in.
+#[test]
+fn a_cat_keyscript_line_is_judged_the_same_in_each_crypttab() {
+    for file in ["/etc/crypttab", "/etc/crypttab.initramfs"] {
+        let run = |line: &str| decoy().encrypted().file(file, &format!("{line}\n")).run();
+        for line in [
+            "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/bin/cat",
+            "x /dev/sdc none luks,discard,keyscript=/bin/cat",
+        ] {
+            let result = run(line);
+            assert!(result.is_pass(), "{file}: {line}: {result:?}");
+        }
+        for line in [
+            // Its key file in the volume, on its device, and on its drive.
+            "x /dev/sdc /mnt/key luks,keyscript=/bin/cat",
+            "x /dev/sdc /dev/sdb luks,keyscript=/bin/cat",
+            "x /dev/sdc /key:/dev/mapper/data luks,keyscript=/bin/cat",
+            // Its source the volume's device, and one that is not there.
+            "x /dev/sdb /crypto_keyfile.bin luks,keyscript=/bin/cat",
+            "x /dev/sdz /crypto_keyfile.bin luks,keyscript=/bin/cat",
+            "x /dev/sdc /crypto_keyfile.bin luks,keyscript=/mnt/open.sh",
+        ] {
+            let result = run(line);
+            assert!(result.is_fail(), "{file}: {line}: {result:?}");
+            let message = result.message();
+            assert!(message.contains(&format!("{file}: '")), "{line}: {message}");
+        }
+    }
+}
+
 /// The program gets a key field `none` or `-` as it stands: the name of a
 /// volume opened under it.
 #[test]

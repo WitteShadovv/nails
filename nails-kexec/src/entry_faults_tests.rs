@@ -46,7 +46,7 @@ const FAULTS: &[Row] = &[
         "systemctl for the kexec units",
         "killed, overrun, not executable",
         "kexec-target",
-        Some("a_systemctl_that_does_not_answer_refuses_the_kexec_units"),
+        Some("a_systemctl_that_does_not_answer_refuses_the_power_off_units"),
     ),
     (
         "check(&volume)?",
@@ -130,7 +130,7 @@ const FAULTS: &[Row] = &[
     ),
     ("settings::read(&text)?", "the settings' lines", "order only", "settings-line", None),
     (
-        "network::fits(",
+        "network::check(root.as_fd(), settings.network, &start)?",
         "the booted system's network-mode marker",
         "order only",
         "network-mode",
@@ -215,7 +215,28 @@ const FAULTS: &[Row] = &[
         Some("a_clock_file_that_does_not_read_refuses"),
     ),
     (
-        "check_hook(root.as_fd(), &init, hook)?",
+        "installed::check_finished(",
+        "the link init makes last",
+        "ENOENT, EINVAL",
+        "init-unfinished",
+        Some("a_volume_without_the_last_link_refuses"),
+    ),
+    (
+        "identity::decide(root.as_fd(), &start, settings.identity)?",
+        "the network settings",
+        "order only: identity_tests.rs has its faults",
+        "identity",
+        None,
+    ),
+    (
+        "identity.write(root.as_fd())?",
+        "the volume's network settings",
+        "order only: identity_tests.rs has its faults",
+        "identity",
+        None,
+    ),
+    (
+        "check_hook(root.as_fd(), &init, ",
         "nails-init and the hook",
         "EISDIR, EACCES",
         "kernel-hook",
@@ -319,17 +340,17 @@ const FAULTS: &[Row] = &[
         None,
     ),
     (
-        "write_attempt(root.as_fd(), &key)?",
+        "journal::write_attempt(root.as_fd(), &key)?",
         "the entry journal's write",
         "ENOTDIR, EISDIR",
-        "unreadable",
+        "journal-write",
         Some("an_entry_journal_that_does_not_read_or_write_refuses"),
     ),
     (
-        "write_attempt(root.as_fd(), &key)?",
+        "journal::write_attempt(root.as_fd(), &key)?",
         "the entry journal's write",
         "ENOSPC",
-        "unreadable",
+        "volume-full",
         Some("an_entry_journal_on_a_full_filesystem_refuses"),
     ),
 ];
@@ -339,7 +360,7 @@ fn before_close() -> String {
     let source = include_str!("activate.rs");
     let start = source.find("\nfn enter(").expect("enter");
     let body = source.get(start..).expect("the body");
-    let close = body.find("close::close(&ctl, &volume.root, &names)?").expect("the close");
+    let close = body.find("close::close(&ctl, &volume.root, &names)").expect("the close");
     body.get(..close).expect("before the close").to_string()
 }
 
@@ -430,7 +451,7 @@ fn passing() -> Facts {
     Facts {
         load_disabled: "0".into(),
         loaded: "0".into(),
-        kexec_units: Some("loaded\nloaded\n".into()),
+        power_off_units: Some("loaded\nloaded\n".into()),
         watchdogs: Some(Vec::new()),
         ..Facts::default()
     }
@@ -442,7 +463,7 @@ fn refused(facts: &Facts) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_systemctl_that_does_not_answer_refuses_the_kexec_units() {
+fn a_systemctl_that_does_not_answer_refuses_the_power_off_units() {
     let dir = tempfile::tempdir().expect("a directory");
     let base = passing();
     assert!(!refused(&base).contains(&"kexec-target"), "{:?}", refused(&base));
@@ -453,9 +474,9 @@ fn a_systemctl_that_does_not_answer_refuses_the_kexec_units() {
         .expect("chmod");
     for systemctl in [killed(dir.path(), "systemctl"), overrun(dir.path(), "slow"), not_executable]
     {
-        let units = checks::kexec_units(Some(&systemctl));
+        let units = checks::power_off_units(Some(&systemctl));
         assert_eq!(units, None, "{}", systemctl.display());
-        let facts = Facts { kexec_units: units, ..base.clone() };
+        let facts = Facts { power_off_units: units, ..base.clone() };
         assert!(refused(&facts).contains(&"kexec-target"), "{}", systemctl.display());
     }
 }
@@ -673,6 +694,16 @@ fn a_hook_that_does_not_read_refuses() {
 }
 
 #[test]
+fn a_volume_without_the_last_link_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = File::open(dir.path()).expect("the root");
+    let refused = || crate::installed::check_finished(root.as_fd()).expect_err("refused");
+    assert_eq!(refused().id, "init-unfinished", "ENOENT");
+    std::fs::write(dir.path().join(crate::init_nixos::LINK), b"program").expect("write");
+    assert_eq!(refused().id, "init-unfinished", "EINVAL");
+}
+
+#[test]
 fn an_installed_program_that_does_not_read_refuses() {
     let dir = tempfile::tempdir().expect("a directory");
     let root = File::open(dir.path()).expect("the root");
@@ -715,13 +746,19 @@ fn an_entry_journal_that_does_not_read_or_write_refuses() {
     std::fs::create_dir_all(entry.parent().expect("a parent")).expect("mkdir");
     std::fs::write(&entry, "").expect("write");
     let root = File::open(dir.path()).expect("the root");
-    assert_eq!(write_attempt(root.as_fd(), &key()).expect_err("ENOTDIR").id, "unreadable");
+    assert_eq!(
+        journal::write_attempt(root.as_fd(), &key()).expect_err("ENOTDIR").id,
+        "journal-write"
+    );
     // The journal is a directory: it neither reads nor takes the attempt.
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(dir.path().join(journal::PATH)).expect("mkdir");
     let root = File::open(dir.path()).expect("the root");
     assert!(journal::read(root.as_fd()).is_err());
-    assert_eq!(write_attempt(root.as_fd(), &key()).expect_err("no file").id, "unreadable");
+    assert_eq!(
+        journal::write_attempt(root.as_fd(), &key()).expect_err("no file").id,
+        "journal-write"
+    );
 }
 
 #[test]
@@ -782,8 +819,9 @@ mod kernel_tests {
                 let tmpfs = ScratchTmpfs::new("size=4k");
                 std::fs::write(tmpfs.path().join("filler"), [0u8; 4096]).expect("fill");
                 let root = File::open(tmpfs.path()).expect("the root");
-                let refusal = write_attempt(root.as_fd(), &key()).expect_err("ENOSPC");
-                assert_eq!(refusal.id, "unreadable");
+                assert_eq!(journal::room(tmpfs.path()).expect_err("full").id, "volume-full");
+                let refusal = journal::write_attempt(root.as_fd(), &key()).expect_err("ENOSPC");
+                assert_eq!(refusal.id, "volume-full");
                 let enospc = io::Error::from_raw_os_error(libc::ENOSPC).to_string();
                 assert!(refusal.text.contains(&enospc), "{refusal}");
             });

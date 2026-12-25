@@ -4,14 +4,15 @@
 //! The `config set` and `config unset` operation: change settings in the
 //! `nails.toml` on the hidden volume the engine runs from.
 //!
-//! The configuration lives on the hidden volume beside the binary, so a change
+//! The configuration lives on the hidden volume the binary is on, so a change
 //! to it lands there and nowhere else. Before it reads the file, an edit
 //! refuses:
 //!
-//! - a volume the attach gate refuses ([`HiddenRoot::assess`]): the directory
-//!   the running `nails` lies in must be a volume of its own, and in a hidden
-//!   session the volume the session entered with. A `nails` in a folder of a
-//!   volume the gate takes is admitted for that volume only when the file,
+//! - a volume the attach gate refuses ([`HiddenRoot::assess`]): the root of
+//!   the running `nails` ([`root_of_program`]: the directory it lies in, or
+//!   the one above where `init` puts it) must be a volume of its own, and in a
+//!   hidden session the volume the session entered with. A `nails` in a folder
+//!   of a volume the gate takes is admitted for that volume only when the file,
 //!   read through that volume's mount, names its mount point as the hidden
 //!   volume root, and an edit may not move that key away
 //!   ([`admit_engine`]);
@@ -44,6 +45,7 @@ use nails_api::{ErrorBody, ExitStatus};
 use serde::Serialize;
 
 use crate::config::edit::{self, Change, EditError};
+use crate::config::root_of_program;
 use crate::filesystem::mountinfo::top_mount_at;
 use crate::filesystem::pinned_dir::{DirLock, Owner, PinError, PinnedDir};
 use crate::hidden_root::{
@@ -51,7 +53,9 @@ use crate::hidden_root::{
 };
 use crate::{Filesystem, LoadedConfig, NailsError, RealFilesystem};
 
-pub use crate::config::edit::{Edit, Kind, SETTINGS, Setting, Value, setting, unknown_key};
+pub use crate::config::edit::{
+    Edit, Kind, RETIRED, SETTINGS, Setting, Value, retired, setting, unknown_key, unset,
+};
 
 /// The largest `nails.toml` an edit reads.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
@@ -172,8 +176,8 @@ impl Failure {
                 )
             }
             Failure::OffVolume(reason) => format!(
-                "{reason}: a setting is written only to the configuration beside nails on its \
-                 volume. Nothing was written."
+                "{reason}: a setting is written only to the configuration on the volume \
+                 nails runs from. Nothing was written."
             ),
             Failure::NoLayout(root) => format!(
                 "{} holds no NAILS layout (no {MARKER_STATE_FILE} and no \
@@ -204,7 +208,7 @@ impl Failure {
 /// Where an edit writes, as the gate admitted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Target {
-    /// The directory the engine runs from: the volume's root.
+    /// The volume's root, as [`root_of_program`] gives it for the engine.
     root: PathBuf,
     /// The file's directory beneath it.
     dir: PathBuf,
@@ -230,9 +234,9 @@ pub(crate) trait Gate {
     fn admit(&self, path: &Path) -> Result<Target, Failure>;
 }
 
-/// The gate of a running engine: the volume of the directory the running
-/// `nails` lies in, as the attach gate judges it, or the volume that
-/// directory is a folder of, when the file names its mount point as the
+/// The gate of a running engine: the volume at the root of the running
+/// `nails` ([`root_of_program`]), as the attach gate judges it, or the volume
+/// that root is a folder of, when the file names its mount point as the
 /// hidden volume root ([`admit_engine`]).
 struct EngineGate;
 
@@ -312,7 +316,7 @@ fn root_named_in<F: Filesystem>(
     )
 }
 
-/// The directory the running `nails` lies in, its links resolved.
+/// The volume's root for the running `nails`, its links resolved.
 fn engine_root() -> Result<PathBuf, Failure> {
     let unplaced = |error: std::io::Error| {
         Failure::OffVolume(format!(
@@ -322,7 +326,13 @@ fn engine_root() -> Result<PathBuf, Failure> {
     let exe = std::env::current_exe()
         .and_then(|exe| exe.canonicalize())
         .map_err(unplaced)?;
-    exe.parent()
+    engine_root_of(&exe)
+}
+
+/// The volume's root for the engine file `exe`, by the rule the settings are
+/// read with.
+fn engine_root_of(exe: &Path) -> Result<PathBuf, Failure> {
+    root_of_program(exe)
         .map(Path::to_path_buf)
         .ok_or_else(|| Failure::OffVolume(format!("nails runs from {}", exe.display())))
 }
@@ -467,7 +477,7 @@ pub struct EditData {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChangeData {
     /// The key.
-    pub key: &'static str,
+    pub key: String,
     /// The value the file held; `null` where it did not set the key.
     pub before: Option<serde_json::Value>,
     /// The value the file holds; `null` where it does not set the key.
@@ -478,7 +488,7 @@ impl ChangeData {
     fn from_change(change: &Change) -> Self {
         let json = |value: &toml::Value| serde_json::to_value(value).ok();
         Self {
-            key: change.key,
+            key: change.key.clone(),
             before: change.before.as_ref().and_then(json),
             after: change.after.as_ref().and_then(json),
         }
@@ -486,7 +496,7 @@ impl ChangeData {
 }
 
 /// Make `edits` on the configuration `config_override` names, the
-/// binary-relative file without one: read, check and write under one lock.
+/// file on the binary's volume without one: read, check and write under one lock.
 ///
 /// # Errors
 ///

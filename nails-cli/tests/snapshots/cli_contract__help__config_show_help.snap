@@ -18,9 +18,6 @@ Options:
       --example
           Print a commented example configuration instead (not with --json)
 
-      --nixos-flake <FLAKE_REF>
-          Show the configuration with nixos_flake set to FLAKE_REF
-
   -h, --help
           Print help (see a summary with '-h')
 
@@ -51,6 +48,6 @@ Options of verify, config and completions:
           Print machine-readable JSON on stdout
 
       --no-log-file
-          Accepted for the window, which passes it; no command writes a log file
+          Accepted for the window, which passes it. No command writes a log file
 
 ----- stderr -----

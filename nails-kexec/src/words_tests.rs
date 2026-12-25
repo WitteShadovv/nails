@@ -49,3 +49,15 @@ fn a_settings_folder_that_does_not_read_is_an_error() {
     assert!(conf_files(&[file.to_str().expect("a path")]).is_err());
     assert_eq!(conf_files(&["/nonexistent-dir"]).expect("none"), Vec::new());
 }
+
+/// A link that leads nowhere is no file; one that is there and does not read
+/// is an error, never a setting that is left out.
+#[test]
+fn a_settings_file_that_does_not_read_is_an_error_and_a_dead_link_is_none() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().to_str().expect("a path");
+    std::os::unix::fs::symlink("/nonexistent-file", dir.path().join("a.conf")).expect("a link");
+    assert_eq!(conf_files(&[path]).expect("no file"), Vec::new());
+    std::fs::create_dir(dir.path().join("b.conf")).expect("mkdir");
+    assert!(conf_files(&[path]).is_err());
+}

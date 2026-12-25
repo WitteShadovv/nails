@@ -293,7 +293,65 @@ fn a_running_smartd_refuses_by_its_builds_defaults_unless_both_are_off() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("exe"), DEBIAN).unwrap();
     assert_eq!(defaults_of(&dir.path().join("exe")), ["csv", "state"]);
-    assert_eq!(defaults_of(&dir.path().join("none")), SMARTD_KINDS, "unread counts as all");
+    assert_eq!(defaults_of(&dir.path().join("none")), SMARTD_UNREAD, "unread counts as both");
+}
+
+/// The help lines of a smartd after 7.5: built with a default place for its
+/// JSON state, and without one.
+const JSON_DEFAULT: &[u8] =
+    b"\0        [default is /var/lib/smartmontools/smartd.MODEL-SERIAL.TYPE.json]\n\0";
+const JSON_NO_DEFAULT: &[u8] = b"\0        Write JSON state to {PREFIX}MODEL-SERIAL.TYPE.json\n\0";
+
+#[test]
+fn a_json_state_refuses_and_its_option_is_named_only_to_a_smartd_that_has_it() {
+    let run = |args: &[&str], program: &[u8], logs: &[String]| {
+        let smartd = Process { defaults: smartd_defaults(program), ..smartd(args) };
+        judge_smartd(&[smartd], logs, &[]).map(|refusal| refusal.text)
+    };
+    assert_eq!(smartd_defaults(JSON_DEFAULT), ["json"]);
+    assert!(smartd_defaults(JSON_NO_DEFAULT).is_empty());
+    let off = ["-A", "-", "-s", "-"];
+    for text in [
+        run(&off, JSON_DEFAULT, &[]).expect("its default place"),
+        run(&["-j", "/srv/x."], JSON_NO_DEFAULT, &[]).expect("a place it names"),
+        run(&["--jsonstate=/srv/x."], JSON_NO_DEFAULT, &[]).expect("a place it names"),
+    ] {
+        assert!(text.contains("-A -, -s - and -j -"), "{text}");
+        assert!(text.contains("json files"), "{text}");
+    }
+    assert!(run(&["-A", "-", "-s", "-", "-j", "-"], JSON_DEFAULT, &[]).is_none());
+    assert!(run(&[], JSON_NO_DEFAULT, &[]).is_none(), "nothing names a place");
+    // A smartd that would stop at the option is never told to take it, and
+    // neither is one that does not run.
+    let logs = ["attrlog.X-1.ata.csv".to_owned()];
+    let old = run(&[], ARCH, &logs).expect("a log");
+    let debian = run(&[], DEBIAN, &[]).expect("its default places");
+    let none = judge_smartd(&[], &logs, &[]).expect("a log").text;
+    for text in [old, debian, none] {
+        assert!(!text.contains("-j") && !text.contains("json"), "{text}");
+    }
+}
+
+/// Only a smartd's program is read for the records it keeps with no option,
+/// and the read leaves the program's access time.
+#[test]
+fn the_defaults_are_a_smartds_and_its_program_keeps_its_access_time() {
+    use std::os::unix::fs::MetadataExt;
+    let proc = tempfile::tempdir().unwrap();
+    for (pid, name) in [(50, "smartd"), (51, "bash")] {
+        fake_process(proc.path(), pid, name, &[], "");
+        let found = process(proc.path(), pid, |_| false).unwrap().expect("a process");
+        // No program to read: what one that does not read counts for.
+        let want: &[&str] = if name == "smartd" { &SMARTD_UNREAD } else { &[] };
+        assert_eq!(found.defaults, want, "{name}");
+    }
+    let exe = proc.path().join("exe");
+    std::fs::write(&exe, DEBIAN).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let times = std::fs::FileTimes::new().set_accessed(old);
+    std::fs::File::open(&exe).unwrap().set_times(times).unwrap();
+    assert_eq!(defaults_of(&exe), ["csv", "state"]);
+    assert_eq!(std::fs::metadata(&exe).unwrap().atime(), 1_000_000_000);
 }
 
 #[test]
@@ -320,7 +378,6 @@ fn accounting_refuses_by_its_unit_its_growing_file_or_atops_log_on_a_disk() {
 
 #[test]
 fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (written, new) = (dir.path().join("pacct"), dir.path().join("new"));
     std::fs::write(&written, "old").unwrap();
@@ -328,12 +385,8 @@ fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
     let tool = dir.path().join("systemctl");
     // Written once: a program written again could be busy as it starts.
     let act = dir.path().join("act");
-    std::fs::write(
-        &tool,
-        format!("#!/bin/sh\necho a.mount loaded active x A\n. {}\n", act.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = format!("#!/bin/sh\necho a.mount loaded active x A\n. {}\n", act.display());
+    nails_sys::test_support::write_executable(&tool, text, 0o755);
     let script = |text: &str| {
         std::fs::write(&act, text).unwrap();
         accounting(Some(&tool), &files).unwrap()
@@ -363,6 +416,45 @@ fn the_smartd_files_are_listed_and_a_missing_directory_has_none() {
     assert_eq!(saved, ["smartd.A.ata.state", "smartd.A.ata.state~"]);
 }
 
+/// Only a place that is not there holds nothing. One that cannot be looked
+/// into refuses, whoever asks: links in a loop, and for smartd's also a file
+/// on the way, which for an account is only that it has no home.
+#[test]
+fn a_place_that_cannot_be_looked_into_is_not_taken_for_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    assert!(attrlogs(&file.join("smartmontools")).is_err());
+    assert!(states(&file.join("smartmontools")).is_err());
+    let round = dir.path().join("round");
+    symlink("round", &round).unwrap();
+    let refused = saved_in(&round.join("op"), &[]).unwrap_err();
+    assert_eq!(refused.id, "secret-store");
+    assert!(saved_in(&file.join("op"), &[]).unwrap().is_empty(), "no home");
+    // No systemctl to ask is no answer, not one that says no such unit.
+    assert_eq!(fapolicyd_state(None), None);
+}
+
+/// Each kind of process that is judged by its files gets its mount table on
+/// its own: without one, a log in memory would count as one on a disk.
+#[test]
+fn every_kind_of_logger_is_read_with_its_mounts() {
+    let info = "pos:\t0\nflags:\t02\nmnt_id:\t21\n";
+    let mountinfo = "21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
+    let known = inputs(UNIX, NETLINK);
+    for (name, target) in [
+        ("rsyslogd", "socket:[102]"),
+        ("auditd", "socket:[202]"),
+        ("journalctl", "/run/log/journal/a/system.journal"),
+        ("atop", "/run/atop.log"),
+    ] {
+        let proc = tempfile::tempdir().unwrap();
+        fake_process(proc.path(), 40, name, &[(3, target, info)], mountinfo);
+        let found = processes(proc.path(), &known).unwrap();
+        assert!(found[0].mounts.contains_key(&21), "{name}");
+    }
+}
+
 #[test]
 fn check_at_refuses_a_saved_state_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -370,6 +462,10 @@ fn check_at_refuses_a_saved_state_alone() {
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    for pid in ["self", "1"] {
+        std::fs::create_dir_all(proc.join(pid).join("ns")).unwrap();
+        std::os::unix::fs::symlink("mnt:[4026531841]", proc.join(pid).join("ns/mnt")).unwrap();
+    }
     let passwd = dir.path().join("passwd");
     std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
     let smartd = dir.path().join("smartmontools");
@@ -703,6 +799,8 @@ fn only_root_and_the_users_homes_are_looked_into() {
 fn tripping_system(dir: &Path) -> Places {
     let proc = dir.join("proc");
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
+    std::fs::create_dir_all(proc.join("self/ns")).unwrap();
+    std::os::unix::fs::symlink("mnt:[4026532001]", proc.join("self/ns/mnt")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
     let mountinfo = "20 1 8:2 / / rw - ext4 /dev/sda2 rw\n21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
@@ -727,6 +825,10 @@ fn tripping_system(dir: &Path) -> Places {
     let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:9 sdev:fd00003 mask:1 ignored_mask:0\n";
     fake_process(&proc, 40, "tracker", &[(3, "anon_inode:inotify", mark)], mountinfo);
     fake_process(&proc, 9, "fapolicyd", &[], mountinfo);
+    let first = format!("{mountinfo}30 20 253:3 / /media/u/data rw - ext4 /dev/dm-3 rw\n");
+    fake_process(&proc, 1, "systemd", &[], &first);
+    std::fs::create_dir_all(proc.join("1/ns")).unwrap();
+    std::os::unix::fs::symlink("mnt:[4026531841]", proc.join("1/ns/mnt")).unwrap();
     let raw_log = info("0100002", 20);
     fake_process(&proc, 700, "atop", &[(3, "/var/log/atop/atop_20261224", &raw_log)], mountinfo);
     let smartd = dir.join("smartmontools");
@@ -758,30 +860,33 @@ fn check_at_runs_every_check_over_the_system_it_reads() {
             "log-audit",
             "log-journal",
             "log-syslog",
+            "mount-elsewhere",
             "secret-store",
             "smartd-log",
             "watch-mark"
         ]
     );
-    assert_eq!(ids(&marks_at(&places, TARGET).unwrap()), ["watch-mark"]);
+    assert_eq!(ids(&marks_at(&places, TARGET).unwrap()), ["watch-mark", "mount-elsewhere"]);
 }
 
 #[test]
 fn a_clean_system_passes_check_at() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let proc = dir.path().join("proc");
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    for pid in ["self", "1"] {
+        std::fs::create_dir_all(proc.join(pid).join("ns")).unwrap();
+        std::os::unix::fs::symlink("mnt:[4026531841]", proc.join(pid).join("ns/mnt")).unwrap();
+    }
     let passwd = dir.path().join("passwd");
     std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
     let systemctl = dir.path().join("systemctl");
     // No accounting unit is held, and fapolicyd's file is off.
     let script = "#!/bin/sh\ncase \"$1\" in\nlist-units) echo a.mount loaded active x A ;;\n\
-                  *) echo kexec.target static -; echo fapolicyd.service disabled - ;;\nesac\n";
-    std::fs::write(&systemctl, script).unwrap();
-    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+                  *) echo poweroff.target static -; echo fapolicyd.service disabled - ;;\nesac\n";
+    nails_sys::test_support::write_executable(&systemctl, script, 0o755);
     // An accounting file left from before, which nothing writes to now.
     let pacct = dir.path().join("pacct");
     std::fs::write(&pacct, "old").unwrap();
@@ -790,6 +895,19 @@ fn a_clean_system_passes_check_at() {
     let places = Places { proc, passwd, smartd, accounting, systemctl: Some(systemctl) };
     assert!(check_at(&places, TARGET).unwrap().is_empty());
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
+}
+
+#[test]
+fn a_mount_in_the_first_namespace_refuses_only_from_another_namespace() {
+    let entries = nails_sys::mountinfo::parse_mountinfo(
+        b"20 1 8:2 / / rw - ext4 /dev/sda2 rw\n30 20 253:3 / /media/u/data rw - ext4 /dev/dm-3 rw\n",
+    );
+    let refused = judge_elsewhere("mnt:[2]", "mnt:[1]", &entries, VOLUME).unwrap();
+    assert_eq!(refused.id, "mount-elsewhere");
+    assert!(refused.text.contains("/media/u/data"), "{}", refused.text);
+    assert!(judge_elsewhere("mnt:[1]", "mnt:[1]", &entries, VOLUME).is_none());
+    let other = DevNum { major: 253, minor: 9 };
+    assert!(judge_elsewhere("mnt:[2]", "mnt:[1]", &entries, other).is_none());
 }
 
 /// A fake `/proc/<pid>` in `proc` whose leader and tasks have the states
@@ -892,5 +1010,35 @@ fn a_name_from_another_user_is_shown_escaped() {
     for refusal in refused {
         assert!(!refusal.text.contains('\x1b'), "{:?}", refusal.text);
         assert!(refusal.text.contains("\\u{1b}[2Kx"), "{:?}", refusal.text);
+    }
+}
+
+/// Turned off, a logger leaves what it wrote: each fix says so, names it and
+/// says that a deletion is not sure on an SSD.
+#[test]
+fn the_fix_of_each_logger_names_the_records_it_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let refused = check_at(&tripping_system(dir.path()), TARGET).unwrap();
+    for (id, kept) in [
+        ("log-journal", &["sudo rm -r /var/log/journal"][..]),
+        ("log-syslog", &["auth.log", "kern.log", "the others that `check` names"]),
+        ("log-audit", &["sudo rm -r /var/log/audit"]),
+    ] {
+        let text = &refused.iter().find(|refusal| refusal.id == id).expect(id).text;
+        for piece in kept.iter().chain(&["delete what it kept so far", "on an SSD"]) {
+            assert!(text.contains(piece), "{id}: {text}");
+        }
+    }
+}
+
+/// Both looks, before the question and right before the close, ask for the
+/// programs that hold the volume.
+#[test]
+fn both_looks_ask_what_holds_the_volume() {
+    let source = include_str!("pre_entry.rs");
+    for look in ["pub fn marks_at(", "pub fn check_at("] {
+        let body = source.split_once(look).expect(look).1;
+        let body = body.split_once("\n}").expect("its end").0;
+        assert!(body.contains("holders::check(&places.proc, &processes, target.dev)"), "{look}");
     }
 }

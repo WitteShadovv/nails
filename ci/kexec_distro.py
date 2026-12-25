@@ -74,6 +74,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib
+import itertools
 import json
 import mmap
 import os
@@ -91,7 +92,16 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from ci import kexec_decoy
+from ci import kexec_calamares, kexec_decoy
+
+#: Makes the decoy's card one of ifupdown's ``allow-hotplug`` cards, which
+#: Debian's installer writes: ``ifup@<card>.service`` is bound to the device,
+#: and runs ``ifdown`` when that goes.
+HOTPLUG = (
+    "set -e; nic=$(ip -o -4 route show default | awk '{print $5; exit}'); "
+    "printf 'allow-hotplug %s\\niface %s inet manual\\n' $nic $nic "
+    ">> /etc/network/interfaces; systemctl start ifup@$nic.service"
+)
 
 #: Each cell's image, the packages it adds, and what makes it differ:
 #: ``secure_boot`` (OVMF with Microsoft's keys and Secure Boot on, so the
@@ -144,13 +154,19 @@ KNOWN_DENIALS = journal_denials("systemd_oomd_t", "systemd_ssh_issue_t")
 DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
-        "packages": "cryptsetup perl python3-gi",
+        # ifupdown, in every standard Debian but not in its cloud image: its
+        # udev rule runs a script for a network card that goes.
+        "packages": "cryptsetup perl python3-gi ifupdown",
+        "setup": HOTPLUG,
+        "running": "systemctl is-active --quiet 'ifup@*.service'",
         # QEMU's two pvpanic devices: the decoy's kernel binds both, the
         # hidden one neither (its panic would reach the host).
         "pvpanic": True,
         "account_local": True,
         # The decoy's access times around the clone and after the session.
         "atimes": True,
+        "verbs": True,
+        "moved": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
@@ -158,6 +174,15 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": kexec_decoy.PACKAGES,
         "checks": True,
+    },
+    # A decoy installed encrypted as Debian's live images install one
+    # (ci/kexec_calamares.py): /boot inside the LUKS1 root, the key file in
+    # the initramfs and `keyscript=/bin/cat` in crypttab. The whole flow, and
+    # the decoy started again after the session.
+    "kexec-clone-d13-calamares": {
+        "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
+        "packages": "cryptsetup perl python3-gi",
+        "calamares": True,
     },
     # Arch has no stock Hetzner image: its own cloud image is the one place
     # an Arch decoy runs. pacman installs without upgrading (an upgraded
@@ -169,6 +194,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": "cryptsetup perl",
         "arch": True,
         "end": "reboot -f",
+        "moved": True,
     },
     "kexec-clone-arch-kexec": {
         "image": ARCH,
@@ -182,6 +208,12 @@ DISTROS: dict[str, dict[str, object]] = {
         "arch": True,
         "end": "halt -f",
     },
+    # And the end the guide gives, which the cells above do not take.
+    "kexec-clone-arch-deactivate": {
+        "image": ARCH,
+        "packages": "cryptsetup perl",
+        "arch": True,
+    },
     # Fedora's cloud images, SELinux enforcing: the newest image of each
     # release directory. As on Arch, each forced end of the session
     # (reboot, kexec, halt) must still power the machine off.
@@ -194,6 +226,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "end": "reboot -f",
         # On btrfs, with unit files and presets of its own.
         "atimes": True,
+        "moved": True,
     },
     "kexec-clone-f44-kexec": {
         "index": FEDORA.format(44),
@@ -210,6 +243,13 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
         "end": "halt -f",
+    },
+    "kexec-clone-f44-deactivate": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
     },
     "kexec-clone-f45": {
         "index": FEDORA.format(45),
@@ -291,16 +331,20 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
     },
+    # It enters by the daily line of docs/kexec-preview.md. A stock 26.04
+    # loads no AppArmor profile for the line's `unshare`; the log names any.
     "kexec-clone-u2604": {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
+        "daily": True,
     },
     "kexec-clone-u2604-sb": {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
         "secure_boot": True,
+        "end": "emergency",
     },
     # The decoy's kernel is updated after the clone (Ubuntu 24.04's HWE
     # kernel, a newer release), and the decoy restarts into it: in lockdown
@@ -360,6 +404,15 @@ SPEC_KEYS = {
     # Only the checks of ci/kexec_decoy.py run.
     "checks",
     "atimes",
+    # The decoy is installed encrypted, as Calamares does it on Debian.
+    "calamares",
+    # `check`, then the entry, by the page's daily line (:func:`daily_line`).
+    "daily",
+    # The session runs `config` and `verify` too.
+    "verbs",
+    "moved",
+    # What must hold before the ordinary power-off and before the entry.
+    "running",
 }
 
 #: Where the project's desktop test images are published
@@ -446,6 +499,66 @@ PVPANIC_STATE = (
     "if [ -e $d/driver ]; then printf bound,; else printf unbound,; fi; done"
 )
 
+#: What the local network sees of the running system, one ``id-key=value``
+#: line each, on the decoy and in the clone alike.
+IDENTITY = r"""nic=
+for _ in $(seq 90); do
+  nic=$(ip -o route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
+  [ -n "$nic" ] && ip -6 -o addr show dev "$nic" scope link |
+    grep -v tentative | grep -q inet6 && break
+  sleep 1
+done
+echo "id-hostname=$(cat /proc/sys/kernel/hostname)"
+echo "id-static=$(cat /etc/hostname)"
+echo "id-machine=$(cat /etc/machine-id)"
+echo "id-mac=$(cat "/sys/class/net/$nic/address")"
+echo "id-link-local=$(ip -6 -o addr show dev "$nic" scope link | awk '{print $4}')"
+routed() {
+  got=$(ip -6 -o addr show dev "$nic" |
+    grep -vE 'scope link|temporary|tentative' | awk '{print $4}' | sort | paste -sd, -)
+  echo "${got:-none}"
+}
+for _ in $(seq 15); do [ "$(routed)" = none ] || break; sleep 1; done
+echo "id-routed=$(routed)"
+echo "id-client=$({ cat "/run/systemd/netif/leases/$(cat "/sys/class/net/$nic/ifindex")"
+  networkctl --json=short status "$nic"
+  networkctl status --no-pager "$nic"
+  nmcli -f DHCP4 device show "$nic"; } 2>/dev/null |
+  sed -n 's/.*"ClientId[a-z]*": *\(\[[^]]*\]\).*/\1/p; s/^CLIENTID=//p
+    s/.*DHCPv4 Client ID: *//p
+    s/.*dhcp_client_identifier = //p' | head -n 1)"
+"""
+
+#: A decoy that changed after its clone was made: another host name, and
+#: another MAC address, through NetworkManager's profile where it runs, else
+#: on the link itself. Detached, since the link carries this very login.
+MOVED_NAME = "moved-decoy"
+MOVED_MAC = "02:5a:17:c4:09:3e"
+#: QEMU's DHCP server gives a new MAC address the next address, which the
+#: port forward to the guest must follow (:func:`follow`).
+MOVED_ADDRESS = "10.0.2.16"
+MOVE = f"""hostnamectl set-hostname {MOVED_NAME}
+nic=$(ip -o route show default | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -n 1)
+if systemctl is-active -q NetworkManager; then
+  uuid=$(nmcli -g GENERAL.CON-UUID device show "$nic")
+  nmcli connection modify "$uuid" 802-3-ethernet.cloned-mac-address {MOVED_MAC}
+  nmcli connection up "$uuid"
+else
+  # cloud-init's settings may name the card by the address it has now.
+  for file in /etc/systemd/network/*.network; do
+    [ ! -f "$file" ] || sed -i 's/^MACAddress=/PermanentMACAddress=/' "$file"
+  done
+  ip link set dev "$nic" down
+  ip link set dev "$nic" address {MOVED_MAC}
+  ip link set dev "$nic" up
+  if systemctl is-active -q systemd-networkd; then
+    systemctl restart systemd-networkd
+  fi
+fi
+sleep 10
+ip -o addr show dev "$nic" > /dev/ttyS0
+"""
+
 #: What the session of an images run writes, in shapes bulk_extractor reads.
 SESSION_DATA = (
     "hidden-session@session.oracle.example",
@@ -457,6 +570,9 @@ PROBE = (
 # The cell's probe, in the clone only.
 out() { printf '\nPROBE %s\n' "$*" > /dev/ttyS0; }
 [ -e /etc/cell-marker ] || exit 0
+# The session's program as the guide has a person run it: logged in, by sudo,
+# with the password they gave the copy.
+person() { echo 'HIDDEN' | su - op -c "sudo -S -p '' /nails $1"; }
 out begin
 state=$(timeout 600 systemctl is-system-running --wait)
 out state=$state
@@ -493,6 +609,9 @@ out release=$(uname -r)
 out lockdown=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/security/lockdown)
 out apparmor=$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)
 out hostkey=$(sha256sum < /etc/ssh/ssh_host_ed25519_key.pub | cut -c1-16)
+identity() {
+IDENTITY}
+identity | while read -r line; do out "$line"; done
 # netplan's configuration, rendered at boot, brings the copied interface up.
 if [ -n "$(ls /run/systemd/network/*netplan* 2>/dev/null)" ] &&
   timeout 120 /usr/lib/systemd/systemd-networkd-wait-online -o routable; then
@@ -519,6 +638,27 @@ if [ -e /etc/cell-posture ]; then
   fi
 fi
 out endings=$(systemctl is-active nails-endings.service)
+person status > /run/cell-status 2>&1
+out status-exit=$?
+out status-start=$(grep -c "^This session's start " /run/cell-status)
+while read -r line; do out status-line="$line"; done < /run/cell-status
+if [ -e /etc/cell-verbs ]; then
+  person 'config path' > /run/cell-config 2>&1
+  out config-exit=$?
+  person verify > /run/cell-verify 2>&1
+  # 10 and 11 are its findings; anything else is a run that broke off.
+  case $? in 0 | 10 | 11) out verify=ran ;; *) out verify=broke ;; esac
+  tail -n 5 /run/cell-verify | while read -r line; do out verify-line="$line"; done
+  # The start is recorded as finished once a person is logged in. `script`
+  # gives them a terminal: logind counts a login without one as a job's.
+  script -qec "su - op -c 'sleep 90'" /dev/null < /dev/null > /dev/null 2>&1 &
+  for i in $(seq 60); do
+    person status > /run/cell-status 2>&1
+    if grep -q "^This session's start finished " /run/cell-status; then break; fi
+    sleep 1
+  done
+  out status-finished=$(grep -c "^This session's start finished " /run/cell-status)
+fi
 # For the forensic oracle's images: what the session writes on its own disk
 # and the decoy's image must not hold.
 if [ -e /etc/cell-images ]; then
@@ -574,6 +714,12 @@ if [ -e /etc/cell-ending ]; then
     done
     out powerdevil-lock=$lock
     go=$lock
+    # The helper may only be starting when the desktop holds its lock already.
+    # It gives its console up after 5 seconds.
+    for i in $(seq 50); do
+      if [ -e /run/cell-lid-console ]; then break; fi
+      sleep 0.2
+    done
     if [ -e /run/cell-lid-console ]; then
       out kernel-console=yes
     else
@@ -609,14 +755,34 @@ if [ -e /etc/cell-ending ]; then
   sleep 120
   out ending-missed
 fi
-systemctl ENDVERB
-""".replace("DECOY", DECOY_PASSWORD)
+ENDCOMMAND > /run/cell-end 2>&1
+out end-exit=$?
+# The power-off stops this script. One that never came fails the cell.
+sleep 120 && {
+  out end-missed
+  while read -r line; do out end-line="$line"; done < /run/cell-end
+  systemctl poweroff
+}
+""".replace("IDENTITY}", IDENTITY + "}")
+    .replace("DECOY", DECOY_PASSWORD)
     .replace("PVSTATE", PVPANIC_STATE)
     .replace("HIDDEN", HIDDEN_PASSWORD)
     .replace("SESSIONDATA", " ".join(SESSION_DATA))
     .replace("MASKED", POSTURE_MASKED)
     .replace("in TMPFS", "in " + POSTURE_TMPFS)
 )
+
+#: The session's own ends, which a person runs; any other ``end`` is a verb of
+#: systemctl's, which root runs.
+OWN_ENDS = ("deactivate", "emergency")
+
+
+def probe(spec: Mapping[str, object]) -> str:
+    """The probe of the cell ``spec``, which ends the session as it says."""
+    end = str(spec.get("end", "deactivate"))
+    command = f"person {end}" if end in OWN_ENDS else f"systemctl {end}"
+    return PROBE.replace("ENDCOMMAND", command)
+
 
 #: The lid cell's switch: a uinput device with SW_LID, open at its start,
 #: which closes once ``/run/cell-lid-close`` exists (the probe makes it right
@@ -717,6 +883,10 @@ def run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, check=True, text=True, **kw)  # type: ignore[call-overload]
 
 
+#: GRUB's prompt for the passphrase of the partition its files are on.
+GRUB_ASKS = "Enter passphrase for "
+
+
 class VM:
     """One QEMU machine: the decoy disk, the second disk, its serial lines."""
 
@@ -740,6 +910,9 @@ class VM:
         self.vars = work / "OVMF_VARS.fd"
         self.seed = work / "seed.iso"
         self.port = 22200
+        #: What the firmware's console is answered when GRUB asks for the
+        #: passphrase of an encrypted decoy.
+        self.passphrase = ""
         self.lines: list[str] = []
         #: Called with each serial line, in the reader thread.
         self.on_line: list[object] = []
@@ -870,12 +1043,28 @@ class VM:
         or the plain one."""
         return "OVMF_CODE_4M.secboot.fd" if self.secure_boot else "OVMF_CODE_4M.fd"
 
+    def _unlock(self, sock: socket.socket) -> None:
+        """Type the passphrase as a person would: the firmware's serial
+        console drops keys that come at once."""
+        time.sleep(1)
+        for key in self.passphrase + "\r":
+            sock.sendall(key.encode())
+            time.sleep(0.05)
+
     def _read(self, sock: socket.socket) -> None:
         partial = ""
+        asked = False
         with open(self.work / "serial.log", "a", encoding="utf-8") as out:
             while chunk := sock.recv(4096):
                 partial += chunk.decode("utf-8", "replace")
                 *done, partial = partial.split("\n")
+                if done:
+                    asked = False
+                if self.passphrase and not asked and GRUB_ASKS in partial:
+                    asked = True
+                    threading.Thread(
+                        target=self._unlock, args=(sock,), daemon=True
+                    ).start()
                 for line in done:
                     line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).rstrip("\r")
                     self.lines.append(line)
@@ -1034,6 +1223,18 @@ def eject_seed(vm: VM, qmp: Qmp) -> None:
     qmp.call("eject", id="seed", force=True)
     qmp.call("blockdev-close-tray", id="seed")
     vm.must(NO_DISC)
+
+
+def follow(qmp: Qmp, port: int) -> None:
+    """Point the port forward at the address a moved decoy gets."""
+
+    def monitor(line: str) -> str:
+        said = qmp.call("human-monitor-command", **{"command-line": line})
+        return str(said).strip()
+
+    monitor(f"hostfwd_remove n0 tcp:127.0.0.1:{port}")
+    if said := monitor(f"hostfwd_add n0 tcp:127.0.0.1:{port}-{MOVED_ADDRESS}:22"):
+        raise CellFailed(f"the port forward did not follow the decoy: {said}")
 
 
 #: The decoy drive's dirty bitmap: what the guest wrote to the decoy disk
@@ -1207,16 +1408,63 @@ DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
 #: The device :data:`DEVICE_EVENT` names, as the kernel's events show it.
 MARKER = "/devices/virtual/mem/null"
 
+#: What ifupdown's rule for a net device runs: the script, its shell, and what
+#: the unit of an ``allow-hotplug`` card runs when the card goes.
+CARD_READS = ("/ifupdown-hotplug", "/dash", "/ifdown", "/ifup", "/interfaces")
+#: How the log shows one of SELinux's denials.
+AVC = "avc:  denied"
+#: Shows them on the serial console up to the power-off or the kexec, and
+#: makes one: no policy lets a shell's program start in the kernel's domain.
+SHOW_DENIALS = (
+    "systemd-run --quiet --unit=cell-denials --property=DefaultDependencies=no "
+    "/bin/sh -c 'journalctl -f -n 0 -o cat | "
+    f'grep --line-buffered "{AVC}" > /dev/ttyS0\'; sleep 2; '
+    "! runcon system_u:system_r:kernel_t:s0 true 2>/dev/null; sleep 1"
+)
+
+#: What the wait for the entry reads, without its access times: whether it
+#: comes before the kexec is chance.
+READ_LOG = "cat /run/activate.log"
+#: What the decoy logged last, for an entry that ended with the decoy up.
+LOGGED = "journalctl -b -n 80 -o short-monotonic --no-pager"
+#: The kernel's last line of the decoy.
+KEXEC = "kexec_core: Starting new kernel"
+#: Removes the mapping ``data`` with the bare ioctl, as the entry does.
+#: cryptsetup's library marks every removal it asks for, with
+#: ``DM_DISABLE_UDEV`` set too, and the kernel hands the mark on as DM_COOKIE,
+#: for which a rule of the decoy runs dmsetup. An owner who closes the volume
+#: with cryptsetup dates dmsetup and its libraries again if it was open for
+#: more than a day. The entry does not, and neither does a power-off with the
+#: volume still open. Something can still hold the mapping for a moment.
+REMOVE = """import fcntl, struct, time
+DM_DEV_REMOVE = 0xC138FD04
+ask = struct.pack("=10IQ128s136x", 4, 0, 0, 312, 312, 0, 0, 0, 0, 0, 0, b"data")
+with open("/dev/mapper/control", "rb") as control:
+    for again in range(10):
+        try:
+            fcntl.ioctl(control, DM_DEV_REMOVE, ask)
+            break
+        except OSError:
+            if again == 9:
+                raise
+            time.sleep(0.5)
+"""
+CLOSE_AS_ENTRY = f"python3 -I -S -c {shlex.quote(REMOVE)}"
+
 
 class Times:
     """The decoy's access times in a cell marked ``atimes``: around ``init
     --clone``, and after a whole session against an ordinary power-off
     (nix/kexec-tests/py/nails_kexec/atimes.py)."""
 
-    def __init__(self, vm: VM) -> None:
+    def __init__(self, vm: VM, selinux: bool = False, running: str = "") -> None:
         self.vm = vm
+        self.running = running
+        self.selinux = selinux
         self.at = atimes()
         self.wrong: list[str] = []
+        #: The denials of an ordinary power-off.
+        self.usual: set[tuple[str, ...]] = set()
 
     def hold(self) -> None:
         """The plants and the namespace without access times, made again after
@@ -1267,16 +1515,38 @@ class Times:
     def show_devices(self) -> None:
         """Show the kernel's device events on the serial console from here on,
         with their uptimes, up to the power-off or the kexec."""
+        if self.running:
+            self.vm.must(self.running)
         self.vm.must(
             "systemd-run --quiet --unit=cell-shown "
-            "/bin/sh -c 'exec udevadm monitor --kernel > /dev/ttyS0'"
+            "/bin/sh -c 'exec udevadm monitor --kernel --property > /dev/ttyS0'"
         )
         self.vm.must(self.at.quiet(DEVICE_EVENT))
+        if self.selinux:
+            self.vm.must(SHOW_DENIALS)
+
+    def denials(self, name: str, start: int) -> set[tuple[str, ...]]:
+        """SELinux's denials the console showed since its line ``start``, up to
+        the kexec: the hidden system's own come after it and are judged with its
+        probe. The cell's own is one of them, or the list is blind."""
+        if not self.selinux:
+            return set()
+        shown = itertools.takewhile(lambda x: KEXEC not in x, self.vm.lines[start:])
+        lines = [line for line in shown if AVC in line]
+        found: set[tuple[str, ...]] = set()
+        for line in lines:
+            found.add(denial(line) or (line.strip(),))
+        own = {one for one in found if "kernel_t" in one}
+        if not own:
+            self.wrong.append(f"denials of {name}: not known, the list is blind")
+        for line in lines:
+            log(f"denials of {name}: {line.strip()}")
+        return found - own
 
     def log_shown(self, name: str, start: int) -> None:
         """Log the events the console showed since its line ``start``, and the
         kernel's lines of the steps they fall between."""
-        steps = ("KERNEL[", "unmounting filesystem", "Starting new kernel")
+        steps = ("KERNEL[", "DM_COOKIE=", "unmounting filesystem", KEXEC)
         lines = [line.strip() for line in self.vm.lines[start:]]
         told = [line for line in lines if any(step in line for step in steps)]
         if not any(MARKER in line for line in told):
@@ -1324,13 +1594,22 @@ class Times:
         self.wrong += self.at.judge(name, [own], control)
 
     def judge_session(self, cell: str, own: set[str], control: set[str]) -> None:
-        """Judge a whole session. The paths listed as known and unfixed are
-        printed and fail the release, not the cell; any other fails the cell."""
+        """A whole session against an ordinary power-off, which must stamp the
+        same: nothing more, and nothing less. In that power-off systemd-udevd
+        runs to the end, and in the entry the first unit stops it, so a time
+        its stop dates, or a rule it still ran for the card, shows here. The
+        paths listed as known and unfixed are printed and fail the release,
+        not the cell; any other fails the cell."""
         known, rest = harness("known_open").split(cell, own - control)
         for line in harness("known_open").told(cell, known):
             log(line)
         besides = " besides the known open ones" if known else ""
         self.judge(f"a whole session{besides}", rest, control)
+        log(f"access times: a whole session left out {sorted(control - own)}")
+        self.wrong += self.at.missing("a whole session", [own], [control])
+        for name, stamped in (("ordinary power-off", control), ("session", own)):
+            read = sorted(path for path in stamped if path.endswith(CARD_READS))
+            log(f"access times: of a card's rules the {name} read {read}")
 
 
 def access_times(
@@ -1347,7 +1626,8 @@ def access_times(
             "oracle; it proves nothing about them"
         )
         return None
-    return Times(vm)
+    running = str(spec.get("running", ""))
+    return Times(vm, bool(spec.get("fedora")), running)
 
 
 def wait_shutdown(qmp: Qmp, seconds: int) -> None:
@@ -1382,9 +1662,7 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     times.hold()
     times.show_devices()
     begun = times.age()
-    vm.must(times.at.close(MNT, "cryptsetup close data", nixos=False))
-    # What the wait for the entry runs, too.
-    vm.ssh("cat /run/activate.log", timeout=20)
+    vm.must(times.at.close(MNT, CLOSE_AS_ENTRY, nixos=False))
     down = times.at.quiet("sleep 1; systemctl poweroff")
     vm.ssh(f"{down} > /dev/null 2>&1 < /dev/null &", timeout=60)
     wait_shutdown(qmp, 300)
@@ -1393,6 +1671,7 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     stamped = times.on_the_drive(begun)
     log(f"access times: an ordinary power-off changed {sorted(stamped)}")
     times.log_shown("the ordinary power-off", shown)
+    times.usual = times.denials("the ordinary power-off", shown)
     times.wrong += times.at.judge_off(stamped)
     vm.start(clock=ZONE)
     fresh = Qmp(vm.work / "qmp.sock")
@@ -1588,18 +1867,23 @@ def selinux_wrong(
 
 def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     """What a cell wants of the probe beyond :func:`verdict`'s own, by the
-    decoy's ``hostkey`` and running ``release``: the decoy's SSH host key
+    decoy's ``hostkey``, running ``release`` and ``id-`` rows
+    (:data:`IDENTITY`): what the network sees of the decoy as it was when the
+    entry started, always; the decoy's SSH host key
     always (cloud-init does not run again in the copy), lockdown at
     integrity always (every clone boots with ``lockdown=integrity``), AppArmor
     on and the network up on Ubuntu, and under Secure Boot the decoy's own
     kernel."""
     out = {"hostkey": decoy["hostkey"], "lockdown": "integrity", "endings": "active"}
+    out |= {key: value for key, value in decoy.items() if key.startswith("id-")}
     if spec.get("ubuntu"):
         out |= {"apparmor": "Y", "network": "yes"}
     if spec.get("secure_boot"):
         out |= {"release": decoy["release"]}
     if spec.get("account_local"):
         out |= {"local-owner": "root:root:755 root:root:755"}
+    if spec.get("verbs"):
+        out |= {"config-exit": "0", "verify": "ran", "status-finished": "1"}
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     if spec.get("ending") == "chord":
@@ -1648,6 +1932,29 @@ def ending_wrong(
     if KEXEC_ALARM_CLEARED not in screen:
         wrong.append("the ending's power-off did not clear the wake alarm")
     return wrong
+
+
+def moves(spec: Mapping[str, object], images: Path | None) -> bool:
+    """Whether the cell's decoy takes a new name and address (:data:`MOVE`)
+    before the entry. In a run that keeps images for the oracle it does not:
+    ``before`` and ``control`` are made by then, so the scan would find the
+    change in ``after`` alone and take it for the session's. It cannot come
+    before them either, because a restart undoes the address of a card that
+    no profile keeps."""
+    return bool(spec.get("moved")) and not images
+
+
+def decoy_identity(output: str, moved: bool) -> dict[str, str]:
+    """The decoy's ``id-`` rows; a row without a value, or a decoy that did
+    not take the change of its name and address, fails the cell."""
+    rows = dict(re.findall(r"^(id-[a-z-]+)=(.*)$", output, re.M))
+    # networkctl shows some client ids by their form only, without the DUID.
+    whole = not rows.get("id-client", "").endswith("/DUID")
+    if len(rows) != 7 or not all(rows.values()) or not whole:
+        raise CellFailed(f"the decoy's network identity did not read: {rows}")
+    if moved and (rows["id-static"], rows["id-mac"]) != (MOVED_NAME, MOVED_MAC):
+        raise CellFailed(f"the decoy did not take its new name and address: {rows}")
+    return rows
 
 
 def on_screen(memory: Path, words: str) -> bool:
@@ -1724,6 +2031,9 @@ def verdict(
         "hidden-password": "yes",
         "root-dm": "yes",
         "rtc": "LOCAL",
+        # `sudo /nails status`, as the person who logs in runs it.
+        "status-exit": "0",
+        "status-start": "1",
         **(extra or {}),
     }
     wrong = [
@@ -1736,6 +2046,15 @@ def verdict(
         wrong.append(f"zone={zones} (want the decoy's Asia/Tokyo)")
     if "end" not in found:
         wrong.append("no PROBE end")
+    if "end-missed" in found:
+        wrong.append(
+            f"the session's end ended nothing: {found.get('end-exit')} "
+            f"{found.get('end-line')}"
+        )
+    # None where the power-off came first; over 128, its signal ended the
+    # command.
+    if any(code != "0" and int(code or 0) <= 128 for code in found.get("end-exit", [])):
+        wrong.append(f"the session's end failed: end-exit={found['end-exit']}")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
     wrong += [f"not the account's: {path}" for path in found.get("foreign-home", [])]
     return wrong
@@ -2019,6 +2338,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             raise CellFailed("\n".join(wrong))
         qmp.call("quit")
         return
+    if spec.get("calamares"):
+        qmp = install_encrypted(vm, qmp, str(spec.get("data", "12G")))
     if spec.get("fedora"):
         # No sssd (a warning of decoy-persistence) and the IOMMU through
         # grubby.
@@ -2104,7 +2425,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     vm.must(
         f"useradd -m -s /bin/bash op && echo 'op:{DECOY_PASSWORD}' | chpasswd && "
-        "mkdir -p /opt/vendor && touch /opt/vendor/agent"
+        "mkdir -p /opt/vendor && touch /opt/vendor/agent && "
+        "echo 'op ALL=(ALL:ALL) ALL' > /etc/sudoers.d/op && chmod 440 /etc/sudoers.d/op"
     )
     if spec.get("account_local"):
         vm.must(
@@ -2192,7 +2514,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone " + ZONE)
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
-        stdin=PROBE.replace("ENDVERB", str(spec.get("end", "poweroff"))),
+        stdin=probe(spec),
     )
     vm.must(
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
@@ -2201,6 +2523,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; "
         + (f"touch {MNT}/etc/cell-posture; " if spec.get("posture") else "")
+        + (f"touch {MNT}/etc/cell-verbs; " if spec.get("verbs") else "")
         + (
             f"echo {spec['ending']} > {MNT}/etc/cell-ending; "
             if spec.get("ending")
@@ -2241,6 +2564,16 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     }
     if aged:
         qmp, ordinary = ordinary_power_off(vm, qmp, aged)
+    move = moves(spec, images)
+    if move:
+        vm.must("cat > /run/cell-move", stdin=MOVE)
+        vm.ssh("systemd-run --unit=cell-move sh -e /run/cell-move", timeout=60)
+        follow(qmp, vm.port)
+        time.sleep(20)
+        vm.wait_ssh(300)
+        vm.must("! systemctl is-failed -q cell-move")
+    decoy |= decoy_identity(vm.must(IDENTITY, 300), move)
+    log("decoy", json.dumps(decoy))
     eject_seed(vm, qmp)
     # The session window starts at the kernel's kexec line, a notice, which
     # Arch's default console level hides.
@@ -2255,15 +2588,15 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     (work / "check.log").write_text(ready.stdout)
     if ready.returncode != 0:
         raise CellFailed(f"check ended {ready.returncode}: {ready.stdout.strip()}")
+    if spec.get("daily"):
+        daily(vm, work)
     # The session window: cleared from the serial reader the moment the
     # kexec shows, read once the hidden system has powered off (QEMU stays
     # with -no-shutdown), so it cannot be missed.
     opened: list[str] = []
 
     def at_kexec(line: str) -> None:
-        if not opened and (
-            "kexec_core: Starting new kernel" in line or "Linux version" in line
-        ):
+        if not opened and (KEXEC in line or "Linux version" in line):
             clear(qmp)
             opened.append(f"{time.time():.3f} {line.strip()}")
 
@@ -2279,6 +2612,9 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     if aged:
         enter = aged.at.quiet(enter)
+    if spec.get("daily"):
+        entry = f"{daily_command('activate', 'yes' + chr(10))}; echo activate-ended=$?"
+        enter = f"nohup sh -c {shlex.quote(entry)}"
     vm.on_line.append(at_kexec)
     # The ending: the host's time of the probe's ready line, and for the
     # chord the keys, twice 0.5 s apart.
@@ -2307,6 +2643,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
 
     if spec.get("ending"):
         vm.on_line.append(at_ending)
+    crypt_files = vm.must(CRYPT_FILES) if spec.get("calamares") else ""
     store = vm.vars.read_bytes()
     started = len(vm.lines)
     vm.ssh(f"{enter} > /run/activate.log 2>&1 < /dev/null &", timeout=60)
@@ -2326,11 +2663,12 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         if opened:
             continue
         try:
-            done = vm.ssh("cat /run/activate.log", timeout=20)
+            done = vm.ssh(aged.at.quiet(READ_LOG) if aged else READ_LOG, timeout=20)
         except subprocess.TimeoutExpired:
             continue
         if "activate-ended=" in done.stdout:
             (work / "activate.log").write_text(done.stdout)
+            log("the decoy's journal", vm.ssh(LOGGED, timeout=60).stdout)
             raise CellFailed(
                 f"activate ended and the decoy stayed up: {done.stdout.strip()}"
             )
@@ -2352,6 +2690,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     quit_qemu(vm, qmp)
     if aged:
         aged.log_shown("the entry", entered)
+        new = aged.denials("the entry", entered) - aged.usual
+        aged.wrong += [f"the entry caused the denial {one}" for one in sorted(new)]
         aged.judge_session(name, aged.on_the_drive(begun), ordinary)
     if images:
         keep_image(vm, images, "after", whole)
@@ -2380,6 +2720,167 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     if wrong:
         raise CellFailed("; ".join(wrong))
+    if spec.get("calamares"):
+        # And back: the decoy starts as before, its files as it left them.
+        qmp = start_again(vm, clock=ZONE)
+        vm.must(kexec_calamares.INSTALLED)
+        if vm.must(CRYPT_FILES) != crypt_files:
+            raise CellFailed("the decoy's crypttab, key file or /boot changed")
+        settled(vm)
+        power_off(vm, qmp)
+
+
+#: The files the encrypted decoy starts by, by their contents.
+CRYPT_FILES = (
+    "sha256sum /etc/crypttab /etc/fstab /crypto_keyfile.bin "
+    "$(find /boot -xdev -type f | LC_ALL=C sort)"
+)
+
+
+def start_again(vm: VM, clock: str | None = None) -> Qmp:
+    """Start the machine again after QEMU ended, and wait for the decoy."""
+    vm.start(clock)
+    qmp = Qmp(vm.work / "qmp.sock")
+    qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
+    vm.wait_ssh(900)
+    return qmp
+
+
+def install_encrypted(vm: VM, qmp: Qmp, data: str) -> Qmp:
+    """Install the decoy onto the second disk as Calamares does, make that
+    disk the decoy's and give the machine a new, empty second disk."""
+    kexec_calamares.install(vm)
+    power_off(vm, qmp)
+    vm.disk1.replace(vm.disk0)
+    run(["qemu-img", "create", "-q", "-f", "qcow2", str(vm.disk1), data])
+    vm.passphrase = kexec_calamares.PASSPHRASE
+    fresh = start_again(vm)
+    vm.must(kexec_calamares.INSTALLED)
+    return fresh
+
+
+#: The page and the heading above the line that opens the volume each day.
+DAILY_PAGE = Path(__file__).resolve().parents[1] / "docs" / "kexec-preview.md"
+DAILY_HEADING = "### Each day: the line that opens the volume"
+#: The passphrase typed at it, and the script that holds it on the decoy.
+DAILY_PASSPHRASE = "daily-volume-pw-3"
+DAILY = "/run/cell-daily"
+#: Lets the account run sudo without a password. sudo takes the last rule that
+#: fits, so the name sorts after the account's own file.
+DAILY_SUDO = "/etc/sudoers.d/zz-cell-op"
+#: Where the stand-in for the desktop mounts the volume.
+DESKTOP = "/run/cell-desktop"
+
+
+def daily_line(page: str, partition: str, verb: str) -> str:
+    """The first command block under :data:`DAILY_HEADING` of ``page``, as it
+    stands there but for the partition and, for ``check``, the verb."""
+    under = page.split(f"\n{DAILY_HEADING}\n")
+    if len(under) != 2:
+        raise CellFailed(f"the page has {len(under) - 1} headings {DAILY_HEADING!r}")
+    block = re.search(r"^```bash\n(.*?)^```$", under[1].split("\n### ")[0], re.M | re.S)
+    line = block[1] if block else ""
+    if "/dev/sdX2" not in line or line.count("nails activate") != 1:
+        raise CellFailed(f"the page's daily line is not one the cell knows: {line!r}")
+    line = line.replace("/dev/sdX2", partition)
+    return line.replace("nails activate", f"nails {verb}")
+
+
+def daily_command(verb: str, answer: str = "") -> str:
+    """The daily line for ``verb`` from the login shell of the decoy's
+    ordinary account, with the passphrase and ``answer`` on its input."""
+    typed = shlex.quote(f"{DAILY_PASSPHRASE}\n{answer}")
+    script = f"{DAILY}-{verb}"
+    return f'printf %s {typed} | runuser -l op -c "$(cat {script})"'
+
+
+def daily_wrong(output: str, left: str) -> list[str]:
+    """What the daily line with ``check`` gets wrong: its report must be ready
+    and nothing of the volume may be ``left`` open or mounted."""
+    wrong = []
+    if not re.search(r"^Ready: ", output, re.M):
+        wrong.append(f"the daily line's check is not ready: {output.strip()}")
+    if left.strip():
+        wrong.append(f"the daily line left the volume open: {left.strip()}")
+    return wrong
+
+
+def daily_closing(output: str) -> list[str]:
+    """The commands that the daily line prints when it cannot close the
+    volume, which must be loud and name where the volume is mounted."""
+    commands = re.findall(r"^.*: +(sudo .+)$", output, re.M)
+    if "STILL OPEN" not in output or DESKTOP not in output or len(commands) != 2:
+        raise CellFailed(
+            f"the daily line does not say how to close a held volume: {output.strip()}"
+        )
+    return commands
+
+
+def daily_refused(output: str) -> None:
+    """The check of a held volume must refuse it for the desktop's mount."""
+    if not re.search(r"^refused +mount-elsewhere: ", output, re.M):
+        raise CellFailed(
+            f"check does not refuse a volume mounted elsewhere too: {output.strip()}"
+        )
+
+
+def daily_left(vm: VM) -> str:
+    """What of the volume is open or mounted, in any mount namespace."""
+    return vm.ssh(
+        "ls /dev/mapper/data 2>/dev/null; "
+        "grep -l '/dev/mapper/data' /proc/[0-9]*/mountinfo 2>/dev/null"
+    ).stdout
+
+
+def daily_held(vm: VM, work: Path) -> None:
+    """The daily line with ``check`` while the desktop mounts the volume as
+    soon as it is open: the check refuses, the line cannot close the volume,
+    and the commands it prints then do."""
+    vm.must(
+        f"mkdir -p {DESKTOP}; nohup sh -c 'for i in $(seq 1200); do "
+        f"[ -e /dev/mapper/data ] && mount /dev/mapper/data {DESKTOP} && exit; "
+        "sleep 0.1; done' > /dev/null 2>&1 &"
+    )
+    done = vm.ssh(f"{daily_command('check')} 2>&1", timeout=600)
+    (work / "daily-held.log").write_text(done.stdout)
+    log("the daily line with a held volume", done.stdout.strip())
+    daily_refused(done.stdout)
+    for command in daily_closing(done.stdout):
+        vm.must(f"runuser -l op -c {shlex.quote(command)}")
+    if left := daily_left(vm).strip():
+        raise CellFailed(f"the printed commands left the volume open: {left}")
+
+
+def daily(vm: VM, work: Path) -> None:
+    """Close the volume, then run the page's daily line with ``check``, once
+    alone and once with the volume held. The script for the entry stays for
+    the caller."""
+    disk = vm.must("lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'").strip()
+    vm.must(
+        f"set -e; cryptsetup luksAddKey --key-file /root/key {disk} /dev/stdin; "
+        f"echo 'op ALL=(ALL:ALL) NOPASSWD: ALL' > {DAILY_SUDO}; "
+        f"chmod 440 {DAILY_SUDO}; "
+        f"umount {MNT}; cryptsetup close data",
+        stdin=DAILY_PASSPHRASE,
+    )
+    page = DAILY_PAGE.read_text(encoding="utf-8")
+    for verb in ("check", "activate"):
+        vm.must(f"cat > {DAILY}-{verb}", stdin=daily_line(page, disk, verb))
+    vm.must(f"cat {DAILY}-check; sudo --version | head -n 1")
+    confined = vm.ssh(
+        "grep -w unshare /sys/kernel/security/apparmor/profiles; "
+        "sysctl kernel.apparmor_restrict_unprivileged_userns"
+    )
+    log("AppArmor", confined.stdout.strip())
+    done = vm.ssh(f"{daily_command('check')} 2>&1", timeout=600)
+    (work / "daily-check.log").write_text(done.stdout)
+    log("the daily line with check", str(done.returncode), done.stdout.strip())
+    if wrong := daily_wrong(done.stdout, daily_left(vm)):
+        denied = vm.ssh("dmesg | grep -i 'apparmor=.DENIED' | tail -n 20").stdout
+        raise CellFailed(
+            "; ".join([*wrong, f"AppArmor: {denied.strip() or 'nothing'}"])
+        )
+    daily_held(vm, work)
 
 
 def restart(vm: VM, before: str) -> None:

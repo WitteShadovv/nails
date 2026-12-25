@@ -336,10 +336,17 @@ fn refused(envelope: &serde_json::Value) -> Outcome {
 
 /// The page of a verify that answered with `data`.
 fn result_page(data: &VerifyData) -> Page {
+    let weighs = |severity: &Severity| *severity != Severity::Info;
     let attention = data
         .findings
         .iter()
-        .filter(|finding| finding.severity != Severity::Info)
+        .filter(|finding| weighs(&finding.severity))
+        .count();
+    // The verdict counts the examiner's view too.
+    let conclusions = data.examiner.iter().flat_map(|view| &view.groups);
+    let setup = conclusions
+        .flat_map(|group| &group.findings)
+        .filter(|finding| weighs(&finding.severity))
         .count();
     let (heading, description, urgent) = match data.status {
         VerifyStatus::Secure => (
@@ -352,10 +359,14 @@ fn result_page(data: &VerifyData) -> Page {
         ),
         VerifyStatus::Warning => (
             text::POSSIBLE_TRACES,
-            text::possible_traces(attention),
+            text::possible_traces(attention + setup),
             false,
         ),
-        VerifyStatus::Critical => (text::TRACES_FOUND, text::traces_found(attention), true),
+        VerifyStatus::Critical => (
+            text::TRACES_FOUND,
+            text::traces_found(attention + setup),
+            true,
+        ),
     };
     let mut findings = data.findings.clone();
     // The heaviest first: what is a trace, then what may be one, then notes.

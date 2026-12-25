@@ -237,3 +237,140 @@ def judge_control(sent: list[Frame], rounds: dict[str, int]) -> list[str]:
         for name, _, _, _ in NET_PROBES
         if (user, name) not in seen
     ]
+
+
+# --- What a DHCP server and the other hosts of the network see -------------
+
+#: The DHCPv4 options that tell a client apart, by name.
+DHCP_OPTIONS = {
+    12: "hostname",
+    55: "parameter-list",
+    57: "maximum-size",
+    60: "vendor-class",
+    # In networkd's and NetworkManager's form: the IAID, then the DUID.
+    61: "client-id",
+    77: "user-class",
+    81: "fqdn",
+}
+#: The fields of a DHCP message that docs/kexec-preview.md ("The network
+#: identity") names as different where the two systems run other programs,
+#: other versions of them or another kernel, each with why.
+DOCUMENTED = {
+    "options": "another DHCP program sends other options",
+    "parameter-list": "another DHCP program asks for other options",
+    "maximum-size": "another DHCP program",
+    "vendor-class": "another program, version or kernel",
+    "user-class": "another DHCP program",
+}
+DHCP_COOKIE = b"\x63\x82\x53\x63"
+
+
+def from_qemu(raw: bytes) -> bool:
+    """Whether QEMU's user network sent the frame: its gateway, name server
+    and IPv6 router have addresses of these two prefixes, the guest none."""
+    return raw[6:8] in (b"\x52\x55", b"\x52\x56")
+
+
+def dhcp_message(raw: bytes) -> dict[str, str] | None:
+    """What identifies the client in a DHCPv4 message it sent: the message
+    type, the card's address, the options in their order and those of
+    :data:`DHCP_OPTIONS`. ``None`` for any other frame."""
+    frame = parse_frame(0, raw)
+    if (frame.proto, frame.sport, frame.dport) != (UDP, 68, 67):
+        return None
+    at = raw.find(DHCP_COOKIE)
+    if at < 236:
+        return None
+    found = {"chaddr": _mac(raw[at - 236 + 28 : at - 236 + 34])}
+    order: list[str] = []
+    at += 4
+    while at < len(raw) and raw[at] != 255:
+        code = raw[at]
+        if code == 0:
+            at += 1
+            continue
+        if at + 1 >= len(raw) or at + 2 + raw[at + 1] > len(raw):
+            raise ValueError("a DHCP option is cut off")
+        value = raw[at + 2 : at + 2 + raw[at + 1]]
+        at += 2 + raw[at + 1]
+        order.append(str(code))
+        if code == 53:
+            found["type"] = str(value[0])
+        elif code in DHCP_OPTIONS:
+            found[DHCP_OPTIONS[code]] = value.hex()
+    found["options"] = " ".join(order)
+    return found
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What the network saw of one system: the card addresses its frames
+    came from, its IPv6 source addresses, and its last DHCP message of each
+    type."""
+
+    macs: frozenset[str]
+    ipv6: frozenset[str]
+    dhcp: dict[str, dict[str, str]]
+
+
+def seen(raws: Iterable[bytes], mac: str | None = None) -> Seen:
+    """What ``raws``, frames the guest sent, show; with ``mac`` only the
+    frames from that address."""
+    macs, ipv6, dhcp = set(), set(), {}
+    for index, raw in enumerate(raws):
+        frame = parse_frame(index, raw)
+        if not frame.src or (mac is not None and frame.src != mac):
+            continue
+        macs.add(frame.src)
+        if frame.ethertype == ETH_IPV6 and len(raw) >= 54:
+            ipv6.add(str(ipaddress.IPv6Address(raw[22:38])))
+        message = dhcp_message(raw)
+        if message is not None:
+            dhcp[message.get("type", "none")] = message
+    return Seen(frozenset(macs), frozenset(ipv6), dhcp)
+
+
+def seen_apart(decoy: Seen, session: Seen) -> list[str]:
+    """How another host of the network could tell ``session`` from ``decoy``,
+    each difference by its name and, where the docs name it, with their
+    reason. Of the IPv6 sources only the link-local one counts: whether a
+    side sent from its routed or temporary address in its short time here is
+    chance, and the guest's own row compares the routed one. A side that sent
+    no DHCP message, or nothing from a link-local address, fails too: nothing
+    was compared."""
+
+    def local(side: Seen) -> bool:
+        return any(ipaddress.IPv6Address(a).is_link_local for a in side.ipv6)
+
+    wrong = [
+        f"wire: the {name} sent no {what}"
+        for name, side in (("decoy", decoy), ("session", session))
+        for what, there in (("DHCP message", side.dhcp), ("IPv6 frame", local(side)))
+        if not there
+    ]
+    wrong += [
+        f"wire: a frame of the session came from {mac}"
+        for mac in sorted(session.macs - decoy.macs)
+    ]
+    wrong += [
+        f"wire: a frame of the session came from {address}"
+        for address in sorted(session.ipv6 - decoy.ipv6)
+        if ipaddress.IPv6Address(address).is_link_local
+    ]
+    common = sorted(decoy.dhcp.keys() & session.dhcp.keys())
+    if decoy.dhcp and session.dhcp and not common:
+        wrong.append(
+            f"wire: DHCP messages of types {sorted(session.dhcp)} in the session, "
+            f"{sorted(decoy.dhcp)} on the decoy: none to compare"
+        )
+    for kind in common:
+        ours, theirs = decoy.dhcp[kind], session.dhcp[kind]
+        for field in sorted(ours.keys() | theirs.keys()):
+            if ours.get(field) != theirs.get(field):
+                why = DOCUMENTED.get(field)
+                wrong.append(
+                    f"wire: DHCP message type {kind}: {field} is "
+                    f"{theirs.get(field)} in the session, {ours.get(field)} on the "
+                    f"decoy ({f'documented: {why}' if why else 'not documented'})"
+                )
+    return wrong

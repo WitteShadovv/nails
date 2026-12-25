@@ -83,6 +83,23 @@ fn a_set_cancel_stops_at_the_next_checkpoint() {
     assert_eq!(cancel.checkpoint().expect_err("cancelled").id, "cancelled");
 }
 
+/// A run that holds a password ends by itself on each of these, and wipes
+/// it: none may end the process.
+#[test]
+fn a_run_that_holds_a_secret_notes_every_signal_that_would_end_it() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let test =
+        nails_core::test_path!(a_run_that_holds_a_secret_notes_every_signal_that_would_end_it);
+    let _ = nails_core::test_support::Rerun::new(test).run(|| {
+        for signal in [SIGHUP, SIGINT, SIGQUIT, SIGTERM] {
+            let cancel = Cancel::install_for_a_secret().expect("installed");
+            assert!(!cancel.is_set());
+            signal_hook::low_level::raise(signal).expect("raised");
+            assert!(cancel.is_set(), "signal {signal}");
+        }
+    });
+}
+
 #[test]
 fn sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not() {
     for name in ["child_cancels_on_sigint", "child_cancels_on_sigterm"] {
@@ -231,21 +248,24 @@ fn a_link_reads_as_its_target_and_a_missing_one_refuses() {
 }
 
 /// A busctl in `dir` that notes its arguments in `dir/calls` and answers
-/// the list of sessions and the kill settings, or fails with `fails`.
+/// the list of sessions, the kill settings and systemd's version, or fails
+/// with `fails`.
 fn fake_logind(dir: &Path, fails: bool) -> PathBuf {
     let sessions = r#"{"type":"a(susso)","data":[[["3",0,"root","","/s/3"],["7",1000,"ada","seat0","/s/7"]]]}"#;
     let kill = "{\"type\":\"b\",\"data\":true}\n{\"type\":\"as\",\"data\":[]}\n{\"type\":\"as\",\"data\":[\"root\"]}";
     let body = format!(
         "echo \"$*\" >> '{}'\n[ {fails} = false ] || exit 1\n\
          case \"$*\" in\n*ListSessions*) printf '%s\\n' '{sessions}';;\n\
-         *KillUserProcesses*) printf '%s\\n' '{kill}';;\n*) exit 1;;\nesac",
+         *KillUserProcesses*) printf '%s\\n' '{kill}';;\n\
+         *Version*) echo 's \"257.9\"';;\n*) exit 1;;\nesac",
         dir.join("calls").display()
     );
     tool(dir, "busctl", &body)
 }
 
 /// logind is asked of a login's scope only: its user, and its kill
-/// settings. Another unit asks nothing, and no answer is none.
+/// settings, which systemd's version tells how to read. Another unit asks
+/// nothing, and no answer is none.
 #[test]
 fn the_login_is_asked_of_logind_for_a_logins_scope_only() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -254,8 +274,8 @@ fn the_login_is_asked_of_logind_for_a_logins_scope_only() {
     let kill =
         logind::Kill { user_processes: true, only: Vec::new(), exclude: vec!["root".into()] };
     let ada = login_of("0::/user.slice/user-1000.slice/session-7.scope\n", Some(&busctl));
-    assert_eq!(ada, Some(checks::Login { user: "ada".into(), kill }));
-    assert_eq!(calls().lines().count(), 2, "{}", calls());
+    assert_eq!(ada, Some(checks::Login { user: "ada".into(), kill, systemd: Some(257) }));
+    assert_eq!(calls().lines().count(), 3, "{}", calls());
     let root = login_of("0::/user.slice/user-0.slice/session-3.scope\n", Some(&busctl));
     assert_eq!(root.map(|login| login.user).as_deref(), Some("root"));
     assert_eq!(login_of("0::/user.slice/user-0.slice/session-9.scope\n", Some(&busctl)), None);
@@ -476,6 +496,7 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
         busctl,
         systemctl: None,
         guard: None,
+        units: None,
     };
     // The keys stay in this process's locked memory until the load, which
     // takes them: a load of no kernel fails after it.
@@ -510,6 +531,7 @@ fn the_real_machine_looks_at_the_guard_it_started() {
         busctl,
         systemctl: None,
         guard: None,
+        units: None,
     };
     assert!(!machine.guard_alive(), "no guard started");
     let started = std::process::Command::new("/bin/sh")
@@ -725,7 +747,7 @@ fn the_configuration_equals_the_harness_golden_file_for_the_same_inputs() {
         }])
     };
     let stack = stack::read(&sys, read, volume).expect("the stack");
-    let start = (kernel::PROFILE_INIT.to_string(), HOOK);
+    let start = kernel::PROFILE_INIT.to_string();
     let conf = configuration((session, rtc), stack, first, start, lists);
     let written = conf::write(&conf).expect("the configuration");
     let golden = std::fs::read(format!("{FIXTURES}/entry.conf")).expect("the golden file");
@@ -947,11 +969,10 @@ fn the_settings_are_read_whole_and_the_network_mode_judged_before_the_question()
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
     let read = "let settings = settings::read(&text)?;";
-    let fits = "network::fits(settings.network, network::marker_of(root.as_fd(), &start)?";
+    let fits = "network::check(root.as_fd(), settings.network, &start)?";
     assert!(at("let text = volume::settings(root.as_fd())?;") < at(read));
     assert!(at(read) < at("to_accept(&sys, (stack.disk, stack.range.partition), &root)?"));
     assert!(at("pick(&root, locked, wanted, running_kernel)?") < at(fits));
-    assert!(at("if settings.network != settings::Network::None") < at(fits));
     assert!(at(fits) < at("confirm(&decoy"));
     assert!(at(fits) < at("close::close("));
 }
@@ -1292,21 +1313,6 @@ fn the_listing_names_the_decoys_dropped_words() {
     assert!(words::dropped_words(&hidden).iter().all(|w| !w.contains("i8042")));
 }
 
-#[test]
-fn a_waiting_offline_update_is_seen_by_its_link_and_a_bad_root_refuses() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let open = |path: &Path| File::open(path).expect("open");
-    assert!(!update_waiting(open(dir.path()).as_fd()).expect("read"));
-    // The link's target need not exist: the link alone means an update.
-    std::os::unix::fs::symlink("/var/cache/none", dir.path().join(SYSTEM_UPDATE)).expect("link");
-    assert!(update_waiting(open(dir.path()).as_fd()).expect("read"));
-    let file = dir.path().join("file");
-    std::fs::write(&file, b"").expect("file");
-    let refusal = update_waiting(open(&file).as_fd()).expect_err("no directory");
-    assert_eq!(refusal.id, "unreadable");
-    assert!(!UPDATE_NOTE.to_lowercase().contains("other system"));
-}
-
 /// Real mounts in a user and mount namespace (the kernel lane).
 mod kernel_tests {
     use super::*;
@@ -1327,7 +1333,8 @@ mod kernel_tests {
             };
             // Writable, the attempt is taken.
             let root = File::open(volume.path()).expect("open the volume");
-            write_attempt(root.as_fd(), &key).expect("a writable volume takes the attempt");
+            journal::write_attempt(root.as_fd(), &key)
+                .expect("a writable volume takes the attempt");
             drop(root);
             nix::mount::mount(
                 None::<&str>,
@@ -1338,8 +1345,8 @@ mod kernel_tests {
             )
             .expect("remount the volume read-only");
             let root = File::open(volume.path()).expect("open the volume");
-            let refusal = write_attempt(root.as_fd(), &key).unwrap_err();
-            assert_eq!(refusal.id, "unreadable", "{}", refusal.text);
+            let refusal = journal::write_attempt(root.as_fd(), &key).unwrap_err();
+            assert_eq!(refusal.id, "journal-write", "{}", refusal.text);
             assert!(refusal.text.contains("entry journal"), "{}", refusal.text);
             // Nothing was added to the journal.
             let (past, _) = journal::read(root.as_fd()).expect("read the journal");
@@ -1364,6 +1371,16 @@ fn the_window_before_the_entry_is_judged_in_the_checks_and_the_marks_again_befor
     let marks = at("pre_entry::marks(target)?");
     assert!(at("confirm(&decoy") < marks, "the marks again after the question");
     assert!(marks < at("close::close("), "and before the close");
+}
+
+/// A close that fails takes the attempt back, which was made before it.
+#[test]
+fn a_close_that_fails_takes_the_attempt_back() {
+    let body = include_str!("activate.rs").split_once("\nfn enter(").expect("enter").1;
+    let line = body.lines().find(|line| line.contains("close::close(")).expect("the close");
+    assert!(line.contains(".map_err(|e| journal::take_back(&volume, e))?;"), "{line}");
+    let at = |piece: &str| body.find(piece).unwrap_or_else(|| panic!("no {piece}"));
+    assert!(at("write_attempt(root.as_fd(), &key)?") < at("close::close("));
 }
 
 /// The copy of the mounts every read before the close goes through holds the

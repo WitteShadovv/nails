@@ -12,14 +12,12 @@ use super::*;
 use crate::filesystem::MountEntry;
 use nails_base::crypttab::parse_crypttab;
 use nails_base::fstab::{FstabEntry, is_network_type, parse_fstab, spec_device};
+use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_base::next_step::shell_word;
 use std::ffi::OsStr;
 
 /// The decoy's table of the filesystems it mounts.
 const FSTAB_FILE: &str = "/etc/fstab";
-
-/// The decoy's table of the encrypted volumes it opens.
-const CRYPTTAB_FILE: &str = "/etc/crypttab";
 
 /// Why a place of the decoy that does not resolve inside the root is listed:
 /// nothing is looked up through it on the machine running verify.
@@ -242,7 +240,7 @@ impl<F: Filesystem> Verifier<F> {
     /// How to mount what `entry` mounts on `place` without writing to the
     /// decoy's disk. A file of the image is attached to a read-only loop
     /// device first, and a mapping that is not open here is opened read-only
-    /// first, as the decoy's `/etc/crypttab` opens it: the kernel keeps
+    /// first, as the decoy's crypttab opens it: the kernel keeps
     /// either device read-only, and it is mounted with the option that skips
     /// its filesystem's journal replay. A device that is mounted already has
     /// its journal behind it: a second mount shares that filesystem,
@@ -346,20 +344,31 @@ impl<F: Filesystem> Verifier<F> {
     }
 
     /// How to open the mapping `name` read-only, from the source and as the
-    /// decoy's `/etc/crypttab` opens it ([`opening`]), and then run `mount`
-    /// with `mounting` (its options, the device and the mount point). What
+    /// decoy's crypttab, or the one for its initramfs, opens it
+    /// ([`opening`]), and then run `mount` with `mounting` (its options, the device and the mount point). What
     /// the line opens it with that no option carries over is named after the
     /// command.
     fn how_to_open(&self, name: &str, mounting: &str) -> String {
-        let volume = self
-            .read_in_image(Path::new(CRYPTTAB_FILE))
-            .ok()
-            .and_then(|text| {
-                parse_crypttab(&text)
-                    .into_iter()
-                    .find(|volume| volume.name == name)
+        // The initramfs opens its volumes first, so its line counts where both
+        // crypttabs have one.
+        let volume = CRYPTTABS.iter().rev().find_map(|file| {
+            let text = self.read_in_image(Path::new(file)).ok()?;
+            let mut volumes = parse_crypttab(&text).into_iter();
+            Some((file, volumes.find(|volume| volume.name == name)?))
+        });
+        let Some((file, volume)) = volume else {
+            // No `cryptsetup open` opens a mapping of these tables.
+            let table = TABLES.iter().find(|file| {
+                self.read_in_image(Path::new(file)).is_ok_and(|text| {
+                    table_lines(&text).any(|line| line.split_whitespace().next() == Some(name))
+                })
             });
-        let Some(volume) = volume else {
+            if let Some(file) = table {
+                return format!(
+                    "Its device is a mapping of the decoy's {file} that is not open here. NAILS \
+                     gives no command to open it"
+                );
+            }
             return format!(
                 "Its device is a mapping that is not open here: {}, where <source> is the \
                  encrypted device or file that holds it",
@@ -369,7 +378,7 @@ impl<F: Filesystem> Verifier<F> {
         let opening = opening(&volume, |path| self.here(path));
         let source = self.here(&volume.source);
         let mut how = format!(
-            "Its device is a mapping of the decoy's /etc/crypttab that is not open here: {}",
+            "Its device is a mapping of the decoy's {file} that is not open here: {}",
             open_and_mount(
                 &opening.options,
                 source.as_deref().unwrap_or("<source>"),
@@ -393,7 +402,7 @@ impl<F: Filesystem> Verifier<F> {
         how
     }
 
-    /// Where a device or file that the decoy's `/etc/crypttab` names lies
+    /// Where a device or file that the decoy's crypttab names lies
     /// here, shell-quoted: a device node (a `UUID=` and its like by udev's
     /// link) as it is, a file of the image resolved inside the root. `None`
     /// for a file that does not resolve there.

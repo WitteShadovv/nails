@@ -16,8 +16,13 @@ Two boots of the decoy, each under a window over every writable drive:
    decoy's own power-off, not judged.
 2. The session, from the first boot's drives: ``activate`` as the flow cells
    run it, and in the hidden system the rows of the installed system: it is
-   the one ``init`` named. The strict phase (from the decoy's last userspace
-   instant) is judged by the strict verdict, with the canary scan. The flow
+   the one ``init`` named, and the network sees the decoy (host name,
+   machine-id, DHCP client id, link-local address and a MAC address that is
+   not the card's own). QEMU's record of the network then says the same from
+   outside: every frame of the session comes from the decoy's card and IPv6
+   addresses, and its DHCP messages are the decoy's, option by option. The
+   strict phase (from the decoy's last userspace instant) is judged by the
+   strict verdict, with the canary scan. The flow
    cells judge ``activate``'s own ``decoy-down`` phase against a control;
    this cell does not repeat that.
 
@@ -41,7 +46,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import atimes, bitmaps, flow, verdict
+from . import atimes, bitmaps, flow, verdict, wire
 from .layout import load as load_layout
 
 #: The phases of the setup boot after the decoy's own.
@@ -83,6 +88,56 @@ LAYOUT_ROWS = (
 GROUPS = "dumpe2fs /dev/disk/by-label/decoy 2>/dev/null | grep -E '^Group |free inodes'"
 #: A file made just before the setup window, to list what changed after it.
 STAMP = "/root/kexec-init-stamp"
+#: The address the decoy's card has when the entry starts, as a decoy that
+#: randomises it has one: not the card's own.
+DECOY_MAC = "02:5a:17:c4:09:3e"
+#: The wired card's name.
+NIC = "nic=$(basename /sys/bus/pci/drivers/e1000e/*/net/*)"
+#: The card's lasting IPv6 addresses beyond the link, once a router had 15
+#: seconds to give one; ``none`` without one. A temporary address is another
+#: at every start.
+ROUTED = """routed() {
+  got=$(ip -6 -o addr show dev "$nic" |
+    grep -vE 'scope link|temporary|tentative' | awk '{print $4}' | sort | paste -sd, -)
+  echo "${got:-none}"
+}
+for _ in $(seq 15); do [ "$(routed)" = none ] || break; sleep 1; done"""
+#: What the local network sees of the running system, one ``key=value`` line
+#: each. The DHCP client id holds the DUID, and the link-local address is the
+#: stable-privacy one, made from the machine-id.
+IDENTITY = rf"""{NIC}
+for _ in $(seq 90); do
+  networkctl status --no-pager "$nic" | grep -q 'DHCPv4 Client ID' &&
+    ip -6 -o addr show dev "$nic" scope link | grep -v tentative | grep -q inet6 &&
+    break
+  sleep 1
+done
+{ROUTED}
+echo "hostname=$(cat /proc/sys/kernel/hostname)"
+echo "static-hostname=$(cat /etc/hostname)"
+echo "machine-id=$(cat /etc/machine-id)"
+echo "mac=$(cat "/sys/class/net/$nic/address")"
+echo "ipv6=$(ip -6 -o addr show dev "$nic" scope link | awk '{{print $4}}')"
+echo "ipv6-routed=$(routed)"
+index=$(cat "/sys/class/net/$nic/ifindex")
+echo "dhcp-client=$({{ cat "/run/systemd/netif/leases/$index"
+  networkctl --json=short status "$nic"
+  networkctl status --no-pager "$nic"; }} 2>/dev/null |
+  sed -n 's/.*"ClientId[a-z]*": *\(\[[^]]*\]\).*/\1/p; s/^CLIENTID=//p
+    s/.*DHCPv4 Client ID: *//p' | head -n 1)"
+"""
+#: Settings of networkd's unit for one restart.
+FORGET = "/run/systemd/system/systemd-networkd.service.d"
+#: The keys of ``IDENTITY``.
+IDENTITY_KEYS = (
+    "hostname",
+    "static-hostname",
+    "machine-id",
+    "mac",
+    "ipv6",
+    "ipv6-routed",
+    "dhcp-client",
+)
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -164,6 +219,48 @@ def beyond_idle(setup: set[str], idle: set[str]) -> list[str]:
     return []
 
 
+def identity(output: str) -> dict[str, str]:
+    """The ``key=value`` lines ``IDENTITY`` prints."""
+    return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+
+
+def identity_wrong(decoy: dict[str, str], session: dict[str, str]) -> list[str]:
+    """Where the network sees the session as another machine than the decoy;
+    a value the decoy itself did not give fails too."""
+    wrong = [
+        f"identity: the decoy gave no {key}"
+        for key in IDENTITY_KEYS
+        if not decoy.get(key)
+    ]
+    # networkctl shows some client ids by their form only.
+    if decoy.get("dhcp-client", "").endswith("/DUID"):
+        wrong.append("identity: the decoy's DHCP client id does not show the DUID")
+    wrong += [
+        f"identity: {key} is {session.get(key)!r} in the session, "
+        f"{decoy[key]!r} on the decoy"
+        for key in IDENTITY_KEYS
+        if decoy.get(key) and session.get(key) != decoy[key]
+    ]
+    return wrong
+
+
+def on_the_wire(
+    frames: list[bytes], before: int, log: Callable[[str], None]
+) -> list[str]:
+    """What tells the session from the decoy for the other hosts of the
+    network, by QEMU's record of its frames: the first ``before`` are the
+    decoy's boot, of which those from its last address count, the rest the
+    session's, which all count. Both run the same programs here, so a
+    difference the docs name fails like any other."""
+    decoy = wire.seen(
+        (raw for raw in frames[:before] if not wire.from_qemu(raw)), DECOY_MAC
+    )
+    session = wire.seen(raw for raw in frames[before:] if not wire.from_qemu(raw))
+    for name, side in (("decoy", decoy), ("session", session)):
+        log(f"{bitmaps.MARK}: init: the network saw of the {name}: {side}")
+    return wire.seen_apart(decoy, session)
+
+
 def strict_only(reads: bitmaps.Reads) -> bitmaps.Reads:
     """The window's reads with the strict phase alone, for the strict
     verdict of a run whose earlier phases are judged elsewhere."""
@@ -220,7 +317,6 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # the decoy's images and the volume above leave none.
         "! pgrep -x ext4lazyinit",
         f"{GROUPS} >/dev/null",
-        f"touch {STAMP}",
         "sync",
     )
 
@@ -300,6 +396,8 @@ def setup(
     failures: list[str] = []
     _prepare(machine, layout, init)
     failures += decoy_flake(machine, init)
+    # After the flake's own setup, or the list of changed files below names it.
+    machine.succeed(f"touch {STAMP}", "sync")
     before = machine.succeed(GROUPS).splitlines()
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
@@ -364,7 +462,7 @@ def setup(
     log(f"{said} changed on the decoy's root since the setup began: {changed!r}")
     # In the phase no one judges: init once more on the aged decoy.
     lines = shlex.quote(answers(HIDDEN_PASSWORD))
-    again = f"printf %s {lines} | {atimes.watched(f'{PROGRAM} init {SOURCE}')}"
+    again = f"printf %s {lines} | {atimes.aged(f'{PROGRAM} init {SOURCE}')}"
     failures += atimes.scan(
         machine,
         flow._detached,
@@ -405,15 +503,34 @@ def session(
     layout = load_layout(Path(inputs.layout))
     failures: list[str] = []
     token = f"kexec-canary-{secrets.token_hex(16)}"
-    boot = flow._boot(create_machine, inputs, work, "session", log, after=after)
+    dump = work / "session.pcap"
+    boot = flow._boot(
+        create_machine, inputs, work, "session", log, after=after, dump=dump
+    )
     machine = boot.machine
+    before = None
     try:
         flow._open(machine, layout)
         machine.succeed(
             f"printf {flow._settings(inputs.stack)} > {flow.MNT}/etc/nails/kexec.conf",
+            f"{NIC}; ip link set dev $nic down && "
+            f"ip link set dev $nic address {DECOY_MAC} && ip link set dev $nic up",
+            # networkd starts anew, as at the decoy's next boot, so the
+            # network sees its whole exchange from this address.
+            # It forgets its leases within one restart: a stop, a removal and
+            # a start leave gaps in which its sockets wake it again.
+            f"mkdir -p {FORGET} && printf '[Service]\\nExecStartPre=+%s -rf %s %s\\n' "
+            "/run/current-system/sw/bin/rm /run/systemd/netif/leases "
+            f"/run/systemd/netif/links > {FORGET}/forget.conf && "
+            "systemctl daemon-reload && systemctl restart systemd-networkd.service && "
+            f"rm -r {FORGET} && systemctl daemon-reload",
             "sync",
         )
         failures += references(machine, init)
+        decoy = identity(machine.succeed(IDENTITY))
+        log(f"{bitmaps.MARK}: init: the decoy on the network: {decoy}")
+        if decoy.get("mac") != DECOY_MAC:
+            failures.append(f"identity: the decoy's card has {decoy.get('mac')}")
         # The readiness report first, as the guide says: it must say ready.
         status, report = machine.execute(f"{flow._scoped(f'{PROGRAM} check')} 2>&1")
         log(f"kexec init: check ended {status}:\n{report}")
@@ -425,9 +542,28 @@ def session(
             "</dev/null >/dev/ttyS0 2>&1 &"
         )
         flow._at_hold(boot, verdict.STRICT_PHASE)
+        # The decoy sends nothing more: its card is let go before the hold.
+        before = len(list(wire.read_pcap(dump)))
         machine.connected = False
         machine.connect()
         machine.wait_for_unit("multi-user.target")
+        flow.documented_status(machine, log)
+        seen = identity(machine.succeed(IDENTITY))
+        log(f"{bitmaps.MARK}: init: the session on the network: {seen}")
+        failures += identity_wrong(decoy, seen)
+        # Unjudged, for whoever reads a failure.
+        state = machine.succeed(
+            "systemctl --failed --no-legend --plain; "
+            "stat -c '%a %U %z %n' / /var /var/lib{,/*,/systemd/*} 2>&1 || true; "
+            # timesyncd and networkctl were refused these two.
+            "namei -l /var/lib/systemd/timesync/clock /var/lib/systemd/network 2>&1 "
+            "|| true; "
+            "systemctl show -p Id,User,DynamicUser,StateDirectory,ExecMainStatus "
+            "systemd-timesyncd systemd-networkd "
+            "systemd-networkd-persistent-storage 2>&1 || true; "
+            "journalctl -b --no-pager -g 'Permission denied' 2>&1 || true"
+        )
+        log(f"{bitmaps.MARK}: init: failed units, and the state folders: {state!r}")
         failures += rows(machine, init)
         machine.succeed(
             "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
@@ -446,6 +582,8 @@ def session(
     reads = boot.window.finish(boot.qmp)
     flow._quit(boot)
     boot.window.closed()
+    if before is not None:
+        failures += on_the_wire(list(wire.read_pcap(dump)), before, log)
     canaries = flow._scan(inputs, boot, (token,), work)
     expect = verdict.Expect(flow.DISK, layout.data_area(flow.DISK, inputs.stack))
     return failures, verdict.judge(strict_only(reads), expect, canaries=canaries)

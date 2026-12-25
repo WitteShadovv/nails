@@ -6,7 +6,7 @@
 //! ```text
 //! activate [--kernel <release>]
 //! activate --cancel
-//! check
+//! check [--kernel <release>]
 //! deactivate
 //! emergency
 //! status
@@ -17,8 +17,9 @@
 //! init --clone [--with <directory>]...
 //! ```
 //!
-//! `guard` is the guard's own verb, which `activate` starts, and `refence`
-//! the session udev's ([`crate::media`]).
+//! `guard` is the guard's own verb, which `activate` starts, `let-go` that of
+//! the unit it has systemd start ([`crate::handover`]), and `refence` the
+//! session udev's ([`crate::media`]).
 
 use std::ffi::OsString;
 
@@ -29,8 +30,9 @@ pub enum Verb {
     Activate { kernel: Option<String> },
     /// Unload a kernel left loaded, and power off: it may hold the keys.
     Cancel,
-    /// The readiness report: `activate`'s checks, without entering.
-    Check,
+    /// The readiness report: `activate`'s checks, without entering, for the
+    /// kernel release `--kernel` names.
+    Check { kernel: Option<String> },
     /// Power off through systemd.
     Deactivate,
     /// Power off at once.
@@ -40,6 +42,9 @@ pub enum Verb {
     Listen,
     /// The guard.
     Guard,
+    /// The unit's program that lets the network functions go: `activate`'s
+    /// process number and its `systemctl`.
+    LetGo { entry: String, systemctl: String },
     /// Show the last entry and whether a kernel is loaded.
     Status,
     /// In a session: list the disks ([`crate::media`]).
@@ -57,7 +62,7 @@ pub enum Verb {
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check [--kernel <release>] | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
 
 /// The options of `nails` that take the next argument as their value.
 const VALUE_OPTIONS: [&str; 3] = ["-c", "--config", "--color"];
@@ -117,7 +122,7 @@ fn unfinished(args: &[OsString]) -> Option<&'static str> {
         ["init", "--clone", .., "--with"] => {
             Some("`--with` needs a directory: /opt, /usr/local or /var/lib/sss")
         }
-        ["activate", "--kernel"] => {
+        ["activate" | "check", "--kernel"] => {
             Some("`--kernel` needs a kernel release of the volume's system, such as 6.18.2")
         }
         ["unfence"] => {
@@ -167,11 +172,17 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
             Some(Verb::Activate { kernel: Some((*release).to_string()) })
         }
         ["activate", "--cancel"] => Some(Verb::Cancel),
-        ["check"] => Some(Verb::Check),
+        ["check"] => Some(Verb::Check { kernel: None }),
+        ["check", "--kernel", release] if !release.is_empty() && !release.starts_with('-') => {
+            Some(Verb::Check { kernel: Some((*release).to_string()) })
+        }
         ["deactivate"] => Some(Verb::Deactivate),
         ["emergency"] => Some(Verb::Emergency),
         ["listen"] => Some(Verb::Listen),
         ["guard"] => Some(Verb::Guard),
+        [crate::handover::VERB, entry, systemctl] => {
+            Some(Verb::LetGo { entry: (*entry).into(), systemctl: (*systemctl).into() })
+        }
         ["status"] => Some(Verb::Status),
         ["init", "--clone", rest @ ..] => {
             let mut with = Vec::new();

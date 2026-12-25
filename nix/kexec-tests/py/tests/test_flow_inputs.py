@@ -11,6 +11,31 @@ from nails_kexec import flow
 from nails_kexec.flow import Inputs
 
 
+class DocumentedStatusTest(unittest.TestCase):
+    def judge(self, ended: int, said: str) -> list[str]:
+        ran: list[str] = []
+
+        class Session:
+            def execute(self, command: str, timeout: int) -> tuple[int, str]:
+                ran.append(command)
+                return ended, said
+
+        flow.documented_status(Session(), lambda _: None)
+        return ran
+
+    def test_the_command_runs_as_the_guide_writes_it(self) -> None:
+        said = "This session's start is not recorded as finished yet.\n"
+        self.assertEqual(self.judge(0, said), ["sudo /nails status 2>&1"])
+
+    def test_a_failure_or_a_silent_status_is_red(self) -> None:
+        for ended, said in [
+            (1, "This session's start finished.\nrefused (volume-mount)"),
+            (0, "network: tor"),
+        ]:
+            with self.assertRaises(flow.FlowError):
+                self.judge(ended, said)
+
+
 class InputsTest(unittest.TestCase):
     def test_every_flag_lands_in_its_own_field(self) -> None:
         flags = ("traffic", "session", "off", "nvme", "expiry")
@@ -229,3 +254,72 @@ class UsbStopTest(unittest.TestCase):
         )
         self.assertIn("scsi_req_parsed", command)
         self.assertNotIn(flow.SATA_DECOY, command)
+
+
+class Decoy:
+    """A machine whose entry prints ``said`` and ends with ``ended``, and
+    which keeps the mounts the test makes."""
+
+    def __init__(self, said: str, ended: int = 1, units: str = "dmar0\n") -> None:
+        self.said, self.ended, self.units = said, ended, units
+        self.hidden = False
+        self.entries: list[tuple[str, bool]] = []
+
+    def log(self, _: str) -> None:
+        pass
+
+    def execute(self, command: str) -> tuple[int, str]:
+        if "activate" not in command:
+            return 0, ""
+        self.entries.append((command, self.hidden))
+        if self.ended < 0:
+            raise TimeoutError(command)
+        return self.ended, self.said
+
+    def succeed(self, command: str) -> str:
+        if command == "mount -t tmpfs none /sys/class/iommu":
+            self.hidden = True
+        elif command == "umount /sys/class/iommu":
+            self.hidden = False
+        elif command == "ls -A /sys/class/iommu":
+            return "" if self.hidden else self.units
+        elif command == "cat /sys/kernel/kexec_loaded":
+            return "0\n"
+        else:
+            raise AssertionError(command)
+        return ""
+
+
+class RefusedEntries(unittest.TestCase):
+    def test_the_iommu_is_hidden_from_the_entry_only(self) -> None:
+        decoy = Decoy("no unit (iommu-off)")
+        self.assertEqual(flow._no_iommu(decoy), [])
+        self.assertFalse(decoy.hidden)
+        [(command, hidden)] = decoy.entries
+        self.assertTrue(hidden)
+        # In the machine's own namespace: another one is refused before.
+        self.assertNotIn("unshare", command)
+
+    def test_the_iommu_comes_back_when_the_entry_breaks_off(self) -> None:
+        decoy = Decoy("", ended=-1)
+        with self.assertRaises(TimeoutError):
+            flow._no_iommu(decoy)
+        self.assertFalse(decoy.hidden)
+
+    def test_an_iommu_that_stays_away_fails_the_step(self) -> None:
+        [failure] = flow._no_iommu(Decoy("(iommu-off)", units=""))
+        self.assertIn("no IOMMU is back", failure)
+
+    def test_another_refusal_does_not_count(self) -> None:
+        [failure] = flow._no_iommu(Decoy("(mount-elsewhere)"))
+        self.assertIn("(mount-elsewhere)", failure)
+        [failure] = flow._elsewhere(Decoy("(iommu-off)"))
+        self.assertIn("(iommu-off)", failure)
+        self.assertEqual(len(flow._elsewhere(Decoy("(mount-elsewhere)", ended=0))), 1)
+
+    def test_the_entry_runs_in_a_namespace_of_its_own(self) -> None:
+        decoy = Decoy("(mount-elsewhere)")
+        self.assertEqual(flow._elsewhere(decoy), [])
+        [(command, hidden)] = decoy.entries
+        self.assertIn(f"unshare -m {flow.ACTIVATE}", command)
+        self.assertFalse(hidden)

@@ -69,25 +69,15 @@ fn config_path_without_override_is_binary_relative() {
 
 #[test]
 fn config_show_annotates_sources_in_toml_and_json() {
-    let file = write_config("minimum_space_mb = 750\n");
+    let file = write_config("[window]\nemergency = \"reboot\"\n");
     let path = file.path().to_str().unwrap();
 
     nails()
-        .args([
-            "--config",
-            path,
-            "config",
-            "show",
-            "--nixos-flake",
-            "/mnt/data/nixos#my-host",
-        ])
+        .args(["--config", path, "config", "show"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("minimum_space_mb = 750  # file"))
-        .stdout(predicate::str::contains("# cli"))
-        .stdout(predicate::str::contains(
-            "show_opsec_reminders = true  # default",
-        ))
+        .stdout(predicate::str::contains("# window: file"))
+        .stdout(predicate::str::contains("# session_mounts: default"))
         .stdout(predicate::str::contains("# derived"));
 
     let output = nails()
@@ -98,8 +88,8 @@ fn config_show_annotates_sources_in_toml_and_json() {
     let value = stdout_json(&output);
     // The effective configuration is the envelope's `data`.
     assert_eq!(value["data"]["exists"], true);
-    assert_eq!(value["data"]["config"]["minimum_space_mb"], 750);
-    assert_eq!(value["data"]["sources"]["minimum_space_mb"], "file");
+    assert_eq!(value["data"]["config"]["window"]["emergency"], "reboot");
+    assert_eq!(value["data"]["sources"]["window.emergency"], "file");
     assert_eq!(value["data"]["sources"]["hidden_volume_root"], "derived");
 }
 
@@ -128,7 +118,7 @@ fn config_validate_accepts_good_and_rejects_bad_files() {
         .success()
         .stdout(format!("{good_path}: valid\n"));
 
-    let bad = write_config("[backend_watch]\nenable = false\n");
+    let bad = write_config("[session_mounts]\nread_onli = false\n");
     nails()
         .args(["config", "validate", bad.path().to_str().unwrap()])
         .assert()
@@ -136,7 +126,7 @@ fn config_validate_accepts_good_and_rejects_bad_files() {
         .stdout("")
         .stderr(predicate::str::contains("line 2, column 1"))
         .stderr(predicate::str::contains(
-            "unknown key `enable` (did you mean `enabled`?)",
+            "unknown key `read_onli` (did you mean `read_only`?)",
         ));
 
     let output = nails()
@@ -156,9 +146,30 @@ fn config_validate_accepts_good_and_rejects_bad_files() {
     );
 }
 
+/// A file of an older release: every command that reads it runs, and says
+/// on stderr which keys nothing reads any more.
+#[test]
+fn a_file_with_retired_keys_warns_and_blocks_nothing() {
+    let file = write_config("minimum_space_mb = 750\n[persona]\nmode = \"fresh-home\"\n");
+    let path = file.path().to_str().unwrap();
+    for command in [["config", "show"], ["config", "validate"]] {
+        nails()
+            .args(["--config", path])
+            .args(command)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(
+                "nothing reads `persona.mode`, `minimum_space_mb` any more",
+            ))
+            .stderr(predicate::str::contains(format!(
+                "config unset --config {path} persona.mode minimum_space_mb`",
+            )));
+    }
+}
+
 #[test]
 fn config_validate_uses_the_resolved_file_by_default() {
-    let bad = write_config("nixos_flak = \"/x#y\"\n");
+    let bad = write_config("log_pth = \"/x\"\n");
     nails()
         .args([
             "--config",
@@ -168,7 +179,7 @@ fn config_validate_uses_the_resolved_file_by_default() {
         ])
         .assert()
         .code(3)
-        .stderr(predicate::str::contains("did you mean `nixos_flake`?"));
+        .stderr(predicate::str::contains("did you mean `log_path`?"));
 }
 
 /// A configuration path that is not valid UTF-8 still gives one envelope per
@@ -232,7 +243,7 @@ fn a_config_path_that_is_not_utf8_gives_one_envelope() {
 
 #[test]
 fn config_show_exits_3_on_unknown_key() {
-    let bad = write_config("hidden_volume_root = \"/mnt/hv\"\nnixos_flak = \"x\"\n");
+    let bad = write_config("hidden_volume_root = \"/mnt/hv\"\nlog_pth = \"x\"\n");
 
     nails()
         .args(["--config", bad.path().to_str().unwrap(), "config", "show"])
@@ -240,7 +251,7 @@ fn config_show_exits_3_on_unknown_key() {
         .code(3)
         .stdout("")
         .stderr(predicate::str::contains(
-            "unknown key `nixos_flak` (did you mean `nixos_flake`?)",
+            "unknown key `log_pth` (did you mean `log_path`?)",
         ))
         .stderr(predicate::str::contains("TEST SAFETY GUARD").not());
 }
@@ -295,7 +306,7 @@ fn unknown_nested_key_fixture_is_refused_with_a_hint() {
         .args(["config", "show"])
         .assert()
         .code(3)
-        .stderr(predicate::str::contains("did you mean `enabled`?"));
+        .stderr(predicate::str::contains("did you mean `read_only`?"));
 }
 
 #[test]
@@ -305,7 +316,7 @@ fn unknown_key_fixture_fails_config_validate_with_the_hint() {
         .args(["config", "validate", file.path().to_str().unwrap()])
         .assert()
         .code(3)
-        .stderr(predicate::str::contains("did you mean `nixos_flake`?"));
+        .stderr(predicate::str::contains("did you mean `log_path`?"));
 }
 
 #[test]

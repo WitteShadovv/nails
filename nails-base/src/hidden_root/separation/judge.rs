@@ -4,7 +4,7 @@
 //! The judge: the decoy's claims, then the first verdict that matches.
 
 use super::lines::{in_fstab, line_is_mounted, mounts_the_root, sharing};
-use super::loops::{loop_files, with_loops_over_its_files};
+use super::loops::{btrfs_members, loop_files, with_loops_over_its_files, with_stacks_of};
 use super::options::{
     crypttab_noauto, formats_its_device, fstab_noauto, opens_as_luks, overwrites,
 };
@@ -12,13 +12,13 @@ use super::paths::{is_claimed, is_untold_device, names_a_file, opens_a_file, pro
 use super::placed::{Line, Named, place};
 use super::plain::source;
 use super::reads::{
-    HiddenDrive, Reads, drive_disks, fstab_numbers, fstab_reads, judge_reads,
-    keyscript_names_nothing, overwrite_why,
+    HiddenDrive, Reads, drive_disks, fstab_numbers, fstab_reads, judge_reads, keyscript_is_told,
+    overwrite_why,
 };
 use super::{
-    CRYPTTAB, Claimed, DeviceMap, EntryFinding, EntryKind, Extra, FSTAB, FileHolder, Judgement,
-    LoopFile, Node, NodeKind, SYSTEM_MOUNTS, Scene, Severity, Sharing, UnplainLine, Untraced,
-    Verdict, counts_as_system_folder, is_system_folder,
+    Claimed, DeviceMap, EntryFinding, EntryKind, Extra, FSTAB, FileHolder, Judgement, LoopFile,
+    Node, NodeKind, SYSTEM_MOUNTS, Scene, Severity, Sharing, UnplainLine, Untraced, Verdict,
+    counts_as_system_folder, is_system_folder,
 };
 use crate::filesystem::mountinfo::{MountEntry, top_mount_at};
 use crate::fstab::FstabEntry;
@@ -713,6 +713,7 @@ fn crypttab_claims(
         own_device,
     } = *drive;
     for (index, entry) in scene.crypttab.iter().enumerate() {
+        let file = scene.crypttab_file(index);
         let line = format!("{} {}", entry.name, entry.source);
         let source = devices.node_of_spec(&entry.source);
         let mapping = devices.node_of_spec(&format!("/dev/mapper/{}", entry.name));
@@ -738,7 +739,7 @@ fn crypttab_claims(
         let by_path = opens_a_file(entry) || is_untold_device(scene.paths, &entry.source);
         let placed = by_path.then(|| {
             let line = Line {
-                file: CRYPTTAB,
+                file,
                 shown: line.clone(),
                 named: Named::Opened,
                 boot_needs: needed,
@@ -748,7 +749,7 @@ fn crypttab_claims(
         // What it reads besides its source: its key file, its header, or a
         // device the boot mounts for one of them (see the `reads` module).
         let (read, read_holders) =
-            super::reads::judged(scene, hidden, entry, &line, hidden_drive, needed);
+            super::reads::judged(scene, hidden, entry, (file, &line), hidden_drive, needed);
         // The findings for this line, and whether it claims what it opens.
         let mut found = Vec::new();
         let claimed = 'line: {
@@ -763,7 +764,7 @@ fn crypttab_claims(
                     .is_none_or(|s| stack.iter().any(|n| n == s) || same_drive(devices, s, stack))
             {
                 found.push(blocking(
-                    CRYPTTAB,
+                    file,
                     line,
                     "it opens the hidden volume of a TrueCrypt or VeraCrypt container".to_string(),
                     needed,
@@ -800,7 +801,7 @@ fn crypttab_claims(
                 let system_folder = own_place.filter(|_| own).map(Path::to_path_buf);
                 found.push(EntryFinding {
                     system_folder,
-                    ..blocking(CRYPTTAB, line, why, needed)
+                    ..blocking(file, line, why, needed)
                 });
                 // One that opens only another device of the root's btrfs
                 // filesystem claims it all the same.
@@ -820,11 +821,11 @@ fn crypttab_claims(
                     &hidden.mount_point,
                 )
             }) {
-                found.push(blocking(CRYPTTAB, line, why, needed));
+                found.push(blocking(file, line, why, needed));
                 break 'line true;
             }
             if entry.is_tcrypt() && source.is_some_and(|s| same_drive(devices, s, stack)) {
-                found.push(outer_warning(line));
+                found.push(outer_warning(file, line));
                 break 'line false;
             }
             true
@@ -836,13 +837,13 @@ fn crypttab_claims(
         // finding of its own, its only one: what it opens cannot be told. A
         // line for a device that is there and is not the hidden drive's is
         // none, where only its `keyscript=` is not read and that names
-        // nothing of the drive.
+        // nothing of the drive, or prints the key file judged above.
         match scene.unplain_crypttab.get(&index) {
             Some(unplain)
                 if found.is_empty()
                     && source.is_some()
-                    && keyscript_names_nothing(entry, &unplain.why, entry_names) => {}
-            Some(unplain) => entries.push(not_plain_finding(CRYPTTAB, unplain)),
+                    && keyscript_is_told(entry, &unplain.why, entry_names) => {}
+            Some(unplain) => entries.push(not_plain_finding(file, unplain)),
             None => entries.append(&mut found),
         }
         if claimed {
@@ -868,13 +869,13 @@ fn crypttab_claims(
     }
 }
 
-/// The warning for the crypttab line that reads `line`, which opens a
+/// The warning for the line `line` of the crypttab `file`, which opens a
 /// TrueCrypt or VeraCrypt volume on the hidden volume's drive other than the
 /// device the volume is opened from.
-fn outer_warning(line: String) -> EntryFinding {
+fn outer_warning(file: &'static str, line: String) -> EntryFinding {
     EntryFinding {
         kind: EntryKind::OuterWarning,
-        file: CRYPTTAB,
+        file,
         line,
         why: "the decoy is configured to open storage on this drive".to_string(),
         boot_needs: false,
@@ -882,34 +883,6 @@ fn outer_warning(line: String) -> EntryFinding {
         not_plain: false,
         options: Vec::new(),
     }
-}
-
-/// The other devices of the btrfs filesystem that the device `top` is one
-/// of.
-fn btrfs_members<'a>(devices: &'a DeviceMap, top: Option<&str>) -> Vec<&'a String> {
-    let Some(top) = top else {
-        return Vec::new();
-    };
-    devices
-        .btrfs
-        .iter()
-        .filter(|members| members.contains(top))
-        .flatten()
-        .filter(|member| member.as_str() != top)
-        .collect()
-}
-
-/// `stack`, then each device below `members` that it does not hold yet.
-fn with_stacks_of(devices: &DeviceMap, stack: &[String], members: &[&String]) -> Vec<String> {
-    let mut all = stack.to_vec();
-    for member in members {
-        for node in devices.full_stack(member) {
-            if !all.contains(&node) {
-                all.push(node);
-            }
-        }
-    }
-    all
 }
 
 /// Where the decoy itself mounts another part of the filesystem of `hidden`
@@ -1039,7 +1012,7 @@ fn fstab_line(hidden: &MountEntry, entry: &FstabEntry, named: Named) -> Line {
 /// that is not plain: NAILS does not read it as `libmount` and systemd do,
 /// so it may open or mount the volume, and what it opens or mounts cannot be
 /// told.
-fn not_plain_finding(file: &'static str, line: &UnplainLine) -> EntryFinding {
+pub(super) fn not_plain_finding(file: &'static str, line: &UnplainLine) -> EntryFinding {
     EntryFinding {
         kind: EntryKind::Untold,
         file,

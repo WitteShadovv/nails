@@ -16,7 +16,9 @@
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
 //!    the volume's root, the power-off hook; and the network mode's module
 //!    ([`TOR_MODULE`]), set by `settings.nix` to the mode the volume's
-//!    settings ask for ([`crate::settings`]);
+//!    settings ask for ([`crate::settings`]), and no host name or
+//!    machine-id of the configuration's own, since every entry hands over the
+//!    decoy's ([`crate::identity`]), unless those settings say otherwise;
 //! 2. the evaluation of the operator's own configuration lists the jobs that
 //!    would run on their own in the session: every timer, the system's and
 //!    the users', and cron, fcron and at. `init` names each with its reason
@@ -32,6 +34,7 @@
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
 //!    the hook or the timers' mask changed, a password not `init`'s, a
 //!    job turned back on, UPower's critical action or levels changed, a
+//!    host name or machine-id the configuration still makes, a
 //!    network mode other than the settings', and with the mode on every
 //!    setting it makes. Any one refuses;
 //! 5. the build, into the volume's own store, with the profile set
@@ -55,7 +58,7 @@ use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
-use crate::settings::{self, Network};
+use crate::settings::{self, Identity, Network};
 use crate::volume_files::{Found, Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
@@ -158,8 +161,8 @@ pub fn flake(source: &Source) -> String {
 
 /// The `settings.nix` beside the wrapper flake: what the volume's settings
 /// ask of the system, which the flake sets and the check compares.
-pub fn settings_nix(network: Network) -> String {
-    format!("{{ network = \"{}\"; }}\n", network.name())
+pub fn settings_nix(network: Network, identity: Identity) -> String {
+    format!("{{ network = \"{}\"; identity = \"{}\"; }}\n", network.name(), identity.name())
 }
 
 /// The check's output: the settings that are on, one per line, and a last
@@ -437,15 +440,15 @@ fn install_failed(e: io::Error) -> Refusal {
     Refusal::new("init-install", format!("cannot install the programs: {e}"))
 }
 
-/// Write the wrapper flake, its modules (the network mode's set to
-/// `network`), drop an earlier run's lock, and make Nix's directories, in
+/// Write the wrapper flake, its modules (set to `network` and
+/// `identity`), drop an earlier run's lock, and make Nix's directories, in
 /// `volume`, held open at its mount point `root`.
 pub fn write_wrapper(
     volume: &Top,
     root: &Path,
     source: &Source,
     nix: &Nix,
-    network: Network,
+    (network, identity): (Network, Identity),
 ) -> Result<(), Refusal> {
     let write = write_failed;
     volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
@@ -454,7 +457,7 @@ pub fn write_wrapper(
     volume.write(WRAPPER, "tor-module.nix", TOR_MODULE.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "tor-ferm.conf", TOR_FERM.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "tor-polkit.rules", TOR_POLKIT.as_bytes(), 0o644).map_err(write)?;
-    let settings = settings_nix(network);
+    let settings = settings_nix(network, identity);
     volume.write(WRAPPER, "settings.nix", settings.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "passwords.nix", PASSWORDS.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "jobs.nix", JOBS.as_bytes(), 0o644).map_err(write)?;
@@ -493,7 +496,7 @@ pub const LINK_TARGET: &str = "usr/local/sbin/nails";
 /// set up: read, and replaced by [`PROGRAM`].
 const OLD_PROGRAM: &str = "nails-kexec";
 /// Where that preview's link pointed.
-const OLD_TARGET: &str = "usr/local/sbin/nails-kexec";
+pub(crate) const OLD_TARGET: &str = "usr/local/sbin/nails-kexec";
 
 /// What [`link_slot`] found at the link's name and accepts there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -560,58 +563,99 @@ pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
 }
 
 /// Make `<volume>/nails` the link to the installed program, once that lies in
-/// [`SBIN`]. A free name is made with symlink(2), which never replaces. A link
-/// of an earlier preview, or the running program's own file, is swapped out
-/// and removed only when it is still what [`link_slot`] accepted
-/// ([`Top::swap_link`]). What is left at the top of both programs, or of
-/// an `init` killed in its swap, goes too ([`crate::installed::tidy`]).
-pub(crate) fn put_nails_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
-    match link_slot(volume, program)? {
-        Slot::Ours => {}
-        Slot::Free => create_link(volume, program)?,
-        Slot::Old | Slot::Program => {
+/// [`SBIN`]. A free name is taken with RENAME_NOREPLACE, which never
+/// replaces. A link of an earlier preview, or the running program's own file,
+/// is swapped out and removed only when it is still what [`link_slot`]
+/// accepted ([`Top::swap_in`]). What is left at the top of both programs, or
+/// of an `init` killed in its swap, goes after it ([`crate::installed::tidy`]).
+/// The volume is set up by then, so a failure there is only a warning.
+///
+/// The link says that the volume is set up
+/// ([`crate::installed::check_finished`]), so `label` runs on it, under the
+/// name it is given, before it takes its own. And everything written so far is
+/// on the disk before the link is made: the file system could otherwise keep
+/// the link through a power cut and lose the files.
+pub(crate) fn put_nails_link(
+    volume: &Top,
+    program: FileId,
+    label: impl FnOnce(&str) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    volume.sync().map_err(install_failed)?;
+    let slot = link_slot(volume, program)?;
+    if slot != Slot::Ours {
+        let new = volume.new_link("", LINK, LINK_TARGET).map_err(install_failed)?;
+        if let Err(refusal) = label(&new) {
+            volume.drop_link("", &new, LINK_TARGET).map_err(install_failed)?;
+            return Err(refusal);
+        }
+        if slot == Slot::Free {
+            take_free_name(volume, &new, program)?;
+        } else {
             let accepted = |found: &Found| match found {
                 Found::Link(text) => text == OLD_TARGET.as_bytes(),
                 Found::File(id) => *id == program,
                 Found::Absent | Found::Other => false,
             };
-            volume.swap_link("", LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
+            volume.swap_in("", &new, LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
         }
     }
-    crate::installed::tidy(volume).map_err(install_failed)
+    if let Err(e) = crate::installed::tidy(volume) {
+        say(&format!("warning: could not clean up the volume's top, which harms nothing: {e}"));
+    }
+    Ok(())
 }
 
-/// The write of [`put_nails_link`] after its look found the name free.
-fn create_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
-    match rustix::fs::symlinkat(LINK_TARGET, volume.fd(), LINK) {
+/// Give the new link its name, which [`put_nails_link`]'s look found free.
+fn take_free_name(volume: &Top, new: &str, program: FileId) -> Result<(), Refusal> {
+    match volume.name_link("", new, LINK, LINK_TARGET) {
         Ok(()) => Ok(()),
         // Something appeared between the look and the write: only the link
         // itself passes.
-        Err(rustix::io::Errno::EXIST) if link_slot(volume, program)? == Slot::Ours => Ok(()),
-        Err(e) => Err(install_failed(e.into())),
+        Err(e)
+            if e.kind() == io::ErrorKind::AlreadyExists
+                && link_slot(volume, program)? == Slot::Ours =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(install_failed(e)),
+    }
+}
+
+/// Take a link of `init`'s own away from `<volume>/nails` before a copy
+/// starts: it would say that the volume is set up while the copy is not.
+pub(crate) fn forget_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
+    match link_slot(volume, program)? {
+        Slot::Free | Slot::Program => Ok(()),
+        Slot::Ours => volume.drop_link("", LINK, LINK_TARGET).map_err(install_failed),
+        Slot::Old => volume.drop_link("", LINK, OLD_TARGET).map_err(install_failed),
     }
 }
 
 /// Put this program (at `origin`) and the `nails-init` beside it into the
 /// volume held open as `volume` (`init` is that file's bytes), and the links
-/// of the system `top`'s first boot.
+/// of the system `top`'s first boot. The link at the volume's top comes last,
+/// since it says that the volume is set up ([`put_nails_link`]). An earlier
+/// preview's link says so too and goes first. A link of this version stays
+/// through a second `init`.
 pub fn install(volume: &Top, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
     let id = program_id(origin)?;
-    link_slot(volume, id)?;
+    let slot = link_slot(volume, id)?;
     let program = std::fs::read(origin).map_err(write)?;
+    if slot == Slot::Old {
+        forget_link(volume, id)?;
+    }
     volume.write(SBIN, PROGRAM, &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
-    put_nails_link(volume, id)?;
-    // An earlier preview's copy, which nothing runs any more: one name is left.
-    volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
     volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;
     // Always this one text, whatever the system.
     let hooks = "/etc/static/systemd/system-shutdown";
     let only_hooks: fn(&[u8]) -> bool = |text| text == b"/etc/static/systemd/system-shutdown";
     volume.put_link("etc/systemd", "system-shutdown", hooks, only_hooks).map_err(write)?;
     volume.touch("etc", "NIXOS").map_err(write)?;
-    Ok(())
+    // An earlier preview's copy, which nothing runs any more: one name is left.
+    volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
+    put_nails_link(volume, id, |_| Ok(()))
 }
 
 /// What a run of Nix printed, or the refusal `id` saying `what` failed.
@@ -834,9 +878,11 @@ pub(crate) fn crypt_only(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
 }
 
 /// The volume's drives and header at setup, once it is known to be none of
-/// this system's own file systems: [`warn_to_accept`].
+/// this system's own file systems and systemd is recent enough:
+/// [`warn_to_accept`].
 fn drive(disk: (DevNum, u32), root: &Path) -> Result<(), Refusal> {
     crate::checks::not_this_systems(&nails_core::RealFilesystem, root)?;
+    crate::checks::systemd_here()?;
     warn_to_accept(disk, root, |all| all)
 }
 
@@ -928,11 +974,11 @@ fn init_on(
     if !has_store(root)? {
         enough(start)?;
     }
-    let network = settings::read(&crate::volume::settings(volume.fd())?)?.network;
-    write_wrapper(&volume, root, source, &nix, network)?;
+    let asked = settings::read(&crate::volume::settings(volume.fd())?)?;
+    write_wrapper(&volume, root, source, &nix, (asked.network, asked.identity))?;
     say("reading the configuration's jobs");
     let listing = nix.command(program, &nix.jobs_args(), path.clone());
-    let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;
+    let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
     let jobs = Jobs::parse(&listed)?;
     for line in jobs.said() {
         say(&line);
@@ -940,12 +986,12 @@ fn init_on(
     volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
     let listing = nix.command(program, &nix.accounts_args(), path.clone());
-    let listed = finished(nix_run::run(listing, stop), "init-password", "cannot evaluate")?;
+    let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
     passwords(&volume, &accounts, sys)?;
     say("1/3 Checking the configuration");
     let check = nix.command(program, &nix.eval_args(), path.clone());
-    let listed = finished(nix_run::run(check, stop), "init-option", "cannot evaluate")?;
+    let listed = finished(nix_run::run(check, stop), "init-evaluate", "cannot evaluate")?;
     options_on(&listed)?;
     say(&format!("2/3 Building the system on the volume ({} free)", size(start.free)));
     let build = nix.command(program, &nix.build_args(), path);

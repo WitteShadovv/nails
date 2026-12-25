@@ -42,7 +42,7 @@ pub fn requires_root(command: &Commands) -> bool {
 fn subcommand_name(command: &Commands) -> &'static str {
     match command {
         Commands::Activate(_) => "activate",
-        Commands::Check => "check",
+        Commands::Check(_) => "check",
         Commands::Deactivate => "deactivate",
         Commands::Emergency => "emergency",
         Commands::Status => "status",
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn no_command_clap_reads_requires_root_but_the_window() {
         assert!(!requires_root(&Commands::Verify(VerifyArgs::default())));
-        assert!(!requires_root(&Commands::Check));
+        assert!(!requires_root(&Commands::Check(Default::default())));
         assert!(!requires_root(&Commands::Status));
     }
 

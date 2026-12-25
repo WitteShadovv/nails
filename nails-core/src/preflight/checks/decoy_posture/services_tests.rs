@@ -1200,8 +1200,8 @@ fn a_pattern_sysctl_d_sets_again_at_the_way_back_warns() {
 }
 
 #[test]
-fn the_fedora_44_cloud_decoy_the_probe_recorded_refuses_for_auditd_alone() {
-    // nix/distro-tests/probe/fedora-44.json: auditd enabled and active, its
+fn a_fedora_44_cloud_decoy_refuses_for_auditd_alone() {
+    // Recorded on that image: auditd enabled and active, its
     // unit refusing a manual stop; tuned, firewalld and abrtd not found. The
     // journal made volatile, as the docs ask.
     let decoy = Decoy::new();

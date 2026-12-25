@@ -46,7 +46,9 @@ fn a_volume_that_does_not_hold_the_running_program_where_its_units_run_it_is_ref
 /// `enter`'s call.
 #[test]
 fn the_report_looks_at_the_installed_program() {
-    assert!(include_str!("readiness.rs").contains("installed::check_program("));
+    let report = include_str!("readiness.rs");
+    assert!(report.contains("installed::check_program("));
+    assert!(report.contains("installed::check_finished("));
 }
 
 #[test]
@@ -70,10 +72,20 @@ fn a_start_program_left_at_the_top_goes_only_when_it_is_the_installed_one() {
 fn what_a_killed_swap_left_goes_and_nothing_else() {
     let (dir, _) = volume();
     let at = |name: &str| dir.path().join(name);
-    std::fs::write(at(".nails.12-0.new"), b"the old program").expect("write");
-    symlink("usr/local/sbin/nails", at(".nails.345-6.new")).expect("symlink");
-    let kept =
-        [".nails.new", ".nails.a-0.new", ".nails.12-.new", ".nails.1-2.old", "nails.1-2.new"];
+    std::fs::write(at(".nails.12-0.new"), b"program").expect("write");
+    symlink(LINK_TARGET, at(".nails.345-6.new")).expect("symlink");
+    symlink(OLD_TARGET, at(".nails.345-7.new")).expect("symlink");
+    // Under a swap's name, but not init's.
+    symlink("notes", at(".nails.8-8.new")).expect("symlink");
+    let kept = [
+        ".nails.new",
+        ".nails.a-0.new",
+        ".nails.12-.new",
+        ".nails.1-2.old",
+        "nails.1-2.new",
+        ".nails.9-9.new",
+        ".nails.9-9.kept",
+    ];
     for name in kept {
         std::fs::write(at(name), b"the user's").expect("write");
     }
@@ -81,6 +93,8 @@ fn what_a_killed_swap_left_goes_and_nothing_else() {
     tidy(&Top::open(dir.path()).expect("the top")).expect("tidied");
     assert!(!at(".nails.12-0.new").exists());
     assert!(!at(".nails.345-6.new").is_symlink());
+    assert!(!at(".nails.345-7.new").is_symlink());
+    assert!(at(".nails.8-8.new").is_symlink());
     for name in kept {
         assert!(at(name).exists(), "{name}");
     }

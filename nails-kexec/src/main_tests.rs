@@ -23,15 +23,30 @@ fn only_root_passes_the_root_check() {
 }
 
 #[test]
+fn only_the_entrys_lines_are_its_own() {
+    let line =
+        |words: &[&str]| is_entry_line(&words.iter().map(OsString::from).collect::<Vec<_>>());
+    assert!(line(&["activate"]) && line(&["emergency"]) && line(&["activate", "--cancel"]));
+    assert!(!line(&[]) && !line(&["verify"]) && !line(&["emergency", "now"]));
+}
+
+#[test]
 fn activate_and_check_fail_without_root() {
     if is_root() {
         return;
     }
     let arg0 = OsString::from("nails-kexec");
-    let refused = before_copy(&arg0, &[]);
+    let refused = before_copy(&[]);
     assert!(matches!(&refused, Ended::Refused(r) if r.id == "root"), "not refused for root");
     assert_eq!(code(activate(&arg0, &[], None)), code(ExitCode::FAILURE));
-    assert_eq!(code(check(&arg0)), code(ExitCode::FAILURE));
+    assert_eq!(code(check(None)), code(ExitCode::FAILURE));
+}
+
+#[test]
+fn status_outside_a_session_is_the_decoys() {
+    let refused = || Err(Refusal::new("volume-mount", "looked for the decoy's volume"));
+    assert_eq!(status(None, refused).expect_err("the decoy's lookup").id, "volume-mount");
+    assert!(!in_session(), "the system the tests run on is no session");
 }
 
 #[test]
@@ -51,7 +66,7 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
     let refusal = |verb: Verb| dump_refusal(&verb, &error).map(|refusal| refusal.id);
     for verb in [
         Verb::Activate { kernel: None },
-        Verb::Check,
+        Verb::Check { kernel: None },
         Verb::Status,
         Verb::Media,
         Verb::Unfence { identity: "8:0:1".into() },
@@ -60,12 +75,71 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
     ] {
         assert_eq!(refusal(verb), Some("core-dump"));
     }
-    // Said before the terminal is known not to be recorded.
-    let text = dump_refusal(&Verb::Check, &error).expect("refused").text.to_ascii_lowercase();
+    // Said to an operator who may not be root: no word the decoy may not hold.
+    let text = dump_refusal(&Verb::Check { kernel: None }, &error)
+        .expect("refused")
+        .text
+        .to_ascii_lowercase();
     assert_eq!(crate::checks::WITHHELD.iter().find(|word| text.contains(**word)), None);
     for verb in
         [Verb::Cancel, Verb::Deactivate, Verb::Emergency, Verb::Listen, Verb::Guard, Verb::Refence]
     {
         assert_eq!(refusal(verb), None);
+    }
+}
+
+#[test]
+fn a_recorded_terminal_is_refused_before_the_core_dumps() {
+    let dumps = || Refusal::new("core-dump", "on");
+    let recorded = || Err(Refusal::new("terminal-recorded", "by script"));
+    for verb in [
+        Verb::Activate { kernel: None },
+        Verb::Check { kernel: None },
+        Verb::Init { source: "/x#y".into() },
+        Verb::Clone { with: Vec::new() },
+    ] {
+        assert_eq!(first_refusal(&verb, dumps(), recorded).id, "terminal-recorded");
+        assert_eq!(first_refusal(&verb, dumps(), || Ok(())).id, "core-dump");
+    }
+    // The others never ask, so neither does this.
+    let asked = || -> Result<(), Refusal> { panic!("asked") };
+    assert_eq!(first_refusal(&Verb::Status, dumps(), asked).id, "core-dump");
+}
+
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+    use nix::mount::{MsFlags, mount};
+    use std::os::unix::fs::symlink;
+
+    /// A running NixOS session: the program lies on `/`, which the lookup of
+    /// the decoy's volume refuses, and /nix/store is a mount of its own, where
+    /// the system profile leads.
+    #[test]
+    fn status_in_a_session_reads_past_the_stores_own_mount() {
+        let _ =
+            Rerun::new(nails_core::test_path!(status_in_a_session_reads_past_the_stores_own_mount))
+                .in_user_mount_ns()
+                .run(|| {
+                    let dir = ScratchTmpfs::new("");
+                    let top = dir.path();
+                    let store = top.join("nix/store");
+                    let units = store.join("system/etc/systemd/system/multi-user.target.wants");
+                    std::fs::create_dir_all(&units).expect("the units");
+                    symlink("/dev/null", units.join("syncthing.service")).expect("a unit");
+                    let profiles = top.join("nix/var/nix/profiles");
+                    std::fs::create_dir_all(&profiles).expect("the profiles");
+                    symlink("/nix/store/system", profiles.join("system")).expect("the profile");
+                    mount(Some(&store), &store, None::<&str>, MsFlags::MS_BIND, None::<&str>)
+                        .expect("the store's own mount");
+                    let plain = open_volume(top).expect("the root");
+                    let refused = crate::report::session(rustix::fd::AsFd::as_fd(&plain));
+                    assert_eq!(refused.expect_err("another mount").id, "unreadable");
+                    let decoys =
+                        || Err(Refusal::new("volume-mount", "looked for the decoy's volume"));
+                    let lines = status(Some(top), decoys).expect("a session's status");
+                    assert_eq!(lines[0], "This session's start is not recorded as finished yet.");
+                    assert!(lines[1].ends_with("syncthing.service"), "{lines:?}");
+                });
     }
 }

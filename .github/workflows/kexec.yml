@@ -20,7 +20,9 @@ name: Kexec lane
 #           calls this workflow for them (distro-result).
 #
 #   push to next         four cells of the group in turn, when the push
-#                        changes a file of the group's paths
+#                        changes a file of the group's paths, unless a
+#                        successful run has passed those very cells on the
+#                        same tree (ci/tree_skip.py)
 #   pull request         every cell of the group, when the change touches a
 #   to main or next      path of the group or the pull request has the 'kexec'
 #                        label; otherwise nothing, and the result says so
@@ -63,6 +65,8 @@ on:
       - "nix/kexec-tests/**"
       - "nix/e2e-tests/py/**"
       - "ci/kexec.py"
+      - "ci/kexec_calamares.py"
+      - "ci/kexec_decoy.py"
       - "ci/kexec_distro.py"
       - "ci/e2e/run.py"
       - "flake.nix"
@@ -141,6 +145,9 @@ jobs:
     name: Plan
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # find the run that already tested a pushed tree
     outputs:
       run: ${{ steps.select.outputs.run }}
       matrix: ${{ steps.select.outputs.matrix }}
@@ -169,6 +176,10 @@ jobs:
           GROUP_INPUT: ${{ inputs.group }}
           RUN_NUMBER: ${{ github.run_number }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # A run of this workflow's own triggers takes the fence group, a
@@ -179,12 +190,12 @@ jobs:
           fi
           case "$group" in
             fence)
-              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)' ;;
+              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)' ;;
             # The nails binary is the entry: every crate it links, nails-init
             # the cells boot, cargo's manifests, and whatever builds or runs
             # the cells. nails-oracle is a CI tool: only its manifest.
             flow | clone | '')
-              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-sys/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
+              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-sys/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
             *) echo "::error::No such group: $group"; exit 1 ;;
           esac
           cells=${CELLS_INPUT:-}
@@ -226,10 +237,32 @@ jobs:
           read -ra spec <<< "$cells"
           matrix=$(python3 -m ci.kexec plan "${spec[@]}" ${group:+--group "$group"} --key "$RUN_NUMBER" --format github-matrix)
           if [ "$(jq '.include | length' <<< "$matrix")" = 0 ]; then
-            # Only secure-boot may select nothing: the lane has no such cell.
+            # Only secure-boot may select nothing, where the lane has no such
+            # cell. Whoever asks for every cell and gets none, a release among
+            # them, must not read that as a pass.
+            if [ "$cells" != secure-boot ]; then
+              echo "::error::The ${group:-whole} lane has no cell for '$cells'."
+              exit 1
+            fi
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The lane has no cell for '$cells'; nothing ran."
             exit 0
+          fi
+          # A push to next boots nothing when a successful run of this
+          # workflow has passed every cell it would run on the same tree
+          # (ci/tree_skip.py). Nothing else skips: not main, a tag, a dispatch
+          # or the nightly.
+          if [ "$EVENT_NAME" = push ] && [ "${REF:-}" = refs/heads/next ]; then
+            planned=$(jq -r '[.include[].cells] | join(" ")' <<< "$matrix")
+            if tree=$(git rev-parse 'HEAD^{tree}') &&
+              proof=$(python3 -m ci.tree_skip --repo "$GITHUB_REPOSITORY" \
+                --workflow-ref "$WORKFLOW_REF" --tree "$tree" --before "$BEFORE" --cells "$planned"); then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$proof"
+              echo "::notice::Run $proof already passed this tree ($tree): no cell runs. $url"
+              echo "Run [$proof]($url) already passed this tree (\`$tree\`): no cell runs." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
           # The weekly Secure Boot run takes at most two runners at a time,
           # so it never crowds the pull requests' lanes out of the
@@ -395,6 +428,7 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           RUN: ${{ needs.plan.outputs.run }}
+          CELLS_INPUT: ${{ inputs.cells }}
           ARCHIVE_RESULT: ${{ needs.archive.result }}
           CELL_RESULT: ${{ needs.cell.result }}
         run: |
@@ -403,8 +437,12 @@ jobs:
             echo "::error::Planning the kexec lane failed."
             exit 1
           fi
+          if [ "$RUN" != true ] && [ -n "$CELLS_INPUT" ] && [ "$CELLS_INPUT" != secure-boot ]; then
+            echo "::error::'$CELLS_INPUT' was asked for and no cell ran."
+            exit 1
+          fi
           if [ "$RUN" != true ]; then
-            echo "No cell had to run: the change touches no kexec path."
+            echo "No cell had to run (see the plan job)."
             exit 0
           fi
           if [ "$ARCHIVE_RESULT" != success ] && [ "$ARCHIVE_RESULT" != skipped ]; then

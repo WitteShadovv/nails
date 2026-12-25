@@ -6,12 +6,21 @@ use super::*;
 #[test]
 fn a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all() {
     let dir = tempfile::tempdir().expect("a directory");
-    std::fs::write(dir.path().join("a"), vec![7_u8; 1 << 20]).expect("write");
+    // On the disk before it is measured: while ext4 writes a file out, its
+    // block count changes, and another test's syncfs can start that.
+    let settled = |name: &str| {
+        let mut file = std::fs::File::create(dir.path().join(name)).expect("create");
+        std::io::Write::write_all(&mut file, &vec![7_u8; 1 << 20]).expect("write");
+        file.sync_all().expect("sync");
+    };
+    settled("a");
     let one = needed(dir.path(), b"a\0").expect("read");
     assert!(one >= 1 << 20, "{one}");
     std::fs::hard_link(dir.path().join("a"), dir.path().join("b")).expect("link");
     assert_eq!(needed(dir.path(), b"a\0b\0gone\0").expect("read"), one);
-    std::fs::write(dir.path().join("c"), vec![7_u8; 1 << 20]).expect("write");
+    std::fs::hard_link(dir.path().join("a"), dir.path().join("d")).expect("link");
+    assert_eq!(needed(dir.path(), b"a\0b\0d\0").expect("read"), one, "three names");
+    settled("c");
     assert!(needed(dir.path(), b"a\0b\0c\0").expect("read") >= one + (1 << 20));
 }
 
@@ -68,4 +77,32 @@ fn the_accepted_header_is_one_line_of_the_copys_settings() {
     let text = std::fs::read_to_string(&file).expect("read");
     assert_eq!(text, format!("network tor\n{ACCEPT}\n"));
     crate::settings::read(&text).expect("settings this program reads");
+}
+
+/// The copy holds the link, not what it leads to.
+#[test]
+fn a_link_is_counted_as_itself() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("a"), vec![7_u8; 1 << 20]).expect("write");
+    std::os::unix::fs::symlink("a", dir.path().join("l")).expect("a link");
+    let link = needed(dir.path(), b"l\0").expect("read");
+    assert!(link < 1 << 20, "{link}");
+}
+
+#[test]
+fn what_a_copy_needs_is_counted_from_the_root() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("a");
+    std::fs::write(&file, vec![7_u8; 1 << 20]).expect("write");
+    // Settled before it is measured, as above.
+    std::fs::File::open(&file).and_then(|f| f.sync_all()).expect("sync");
+    let list = [file.as_os_str().as_encoded_bytes(), b"\0"].concat();
+    // Paths of the walk are below `/`, without it.
+    let need = fits(dir.path(), &list[1..]).expect("room for a MiB and what a copy leaves");
+    assert!(need >= 1 << 20, "{need}");
+}
+
+#[test]
+fn a_device_that_is_no_volume_has_no_header_to_tell() {
+    assert!(header_of(nails_fence::sysfs::DevNum { major: 0, minor: 0 }).is_err());
 }

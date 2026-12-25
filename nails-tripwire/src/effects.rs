@@ -24,12 +24,11 @@
 //!    writable.
 //! 7. No more NVMe functions are bound than at the tripwire's start.
 //!
-//! And the session must arrive: a process of a user (a real UID from 1000
-//! to 60000, which leaves out `nobody`, systemd's dynamic users and build
-//! users) in a login session (a `session-*.scope` of its cgroup) within
-//! [`ARRIVAL`] seconds of the tripwire's start. A user who waits at the
-//! login screen past it is powered off too: the greeter runs under a system
-//! UID.
+//! And the session must arrive: a user must have logged in within
+//! [`ARRIVAL`] seconds of the tripwire's start ([`arrived`]). A user who
+//! waits at the login screen past it is powered off too: a greeter's session
+//! is no login. A start into an offline update or an SELinux relabel, where
+//! nobody can log in, has [`UPDATE`] seconds instead ([`limit`]).
 
 use crate::{Alarm, Baseline, Watch};
 use nails_fence::devices;
@@ -43,11 +42,14 @@ use std::sync::mpsc;
 /// The seconds a session has to arrive.
 pub const ARRIVAL: u64 = 600;
 
+/// The seconds an offline update or an SELinux relabel has, from the tripwire's start to its own
+/// restart, which ends the session as a power-off. A power-off in the middle
+/// leaves the system half updated, so this is well above what a release
+/// upgrade usually takes; it is still an end that no update can put off.
+pub const UPDATE: u64 = 7200;
+
 /// The device-mapper control node.
 const CONTROL: DevNum = DevNum { major: 10, minor: 236 };
-
-/// The UIDs of users who log in.
-const USERS: std::ops::RangeInclusive<u32> = 1000..=60000;
 
 /// `path` below the watched system's root.
 fn at(w: &impl Watch, path: &str) -> PathBuf {
@@ -61,10 +63,7 @@ fn eperm(result: io::Result<()>) -> bool {
 
 /// The names in the directory `dir`; none when it does not exist.
 fn names(dir: &Path) -> io::Result<Vec<String>> {
-    let entries = match std::fs::read_dir(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
-    };
+    let Some(entries) = optional(std::fs::read_dir(dir))? else { return Ok(Vec::new()) };
     let mut names = Vec::new();
     for entry in entries {
         names.push(entry?.file_name().to_string_lossy().into_owned());
@@ -171,26 +170,61 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-/// Whether a user's process runs in a login session: a real UID in
-/// [`USERS`] in `/proc/<pid>/status`, and a `session-*.scope` in its
-/// `/proc/<pid>/cgroup`. A process that ends while it is read is skipped.
+/// The targets of a start in which nobody can log in, which has [`UPDATE`].
+/// nails-kexec's `waiting.rs` names what makes systemd boot into each.
+pub const LONG: [&str; 2] = ["system-update.target", "selinux-autorelabel.target"];
+
+/// The seconds this start has until a user must have logged in: [`UPDATE`]
+/// when systemd boots into an offline update or an SELinux relabel,
+/// [`ARRIVAL`] otherwise. Nobody can log in during either, and both end in a
+/// restart of their own. A relabel takes its `/.autorelabel` away only when
+/// it is done, so one that is cut off would start again at every start.
+///
+/// A generator, which runs before any unit, shows such a start by its link
+/// of `default.target` to `system-update.target` (systemd's) or
+/// `selinux-autorelabel.target` (Fedora's policycoreutils). Asked once, at
+/// the tripwire's start: the update takes `/system-update` away first, so
+/// the next `daemon-reload`, which packages ask for, makes no link again.
+/// Asking once also means that nothing in the session renews the limit; the
+/// next start needs the volume's passphrase again. The journal gets
+/// `update` for both, so the next entry does not take a start where nobody
+/// logs in for one that failed.
+pub fn limit(w: &impl Watch) -> u64 {
+    let link = std::fs::read_link(at(w, "/run/systemd/generator.early/default.target"));
+    if !matches!(link, Ok(to) if LONG.iter().any(|unit| to.ends_with(unit))) {
+        return ARRIVAL;
+    }
+    drop(record(w, "update"));
+    UPDATE
+}
+
+/// Whether a user is logged in, by the file logind keeps for each session
+/// it registered: a user's `UID=` and `CLASS=user` or `user-light`. A
+/// session's file that goes while it is read is skipped.
+///
+/// - The class keeps out greeters and lock screens, whatever their UID, and
+///   the sessions of jobs and services, which have no terminal
+///   (`background`), and a user's service manager, lingering or not
+///   (`manager`). A service or a container has no such file.
+/// - The UID keeps out root, system users (below 1000 on every family) and
+///   60514 to 65535: container maps, GDM's greeters, dynamic users, `nobody`
+///   and the 16-bit -1. It takes in homed's users (60001 to 60513) and a
+///   domain's (sssd maps them to 200000 to 2000200000 unless told otherwise,
+///   which containers' ranges overlap, so the UID alone tells nothing there).
+///
+/// A domain user with a UID below 1000 does not count.
 pub fn arrived(w: &impl Watch) -> io::Result<bool> {
-    for pid in names(&at(w, "/proc"))? {
-        if !pid.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let read = |file: &str| std::fs::read_to_string(at(w, &format!("/proc/{pid}/{file}")));
-        let (Ok(status), Ok(cgroup)) = (read("status"), read("cgroup")) else {
-            continue;
-        };
-        let uid = status.lines().find_map(|line| line.strip_prefix("Uid:"));
-        let real = uid.and_then(|uids| uids.split_whitespace().next());
-        let user =
-            real.and_then(|uid| uid.parse::<u32>().ok()).is_some_and(|uid| USERS.contains(&uid));
-        let session = cgroup.split('/').any(|part| {
-            part.trim_end().starts_with("session-") && part.trim_end().ends_with(".scope")
-        });
-        if user && session {
+    let dir = at(w, "/run/systemd/sessions");
+    // Beside a session's file lies a FIFO, `<id>.ref`, never opened.
+    for id in names(&dir)?.iter().filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric())) {
+        // The seat, terminal and display names in it need not be UTF-8.
+        let Ok(bytes) = std::fs::read(dir.join(id)) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
+        let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
+        let uid = value("UID=").and_then(|uid| uid.parse::<u32>().ok());
+        if matches!(uid, Some(1000..=60513 | 65536..=0xffff_fffe))
+            && matches!(value("CLASS="), Some("user" | "user-light"))
+        {
             return Ok(true);
         }
     }
@@ -214,9 +248,7 @@ pub fn record(w: &impl Watch, line: &str) -> mpsc::Receiver<()> {
         file.sync_data()
     };
     match std::thread::Builder::new().spawn(move || {
-        match write() {
-            Ok(()) | Err(_) => {}
-        }
+        drop(write());
         done.send(())
     }) {
         // No thread, no record.

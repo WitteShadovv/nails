@@ -10,7 +10,6 @@
 "\"protocol\""
 "\"engine\""
 "\"overlay_only\""
-"\"nixos_flake\""
 "\"allow_persistent_decoy\""
 "\"allow_decoy_storage\""
 "\"config_path\""

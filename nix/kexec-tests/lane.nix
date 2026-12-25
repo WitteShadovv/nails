@@ -70,13 +70,13 @@ let
 
   # The hidden system a cell boots, by kernel: a network cell in the tor
   # mode boots that kernel's system with the mode on (default.nix), N2 the
-  # one with NetworkManager too.
+  # one with NetworkManager too, and E23 the one with an update waiting.
   system =
     cell:
     if cell.network or "none" == "tor" then
       "${cell.kernel}-tor" + lib.optionalString (cell.networkmanager or false) "-nm"
     else
-      cell.kernel;
+      cell.kernel + lib.optionalString (cell.update or false) "-update";
 
   hiddenOf = cell: lib.findFirst (d: d.hidden) null cell.drives;
   # The drive whose driver chain the initrd carries: the hidden one, or the

@@ -15,8 +15,9 @@
 //! [`crate::forensic`]), and every path is looked up inside the root
 //! ([`in_root`]), so no link in the image leads to the files of the machine
 //! running verify; nothing is changed, removed or mounted. Its findings
-//! never change verify's status: a decoy with full-disk encryption always has
-//! a LUKS header, and only the operator can say which traces are explained.
+//! count for verify's status by their severity, as any other: a decoy with
+//! full-disk encryption always has a LUKS header, so it warns, and only the
+//! operator can say which traces are explained.
 
 mod disk;
 mod files;

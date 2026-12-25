@@ -106,7 +106,7 @@ pub fn execute_command(
         // The entry reads its own lines before clap runs (main.rs): one that
         // reaches here is a line the entry did not take.
         Commands::Activate(_)
-        | Commands::Check
+        | Commands::Check(_)
         | Commands::Deactivate
         | Commands::Emergency
         | Commands::Status

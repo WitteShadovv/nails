@@ -31,4 +31,4 @@ Options of verify, config and completions:
       --color <WHEN>   When to use colour [default: auto] [possible values: auto, always, never]
       --ascii          Use ASCII markers instead of Unicode symbols and box drawing
       --json           Print machine-readable JSON on stdout
-      --no-log-file    Accepted for the window, which passes it; no command writes a log file
+      --no-log-file    Accepted for the window, which passes it. No command writes a log file

@@ -2,11 +2,11 @@
 
 This document says which test tier covers which kind of behaviour, and when a
 mock is still the right tool. How to run each tier locally is in the
-[development guide](development-guide.md#test-tiers); the CI jobs are in
+[development guide](development-guide.md#test-tiers). The CI jobs are in
 [ci.md](ci.md).
 
 The tiers grew out of bugs that passed every unit test and failed only in a VM,
-found on earlier designs; the next section names some of them.
+found on earlier designs. The next section names some of them.
 
 ## Why mocks are not enough
 
@@ -37,10 +37,10 @@ these need a real kernel or a booted system:
 
 `nails_base::test_support::Rerun` re-executes the calling test binary, filtered
 to that one test. Before `exec`, while the child is still single-threaded, it
-unshares `CLONE_NEWUSER | CLONE_NEWNS` and maps the caller to uid 0; the child
+unshares `CLONE_NEWUSER | CLONE_NEWNS` and maps the caller to uid 0. The child
 makes `/` recursively private and runs the body, and every mount dies with it,
 even after a panic. `ScratchTmpfs` gives the body a tmpfs. On a host without user
-namespaces the test prints why and passes vacuously; `NAILS_REQUIRE_USERNS=1`
+namespaces the test prints why and passes vacuously. `NAILS_REQUIRE_USERNS=1`
 turns that skip into a failure. A test that also needs something no CI runner
 has (a delegated cgroup, a NixOS `/bin/sh`) ends with `skip_host` instead, which
 stays a skip. Re-executing rather than forking avoids
@@ -54,15 +54,15 @@ What runs in this tier:
 | The `kernel_tests` modules of `nails-cli/tests/helper_stdio.rs` and of `nails-kexec` (`activate_tests.rs`, `guard_tests.rs`, `readiness_tests.rs`, `entry_faults_tests.rs`, `volume_files_tests.rs`, `init_nixos_tests.rs`) | The window's helper through the real binary; the entry's guard, its faults and the writes of `init` below the volume's top on real mounts |
 | `nails-core/tests/kernel_semantics.rs` | Mountinfo round trips of awkward layer paths; `copy_tree` leaving source atimes untouched on a `strictatime` filesystem; a root's `/etc/fstab` read without touching its atime on a `relatime` filesystem; the mount queries answering for the mount a lookup reaches (a stacked one, none under a covering mount) |
 | `nails-core/tests/filesystem_contract.rs` | One file contract and one mount-query contract, run against `MockFilesystem` and `RealFilesystem` (tier d) |
-| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload leaving a file's access time alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the loop test and the access-time test run rootless |
+| `nails-core/tests/privileged_mounts.rs` | How mountinfo prints an overlay's options and an awkward mount point, a child started with every mount `noatime`, a read under the quiet mounts of a reload leaving a file's access time alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; the loop test and the access-time test need root |
 | `nails-kexec/tests/boot_mounts.rs` | How the kexec entry reads the decoy's `/boot` under lockdown: on the root's file system, as a file system of its own (read beneath its mount, a mount below it not crossed) and as a link (refused), rootless; and an idle direct autofs at `boot`, refused with no request reaching its daemon's pipe, which needs real root and runs in the `privileged-mounts` job |
 | `nails-cli/tests/broken_pipe.rs` | The stderr helpers surviving a reader that has gone |
 | `nails-fence/tests/kernel_facts.rs` | The kernel facts the write fence rests on, each beside a control (a run in which the same act succeeds, or a check of the state before it; see [ci.md](ci.md), the `fence-kernel` job). They need root of a machine thrown away afterwards, since one leaves `kexec_load_disabled` set, so they are `#[ignore]`d and refuse to run unless `NAILS_ROOT_KERNEL_TESTS=1`, and only that job runs them |
 | `kernel_tests` modules in the crates | Unit-level checks that need a real mount table or process |
 
-The limits are the kernel's: `trusted.*` xattrs, loop devices and some mounts need
+The limits are the kernel's: loop devices and some mounts need
 root of the initial namespace. Those tests are `#[ignore]`d and run in CI's
-`privileged-mounts` job; the [development guide](development-guide.md#running-the-root-only-mount-tests)
+`privileged-mounts` job. The [development guide](development-guide.md#running-the-root-only-mount-tests)
 says how to run them.
 
 ### (b) Recorded real-world fixtures
@@ -72,7 +72,7 @@ scene, a hidden-root scene (a mapper-named tmpfs at a root with a space, an
 overlay with its upper on it), a `setsid` child's `stat` and `status`, and
 `/proc/swaps`. `... vm` captures the same from inside a live session. The files
 live in `nails-base/tests/fixtures/kernel/` and `nails_base::kernel_fixtures`
-reads them; the [fixture README](../nails-base/tests/fixtures/kernel/README.md)
+reads them. The [fixture README](../nails-base/tests/fixtures/kernel/README.md)
 says where each came from and which tests read it.
 
 Fixtures catch format drift (escaping, extra columns, a missing field) at unit-test
@@ -85,9 +85,9 @@ Whatever needs a booted system runs as a *cell* under
 [nix/kexec-tests](../nix/kexec-tests/README.md) or `ci/kexec_distro.py`:
 
 - the **fence cells** boot the session's kernel into `nails-init` with the cell's
-  drives, attack the write fence, and end the session in every way there is;
+  drives, attack the write fence, and end the session in every way there is
 - the **flow cells** run `nails init` or `nails activate` on a NixOS decoy, most of
-  them beside a control that restarts by kexec with stock tools;
+  them beside a control that restarts by kexec with stock tools
 - the **clone cells** boot a distribution's cloud image as the decoy, copy it with
   `init --clone` and enter the copy.
 
@@ -96,7 +96,7 @@ a write it cannot explain fails and is never retried. Every end of a session has
 be a power-off that QEMU reports. No unit test runs a real power action.
 
 What the cells do not do is in the threat model under
-[What has not been validated](threat-model.md#what-has-not-been-validated). How CI picks
+[Where the evidence ends](threat-model.md#where-the-evidence-ends). How CI picks
 them is in [ci.md](ci.md#the-vm-cells-of-the-entry-e2eyml-distro-e2eyml-kexecyml).
 
 ### (d) Contract tests: one body, mock and real
@@ -116,11 +116,11 @@ their scripted output is captured output, not invented output.
 A mock or fake is **allowed** for:
 
 - orchestration branches, ordering and rollback, where the decision logic is the
-  subject and the effect is covered elsewhere;
+  subject and the effect is covered elsewhere
 - **error injection** the kernel cannot produce on demand: fail operation N,
-  `ENOSPC` mid-copy, a save that fails;
+  `ENOSPC` mid-copy, a save that fails
 - effects that are destructive or host-global in a test process: a restart,
-  a power-off, swapoff, killing processes outside a PID namespace;
+  a power-off, swapoff, killing processes outside a PID namespace
 - pure seams: environment, passwd, clock.
 
 A mock is **not enough on its own** when:
@@ -140,9 +140,9 @@ be missing is one that cannot exist, such as `/nonexistent/root`, never a real
 device name like `/dev/root` or `/dev/sda`. Runners differ: `/dev/root` exists
 on GitHub's runners and not on the build servers, so such a test passes on one
 and fails on the other. A test that needs a real device belongs in tier (a) or
-(c). `just host-free` enforces this for the unit tests (`--lib`): it runs each
+(c). `just host-free` enforces this for the unit tests (`--lib`). It runs each
 test binary under bwrap with a fresh minimal `/dev`, a fresh `/proc`, an empty
-`/home` and `/tmp`, the rest of `/` read-only and no network, and CI's first
+`/home` and `/tmp`, the rest of `/` read-only and no network. CI's first
 shuffle job runs it.
 
 And for every test: **assert the effect, not the call.** Check the state file,
@@ -154,11 +154,11 @@ The doubles in use, and what backs them: `MockFilesystem`
 (`nails-platform/src/platform/fake.rs`, backed by the platform contract),
 `MockProcessRunner` (`nails-base/src/process/run/mock.rs`, backed by tests that
 run a real `sh`) and `FakeJournalReader` (`nails-forensics/src/verify/journal.rs`,
-not yet backed by a capture). A test that writes a program for itself or the
-code under test to run (a stub `systemctl` or `dmsetup`, a fake init)
-writes it with `write_executable` from `nails_base::test_support`
-(`crate::test_support` inside `nails-sys`), and a test that copies one,
-such as the built binary, copies it with `copy_executable` from the same module.
+not yet backed by a capture). Some tests write a program for themselves or the
+code under test to run, such as a stub `systemctl` or a fake init. They write it
+with `write_executable` from `nails_base::test_support`
+(`crate::test_support` inside `nails-sys`). A test that copies a program,
+such as the built binary, uses `copy_executable` from the same module.
 Both write the file from a child process: a write descriptor held by the test
 process would pass to whatever another test thread forks until that process
 calls `exec`, and running the file in that window fails with `ETXTBSY`.
@@ -173,7 +173,7 @@ owes one.
   skipping where user namespaces are missing. Plain `just test` runs the same
   tests and skips them there.
 - **CI:** the `rust` job clears `kernel.apparmor_restrict_unprivileged_userns` on
-  the Ubuntu runner and sets `NAILS_REQUIRE_USERNS=1`; the `privileged-mounts`
+  the Ubuntu runner and sets `NAILS_REQUIRE_USERNS=1`. The `privileged-mounts`
   job runs the tests that need root.
 - **VM:** the cells in `nix/kexec-tests`, as its README describes. When a captured
   format changes, refresh the fixture as the fixture README says.
@@ -181,17 +181,18 @@ owes one.
 ## The claims register
 
 `docs/claims.toml` ties each security claim of the docs to the test that
-proves it. A sentence of a document that `SCANNED_DOCS` in `ci/claims.py` names (the threat
-model, the operator documents, the README and `SECURITY.md` among them) that says the code enforces,
-detects, refuses, prevents or guarantees something, fails closed or never
-writes, reads, mounts, opens, leaves or reaches something needs a row there:
-an exact piece of the sentence, the kind of proof (a Rust or Python test, a
-VM test, a kexec or distribution cell, the forensic oracle, a CI job, or a
-documented step on real hardware) and its name. A sentence that states a
+proves it. `SCANNED_DOCS` in `ci/claims.py` names the documents, among them the threat
+model, the operator documents, the README and `SECURITY.md`. A sentence there
+needs a row when it says that the code enforces, detects, refuses, prevents or
+guarantees something or fails closed. So does one that says the code never
+writes, reads, mounts, opens, leaves or reaches something. The row holds
+an exact piece of the sentence, the kind of proof and its name. The proof is a
+Rust or Python test, a VM test, a kexec or distribution cell, the forensic
+oracle, a CI job, or a documented step on real hardware. A sentence that states a
 limit is registered as `residual`, one that nothing proves yet as `unproven`,
 and the number of those is pinned in `ci/claims.py`. `just claims-check`
 fails when a claim sentence has no row, a row's text is gone from its doc, or
-a row names a proof that does not exist; the `docs-check` job and the
+a row names a proof that does not exist. The `docs-check` job and the
 `ci/tests` suite run it. `python3 -m ci.claims --sentences` lists the claim
 sentences it finds. A new claim brings its row, and a renamed test its
 updated row.
@@ -205,19 +206,19 @@ on the lines a pull request into `next` changes ([ci.md](ci.md#important-gate-be
 says how; `just mutants` and `just mutants-in-diff` run the same locally). Both
 run only the tests of the crate that holds the mutant, as cargo-mutants does by
 default, so a mutant that only another crate's tests kill is reported as
-surviving there; `--test-workspace=true` runs the whole workspace's tests.
+surviving there. `--test-workspace=true` runs the whole workspace's tests.
 
 A surviving mutant is killed with a test that asserts what a caller relies on,
 never with a value picked only to differ from the mutant. The few that no test
 can kill, not even with `--test-workspace=true`, are recorded in
 `.cargo/mutants.toml`, each as an `exclude_re` entry with the reason above it.
 An equivalent mutant behaves like the code on every input (a `^` in place of a
-`|` between flags that share no bit); a near-equivalent one differs only where
+`|` between flags that share no bit). A near-equivalent one differs only where
 no test can reach (an `O_CLOEXEC` dropped from a descriptor that lives for a
 single read). Every cargo-mutants run reads that file, the weekly sweep and the
 in-diff lane as well as a local one, so such a mutant is not reported again and
 its reason is in one place. An entry names the file, the mutation and the
-function, so it excludes its own mutant and no other;
+function, so it excludes its own mutant and no other.
 `cargo mutants --list --no-config` against `cargo mutants --list` shows what
 the file excludes. A mutant that is not equivalent is never recorded there,
 even when only a VM test kills it, so the runs go on reporting it. When the
@@ -234,24 +235,24 @@ check, in `proofs.rs` or `*_proofs.rs` files that only `cargo kani` compiles
 out. They run weekly and when dispatched, never on a pull request: the `kani`
 task of `scheduled.yml` runs `just kani` with the Kani release the workflow
 pins ([ci.md](ci.md#important-gate-behavior)). `just kani` runs each crate's
-proofs and fails when its `src` holds no proof, when a proof fails, when Kani
-verified fewer proofs than its `src` holds, and when fewer cover properties
-(`kani::cover!`) were satisfied than its `src` holds: Kani counts a proof as
-verified though a cover in it is never satisfied, and the branch that cover
-marks then goes unchecked.
+proofs. It fails when its `src` holds no proof, when a proof fails and when Kani
+verified fewer proofs than its `src` holds. It also fails when fewer cover
+properties (`kani::cover!`) were satisfied than its `src` holds. Kani counts a
+proof as verified though a cover in it is never satisfied, and the branch that
+cover marks then goes unchecked.
 
 - **The range check of the entry**, in
   `nails-fence/src/range_proofs.rs`. For any range, partition, disk size and
   partition flag, a range the check accepts is the one given, holds at least
-  one sector, and lies inside its partition, which lies inside the disk; with
+  one sector, and lies inside its partition, which lies inside the disk. With
   no partition, it lies inside a disk that has no partition. Two covers show
   that both kinds of range can be accepted.
 - **The translation of a crypt layer onto the disk**, in the same file. For any
   partition (or none), offset, length, disk size and partition flag, a span
   `range::translate` accepts starts at the partition's start plus the layer's
-  offset and is as long as the layer, so no sector in front of the offset (a
+  offset and is as long as the layer. So no sector in front of the offset (a
   VeraCrypt outer volume's data, in front of its hidden volume) and none past
-  the layer's end is in it, and it lies inside the partition or, with none,
+  the layer's end is in it. It lies inside the partition or, with none,
   inside a disk that has none. Two covers show a layer past an outer volume's
   data and one on a whole disk. That `stack::place` feeds it the bottom layer's
   offset, in 512-byte sectors, with the right partition is held by tests, not
@@ -262,9 +263,9 @@ installs the nightly toolchain the Kani release was built against. On NixOS
 without a working loader at `/lib64` (as `nix-ld` gives), the setup also
 patches the binaries it unpacks, and needs `patchelf`, `NIX_CC` and a
 `<nixpkgs>` that `nix-instantiate` finds. `cargo kani setup` on its own
-downloads the release bundle and checks no hash, so install the release that
+downloads the release bundle and checks no hash. So install the release that
 the `kani` job of `scheduled.yml` pins as that job does, with the bundle
-checked against the SHA-256 it pins, then run the recipe:
+checked against the SHA-256 it pins. Then run the recipe:
 
 ```bash
 workflow=.github/workflows/scheduled.yml
@@ -283,7 +284,7 @@ just kani
 The parsers that read what NAILS does not control are also fuzzed, with
 [cargo-fuzz](https://rust-fuzz.github.io/book/) and libFuzzer, in the crate
 `fuzz/`. It is a workspace of its own, so `just check` checks only its
-formatting, and clippy, cargo-deny and the release build never see it; like the
+formatting, and clippy, cargo-deny and the release build never see it. Like the
 workspace, it denies unsafe code. Its `fuzz/Cargo.lock` takes the versions of
 the crates it shares with NAILS from `Cargo.lock`: `just fuzz-lock` rewrites it
 from there, and CI fails on one that no longer matches the manifests, as after a
@@ -317,7 +318,7 @@ Each target starts from its seed corpus in `fuzz/seeds/<target>/`, inputs
 taken from the fixtures and tests, and all but `systemd_conf_decode`, whose
 input is raw bytes, with a dictionary in `fuzz/dicts/`. The
 proptests in `nails-core/src/fuzz/` (`just fuzz`) cover some of the same
-parsers with generated inputs on every `cargo test`; the fuzz targets search
+parsers with generated inputs on every `cargo test`. The fuzz targets search
 with coverage feedback, for much longer, in CI ([ci.md](ci.md#fuzzing)).
 
 To run a target in the development shell, which provides cargo-fuzz:
@@ -332,7 +333,7 @@ overflow checks and the address sanitizer) with the pinned toolchain, starts
 from the seeds and the dictionary, and keeps what it finds in
 `fuzz/corpus/<target>/`. A crash, or an input that runs longer than 25 seconds
 (a hang, here and in CI), stops it and leaves the input in
-`fuzz/artifacts/<target>/`; replay it with
+`fuzz/artifacts/<target>/`. Replay it with
 `RUSTC_BOOTSTRAP=1 cargo fuzz run --release --debug-assertions <target> <input>`.
 For the exact build CI runs, use OSS-Fuzz's helper on a checkout named `nails`:
 `python3 infra/helper.py build_image --external --no-pull <checkout>`, then
@@ -349,16 +350,21 @@ corrected instead.
 **A new parser of bytes NAILS does not control is not admitted without a fuzz
 target and a seed corpus.** Coverage-guided fuzzing has already caught real
 parser bugs on hostile input, the kind that table tests with hand-written
-strings miss, so this is a rule, not a preference: a change that adds code
-reading bytes from the host or the decoy — a login record, a package database,
-a unit drop-in, a label xattr — adds, in the same change, a target that drives
-that parser and a seed corpus taken from its fixtures. `just new-fuzz-target
-<name>` scaffolds the stub, an empty starter seed and the `[[bin]]` entry;
-implement the stub, replace the starter seed with real inputs and run
+strings miss. Such a parser reads bytes from the host or the decoy, for example
+a login record, a package database, a unit drop-in or a label xattr. The change
+that adds it also adds a target that drives it and a seed corpus taken from its
+fixtures. `just new-fuzz-target
+<name>` scaffolds the stub, an empty starter seed and the `[[bin]]` entry.
+Implement the stub, replace the starter seed with real inputs and run
 `just fuzz-lock`. `scripts/check-fuzz-targets.sh`, which the pre-commit hook,
-`just check` and CI's `lint` job run, enforces the mechanical half — every
-target is wired into `fuzz/Cargo.toml`, is no longer the scaffold's stub (its
-TODO markers, or a body that only discards the input), and has a seed corpus in
-`fuzz/seeds/<target>/` with at least one input that is not empty, and no seed
-corpus is orphaned — and the review keeps the other half, that a new parser has
-a target at all and that the target checks it.
+`just check` and CI's `lint` job run, checks that:
+
+- every target is wired into `fuzz/Cargo.toml`
+- no target is still the scaffold's stub (its TODO markers, or a body that only
+  discards the input)
+- every target has a seed corpus in `fuzz/seeds/<target>/` with at least one input
+  that is not empty
+- no seed corpus is orphaned
+
+The review checks that a new parser has a target at all and that the target checks
+the parser.

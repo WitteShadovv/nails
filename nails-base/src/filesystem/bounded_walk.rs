@@ -113,11 +113,16 @@ mod tests {
         assert!(found.contains(&top.join("a/x.nix")) && found.contains(&top.join("b/x.nix")));
         assert!(found.len() < 20, "{found:?}");
 
-        let deep = (0..=MAX_DEPTH).fold(top.join("deep"), |at, _| at.join("d"));
-        std::fs::create_dir_all(&deep).unwrap();
-        let error = RealFilesystem
-            .find_files_with_pattern(&top, ".nix")
-            .unwrap_err();
+        // The deepest directory a walk enters, then one more, away from the
+        // links, which lead to it by longer ways too.
+        let dir = tempfile::tempdir().unwrap();
+        let deepest = (0..MAX_DEPTH).fold(dir.path().to_path_buf(), |at, _| at.join("d"));
+        std::fs::create_dir_all(&deepest).unwrap();
+        std::fs::write(deepest.join("y.nix"), "").unwrap();
+        let find = || RealFilesystem.find_files_with_pattern(dir.path(), ".nix");
+        assert_eq!(find().unwrap(), [deepest.join("y.nix")]);
+        std::fs::create_dir(deepest.join("d")).unwrap();
+        let error = find().unwrap_err();
         assert!(error.to_string().contains("directories deep"), "{error}");
     }
 }

@@ -5,6 +5,13 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
+#[test]
+fn a_volume_that_does_not_read_is_never_said_to_be_accepted() {
+    let none = (DevNum { major: 0, minor: 0 }, 0);
+    let refused = warn_to_accept(none, Path::new("/nonexistent-volume"), |all| all);
+    assert_eq!(refused.expect_err("nothing there").id, "unreadable");
+}
+
 fn source() -> Source {
     Source::parse("/etc/nixos#laptop").unwrap()
 }
@@ -170,7 +177,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     let root = dir.path().join("v");
     std::fs::create_dir(&root).unwrap();
     let nix = Nix::new(&root).unwrap();
-    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Network::None).unwrap();
+    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Default::default()).unwrap();
     let wrapper = root.join(WRAPPER);
     assert_eq!(std::fs::read_to_string(wrapper.join("flake.nix")).unwrap(), flake(&source()));
     assert_eq!(std::fs::read_to_string(wrapper.join("module.nix")).unwrap(), MODULE);
@@ -179,7 +186,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     assert_eq!(std::fs::read_to_string(wrapper.join("tor-ferm.conf")).unwrap(), TOR_FERM);
     assert_eq!(std::fs::read_to_string(wrapper.join("tor-polkit.rules")).unwrap(), TOR_POLKIT);
     let settings = std::fs::read_to_string(wrapper.join("settings.nix")).unwrap();
-    assert_eq!(settings, "{ network = \"none\"; }\n");
+    assert_eq!(settings, "{ network = \"none\"; identity = \"shared\"; }\n");
     for (name, path) in nix.env() {
         if name == "NIX_USER_CONF_FILES" {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), NIX_CONF);
@@ -189,10 +196,17 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     }
     // Again: a second run overwrites, and drops the lock of the first.
     std::fs::write(wrapper.join("flake.lock"), "{}").unwrap();
-    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Network::Tor).unwrap();
+    write_wrapper(
+        &Top::open(&root).unwrap(),
+        &root,
+        &source(),
+        &nix,
+        (Network::Tor, Identity::Own),
+    )
+    .unwrap();
     assert!(!wrapper.join("flake.lock").exists());
     let settings = std::fs::read_to_string(wrapper.join("settings.nix")).unwrap();
-    assert_eq!(settings, "{ network = \"tor\"; }\n");
+    assert_eq!(settings, "{ network = \"tor\"; identity = \"own\"; }\n");
 }
 
 #[test]
@@ -202,18 +216,23 @@ fn the_wrapper_imports_both_modules_and_sets_the_mode_from_settings_nix() {
         "./tor-module.nix",
         "settings = import ./settings.nix;",
         "{ nails.network = settings.network; }",
+        "{ nails.identity = settings.identity; }",
         "import ./check.nix configuration settings",
     ] {
         assert!(FLAKE.contains(line), "{line}");
     }
     assert!(CHECK.contains("configuration: settings:"));
     assert!(CHECK.contains("\"nails.network\" = config.nails.network != settings.network;"));
+    assert!(CHECK.contains("\"nails.identity\" = config.nails.identity != settings.identity;"));
     // The module reads its rules beside itself, where init writes them.
     assert!(TOR_MODULE.contains("builtins.readFile ./tor-ferm.conf"));
     assert!(TOR_MODULE.contains("= ./tor-polkit.rules;"));
     assert!(CHECK.contains("\"${./tor-polkit.rules}\""));
     assert!(TOR_MODULE.contains("\"nails/network-mode\".text = \"tor\\n\";"));
-    assert_eq!(settings_nix(Network::Tor), "{ network = \"tor\"; }\n");
+    assert_eq!(
+        settings_nix(Network::Tor, Identity::Own),
+        "{ network = \"tor\"; identity = \"own\"; }\n"
+    );
 }
 
 #[test]
@@ -223,7 +242,7 @@ fn init_writes_the_mode_the_volume_s_settings_ask_for() {
     std::fs::write(f.root.join("etc/nails/kexec.conf"), "network tor\n").unwrap();
     f.run().unwrap();
     let settings = std::fs::read_to_string(f.root.join(WRAPPER).join("settings.nix")).unwrap();
-    assert_eq!(settings, "{ network = \"tor\"; }\n");
+    assert_eq!(settings, "{ network = \"tor\"; identity = \"shared\"; }\n");
 }
 
 #[test]
@@ -436,21 +455,72 @@ fn a_volume_of_the_earlier_preview_gets_the_one_name() {
     assert!(!sbin.join(OLD_PROGRAM).exists(), "one name is left");
 }
 
+/// `activate` takes the link for the word that the volume is set up, so an
+/// `init` that fails at any step before it leaves none, an old one included.
+#[test]
+fn an_install_that_fails_at_any_step_leaves_no_link() {
+    use rustix::fd::AsFd;
+    let finished = |root: &Path| {
+        let root = nails_enter::kernel::open_root(root).unwrap();
+        crate::installed::check_finished(root.as_fd()).map_err(|refusal| refusal.id)
+    };
+    // A directory where each step writes a file or a link stops that step.
+    let steps = [
+        "usr/local/sbin/nails",
+        "usr/local/sbin/nails-init",
+        "etc/static",
+        "etc/systemd/system-shutdown",
+        "etc/NIXOS",
+        "usr/local/sbin/nails-kexec",
+    ];
+    let earlier: [fn(&Path); 2] = [|_| {}, |p| std::os::unix::fs::symlink(OLD_TARGET, p).unwrap()];
+    for step in steps {
+        for make in earlier {
+            let (_dir, root, origin) = taken(make);
+            let blocked = root.join(step);
+            std::fs::create_dir_all(blocked.join("full")).unwrap();
+            let volume = Top::open(&root).unwrap();
+            let refused = install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+            assert_eq!(refused.id, "init-install", "{step}");
+            assert_eq!(finished(&root), Err("init-unfinished"), "{step}");
+            std::fs::remove_dir_all(&blocked).unwrap();
+            install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap();
+            assert_eq!(finished(&root), Ok(()), "{step}");
+        }
+    }
+}
+
+/// Once the link is there the volume is set up, so a clean-up that fails does
+/// not refuse.
+#[test]
+fn a_clean_up_that_fails_after_the_link_is_no_refusal() {
+    let (_dir, root, origin) = taken(|_| {});
+    // Nothing to compare this copy with: the clean-up fails on it.
+    std::fs::write(root.join("nails-init"), b"init program").unwrap();
+    let volume = Top::open(&root).unwrap();
+    assert!(crate::installed::tidy(&volume).is_err());
+    put_nails_link(&volume, program_id(&origin).unwrap(), |_| Ok(())).unwrap();
+    assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
+    assert!(root.join("nails-init").exists());
+}
+
 #[test]
 fn a_name_that_appears_after_the_look_is_never_replaced() {
-    // create_link runs once the look found the name free: what appeared in
+    // take_free_name runs once the look found the name free: what appeared in
     // between passes only when it is init's own link.
     for (what, make, intact) in shapes() {
         let (_dir, root, _) = taken(make);
-        assert_eq!(
-            create_link(&Top::open(&root).unwrap(), (0, 0)).unwrap_err().id,
-            "init-link-taken",
-            "{what}"
-        );
+        let volume = Top::open(&root).unwrap();
+        let new = volume.new_link("", LINK, LINK_TARGET).unwrap();
+        let refused = take_free_name(&volume, &new, (0, 0)).unwrap_err();
+        assert_eq!(refused.id, "init-link-taken", "{what}");
+        assert!(!root.join(&new).is_symlink(), "{what}: the new link is left");
         assert!(intact(&root.join(LINK)), "{what} was changed");
     }
     let (_dir, root, _) = taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails", p).unwrap());
-    create_link(&Top::open(&root).unwrap(), (0, 0)).unwrap();
+    let volume = Top::open(&root).unwrap();
+    let new = volume.new_link("", LINK, LINK_TARGET).unwrap();
+    take_free_name(&volume, &new, (0, 0)).unwrap();
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
 }
 
@@ -506,8 +576,8 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
         "#!/bin/sh\n\
          {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
-         *\"#accounts \"*) printf 'root\\nop\\n' ;;\n\
-         *\"#jobs \"*) printf 'timer restic-backups-remote\\nuser-timer sync\\ndaemon cron\\n' ;;\n\
+         *\"#accounts \"*) [ -e {root}/failaccounts ] && exit 1; printf 'root\\nop\\n' ;;\n\
+         *\"#jobs \"*) [ -e {root}/failjobs ] && exit 1; printf 'timer restic-backups-remote\\nuser-timer sync\\ndaemon cron\\n' ;;\n\
          *\" eval \"*) [ '{eval_out}' = FAIL ] && {{ echo end; exit 1; }}; printf '{eval_out}' ;;\n\
          *\" build \"*) [ -e {root}/failbuild ] && exit 1; touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
@@ -644,11 +714,23 @@ fn init_refuses_before_any_nix_run_without_the_init_program() {
 
 #[test]
 fn init_does_not_build_when_a_setting_is_on_or_the_check_fails() {
-    for out in ["boot.loader.grub.enable\\nend\\n", "FAIL"] {
+    for (out, id) in
+        [("boot.loader.grub.enable\\nend\\n", "init-option"), ("FAIL", "init-evaluate")]
+    {
         let f = fake(out, true);
-        assert_eq!(f.run().unwrap_err().id, "init-option", "{out}");
+        assert_eq!(f.run().unwrap_err().id, id, "{out}");
         assert!(!f.log().contains(" build "), "{}", f.log());
         assert!(!f.root.join(SBIN).exists());
+    }
+}
+
+#[test]
+fn a_configuration_that_does_not_evaluate_says_so_whichever_question_met_it() {
+    for mark in ["failjobs", "failaccounts"] {
+        let f = fake("end\\n", true);
+        std::fs::write(f.root.join(mark), b"").unwrap();
+        assert_eq!(f.run().unwrap_err().id, "init-evaluate", "{mark}");
+        assert!(!f.log().contains(" build "), "{}", f.log());
     }
 }
 
@@ -1014,13 +1096,8 @@ fn install_and_the_wrapper_never_write_through_a_link_of_the_volume() {
         let installed =
             install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x");
         let nix = Nix::new(&root).unwrap();
-        let wrapped = write_wrapper(
-            &Top::open(&root).unwrap(),
-            &root,
-            &source(),
-            &nix,
-            crate::settings::Network::None,
-        );
+        let wrapped =
+            write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Default::default());
         assert!(installed.is_err() || wrapped.is_err(), "{planted}");
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{planted}");
     }
@@ -1135,7 +1212,7 @@ mod kernel_tests {
                 Ok(crate::password::Secret::new(b"hidden".to_vec()))
             });
             let refused = f.run_on(&sys).expect_err("a Nix run on the decoy");
-            assert_eq!(refused.id, "init-option", "{refused}");
+            assert_eq!(refused.id, "init-evaluate", "{refused}");
             let left: Vec<_> = std::fs::read_dir(&f.root).unwrap().map(|e| e.unwrap().path()).collect();
             assert!(left.is_empty(), "the decoy took {left:?}");
             use std::os::fd::AsRawFd;

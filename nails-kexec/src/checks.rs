@@ -16,10 +16,12 @@
 //! - `hidden-volume`: a second mount of the volume stays reachable to the
 //!   decoy's desktop and indexers until the close, and its names reach the
 //!   journal lines of the unmount and of the crypt layers' removal.
-//! - `backend-entries`: a line of the decoy's fstab or crypttab that opens or
-//!   mounts the volume names it on the decoy's disk, `noauto` or not, and the
-//!   decoy's next boot may open it. The attach gate of `hidden-volume` lets
-//!   such a line be, since it makes no write to the volume land elsewhere.
+//! - `backend-entries`: a line of the decoy's fstab or crypttab, the one for
+//!   the initramfs too, that opens or mounts the volume, or one of its
+//!   clonetab, veritytab or integritytab, names it on the decoy's disk, `noauto` or not, and the decoy's next boot
+//!   may open it, or write to it for a clonetab line. The attach gate of
+//!   `hidden-volume` lets such a line be, since it makes no write to the volume
+//!   land elsewhere.
 //! - `suspicious-nails-reference` (on NixOS): a `.nix` file of the decoy's
 //!   `/etc/nixos` that names the volume, its device or this program is read by
 //!   an examination, as the lines of `backend-entries` are.
@@ -63,9 +65,10 @@
 //! armed across the kexec, no hardware watchdog timer running (such as the
 //! chipset's `iTCO_wdt`, which firmware can start; one that does not show
 //! its state refuses too), no crash reporter that would keep a report of an
-//! oops on the disk, systemd's two units of a kexec restart loaded
-//! (`kexec.target` and `systemd-kexec.service`: logind refuses the reboot
-//! when the target is masked or missing), and the program running in the
+//! oops on the disk, systemd's two units of a power-off loaded
+//! (`poweroff.target` and `systemd-poweroff.service`: logind refuses the
+//! power-off when the target is masked or missing), a systemd that is recent
+//! enough ([`systemd_version`]), and the program running in the
 //! computer's first process namespace. In a child namespace (a container,
 //! or `unshare`) its kills would not reach the shells outside, and a
 //! power-off would end only that namespace and leave the machine running,
@@ -110,6 +113,7 @@ use nails_core::preflight::{
     InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
     ResidueCatalogCheck, SuspiciousNailsReferenceCheck, SwapCheck, UpgradeRunCheck,
 };
+use nails_core::process::systemd_version::property_version;
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
 use nails_sys::tools::{self, TOOL_BUDGET};
@@ -208,10 +212,11 @@ pub fn not_this_systems<F: Filesystem>(fs: &F, root: &Path) -> Result<(), Refusa
     ])
 }
 
-/// The check run before the copy, for the volume at `root` and the program
-/// name the shell gave.
-pub fn before_copy(root: &Path, caller: Option<&std::ffi::OsStr>) -> CheckResult {
-    let check = BinaryLocationCheck::new(root.to_path_buf()).with_caller_path(caller);
+/// The check run before the copy, for the volume at `root` and the
+/// directories of the caller's `PATH`.
+pub fn before_copy(root: &Path) -> CheckResult {
+    let path = RuntimeEnv::from_process_env().path;
+    let check = BinaryLocationCheck::new(root.to_path_buf()).with_caller_path(path.as_deref());
     match check.run(&RealFilesystem) {
         Ok(result) => result,
         Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
@@ -330,10 +335,10 @@ pub struct Facts {
     pub system_conf: Vec<String>,
     /// The link `/proc/self/ns/pid`, as text.
     pub pid_ns: String,
-    /// The load states of `kexec.target` and `systemd-kexec.service`, a line
-    /// each, as `systemctl` prints them for [`KEXEC_UNITS`]; `None` when
-    /// systemd did not answer.
-    pub kexec_units: Option<String>,
+    /// The load states of `poweroff.target` and `systemd-poweroff.service`, a
+    /// line each, as `systemctl` prints them for [`POWER_OFF_UNITS`]; `None`
+    /// when systemd did not answer.
+    pub power_off_units: Option<String>,
     /// The hardware watchdogs under [`WATCHDOG_CLASS`]; `None` when the
     /// directory could not be read.
     pub watchdogs: Option<Vec<Watchdog>>,
@@ -412,8 +417,66 @@ fn hardware_watchdog(dogs: Option<&[Watchdog]>) -> Option<Refusal> {
 /// this inode number on every machine (`PROC_PID_INIT_INO`).
 pub const FIRST_PID_NS: &str = "pid:[4026531836]";
 
-/// The two units of a kexec restart.
-pub const KEXEC_UNITS: [&str; 2] = ["kexec.target", "systemd-kexec.service"];
+/// The oldest systemd NAILS supports on this system
+/// (`docs/decoy-requirements.md`).
+pub const MIN_SYSTEMD: u32 = 254;
+
+/// The first systemd that may let nobody be for an empty `KillExcludeUsers=`.
+/// Older ones hold such a setting as none, which lets root be, and answer an
+/// empty list for the default. Releases 259.11, 260.7, 261.5 and 262.2 tell the
+/// two apart and answer `root` for the default, so an empty list then lets
+/// nobody be. The major version alone does not tell 259.10 from 259.11. The
+/// version is PID 1's: a logind restarted into a newer systemd while PID 1
+/// still runs an older one, before the reboot an upgrade asks for, is read by
+/// the older rule.
+const EMPTY_SPARES_NOBODY: u32 = 259;
+
+/// The arguments of `busctl` for the version of the running systemd. It is a
+/// constant of the program, so systemd reads no file for the answer, and it
+/// is asked for alone: every property at once has it read files.
+const VERSION: [&str; 6] = [
+    "--timeout=2",
+    "get-property",
+    "org.freedesktop.systemd1",
+    "/org/freedesktop/systemd1",
+    "org.freedesktop.systemd1.Manager",
+    "Version",
+];
+
+/// The major version of the running systemd, asked through `busctl`: `None`
+/// with no answer.
+fn running_systemd(busctl: &Path) -> Option<u32> {
+    property_version(&tools::run_output(busctl, &VERSION, TOOL_BUDGET)?)
+}
+
+/// Refuse unless the running systemd is [`MIN_SYSTEMD`] or newer: with no
+/// `busctl` or no answer, the version is not known.
+pub fn systemd_version(busctl: Option<&Path>) -> Result<(), Refusal> {
+    let found = match busctl.and_then(running_systemd) {
+        Some(version) if version >= MIN_SYSTEMD => return Ok(()),
+        Some(version) => format!("this system runs systemd {version}"),
+        None => "systemd did not tell its version".to_owned(),
+    };
+    let text = format!("{found}, and systemd {MIN_SYSTEMD} or newer is needed");
+    Err(Refusal::new("systemd-version", text))
+}
+
+/// [`systemd_version`] with this system's `busctl`: `activate` and `check`
+/// make it with the kexec facts, `init` before it writes or asks.
+pub fn systemd_here() -> Result<(), Refusal> {
+    systemd_version(tools::find(None, "busctl").as_deref())
+}
+
+/// Every refusal of [`judge`] for `facts`, and [`systemd_here`]'s.
+pub fn judge_here(facts: &Facts) -> Vec<Refusal> {
+    let mut refused = judge(facts);
+    refused.extend(systemd_here().err());
+    refused
+}
+
+/// The two units of the power-off that becomes the restart
+/// ([`crate::handover`]).
+pub const POWER_OFF_UNITS: [&str; 2] = ["poweroff.target", "systemd-poweroff.service"];
 
 /// The arguments of `systemctl` for the units systemd holds, one line each:
 /// name, load state, active state. systemd answers from its memory. Asked
@@ -431,31 +494,31 @@ const LIST_FILES: [&str; 6] =
     ["--root=/", "list-unit-files", "--plain", "--no-legend", "--no-pager", "--full"];
 
 /// The word at `column` of the line of `list` that starts with `unit`.
-fn listed<'a>(list: &'a str, unit: &str, column: usize) -> Option<&'a str> {
+pub(crate) fn listed<'a>(list: &'a str, unit: &str, column: usize) -> Option<&'a str> {
     let line = list.lines().find(|line| line.split_whitespace().next() == Some(unit))?;
     line.split_whitespace().nth(column)
 }
 
 /// The state of `unit`'s file ([`LIST_FILES`]), empty when it has none;
-/// `None` when `systemctl` did not answer. [`KEXEC_UNITS`] are asked for too:
+/// `None` when `systemctl` did not answer. [`POWER_OFF_UNITS`] are asked for too:
 /// systemd ships both, so a list without either is no answer.
 pub fn file_state(systemctl: &Path, unit: &str) -> Option<String> {
     let mut args = LIST_FILES.to_vec();
-    args.extend(KEXEC_UNITS);
+    args.extend(POWER_OFF_UNITS);
     args.push(unit);
     let list = tools::run_output(systemctl, &args, TOOL_BUDGET)?;
-    KEXEC_UNITS.iter().find(|unit| listed(&list, unit, 1).is_some())?;
+    POWER_OFF_UNITS.iter().find(|unit| listed(&list, unit, 1).is_some())?;
     Some(listed(&list, unit, 1).unwrap_or_default().to_owned())
 }
 
-/// The load states of [`KEXEC_UNITS`], one line each: the one systemd holds,
+/// The load states of [`POWER_OFF_UNITS`], one line each: the one systemd holds,
 /// and for a unit it does not hold what its file says it would be. `None`
 /// with no `systemctl`, or when it did not answer.
-pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
+pub fn power_off_units(systemctl: Option<&Path>) -> Option<String> {
     let systemctl = systemctl?;
     let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)?;
     let mut states = String::new();
-    for unit in KEXEC_UNITS {
+    for unit in POWER_OFF_UNITS {
         let file = file_state(systemctl, unit)?;
         let on_disk = match file.as_str() {
             "" => "not-found",
@@ -471,9 +534,9 @@ pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
     Some(states)
 }
 
-/// Whether `text`, the answer of [`kexec_units`], says both units are
+/// Whether `text`, the answer of [`power_off_units`], says both units are
 /// loaded: two states, both `loaded`.
-fn kexec_units_loaded(text: &str) -> bool {
+fn power_off_units_loaded(text: &str) -> bool {
     let states: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     states == ["loaded", "loaded"]
 }
@@ -485,6 +548,26 @@ pub struct Login {
     pub user: String,
     /// logind's settings for what a login leaves behind.
     pub kill: Kill,
+    /// The major version of the running systemd, which an empty
+    /// `KillExcludeUsers` is read by; `None` when it did not tell.
+    pub systemd: Option<u32>,
+}
+
+impl Login {
+    /// The login of `user`, its settings asked through `busctl`; `None` when
+    /// logind does not answer.
+    pub fn of(user: String, busctl: &Path) -> Option<Login> {
+        let kill = nails_enter::logind::kill(busctl)?;
+        Some(Login { user, kill, systemd: running_systemd(busctl) })
+    }
+
+    /// Whether logind ends this login's programs once the login ends: with an
+    /// empty `KillExcludeUsers`, root's are let be only under a systemd known
+    /// to be older than [`EMPTY_SPARES_NOBODY`].
+    fn is_ended(&self) -> bool {
+        let older = self.systemd.is_some_and(|version| version < EMPTY_SPARES_NOBODY);
+        self.kill.ends(&self.user, older)
+    }
 }
 
 /// The endings of systemd's unit names.
@@ -537,7 +620,7 @@ pub fn judge_unit(cgroup: &str, login: Option<&Login>) -> Option<Refusal> {
     // Any other scope is no login's: logind's settings do not reach it.
     session_of(unit)?;
     let text = match login {
-        Some(login) if !login.kill.ends(&login.user) => return None,
+        Some(login) if !login.is_ended() => return None,
         Some(login) => format!(
             "logind ends the programs of a login of {} once its shell ends (its settings \
              KillUserProcesses, KillOnlyUsers and KillExcludeUsers), which would stop the \
@@ -613,9 +696,9 @@ pub fn judge(facts: &Facts) -> Vec<Refusal> {
         refused.push(Refusal::new("watchdog", text));
     }
     refused.extend(hardware_watchdog(facts.watchdogs.as_deref()));
-    if facts.kexec_units.as_deref().map(kexec_units_loaded) != Some(true) {
-        let text = "systemd would not start the restart: kexec.target or systemd-kexec.service \
-                    is masked or missing, or systemd did not answer";
+    if facts.power_off_units.as_deref().map(power_off_units_loaded) != Some(true) {
+        let text = "systemd would not start the restart: poweroff.target or \
+                    systemd-poweroff.service is masked or missing, or systemd did not answer";
         refused.push(Refusal::new("kexec-target", text));
     }
     if facts.pid_ns.trim() != FIRST_PID_NS {

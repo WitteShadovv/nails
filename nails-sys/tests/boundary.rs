@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 
-const ALLOWED: &[&str] = &["libc", "rustix", "serde", "serde_json"];
+const ALLOWED: &[&str] = &["libc", "rustix", "serde"];
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

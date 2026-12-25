@@ -138,7 +138,7 @@ fn the_end_remedy_puts_switching_off_first() {
         Some(
             "See the text. If it says the running kernel may hold the volume's keys, or that \
              the power-off did not happen, switch this computer off by hand now with its power \
-             button. Otherwise the volume is closed: mount it again to try again."
+             button. Otherwise the volume is closed: open and mount it again to try again."
         )
     );
 }
@@ -195,7 +195,7 @@ fn a_fix_line_belongs_to_the_line_above_it() {
     assert!(matches!(&read[2], Line::Note(_)), "{read:?}");
     assert!(matches!(&read[3], Line::Refusal { id, .. } if id == "iommu-off"));
     assert!(
-        matches!(&read[4], Line::Unknown(said) if said.ends_with("; do this")),
+        matches!(&read[4], Line::Unknown(said) if said.ends_with(". Fix: do this")),
         "{read:?}"
     );
     assert_eq!(read.len(), 5, "{read:?}");
@@ -233,6 +233,29 @@ fn the_install_reads_only_known_refusals_as_refusals() {
         matches!(&read[3], Line::Refusal { id, .. } if id == "init-build"),
         "{read:?}"
     );
+}
+
+/// The page's advice for a first start gives the limits the program's notes
+/// name, for an ordinary start and for one that installs an update.
+#[test]
+fn the_advice_for_a_first_start_says_what_the_programs_notes_say() {
+    let advice = crate::text::KEXEC_TRIAL_FIX;
+    let journal = include_str!("../../../nails-kexec/src/journal.rs");
+    let waiting = include_str!("../../../nails-kexec/src/waiting.rs");
+    for phrase in [
+        "turns off by itself within about ten minutes",
+        "Do not hold the power button before that.",
+    ] {
+        assert!(advice.contains(phrase), "{advice}");
+        assert!(journal.contains(phrase), "journal.rs: {phrase:?}");
+    }
+    for phrase in [
+        "after two hours at the latest",
+        "n update or an SELinux relabel is waiting",
+    ] {
+        assert!(advice.contains(phrase), "{advice}");
+        assert!(waiting.contains(phrase), "waiting.rs: {phrase:?}");
+    }
 }
 
 /// The status and trial phrases the page reads are the program's own.

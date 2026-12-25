@@ -895,6 +895,8 @@ fn test_emergency_accepts_global_quiet_in_both_forms() {
     for other in [
         &["emergency", "--help"][..],
         &["emergency", "-h"],
+        // A line clap refuses that asks for the help is none either.
+        &["emergency", "--poweroff", "--help"],
         &["--help", "emergency"],
         &["help", "emergency"],
         &["--version", "emergency"],
@@ -915,4 +917,39 @@ fn test_emergency_accepts_global_quiet_in_both_forms() {
     ] {
         assert!(!emergency(other), "{other:?}");
     }
+}
+
+/// The envelope of a command refused for want of root names it.
+#[cfg(feature = "gui")]
+#[test]
+fn a_command_that_needs_root_is_named_in_its_envelope() {
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let output = run_nails(
+        &["--json", "helper", "--stdio"],
+        &[("NAILS_TEST_ENFORCE_ROOT", "1")],
+    );
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["command"], "helper", "{envelope}");
+    assert_eq!(envelope["error"]["code"], "needs_root", "{envelope}");
+}
+
+/// A command of the soft-reboot engine gets the line that names the migration
+/// guide and exit 2: on stderr, or in the usage envelope under `--json`.
+#[test]
+fn a_line_of_the_soft_reboot_engine_names_the_migration_guide() {
+    let output = run_nails(&["recover"], &[]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("docs/migration.md"), "{stderr}");
+
+    let output = run_nails(&["recover", "--json"], &[]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "usage", "{envelope}");
+    let message = envelope["error"]["message"].as_str().unwrap();
+    assert!(message.contains("docs/migration.md"), "{envelope}");
 }

@@ -28,6 +28,24 @@ on:
     # Nightly at 05:30 UTC, after the E2E (02:17) and distro (03:41) runs.
     - cron: "30 5 * * *"
   workflow_dispatch:
+  # release.yml calls it on the tagged commit, over that run's own archive.
+  workflow_call:
+    inputs:
+      fresh:
+        description: >-
+          Read no cache and write none: every tool and the archive come from
+          this commit
+        type: boolean
+        default: false
+      release-artifact:
+        description: >-
+          Artifact of the calling run that holds the result directory of
+          .#nails-release; empty builds it here
+        type: string
+        default: ''
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -65,6 +83,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Set up Rust cache
+        if: ${{ !inputs.fresh }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: oracle
@@ -189,20 +208,35 @@ jobs:
       - name: Set up Nix
         uses: ./.github/actions/setup-nix
         with:
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          cache: ${{ inputs.fresh && 'false' || 'true' }}
+          cachix-auth-token: ${{ !inputs.fresh && secrets.CACHIX_AUTH_TOKEN || '' }} # zizmor: ignore[secrets-outside-env]
 
       - name: Install QEMU
         uses: ./.github/actions/apt-install
         with:
           packages: qemu-system-x86 qemu-utils ovmf genisoimage fdisk
 
+      - name: Build the release archive
+        if: ${{ !inputs.release-artifact }}
+        run: |
+          nix build -L .#nails-release -o result --option accept-flake-config false
+          mkdir release && cp result/* release/
+
+      - name: Download the release archive
+        if: ${{ inputs.release-artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.release-artifact }}
+          path: release
+
       - name: Run the session and keep the images
         env:
           CELL: ${{ matrix.cell }}
         run: |
           set -euo pipefail
-          nix build -L .#nails-release -o result --option accept-flake-config false
-          archive=(result/nails-*.tar.gz)
+          (cd release && sha256sum --check --strict checksums.txt)
+          archive=(release/nails-*.tar.gz)
+          [ "${#archive[@]}" = 1 ] || { echo "::error::Not one release archive: ${archive[*]}"; exit 1; }
           python3 -m ci.kexec_distro run "$CELL" --archive "${archive[0]}" \
             --work "$RUNNER_TEMP/kexec-logs/$CELL" --images "$RUNNER_TEMP/images"
           ls -las "$RUNNER_TEMP/images"
@@ -287,7 +321,9 @@ jobs:
             libgcrypt20-dev libgpg-error-dev
 
       # It plants its positive controls in a copy of after.raw and fails
-      # unless the scan finds them, so a blind scan never passes.
+      # unless the scan finds them, so a blind scan never passes. Then it
+      # scans a copy with a planted file, deleted file and log record, and
+      # fails unless that verdict fails on each.
       - name: Scan the images and render the verdict
         run: |
           sudo env \
@@ -323,8 +359,34 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oracle-kexec-verdict-${{ matrix.cell }}
-          path: ${{ runner.temp }}/oracle-kexec/verdict.json
+          path: |
+            ${{ runner.temp }}/oracle-kexec/verdict.json
+            ${{ runner.temp }}/oracle-kexec/verdict-planted.json
+            ${{ runner.temp }}/oracle-kexec/planted.json
           if-no-files-found: warn
+
+  # The status of a run, and what release.yml rests on: every job must have
+  # run and passed. A skipped or cancelled one fails it like a red one, since
+  # a job that did not run says nothing about the decoy.
+  oracle-result:
+    name: oracle-result
+    needs: [tools, scan-btrfs, produce-kexec, scan-kexec]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Check the outcome
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          if ! jq -e 'length == 4 and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::The oracle did not examine every decoy, or found something."
+            exit 1
+          fi
+          echo "The oracle examined every decoy and found nothing."
 
   # Runs of main are unattended: a failed job of this workflow opens or
   # comments on the 'CI red: Oracle real-image nightly' issue, and the next
@@ -333,7 +395,7 @@ jobs:
   # the issue of main's nightly.
   report-status:
     name: Report status
-    needs: [tools, scan-btrfs, produce-kexec, scan-kexec]
+    needs: [tools, scan-btrfs, produce-kexec, scan-kexec, oracle-result]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

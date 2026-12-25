@@ -39,6 +39,22 @@ class InitCellTest(unittest.TestCase):
             ["setup: written beyond the idle control: c"],
         )
 
+    def test_the_identity_rows_name_each_difference(self) -> None:
+        output = "".join(f"{key}=v-{key}\n" for key in init_cell.IDENTITY_KEYS)
+        decoy = init_cell.identity("noise\n" + output)
+        self.assertEqual(tuple(decoy), init_cell.IDENTITY_KEYS)
+        self.assertEqual(init_cell.identity_wrong(decoy, dict(decoy)), [])
+        for key in init_cell.IDENTITY_KEYS:
+            wrong = init_cell.identity_wrong(decoy, {**decoy, key: "other"})
+            self.assertEqual(len(wrong), 1)
+            self.assertIn(f"identity: {key} is 'other'", wrong[0])
+            # Two empty answers are no match.
+            both = {**decoy, key: ""}
+            self.assertEqual(
+                init_cell.identity_wrong(both, both),
+                [f"identity: the decoy gave no {key}"],
+            )
+
     def test_strict_only_keeps_the_strict_phase(self) -> None:
         reads = bitmaps.Reads(
             drives=["flow"],

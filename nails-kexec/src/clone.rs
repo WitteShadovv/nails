@@ -31,7 +31,9 @@
 //!    ([`spawn_without_access_times`]), with RD31's flags (`--xattrs
 //!    --xattrs-include='*' --acls --sparse --one-file-system
 //!    --numeric-owner`, no `--selinux`). Copied: `/usr` (without
-//!    `/usr/local`), `/etc` (without `fstab` and `crypttab`), `/boot`
+//!    `/usr/local`), `/etc` (without `fstab` and the tables of device
+//!    mappings: `crypttab`, `crypttab.initramfs`, `clonetab`, `veritytab` and
+//!    `integritytab`), `/boot`
 //!    (without `grub`, Fedora's `grub2` and `loader` entries, and `efi`, which
 //!    disarms every boot loader script),
 //!    the merged-usr links, and from `/var/lib` a closed list of state
@@ -41,8 +43,8 @@
 //!    misses its state fails visibly;
 //! 3. the homes: each account's home under `/home` (and root's) empty but
 //!    for `/etc/skel`; then the session marker ([`crate::marker`]): where the
-//!    copy has GNOME or KDE Plasma, a locked dark teal pattern on its desktop,
-//!    lock and login screens, written only inside the copy;
+//!    copy has GNOME or KDE Plasma, a locked dark teal pattern on its desktop
+//!    and lock screen (GNOME's login screen shows a small tile), written only inside the copy;
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and the new password is set
@@ -59,8 +61,10 @@
 //!
 //! The clock and the time zone are the decoy's, copied with `/etc`
 //! (`adjtime`, `localtime`), and carried again at every entry
-//! (`nails-init`'s clock step). No `fstab` or `crypttab` is written: the
-//! hidden command line holds `fstab=no luks=no`. Nor is an initrd made:
+//! (`nails-init`'s clock step). No `fstab` and no table of device
+//! mappings is written, or the session could set up the decoy's devices: a
+//! `clonetab` line would copy over one of its drives. The hidden command line
+//! holds `fstab=no luks=no` as well. Nor is an initrd made:
 //! `nails-init` is the RAM disk, so no mkinitcpio or dracut is needed. The
 //! clone boots with `lockdown=integrity` ([`nails_fence::cmdline::LOCKDOWN`]),
 //! so only modules signed with the kernel's build key load in it.
@@ -108,9 +112,13 @@ pub const VAR_LIB: [&str; 19] = [
 pub const OPTIONAL: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
 
 /// What the copy leaves out, as tar matches it from `/`.
-pub const EXCLUDED: [&str; 9] = [
+pub const EXCLUDED: [&str; 13] = [
     "etc/fstab",
     "etc/crypttab",
+    "etc/crypttab.initramfs",
+    "etc/clonetab",
+    "etc/veritytab",
+    "etc/integritytab",
     "boot/grub",
     "boot/grub2",
     "boot/loader",
@@ -816,6 +824,7 @@ fn init_by(
     let root = volume.root.clone();
     // An encrypted file system of this system's own is no volume.
     crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
+    crate::checks::systemd_here()?;
     check_empty(&root)?;
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).
@@ -864,6 +873,7 @@ fn init_by(
     // Looked at again: the questions may have waited for long.
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     stopped(&cancel, "nothing was copied")?;
+    crate::init_nixos::forget_link(&top, program)?;
     check_idle(Path::new("/"))?;
     let copied = ahead::with_progress(&root, crate::init_nixos::EVERY, || {
         copy(tar, &list, Path::new("/"), &root, &cancel)
@@ -1083,16 +1093,18 @@ fn install_as(
 /// The clone's last step, once every check of the copy has passed: the link
 /// at the volume's top takes the program's name, and the start program beside
 /// it goes, since both lie in the copy now. Before it, a clone that refuses
-/// leaves both where the operator put them. The link is made after the copy
-/// was labelled, so it gets its label here. It never replaces anything but
-/// init's own link and the running program (init-link-taken).
+/// leaves both where the operator put them. `activate` takes the link for the
+/// word that the volume is set up ([`crate::installed::check_finished`]), so
+/// a clone stopped anywhere before is refused there. The link is made after
+/// the copy was labelled, so it is labelled here, before it gets its name. It
+/// never replaces anything but init's own link and the running program
+/// (init-link-taken).
 fn settle(
     root: &Path,
     top: &crate::volume_files::Top,
     program: crate::init_nixos::FileId,
 ) -> Result<(), Refusal> {
-    crate::init_nixos::put_nails_link(top, program)?;
-    crate::selinux::relabel_one(root, crate::init_nixos::LINK)
+    crate::init_nixos::put_nails_link(top, program, |new| crate::selinux::relabel_one(root, new))
 }
 
 /// What `activate` will ask of the copy, its kernel's lockdown module
@@ -1113,9 +1125,9 @@ fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
 
 #[path = "clone_busy.rs"]
 mod busy;
-#[cfg(test)]
-use busy::{asked_again, check_idle_asking, check_idle_by, check_idle_in, way_in_by};
 pub use busy::{check_idle, lock_held, way_in};
+#[cfg(test)]
+use busy::{check_idle_asking, check_idle_by, check_idle_in, way_in_by};
 
 #[path = "clone_ahead.rs"]
 mod ahead;

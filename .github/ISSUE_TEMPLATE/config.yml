@@ -8,4 +8,4 @@ contact_links:
     about: Email security@nails.run as the fallback if you cannot use GitHub reporting. No PGP key is published yet, so first ask for a private channel and send no details.
   - name: Support and issue guidance
     url: https://github.com/WitteShadovv/nails/blob/main/SUPPORT.md
-    about: Review alpha-stage support scope and issue guidance before opening a report.
+    about: Read what is supported and how to report a problem.

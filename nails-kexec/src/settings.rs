@@ -13,7 +13,10 @@
 //!   ([`crate::firmware::management`]);
 //! - `network tor`: the volume's system runs the network mode its module
 //!   ([`crate::init_nixos::TOR_MODULE`]) sets up. `init` builds the system
-//!   with it, and `activate` refuses a system built without it.
+//!   with it, and `activate` refuses a system built without it;
+//! - `identity own`: the volume's system shows the network its own host name
+//!   and machine-id, and the network can tell the two apart. Without it, every
+//!   entry hands it this computer's ([`crate::identity`]).
 
 use crate::Refusal;
 
@@ -37,6 +40,26 @@ impl Network {
     }
 }
 
+/// Whose identity the volume's system shows the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Identity {
+    /// This computer's everyday system's, handed over at every entry.
+    #[default]
+    Shared,
+    /// Its own.
+    Own,
+}
+
+impl Identity {
+    /// Its name, as the module's option spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Own => "own",
+        }
+    }
+}
+
 /// What the settings file says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
@@ -46,6 +69,8 @@ pub struct Settings {
     pub controllers: Vec<String>,
     /// The network mode.
     pub network: Network,
+    /// Whose identity the network sees.
+    pub identity: Identity,
 }
 
 /// The settings `text` holds.
@@ -60,6 +85,7 @@ pub fn read(text: &str) -> Result<Settings, Refusal> {
                 settings.controllers.push(uuid.to_ascii_lowercase());
             }
             ["network", "tor"] => settings.network = Network::Tor,
+            ["identity", "own"] => settings.identity = Identity::Own,
             // Read by `header::check` from the whole text.
             [crate::header::ACCEPT] => {}
             _ => {

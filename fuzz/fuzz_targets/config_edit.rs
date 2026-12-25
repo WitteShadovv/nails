@@ -6,9 +6,9 @@
 //! window's settings run on whatever the file holds.
 //!
 //! The input is the file, then after a NUL one edit a line: a key alone to
-//! unset it, or a key and its words, separated by spaces, to set it as
-//! `config set` reads them. A line that names no setting, or words that are no
-//! value of it, is left out. The target checks that an edit of a file that
+//! remove it as `config unset` does, a key nothing reads any more included, or a
+//! key and its words, separated by spaces, to set it as `config set` reads them.
+//! A line that names no such key, or words that are no value of it, is left out. The target checks that an edit of a file that
 //! parses writes TOML that parses; that every key it sets holds the value asked
 //! for and every key it unsets is gone, while every other key, known or not,
 //! holds what it held; that every comment of the file is still in it; that the
@@ -46,14 +46,13 @@ fuzz_target!(|data: &[u8]| {
         for edit in &edits {
             let wanted = match edit {
                 Edit::Set(_, value) => Some(value.to_toml()),
-                Edit::Unset(_) => None,
+                Edit::Unset(_) | Edit::Drop(_) => None,
             };
-            let setting = edit.setting();
-            let value = value_of(&written, setting);
+            let value = value_of(&written, edit.key());
             assert!(
                 same_option(value.as_ref(), wanted.as_ref()),
                 "{}: {value:?} != {wanted:?}",
-                setting.key
+                edit.key()
             );
         }
         let (kept, held) = (without(&written, &edits), without(&read, &edits));
@@ -68,32 +67,34 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(again.text, edited.text, "a second time changes nothing");
 });
 
-/// The edits the lines name, each setting once.
+/// The edits the lines name, each key once.
 fn edits(lines: &str) -> Vec<Edit> {
     let mut edits: Vec<Edit> = Vec::new();
     for line in lines.lines() {
         let mut words = line.split(' ');
-        let Some(setting) = words.next().and_then(setting) else {
+        let Some(key) = words.next() else {
             continue;
         };
-        if edits.iter().any(|edit| edit.setting() == setting) {
+        if edits.iter().any(|edit| edit.key() == key) {
             continue;
         }
         let words: Vec<String> = words.map(str::to_string).collect();
         if words.is_empty() {
-            edits.push(Edit::Unset(setting));
-        } else if let Ok(value) = setting.parse(&words) {
+            edits.extend(edit::unset(key));
+        } else if let Some(setting) = setting(key)
+            && let Ok(value) = setting.parse(&words)
+        {
             edits.push(Edit::Set(setting, value));
         }
     }
     edits
 }
 
-/// The value the file gives `setting`.
-fn value_of(table: &toml::Table, setting: &edit::Setting) -> Option<toml::Value> {
-    match setting.table() {
-        None => table.get(setting.name()).cloned(),
-        Some(holder) => table.get(holder)?.as_table()?.get(setting.name()).cloned(),
+/// The value the file gives `key`, written `table.name` or `name`.
+fn value_of(table: &toml::Table, key: &str) -> Option<toml::Value> {
+    match key.split_once('.') {
+        None => table.get(key).cloned(),
+        Some((holder, name)) => table.get(holder)?.as_table()?.get(name).cloned(),
     }
 }
 
@@ -102,14 +103,13 @@ fn value_of(table: &toml::Table, setting: &edit::Setting) -> Option<toml::Value>
 fn without(table: &toml::Table, edits: &[Edit]) -> toml::Table {
     let mut table = table.clone();
     for edit in edits {
-        let setting = edit.setting();
-        match setting.table() {
+        match edit.key().split_once('.') {
             None => {
-                table.remove(setting.name());
+                table.remove(edit.key());
             }
-            Some(holder) => {
+            Some((holder, name)) => {
                 if let Some(toml::Value::Table(inner)) = table.get_mut(holder) {
-                    inner.remove(setting.name());
+                    inner.remove(name);
                     if inner.is_empty() {
                         table.remove(holder);
                     }

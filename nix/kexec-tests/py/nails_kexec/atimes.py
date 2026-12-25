@@ -10,7 +10,7 @@ The comparison must not stamp anything itself, and what it cannot avoid must
 not hide a read of the command it watches. So a process holds a mount
 namespace in which every disk mount is ``noatime`` (:data:`HOLD`), and every
 tool of the test runs from there; only the watched command goes back to the
-decoy's own namespace (:func:`watched`). What a control command stamps the
+decoy's own namespace (:func:`watched`, :func:`aged`). What a control command stamps the
 same way (``nsenter``, the loader) is the harness's own and is taken off.
 
 Any other program of the decoy can read a file at the same moment. A path
@@ -28,18 +28,27 @@ real decoy the volume's opening has dated them already, and the closing dates
 them again only a day later, with or without NAILS; here the opening comes
 before the times are set back. The comparison cannot see a second event of the
 entry's own that dates the same directories.
+What each ordinary power-off stamps must not be missing after a session either.
+The login records are compared too, and a listener shows whether a login prompt
+still waited when the network card went away (:data:`LISTEN`).
 """
 
 from __future__ import annotations
 
+import re
 import shlex
 import struct
 import subprocess
+import time
 from collections.abc import Callable, Iterator
+from itertools import groupby
+from math import ceil
 from pathlib import Path
 from typing import Any
 
 from nails_e2e import blockwrites
+
+from nails_kexec.bitmaps import MARK
 
 #: How often a command that stamped something runs, to tell its own reads from
 #: those of another program.
@@ -54,6 +63,8 @@ BEFORE = "/run/kexec-atimes/before"
 AFTER = "/run/kexec-atimes/after"
 #: When the access times were last set back, in seconds.
 BEGUN = "/run/kexec-atimes/begun"
+#: The pid of the program that keeps a command's scope alive.
+KEPT = "/run/kexec-atimes/kept"
 #: The file the control reads: a scan that does not show it sees nothing.
 PROBE = "/etc/kexec-atimes-probe"
 #: The account the plants belong to, which root does not own the files of.
@@ -62,8 +73,12 @@ HOME = "/home/kexec-atimes"
 #: settings of every directory it looks in, and a user's own keyring.
 PLANTS = {
     PROBE: "probe",
+    "/etc/clonetab": "# no device",
     "/etc/crypttab": "# no device",
+    "/etc/crypttab.initramfs": "# no device",
     "/etc/default/kexec": "# no setting",
+    "/etc/integritytab": "# no device",
+    "/etc/veritytab": "# no device",
     "/etc/lvm/archive/other_00000-1.vg": "# no volume",
     "/etc/modprobe.d/kexec-atimes.conf": "# no setting",
     "/usr/lib/modprobe.d/kexec-atimes.conf": "# no setting",
@@ -97,6 +112,8 @@ OWN = (
     "/etc/passwd",
     "/etc/os-release",
     "/etc/systemd/system.conf",
+    # The link every name lookup and every unit of a NixOS decoy goes through.
+    "/etc/static",
 )
 
 
@@ -214,11 +231,217 @@ CHANGED = (
 )
 
 
-def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
-    """The paths of the decoy's root ``run`` gives another access time."""
-    machine.succeed(quiet(AGE), timeout=600)
+#: Keep the scope up with a program that is no child of the command, which has
+#: the command's place and may wait for its children. It holds no output open.
+KEEP = f"(sleep infinity >/dev/null 2>&1 & echo $! > {KEPT})"
+#: Let the scope end, and give systemd a second to be done with it before the
+#: next times are set back.
+RELEASE = (
+    f"[ ! -e {KEPT} ] || "
+    f'{{ read -r kept < {KEPT} && kill "$kept" && rm {KEPT} && sleep 1; }}'
+)
+
+
+def aged(command: str) -> str:
+    """:func:`watched`, with every access time set back once the scope is up:
+    what systemd and the services it asks read to start it is not counted, so
+    a read of theirs hides none of the command's. The scope stays up after the
+    command, until :data:`RELEASE`: systemd looks into ``/etc/systemd/system``
+    when a scope ends, on NixOS through ``/etc/static``, and that would count
+    for the control and hide the same read of a command."""
+    script = f"{{ {AGE}; {KEEP}; }} </dev/null; exec nsenter -t 1 -m {command}"
+    scope = "systemd-run --scope --quiet --expand-environment=no sh -c"
+    return quiet(f"{scope} {shlex.quote(script)}")
+
+
+def stamped(machine: Any, name: str, run: Callable[[], None]) -> set[str]:
+    """The paths of the decoy's root that have another access time since
+    ``run``, an :func:`aged` command, set them back. The paths go to the log
+    under ``name``, with who read what (:func:`readers`)."""
+    machine.succeed(quiet(FORGET))
     run()
-    return set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
+    paths = set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
+    machine.log(f"{MARK}: atimes: {name} stamped {sorted(paths)}")
+    trace, _ = record(machine)
+    pids = " ".join(sorted({pid for _, pid, _, _ in events(trace)}, key=int))
+    units = machine.succeed(quiet(UNITS.replace("PIDS", pids))) if pids else ""
+    machine.succeed(quiet(RELEASE))
+    for line in readers(trace, units):
+        machine.log(f"{MARK}: atimes: {name}: {line}")
+    return paths
+
+
+#: The kernel's own record of who read what, in a trace buffer of the
+#: harness's. ``read`` is the place where the kernel dates a file, link or
+#: directory (``touch_atime``): the last two parts of its path, and the mount's
+#: flags, which tell the harness's own ``noatime`` reads apart. ``name`` is
+#: every absolute path below ``/etc`` or ``/var/run`` a program asks for. The
+#: offsets are those of ``struct path``, ``vfsmount`` and ``dentry``. Each probe
+#: is set up on its own: a kernel that refuses one still has the others.
+TRACING = "/sys/kernel/tracing"
+TRACE = f"{TRACING}/instances/kexec-atimes"
+#: What of ``read`` is kept: the paths a control or a command was seen to date.
+NAMES = (
+    "static",
+    "system",
+    "group",
+    "nsswitch.conf",
+    "run",
+    "issue",
+    "network",
+    "hwdb.bin",
+    "rules.d",
+    PROBE.rsplit("/", 1)[1],
+)
+PROBES = {
+    "read": (
+        "p:kexec_atimes/read touch_atime name=+0(+40(+8($arg1))):string "
+        "parent=+0(+40(+24(+8($arg1)))):string flags=+16(+0($arg1)):x32",
+        " || ".join(f'name == "{name}"' for name in NAMES),
+    ),
+    "name": (
+        "r:kexec_atimes/name getname_flags name=+0(+0($retval)):string",
+        'name ~ "/etc/*" || name ~ "/var/run*"',
+    ),
+}
+WATCH = "; ".join(
+    (
+        f"mountpoint -q {TRACING} || mount -t tracefs nodev {TRACING}",
+        f"mkdir -p {TRACE}",
+        f"echo mono > {TRACE}/trace_clock",
+        *(
+            f"{{ echo {shlex.quote(probe)} >> {TRACING}/kprobe_events && "
+            f"echo {shlex.quote(kept)} > {TRACE}/events/kexec_atimes/{event}/filter && "
+            f"echo 1 > {TRACE}/events/kexec_atimes/{event}/enable; }} "
+            f"|| echo no probe {event}"
+            for event, (probe, kept) in PROBES.items()
+        ),
+        *(
+            f"echo 1 > {TRACE}/events/sched/sched_process_{event}/enable "
+            f"|| echo no event {event}"
+            for event in ("exec", "fork")
+        ),
+    )
+)
+#: Empty the record and let it run.
+FORGET = (
+    f"[ ! -e {TRACE}/trace ] || "
+    f"{{ echo > {TRACE}/trace && echo 1 > {TRACE}/tracing_on; }}"
+)
+#: The seconds one read of the record may take, and the most bytes kept of it.
+READ_LIMIT = 60
+READ_BYTES = 8_000_000
+#: What the log says of a read that was stopped or failed.
+ENDED = "the read of the record ended with"
+#: Stop the record and print it. A read of a record that still runs may never
+#: come to its end, and can meet lines that are written over meanwhile.
+READERS = (
+    f"[ ! -e {TRACE}/trace ] || {{ echo 0 > {TRACE}/tracing_on && "
+    f"{{ timeout -k 5 {READ_LIMIT} sed '/^#/d' {TRACE}/trace || "
+    f'echo "{ENDED} $?"; }} | head -c {READ_BYTES}; }}'
+)
+#: Print the unit of each of the record's programs that still runs.
+UNITS = (
+    "for p in PIDS; do "
+    'if read -r unit < "/proc/$p/cgroup"; then echo "$p ${unit##*:}"; fi; '
+    "done 2>/dev/null; true"
+)
+#: ``<program>-<pid> [cpu] flags seconds: event: what``.
+EVENT = re.compile(r"^\s*(.+)-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): (\w+): (.*)$", re.M)
+#: What a whole ``read`` and a whole ``name`` say. The kernel writes ``(fault)``
+#: for a text it could not read.
+READ = re.compile(r'name="([^"]*)" parent="([^"]*)" flags=0x([0-9a-f]+)$')
+NAME = re.compile(r'name="([^"]*)"$')
+#: The ``MNT_NOATIME`` and ``MNT_READONLY`` of a mount's flags. A read on a
+#: read-only mount, which many services have of ``/etc``, dates nothing.
+NOATIME = 0x08
+READONLY = 0x40
+
+
+#: Where a read lies in a run, by how many ``find`` were started before it: one
+#: sets the times back, the next lists them, and :data:`CHANGED` starts a last
+#: one. Only a read during or after the first can be what a run stamped.
+PHASES = ("before", "as the times are set back", "after")
+
+
+def record(machine: Any) -> tuple[str, bool]:
+    """The kernel's record so far, which stops until :data:`FORGET`, and whether
+    all of it was read. It helps whoever reads the log and judges nothing, so a
+    read that fails is logged and breaks nothing off."""
+    status, trace = machine.execute(quiet(READERS), timeout=READ_LIMIT + 30)
+    if status or ENDED in trace[-200:]:
+        said = trace[-200:].strip().rsplit("\n", 1)[-1]
+        machine.log(f"{MARK}: atimes: the trace was not read ({status}): {said}")
+        return ("" if status else trace), False
+    if len(trace.encode()) >= READ_BYTES:
+        machine.log(f"{MARK}: atimes: the trace was cut at {READ_BYTES} bytes")
+        return trace, False
+    return trace, True
+
+
+def events(trace: str) -> list[tuple[str, str, str, str]]:
+    """The reads and lookups of the record ``trace`` outside the harness's
+    ``noatime`` mounts, in order: when (:data:`PHASES`), the pid, its program,
+    and what. An event that is cut or names a fault is shown as it is."""
+    found = []
+    finds = 0
+    for comm, pid, seconds, event, what in EVENT.findall(trace):
+        at = f"{seconds} {PHASES[min(finds, len(PHASES) - 1)]}"
+        if event == "sched_process_exec":
+            finds += bool(re.search(r"filename=\S*/find( |$)", what))
+        elif event == "read" and (said := READ.search(what)):
+            name, parent, mount = said[1], said[2], int(said[3], 16)
+            if not mount & NOATIME:
+                where = " on a read-only mount" if mount & READONLY else ""
+                found.append((at, pid, comm, f"read {parent}/{name}{where}"))
+        elif event == "name" and (said := NAME.search(what)):
+            found.append((at, pid, comm, f"asked for {said[1]}"))
+        elif event in PROBES:
+            found.append((at, pid, comm, f"left a broken {event}: {what}"))
+    return found
+
+
+def readers(trace: str, units: str) -> list[str]:
+    """A line for each program and path of ``trace``, at its first read of
+    each phase: with the program's unit from ``units`` while it still runs, else the
+    programs that started it."""
+    unit = dict(line.split(" ", 1) for line in units.splitlines() if " " in line)
+    parent: dict[str, str] = {}
+    ran: dict[str, str] = {}
+    for comm, pid, _, event, what in EVENT.findall(trace):
+        if event == "sched_process_fork" and (
+            child := re.search(r"child_pid=(\d+)", what)
+        ):
+            parent[child[1]] = pid
+            ran.setdefault(pid, comm)
+        elif event == "sched_process_exec" and (
+            file := re.search(r"filename=(\S+)", what)
+        ):
+            ran[pid] = file[1]
+
+    def origin(pid: str) -> str:
+        line: list[str] = []
+        while pid in parent and pid not in unit and len(line) < 8:
+            pid = parent[pid]
+            line.append(f"{ran.get(pid, '?')}-{pid}")
+        where = [f"in {unit[pid]}"] if pid in unit else []
+        return " ".join(["from " + " < ".join(line)] * bool(line) + where)
+
+    lines, seen = [], set()
+    for at, pid, comm, what in events(trace):
+        read = (pid, what, at.split(" ", 1)[1])
+        if read not in seen:
+            seen.add(read)
+            lines.append(f"{at}: {comm}-{pid} ({origin(pid) or 'ended'}) {what}")
+    broken = [
+        line
+        for line in trace.split("\n")
+        if line.strip() and not line.startswith("#") and not EVENT.match(line)
+    ]
+    lines += [f"not a whole line: {line.strip()}" for line in broken[:SHOWN]]
+    if len(broken) > SHOWN:
+        lines.append(f"{len(broken) - SHOWN} more lines that are not whole")
+    return lines
 
 
 def judge_control(control: set[str]) -> list[str]:
@@ -248,13 +471,17 @@ def judge(name: str, runs: list[set[str]], control: set[str]) -> list[str]:
 #: Succeeds once the boot is over and the network at rest: systemd has no job
 #: left, a login prompt waits, the network has an address and none is still
 #: being checked, and for five seconds no link and no address changed. A
-#: prompt reads ``/etc/issue`` at each such change.
+#: prompt reads ``/etc/issue`` at each such change. Nor did the kernel send a
+#: device event for five seconds: without a wireless regulatory database it
+#: asks for one every 3.3 seconds, some ten times after the module loads, and
+#: systemd-udevd lists its rules' directories at an event.
 AT_REST = (
     '[ -z "$(systemctl list-jobs --no-legend)" ] && '
     "grep -qsx -e agetty -e .agetty-wrapped /proc/[0-9]*/comm && "
     '[ -n "$(ip -o -4 addr show scope global)" ] && '
     '[ -z "$(ip -o addr show tentative)" ] && '
-    '[ -z "$(timeout 5 ip -o monitor link address)" ]'
+    '[ -z "$(timeout 5 ip -o monitor link address)" ] && '
+    """[ -z "$(timeout 5 udevadm monitor --kernel | grep '^KERNEL\\[')" ]"""
 )
 #: One device event, more than three seconds after the last. systemd-udevd
 #: looks at an event, at most once in three seconds, whether its settings
@@ -285,6 +512,12 @@ def prepare(
     machine.succeed(*plant(nixos))
     detached(machine, "kexec-atimes", hold(volume))
     machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+    said = machine.succeed(f"{quiet(WATCH)} 2>&1").strip()
+    machine.log(f"{MARK}: atimes: the trace is set up: {said or 'all of it'}")
+    machine.succeed(f"read -r _ < {PROBE}")
+    trace, whole = record(machine)
+    if whole and f"/{PROBE.rsplit('/', 1)[1]}" not in str(events(trace)):
+        raise AtimeError(f"the trace recorded no read of {PROBE}: {said}")
     settle(machine)
 
 
@@ -294,8 +527,12 @@ SINCE = f"date +%s && {AGE} && sync"
 
 def since(succeed: Callable[[str], str]) -> int:
     """Age every access time and read the probe, which :func:`offline` must
-    show; the decoy's clock just before."""
+    show; the decoy's clock just before. systemd-udevd looks at its rules'
+    directories at a device event, and not within three seconds of its last
+    look. After the wait a look from before the ageing holds none back, so the
+    volume's closing dates them in every run, or an event before it has."""
     begun = int(succeed(quiet(SINCE)).split()[0])
+    succeed(quiet("sleep 4"))
     succeed(f"read -r _ < {PROBE}")
     return begun
 
@@ -352,9 +589,136 @@ def offline(raw: Path, tools: dict[str, str], begun: int) -> set[str]:
     return found
 
 
+#: Read when a network card goes away, and when a login prompt still waits then.
+GONE = "/etc/kexec-link-gone"
+GETTY = "/etc/kexec-link-getty"
+#: Succeeds while a login prompt waits.
+WAITS = "grep -qsx -e agetty -e .agetty-wrapped /proc/[0-9]*/comm"
+#: Waits for the card's end as agetty does, which reads ``/etc/issue`` again.
+#: That read shows only when the ordinary power-off had none by chance; these
+#: two show each time.
+LISTEN = (
+    f"echo gone > {GONE}; echo getty > {GETTY}; "
+    "ip -o monitor link | while read -r what _; do "
+    '[ "$what" = Deleted ] || continue; '
+    f"! {WAITS} || read -r _ < {GETTY}; "
+    f"read -r _ < {GONE}; done"
+)
+
+
+def judge_link(name: str, run: set[str], entry: bool) -> list[str]:
+    """What :data:`LISTEN` shows of the power-off ``name``, an entry's or an
+    ordinary one's, which lets no card go."""
+    if entry and GONE not in run:
+        return [f"{name}: the listener saw no network card go"]
+    if not entry and GONE in run:
+        return [f"{name}: a network card went away"]
+    if GETTY in run:
+        return [f"{name}: a login prompt still waited when the network card went"]
+    return []
+
+
+def missing(name: str, runs: list[set[str]], controls: list[set[str]]) -> list[str]:
+    """The failure of ``name`` for what an ordinary power-off stamps and it does
+    not: every path each of ``controls`` stamped and none of ``runs`` did."""
+    left = sorted(set.intersection(*controls).difference(*runs))
+    if not left:
+        return []
+    more = f" and {len(left) - SHOWN} more" if len(left) > SHOWN else ""
+    paths = ", ".join(left[:SHOWN])
+    return [f"{name} leaves out {len(left)} access times: {paths}{more}"]
+
+
+#: Written to the kernel log right before the power-off or the entry.
+ORDER_FROM = "kexec-atimes: the end begins"
+#: A line of the kernel log or of the journal on the console, with its time.
+CONSOLE = re.compile(r"\[\s*\d+\.\d+\] (.*)")
+#: logind's word that a power-off or a restart was asked for.
+REQUEST = re.compile(r"systemd-logind\[\d+\]: .*requested from client")
+
+
+def before_request(console: list[str]) -> list[str]:
+    """What the decoy logged from :data:`ORDER_FROM` up to the request to end,
+    without times and process numbers. An ordinary power-off logs nothing for
+    its end there. The log must hold both ends of that stretch."""
+    said: list[str] | None = None
+    for line in console:
+        text = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if ORDER_FROM in text:
+            said = []
+        elif said is not None and (found := CONSOLE.search(text)):
+            if REQUEST.search(found[1]):
+                return said
+            said.append(re.sub(r"\[\d+\]:", ":", found[1]).strip())
+    raise ValueError("the console shows no request to end after the mark")
+
+
+#: The files of the login records on a disk. ``utmp`` is in ``/run``.
+WTMP = "/var/log/wtmp"
+LOGINS = (WTMP, "/var/log/btmp", "/var/log/lastlog")
+#: glibc's ``struct utmp`` on x86-64: its size, and the type, terminal, id,
+#: user, signal and status in it.
+UTMP = 384
+RECORD = struct.Struct("<h2x4x32s4s32s256xhh")
+BOOT_TIME, DEAD_PROCESS = 2, 8
+
+Record = tuple[int, str, str, str, int, int]
+
+
+def last_boot(data: bytes) -> list[Record]:
+    """The records of ``wtmp`` from the last start on, without their times and
+    process numbers. Prompts end side by side, so the ends that follow each
+    other are sorted."""
+    records: list[Record] = []
+    for at in range(0, len(data) - UTMP + 1, UTMP):
+        kind, line, name, user, signal, status = RECORD.unpack_from(data, at)
+        if kind == BOOT_TIME:
+            records = []
+        text = [part.split(b"\0")[0].decode("latin-1") for part in (line, name, user)]
+        records.append((kind, text[0], text[1], text[2], signal, status))
+    ordered: list[Record] = []
+    for dead, group in groupby(records, lambda record: record[0] == DEAD_PROCESS):
+        run = list(group)
+        ordered += sorted(run) if dead else run
+    return ordered
+
+
+def logins(raw: Path, tools: dict[str, str]) -> dict[str, Any]:
+    """The login records on the raw disk ``raw``: ``wtmp``'s of the last start,
+    and the others as they are."""
+    found: dict[str, Any] = {}
+    for start, _, _ in blockwrites.partitions(str(raw), tools):
+        device = f"{raw}?offset={start}" if start else str(raw)
+        if blockwrites._layout(device, tools)[0] is None:
+            continue
+        for path in LOGINS:
+            out = subprocess.run(
+                [tools["debugfs"], "-R", f"cat {path}", device],
+                check=True,
+                capture_output=True,
+            ).stdout
+            if out:
+                found[path] = last_boot(out) if path == WTMP else out
+    return found
+
+
+def judge_logins(name: str, control: dict[str, Any], run: dict[str, Any]) -> list[str]:
+    """The failures of ``name``'s login records against an ordinary
+    power-off's."""
+    ends = [record for record in control.get(WTMP, []) if record[0] == DEAD_PROCESS]
+    if not ends:
+        return ["an ordinary power-off recorded no end of a login prompt"]
+    return [
+        f"{name} leaves other records in {path}: {run.get(path)!r}, "
+        f"not {control.get(path)!r}"
+        for path in LOGINS
+        if run.get(path) != control.get(path)
+    ]
+
+
 #: What an ordinary power-off must not read, or taking it off would hide the
-#: entry's own read: the tool it calls after the question, and the units the
-#: restart has systemd load.
+#: entry's own read: the tool it calls after the question, and the units of a
+#: stock kexec restart, which the entry must not have systemd load.
 AFTER_YES = ("/bin/busctl", "/kexec.target", "/systemd-kexec.service")
 
 
@@ -377,16 +741,21 @@ def scan(
     nixos: bool = True,
     timeout: int = 300,
 ) -> list[str]:
-    """Run each of ``commands`` (its command and the words it must print) on
-    the aged decoy and return the failures. ``detached`` starts a unit."""
+    """Run each of ``commands`` (an :func:`aged` command and the words it must
+    print) and return the failures. ``detached`` starts a unit. The control is
+    what each of :data:`TRIES` runs of nothing stamped, as for a command: a
+    read another program made once hides nothing."""
     prepare(machine, detached, volume, nixos)
 
     def control_run() -> None:
-        machine.succeed(watched("true"), f"read -r _ < {PROBE}")
+        machine.succeed(aged("true"), f"read -r _ < {PROBE}")
 
-    control = stamped(machine, control_run)
-    machine.log(f"kexec atimes: the control stamped {sorted(control)}")
+    control = set.intersection(
+        *(stamped(machine, f"control {n + 1}", control_run) for n in range(TRIES))
+    )
+    machine.log(f"{MARK}: atimes: the control stamped {sorted(control)}")
     failures = judge_control(control)
+    longest = 0.0
     for name, (command, words) in commands.items():
         said: list[str] = []
 
@@ -395,10 +764,20 @@ def scan(
 
         runs: list[set[str]] = []
         while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):
-            runs.append(stamped(machine, run))
+            began = time.monotonic()
+            runs.append(stamped(machine, f"{name} {len(runs) + 1}", run))
+            longest = max(longest, time.monotonic() - began)
         machine.log(f"kexec atimes: {name} said: {said[0].strip()}")
         for out in said:
             if words not in out:
                 failures.append(f"{name} did not say {words!r}: {out.strip()[-400:]}")
         failures += judge(name, runs, control)
+
+    def idle_run() -> None:
+        machine.succeed(quiet(AGE), timeout=600)
+        machine.succeed(f"sleep {ceil(longest)}", timeout=ceil(longest) + 60)
+
+    # Unjudged: what the decoy reads by itself in as long a time, with no
+    # command and no scope.
+    stamped(machine, f"idle for {ceil(longest)} s", idle_run)
     return failures

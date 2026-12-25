@@ -10,6 +10,7 @@ use crate::finish::Ended;
 use crate::media::{self, Places};
 use crate::power::{self, Real};
 use crate::{Refusal, checks, endings, volume};
+use nails_api::kexec_session;
 use nails_enter::{guard::End, load, memfd};
 use nails_sys::tools;
 use std::ffi::OsString;
@@ -33,7 +34,8 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
         return ExitCode::from(2);
     };
     if let Some(refusal) = core_dumps.and_then(|error| dump_refusal(&verb, &error)) {
-        say(&refusal.to_string());
+        let recorded = || unrecorded_root().map(drop);
+        crate::readiness::say_refused(&first_refusal(&verb, refusal, recorded));
         return ExitCode::FAILURE;
     }
     let done = match verb {
@@ -49,7 +51,7 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             say("No kernel was loaded: nothing changed, and this computer stays on.");
             Ok(())
         }),
-        Verb::Check => return check(arg0),
+        Verb::Check { kernel } => return check(kernel.as_deref()),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Listen => root().and_then(|()| {
@@ -62,23 +64,20 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
+        // It says nothing: its words would be in the decoy's journal.
+        Verb::LetGo { entry, systemctl } => {
+            return match crate::handover::run(&entry, Path::new(&systemctl)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
         Verb::Status => root().and_then(|()| {
-            // Inside a session first: the rest reads the volume from the decoy.
             let systemctl = tools::find(None, "systemctl");
             let active = |unit: &str| unit_active(systemctl.as_deref(), unit);
             let rows = crate::network::running_status(Path::new("/"), active)?;
             rows.iter().for_each(|line| say(line));
-            let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
-                Refusal::new("copy", format!("cannot read this program's file: {e}"))
-            })?;
-            let volume = volume::of_program(&origin)?;
-            let root = nails_enter::kernel::open_root(&volume.root)
-                .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
-            let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
-                Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
-            })?;
-            let lines = crate::report::status(rustix::fd::AsFd::as_fd(&root), loaded)?;
-            lines.iter().for_each(|line| say(line));
+            let session = in_session().then(|| Path::new("/"));
+            status(session, status_on_decoy)?.iter().for_each(|line| say(line));
             Ok(())
         }),
         Verb::Media => root().and_then(|()| {
@@ -134,9 +133,10 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
         | Verb::Emergency
         | Verb::Listen
         | Verb::Guard
+        | Verb::LetGo { .. }
         | Verb::Refence => None,
         Verb::Activate { .. }
-        | Verb::Check
+        | Verb::Check { .. }
         | Verb::Status
         | Verb::Media
         | Verb::Unfence { .. }
@@ -146,6 +146,69 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
             format!("cannot turn core dumps off for this program: {error}"),
         )),
     }
+}
+
+/// Which refusal `verb` says where core dumps stay on ([`dump_refusal`]
+/// gave `dumps`): a verb that asks `recorded` first of all ([`unrecorded_root`])
+/// asks it here too, so nothing is said on a terminal that is recorded.
+fn first_refusal(
+    verb: &Verb,
+    dumps: Refusal,
+    recorded: impl FnOnce() -> Result<(), Refusal>,
+) -> Refusal {
+    let asks = matches!(
+        verb,
+        Verb::Activate { .. } | Verb::Check { .. } | Verb::Init { .. } | Verb::Clone { .. }
+    );
+    if asks { recorded().err().unwrap_or(dumps) } else { dumps }
+}
+
+/// Whether this system is a hidden session, by the reading the window and its
+/// helper make too: `/` is the volume as nails-init mounts it.
+fn in_session() -> bool {
+    std::fs::read("/proc/self/mountinfo").is_ok_and(|mountinfo| {
+        kexec_session::is_session(&mountinfo, &|major, minor| {
+            std::fs::read_to_string(kexec_session::dm_name_path(major, minor)).ok()
+        })
+    })
+}
+
+/// What `status` says after the network rows: of the volume mounted at
+/// `session` when this system is a session, else what `on_decoy` says.
+fn status(
+    session: Option<&Path>,
+    on_decoy: impl FnOnce() -> Result<Vec<String>, Refusal>,
+) -> Result<Vec<String>, Refusal> {
+    let Some(top) = session else { return on_decoy() };
+    let root = mount_alone(top)
+        .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
+    crate::report::session(rustix::fd::AsFd::as_fd(&root))
+}
+
+/// A detached copy of the mount at `top` without the mounts on it. In a
+/// running session there are some: NixOS mounts /nix/store on itself, and no
+/// lookup below the volume's root crosses into another mount.
+fn mount_alone(top: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+    use rustix::mount::{OpenTreeFlags, open_tree};
+    let flags = OpenTreeFlags::OPEN_TREE_CLONE | OpenTreeFlags::OPEN_TREE_CLOEXEC;
+    Ok(open_tree(rustix::fs::CWD, top, flags)?)
+}
+
+/// What `status` says on the decoy, of the volume that holds this program.
+fn status_on_decoy() -> Result<Vec<String>, Refusal> {
+    let origin = std::fs::canonicalize(memfd::SELF_EXE)
+        .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
+    let root = open_volume(&volume::of_program(&origin)?.root)?;
+    let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
+    })?;
+    crate::report::status(rustix::fd::AsFd::as_fd(&root), loaded)
+}
+
+/// The volume mounted at `top`, open.
+fn open_volume(top: &Path) -> Result<rustix::fd::OwnedFd, Refusal> {
+    nails_enter::kernel::open_root(top)
+        .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))
 }
 
 /// Whether `systemctl` says `unit` is active; without it, not.
@@ -180,7 +243,7 @@ fn unrecorded_root() -> Result<nails_sys::decoy::Quiet, Refusal> {
 /// `activate`: run again from a copy in RAM, then enter from there.
 fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCode {
     let ended = match memfd::running_from_memfd() {
-        Ok(false) => before_copy(arg0, rest),
+        Ok(false) => before_copy(rest),
         Ok(true) => match memfd::origin(Path::new(arg0), Path::new(memfd::SELF_EXE)) {
             Ok(origin) => activate::activate(&origin, kernel),
             Err(e) => Ended::Refused(Refusal::new("copy", format!("not started as a copy: {e}"))),
@@ -204,12 +267,12 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
 }
 
 /// Before the copy: root and no record of the terminal, the volume, the location check, the copy.
-fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
+fn before_copy(rest: &[OsString]) -> Ended {
     let checked = unrecorded_root().and_then(|_quiet| {
         let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
         let volume = volume::of_program(&origin)?;
-        let result = checks::before_copy(&volume.root, Some(arg0.as_os_str()));
+        let result = checks::before_copy(&volume.root);
         checks::report(&[(checks::BEFORE_COPY.to_string(), result)])
     });
     match checked {
@@ -222,22 +285,22 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
 }
 
 /// `check`: the readiness report on standard output, and success only when
-/// `activate` would go on.
-fn check(arg0: &OsString) -> ExitCode {
+/// `activate` would go on, with the kernel release `kernel` where one is named.
+fn check(kernel: Option<&str>) -> ExitCode {
     let origin = unrecorded_root().and_then(|quiet| {
         std::fs::canonicalize(memfd::SELF_EXE)
             .map(|origin| (origin, quiet))
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
     });
     let report = match origin {
-        Ok((origin, _quiet)) => crate::readiness::run(&origin, arg0),
+        Ok((origin, _quiet)) => crate::readiness::run(&origin, kernel),
         Err(refusal) => {
             let mut report = crate::readiness::Report::default();
             report.refused(&refusal);
             report
         }
     };
-    let shown = std::io::Write::write_all(&mut std::io::stdout(), report.render().as_bytes());
+    let shown = std::io::Write::write_all(&mut std::io::stdout(), report.render(kernel).as_bytes());
     if report.is_ready() && shown.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 

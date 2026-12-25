@@ -168,12 +168,22 @@
         # The linker map lists every file the link loaded. The build fails
         # unless libc.a and musl's crt files (crt1/rcrt1/Scrt1.o, crti.o,
         # crtn.o) all came from passthru.libc. GCC's crtbegin/crtend files are
-        # not musl's, so the check leaves them out.
+        # not musl's, so the check leaves them out. Anything else linked fails
+        # the build, so a new library cannot ship without its notice.
         preBuild = ''
           export NIX_LDFLAGS_AFTER_${pkgsMusl.stdenv.cc.suffixSalt}+=" -Map=$NIX_BUILD_TOP/nails.map"
         '';
         postBuild = ''
           libc=${passthru.libc}/lib
+          # What the link takes from outside the build, beside Rust libraries:
+          # each has its notice in nix/third-party-licences or needs none.
+          other=$(sed -n 's/^LOAD //p' "$NIX_BUILD_TOP/nails.map" |
+            grep -vE "^$NIX_BUILD_TOP/|\.rlib$|/symbols\.o$|/crt(begin|end)[ST]?\.o$|/libunwind\.a$" |
+            grep -vxE "$libc/(libc\.a|[rS]?crt1\.o|crt[in]\.o)") || true
+          if [ -n "$other" ]; then
+            printf 'linked into the program with no licence notice:\n%s\n' "$other" >&2
+            exit 1
+          fi
           loaded=$(grep -oE '[^ ()]+/(libc\.a|[rS]?crt1\.o|crt[in]\.o)' "$NIX_BUILD_TOP/nails.map" | sort -u) || true
           if ! grep -qxF "$libc/libc.a" <<< "$loaded" || grep -vqF "$libc/" <<< "$loaded"; then
             printf 'nails must take libc.a and the musl crt files (crt1/rcrt1/Scrt1.o, crti.o, crtn.o) from %s only; the link loaded:\n%s\n' "$libc" "$loaded" >&2
@@ -193,7 +203,7 @@
         '';
 
         meta = {
-          description = "CLI that layers a hidden environment over a decoy system with OverlayFS";
+          description = "Starts a hidden Linux system from an encrypted volume";
           inherit (workspaceManifest.workspace.package) homepage;
           license = lib.getLicenseFromSpdxId workspaceManifest.workspace.package.license;
           mainProgram = "nails";
@@ -229,7 +239,7 @@
           runHook postInstall
         '';
         meta = old.meta // {
-          description = "The PID 1 of the kexec preview's RAM disk, an unreleased preview";
+          description = "The first program of a hidden session's kernel";
           mainProgram = "nails-init";
         };
       });
@@ -345,6 +355,18 @@
         nixpkgsRev = nixpkgs.rev or "unknown";
       };
 
+      # The notices of the code linked into the release's programs.
+      third-party-licences = import ./nix/third-party-licences {
+        inherit pkgs;
+        cargo = rustToolchainMusl;
+        toolchain = rustToolchainMusl;
+        musl = nails.libc;
+        entryMusl = pkgs.pkgsStatic.stdenv.cc.libc;
+        inherit (nails-init) src;
+        guiSrc = guiSourceFiles;
+        vendor = cratesVendor;
+      };
+
       nails-release =
         pkgs.runCommand "nails-release-${workspaceVersion}"
           {
@@ -378,6 +400,7 @@
             # it beside nails, and refuse one of another build (init-version).
             install -m 0755 ${nails-init}/bin/nails-init "$stage_dir/nails-init"
             install -m 0644 ${./LICENSE} "$stage_dir/LICENSE"
+            install -m 0644 ${third-party-licences} "$stage_dir/THIRD-PARTY-LICENSES.txt"
             install -m 0644 ${./README.md} "$stage_dir/README.md"
             # Operator-facing documentation and the generated man page travel with
             # the tarball on the hidden root. The completion scripts and man page
@@ -416,6 +439,8 @@
 
             install -m 0755 ${nails}/bin/nails "$out/nails"
             install -m 0755 ${nails-init}/bin/nails-init "$out/nails-init"
+            # The two programs are release files of their own, too.
+            install -m 0644 ${third-party-licences} "$out/THIRD-PARTY-LICENSES.txt"
 
             archive_sha256=$(sha256sum "$out/${releaseArchiveName}" | cut -d' ' -f1)
             binary_sha256=$(sha256sum "$out/nails" | cut -d' ' -f1)
@@ -424,6 +449,7 @@
             printf '%s  %s\n' "$archive_sha256" "${releaseArchiveName}" > "$out/checksums.txt"
             printf '%s  %s\n' "$binary_sha256" "nails" >> "$out/checksums.txt"
             printf '%s  %s\n' "$init_sha256" "nails-init" >> "$out/checksums.txt"
+            (cd "$out" && sha256sum THIRD-PARTY-LICENSES.txt >> checksums.txt)
           '';
 
       # The distribution image table (nix/distro-tests/images.nix), plain data
@@ -454,6 +480,7 @@
           nails-release
           nails-gui
           nails-gui-bundle
+          third-party-licences
           ;
         default = nails;
       };
@@ -494,6 +521,7 @@
           # exercises them instead of skipping (bash is above).
           zsh
           fish
+          dash # scripts/tests/test_daily_line.py; `sh` is bash here
           # `just host-free` runs the unit tests under bwrap.
           bubblewrap
           coreutils

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -15,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ci import kexec_distro
+from ci import kexec_calamares, kexec_distro
 
 GOOD = [
     "PROBE begin",
@@ -30,6 +31,8 @@ GOOD = [
     "PROBE zone=../usr/share/zoneinfo/Asia/Tokyo",
     "PROBE decoy-password=no",
     "PROBE hidden-password=yes",
+    "PROBE status-exit=0",
+    "PROBE status-start=1",
     "PROBE end",
 ]
 
@@ -60,6 +63,10 @@ class ProbeTest(unittest.TestCase):
             ("PROBE zone=../usr/share/zoneinfo/Etc/UTC", "zone"),
             ("PROBE decoy-password=yes", "decoy-password"),
             ("PROBE hidden-password=no", "hidden-password"),
+            ("PROBE status-exit=1", "status-exit"),
+            ("PROBE status-start=0", "status-start"),
+            ("PROBE end-exit=1", "the session's end failed"),
+            ("PROBE end-missed", "the session's end ended nothing"),
             ("PROBE foreign-homes=1", "foreign-homes"),
         ]:
             key = line.split()[1].split("=")[0]
@@ -89,11 +96,79 @@ class ProbeTest(unittest.TestCase):
             ],
         )
 
+    def test_the_shell_a_cell_runs_parses(self) -> None:
+        for script in (
+            kexec_distro.PROBE,
+            kexec_distro.IDENTITY,
+            kexec_distro.MOVE,
+        ):
+            done = subprocess.run(["sh", "-n"], input=script, text=True)
+            self.assertEqual(done.returncode, 0, script)
+
+    def test_the_clone_must_show_the_decoys_identity(self) -> None:
+        names = "hostname static machine mac link-local routed client"
+        keys = names.split()
+        output = "".join(f"id-{key}=v {key}\n" for key in keys)
+        rows = kexec_distro.decoy_identity(output, False)
+        self.assertEqual(rows["id-link-local"], "v link-local")
+        for key in keys:
+            self.assertIn(f"id-{key}=", kexec_distro.IDENTITY)
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.decoy_identity(output.replace(f"v {key}\n", "\n"), False)
+        # A decoy that kept its old name or address tests nothing.
+        with self.assertRaises(kexec_distro.CellFailed):
+            kexec_distro.decoy_identity(output, True)
+        moved = output.replace("v static", kexec_distro.MOVED_NAME).replace(
+            "v mac", kexec_distro.MOVED_MAC
+        )
+        kexec_distro.decoy_identity(moved, True)
+        decoy = {"hostkey": "h", "release": "r", **rows}
+        want = kexec_distro.wants({}, decoy)
+        self.assertEqual({k: v for k, v in want.items() if k in rows}, rows)
+
+    def test_the_moved_decoys_are_moved(self) -> None:
+        # One of each family. A merge once lost Debian's flag, and its cell
+        # would have passed without testing the move.
+        cells = {name for name, spec in kexec_distro.DISTROS.items() if "moved" in spec}
+        self.assertEqual(
+            cells, {"kexec-clone-d13", "kexec-clone-arch", "kexec-clone-f44"}
+        )
+        for name in cells:
+            self.assertIs(kexec_distro.DISTROS[name]["moved"], True)
+
+    def test_no_decoy_moves_in_a_run_that_keeps_images(self) -> None:
+        spec = kexec_distro.DISTROS["kexec-clone-f44"]
+        self.assertTrue(kexec_distro.moves(spec, None))
+        self.assertFalse(kexec_distro.moves(spec, Path("images")))
+        self.assertFalse(kexec_distro.moves({}, None))
+        # The step and the judgement of the decoy's name follow the same answer.
+        source = Path(kexec_distro.__file__).read_text()
+        self.assertEqual(source.count("moves(spec, images)"), 1)
+        self.assertIn('    if move:\n        vm.must("cat > /run/cell-move"', source)
+        self.assertIn("decoy_identity(vm.must(IDENTITY, 300), move)", source)
+
     def test_a_cell_adds_its_own_wants(self) -> None:
         extra = {"hostkey": "abc", "lockdown": "integrity"}
         lines = [*GOOD, "PROBE hostkey=abc", "PROBE lockdown=none"]
         wrong = kexec_distro.verdict(kexec_distro.probe_results(lines), extra)
         self.assertEqual(wrong, ["lockdown=['none'] (want integrity)"])
+
+    def test_a_person_ends_the_session_on_every_distribution(self) -> None:
+        ends = {}
+        for name, spec in kexec_distro.DISTROS.items():
+            script = kexec_distro.probe(spec)
+            self.assertNotIn("ENDCOMMAND", script)
+            (line,) = re.findall(r"^(.*) > /run/cell-end 2>&1$", script, re.M)
+            ends[name] = line
+        for name in ("d13", "arch-deactivate", "f44-deactivate", "u2404", "u2604"):
+            self.assertEqual(ends[f"kexec-clone-{name}"], "person deactivate")
+        self.assertEqual(ends["kexec-clone-u2604-sb"], "person emergency")
+        self.assertEqual(ends["kexec-clone-arch"], "systemctl reboot -f")
+
+    def test_an_end_the_power_off_cut_short_is_no_failure(self) -> None:
+        for line in ("PROBE end-exit=0", "PROBE end-exit=143"):
+            found = kexec_distro.probe_results([*GOOD, line])
+            self.assertEqual(kexec_distro.verdict(found), [])
 
     def test_the_wants_follow_the_cell(self) -> None:
         decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
@@ -109,10 +184,18 @@ class ProbeTest(unittest.TestCase):
                 "endings": "active",
                 "pvpanic": "unbound,unbound,",
                 "local-owner": owner,
+                "config-exit": "0",
+                "verify": "ran",
+                "status-finished": "1",
             },
         )
-        del plain["pvpanic"]
-        del plain["local-owner"]
+        for key in ("config-exit", "verify", "status-finished"):
+            # A line that never came fails the cell like a wrong one.
+            wrong = kexec_distro.verdict(kexec_distro.probe_results(GOOD), plain)
+            self.assertTrue(any(w.startswith(f"{key}=None") for w in wrong), wrong)
+        for key in ("pvpanic", "local-owner", "config-exit", "verify"):
+            del plain[key]
+        del plain["status-finished"]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
@@ -198,6 +281,13 @@ class ProbeTest(unittest.TestCase):
         self.assertNotIn("kernel-console", chord)
         compile(kexec_distro.LID, "cell-lid", "exec")
         self.assertIn('log.write(f"<5>{LINE}\\n")', kexec_distro.LID)
+        # The probe waits for the helper before it says whether they did.
+        wait = (
+            "for i in $(seq 50); do\n      if [ -e /run/cell-lid-console ]; then break"
+        )
+        probe = kexec_distro.PROBE
+        self.assertIn(wait, probe)
+        self.assertLess(probe.index(wait), probe.index("out kernel-console=yes"))
         self.assertNotIn(
             "ending-alarm",
             kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy),
@@ -333,6 +423,95 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("install -y acct", str(refuses["setup"]))
         for name, spec in cells.items():
             self.assertLessEqual(set(spec), kexec_distro.SPEC_KEYS, name)
+
+    def test_the_calamares_decoy_has_the_stock_line(self) -> None:
+        self.assertTrue(kexec_distro.DISTROS["kexec-clone-d13-calamares"]["calamares"])
+        uuid = "0a1b2c3d-0000-4000-8000-000000000001"
+        # As calamares 3.3.14 prints it with Debian 13's crypttabOptions.
+        self.assertEqual(
+            kexec_calamares.crypttab_line(uuid),
+            f"luks-{uuid} UUID={uuid}     /crypto_keyfile.bin "
+            "luks,discard,keyscript=/bin/cat",
+        )
+        root = kexec_calamares.fstab(uuid, "AB12-34CD").splitlines()[1].split()
+        self.assertEqual(root[:3], [f"/dev/mapper/luks-{uuid}", "/", "ext4"])
+
+    def test_grubs_question_is_answered_once(self) -> None:
+        class Asked(kexec_distro.VM):
+            def __init__(self, work: Path) -> None:
+                self.work, self.lines, self.on_line = work, [], []
+                self.passphrase = "secret"
+
+        ours, guest = socket.socketpair()
+        with tempfile.TemporaryDirectory() as tmp:
+            vm = Asked(Path(tmp))
+            reader = threading.Thread(target=vm._read, args=(ours,), daemon=True)
+            reader.start()
+            guest.sendall(b"Welcome\nEnter passphrase for hd0,")
+            guest.sendall(b"msdos5 (0a1b): ")
+            typed = b""
+            guest.settimeout(10)
+            while not typed.endswith(b"\r"):
+                typed += guest.recv(64)
+            guest.settimeout(2)
+            with self.assertRaises(TimeoutError):
+                guest.recv(64)
+            guest.close()
+            reader.join(10)
+        ours.close()
+        self.assertEqual(typed, b"secret\r")
+
+    def test_the_daily_line_is_the_pages_own(self) -> None:
+        page = kexec_distro.DAILY_PAGE.read_text(encoding="utf-8")
+        entry = kexec_distro.daily_line(page, "/dev/vdb", "activate")
+        self.assertIn(entry.replace("/dev/vdb", "/dev/sdX2"), page)
+        self.assertIn("unshare --mount", entry)
+        check = kexec_distro.daily_line(page, "/dev/vdb", "check")
+        self.assertEqual(check.replace("nails check", "nails activate"), entry)
+        for broken in (
+            page.replace(kexec_distro.DAILY_HEADING, "### Other"),
+            page.replace("/dev/sdX2", "/dev/sdY"),
+        ):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.daily_line(broken, "/dev/vdb", "check")
+
+    def test_the_daily_lines_sudo_rule_comes_after_the_accounts_own(self) -> None:
+        source = Path(kexec_distro.__file__).read_text(encoding="utf-8")
+        rules = set(re.findall(r"/etc/sudoers\.d/[\w-]+", source))
+        self.assertIn("/etc/sudoers.d/op", rules)
+        self.assertEqual(max(rules), kexec_distro.DAILY_SUDO)
+
+    def test_the_daily_check_must_be_ready_and_leave_nothing_open(self) -> None:
+        ready = "ready    clock: reads\nReady: every check passed; it may\n"
+        self.assertEqual(kexec_distro.daily_wrong(ready, ""), [])
+        self.assertTrue(kexec_distro.daily_wrong(ready, "/dev/mapper/data\n"))
+        self.assertTrue(kexec_distro.daily_wrong("Not ready: 1 refused\n", ""))
+        self.assertTrue(kexec_distro.daily_wrong("Operation not permitted\n", ""))
+
+    def test_a_held_volume_must_be_loud_and_name_the_commands(self) -> None:
+        page = kexec_distro.DAILY_PAGE.read_text(encoding="utf-8")
+        line = kexec_distro.daily_line(page, "/dev/vdb", "check")
+        said = "\n".join(re.findall(r'echo "(.*?)"', line))
+        held = f"{kexec_distro.DESKTOP} /dev/mapper/data ext4 rw\n{said}\n"
+        self.assertEqual(
+            kexec_distro.daily_closing(held),
+            ["sudo umount -A /dev/mapper/data", "sudo cryptsetup close data"],
+        )
+        for silent in (said, held.replace("STILL OPEN", ""), held.split("End")[0]):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.daily_closing(silent)
+
+    def test_the_check_of_a_held_volume_must_refuse_the_desktops_mount(self) -> None:
+        kexec_distro.daily_refused(
+            "ready    volume: open\nrefused  mount-elsewhere: the volume is mounted at"
+        )
+        for other in (
+            "refused  volume-busy: a program holds it",
+            "ready    mount-elsewhere: nothing",
+            "",
+        ):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.daily_refused(other)
 
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec
@@ -544,7 +723,11 @@ class KnownOpenTest(unittest.TestCase):
 
     def judge(self, cell: str, own: set[str]) -> tuple[list[str], str]:
         times = kexec_distro.Times(Commands())
-        with contextlib.redirect_stdout(io.StringIO()) as out:
+        lists = {"kexec-clone-f44": ("/etc/issue",)}
+        with (
+            mock.patch.object(kexec_distro.harness("known_open"), "KNOWN_OPEN", lists),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
             times.judge_session(cell, own | {"/both"}, {"/both"})
         return times.wrong, out.getvalue()
 
@@ -586,8 +769,10 @@ class CloneControlTest(unittest.TestCase):
         marker = f"KERNEL[9.1] change {kexec_distro.MARKER} (mem)"
         step = "[   12.1] EXT4-fs (dm-0): unmounting filesystem x."
         event = "KERNEL[12.2] remove /devices/virtual/block/dm-0 (block)"
+        cookie = "DM_COOKIE=4194304"
+        shown = [step, event, cookie]
         for lines, told, blind in (
-            (["KERNEL[1.0] old", marker, step, "other", event], [step, event], False),
+            (["KERNEL[1.0] old", marker, step, "other", event, cookie], shown, False),
             (["KERNEL[1.0] old", step], [step], True),
         ):
             vm.lines = lines
@@ -598,6 +783,72 @@ class CloneControlTest(unittest.TestCase):
             self.assertNotIn("old", out.getvalue())
             self.assertNotIn("other", out.getvalue())
             self.assertEqual("the list is blind" in out.getvalue(), blind)
+
+    def test_a_denial_of_the_entry_is_told_from_the_cells_own(self) -> None:
+        line = (
+            'AVC avc:  denied  {{ {} }} for  pid=9 comm="x" path="/usr/bin/true" '
+            "scontext=unconfined_u:unconfined_r:{}:s0 "
+            "tcontext=system_u:system_r:{}:s0 tclass=process permissive=0"
+        )
+        own = line.format("transition", "unconfined_t", "kernel_t")
+        entry = line.format("execute", "init_t", "user_tmp_t")
+        vm = Commands("")
+        vm.lines = [entry, own, "other", entry]
+        for selinux, start, found, blind in (
+            (
+                True,
+                0,
+                {("init_t", "user_tmp_t", "process", "execute", "/usr/bin/true")},
+                0,
+            ),
+            (
+                True,
+                1,
+                {("init_t", "user_tmp_t", "process", "execute", "/usr/bin/true")},
+                0,
+            ),
+            (
+                True,
+                2,
+                {("init_t", "user_tmp_t", "process", "execute", "/usr/bin/true")},
+                1,
+            ),
+            (True, 4, set(), 1),
+            (False, 0, set(), 0),
+        ):
+            times = kexec_distro.Times(vm, selinux)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(times.denials("the entry", start), found)
+            self.assertEqual(len(times.wrong), blind)
+        # What the hidden system shows after the kexec is not the entry's.
+        vm.lines = [own, f"[   36.4] {kexec_distro.KEXEC}", f"PROBE avc-line={entry}"]
+        times = kexec_distro.Times(vm, True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(times.denials("the entry", 0), set())
+        self.assertEqual(times.wrong, [])
+
+    def test_the_control_removes_the_mapping_without_a_cookie(self) -> None:
+        asked: list[tuple[int, bytes]] = []
+
+        def ioctl(_: object, number: int, request: bytes) -> None:
+            asked.append((number, request))
+            if len(asked) == 1:
+                raise OSError("busy")
+
+        with (
+            mock.patch("fcntl.ioctl", ioctl),
+            mock.patch("time.sleep"),
+            mock.patch("builtins.open", mock.mock_open()),
+        ):
+            exec(kexec_distro.REMOVE, {})  # noqa: S102 - the cell's own program
+        self.assertEqual(len(asked), 2)
+        number, request = asked[-1]
+        # _IOWR(0xfd, 4, struct dm_ioctl)
+        self.assertEqual(number, 3 << 30 | 312 << 16 | 0xFD << 8 | 4)
+        self.assertEqual(len(request), 312)
+        self.assertEqual(struct.unpack_from("=3I2I", request), (4, 0, 0, 312, 312))
+        self.assertEqual(request[32:36], bytes(4), "event_nr, the cookie")
+        self.assertEqual(request[48:176].rstrip(b"\0"), b"data")
 
     def test_the_clones_device_events_are_told(self) -> None:
         banner = "monitor will print\n\n"

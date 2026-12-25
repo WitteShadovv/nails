@@ -18,7 +18,11 @@ collected, so one run names them all.
 4. **The attach gate.** The program runs from storage the decoy uses
    (:func:`gate_cases`) and must refuse, writing nothing there; from the
    volume of its own it must pass.
-5. **verify**, live: exit 11 for a critical leftover, 10 for warnings and 0 on
+5. **A full volume** (:func:`filled`): both verbs refuse it before the
+   question and leave it open, and pass it again once a file is deleted.
+6. **verify** with no configuration, from the volume laid out as ``init``
+   leaves it, must find a file that names the volume (:func:`unnamed`). Then
+   live: exit 11 for a critical leftover, 10 for warnings and 0 on
    the cleaned decoy; and over a mounted disk image with the examiner's view:
    nothing on a clean one, every seeded trace on the other, exit 10 and 11,
    and not one byte of the image changed.
@@ -397,6 +401,14 @@ def refusals(vm: VM, found: Findings) -> None:
         for fault in FAULTS:
             wrong = fault_wrong(checked, fault, fault in left)
             found.expect(not wrong, at + "; ".join(wrong), fault.row)
+        # A logger that is off leaves its files: auditd's stay to the end,
+        # and the journal's go with its remedy.
+        old = "".join(x.text for x in checked.get("old-records", []))
+        journal = any(fault.window == "log-journal" for fault in left)
+        found.expect(
+            "/var/log/audit" in old and ("/var/log/journal" in old) == journal,
+            f"{at}check does not name the logs that are left: {old!r}",
+        )
         named = sorted(set(GONE.findall(output)))
         found.expect(not named, f"{at}check names what the program refuses: {named}")
         entered = program(vm, MNT, "activate")
@@ -465,6 +477,40 @@ def warned(checked: dict[str, list[Line]], entry: Warned) -> bool:
     """Whether ``check`` warns of ``entry`` with its words."""
     lines = checked.get(entry.check, [])
     return any(x.mark == "warning" and entry.says in x.text for x in lines)
+
+
+def held(vm: VM, found: Findings) -> None:
+    """Step 1a: a program that stands on the volume is named before the
+    question, since the volume could not be closed, and then no more."""
+    vm.must(
+        f"systemd-run --quiet --unit cell-holder --working-directory={MNT} sleep 3600"
+    )
+    line = report(program(vm, MNT, "check")).get("volume-busy", [])
+    text = "".join(x.text for x in line)
+    found.expect(
+        [x.mark for x in line] == ["refused"] and "sleep (process " in text,
+        f"check does not name the program that stands on the volume: {line}",
+    )
+    entered = program(vm, MNT, "activate")
+    found.expect(
+        status(entered) > 0 and "sleep (process " in entered,
+        f"activate does not name the program that stands on the volume: {entered}",
+    )
+    vm.must("systemctl stop cell-holder.service")
+    line = report(program(vm, MNT, "check")).get("volume-busy", [])
+    found.expect(not line, f"check still finds the volume busy: {line}")
+
+
+def linked(vm: VM, found: Findings) -> None:
+    """Step 1b: a link on the decoy's PATH that leads to the program."""
+    link = "/usr/bin/nails"
+    for made in (True, False):
+        vm.must(f"ln -s {MNT}/nails {link}" if made else f"rm {link}")
+        lines = report(program(vm, MNT, "check")).get("binary-location", [])
+        warned = any(x.mark == "warning" and link in x.text for x in lines)
+        found.expect(
+            warned == made, f"check with the link there ({made}) says: {lines}"
+        )
 
 
 def warnings(vm: VM, found: Findings) -> None:
@@ -633,6 +679,13 @@ def state(vm: VM, case: Case) -> str:
     return seen
 
 
+def opened(vm: VM, case: Case) -> str:
+    """The access time of the file that holds the storage. It is told and not
+    judged: starting the program from there reads the file through its loop
+    device, which can move that time."""
+    return vm.must(f"stat -c %x {case.image}").strip() if case.image else ""
+
+
 def settled(vm: VM, case: Case) -> str:
     """:func:`state` once it stays the same: the program has been run from
     there, so the kernel's own mark of that (the file's access time, which it
@@ -656,6 +709,7 @@ def gate(vm: VM, found: Findings) -> None:
             f"set -e; {case.setup}; cp {MNT}/nails {MNT}/nails-init {case.at}/; sync"
         )
         before = settled(vm, case)
+        read = opened(vm, case)
         output = program(vm, case.at, "check")
         checked = state(vm, case)
         lines = [x for x in report(output).get(case.refusal, []) if x.mark == "refused"]
@@ -670,6 +724,8 @@ def gate(vm: VM, found: Findings) -> None:
             f"activate from {case.name} does not refuse ({by}): {entered}",
         )
         after = state(vm, case)
+        if (now := opened(vm, case)) != read:
+            print(f"info: {case.image} last read {read}, now {now}", flush=True)
         for verb, old, new in (
             ("check", before, checked),
             ("activate", checked, after),
@@ -698,12 +754,75 @@ def gate(vm: VM, found: Findings) -> None:
     )
 
 
-def verify(vm: VM, binary: str, arguments: str) -> tuple[int, dict[str, object]]:
-    """``verify --json``'s exit status and data (none when it is no JSON)."""
+#: What fills the volume, to the last block root may write, and shows it.
+FILL = f"{MNT}/fill"
+FULL = (
+    f"dd if=/dev/zero of={FILL} bs=1M status=none; "
+    f"dd if=/dev/zero of={FILL}.rest bs=4k status=none; sync; "
+    f"stat -f -c '%b blocks, %f free, %a for users, %d inodes free' {MNT}; "
+    f"if dd if=/dev/zero of={FILL}.one bs=4k count=1 conv=fsync status=none; "
+    f"then echo root can still write; exit 1; fi; rm {FILL}.one"
+)
+#: That the volume is still mounted from its open crypt layer.
+OPENED = f'test "$(findmnt -no SOURCE {MNT})" = /dev/mapper/data'
+
+
+def refused_by(output: str) -> set[str]:
+    """What ``check`` refuses, by identifier."""
+    lines = report(output)
+    return {i for i, seen in lines.items() if any(x.mark == "refused" for x in seen)}
+
+
+def filled(vm: VM, found: Findings) -> None:
+    """Step 5: a full volume is refused before the question and stays open,
+    and a deleted file is all it takes to go on."""
+    before = refused_by(program(vm, MNT, "check"))
+    vm.must(FULL)
+    listed = vm.must(LISTING.format(MNT))
+    checked = program(vm, MNT, "check")
+    lines = report(checked).get("volume-full", [])
+    found.expect(
+        status(checked) > 0
+        and any(x.mark == "refused" and "free space" in x.fix for x in lines),
+        f"check does not refuse a full volume: {checked}",
+    )
+    entered = program(vm, MNT, "activate")
+    found.expect(
+        status(entered) > 0
+        and "(volume-full)" in entered
+        and "Type yes" not in entered,
+        f"activate does not refuse a full volume before its question: {entered}",
+    )
+    vm.must(OPENED)
+    after = vm.must(LISTING.format(MNT))
+    found.expect(
+        after == listed, f"a refused run changed the full volume: {listed}\nto\n{after}"
+    )
+    vm.must(f"rm {FILL} {FILL}.rest; sync")
+    checked = program(vm, MNT, "check")
+    lines = report(checked).get("journal-write", [])
+    found.expect(
+        refused_by(checked) == before and [x.mark for x in lines] == ["ready"],
+        f"check on the emptied volume differs from before ({before}): {checked}",
+    )
+    entered = program(vm, MNT, "activate")
+    found.expect(
+        "(volume-full)" not in entered,
+        f"activate still refuses the emptied volume: {entered}",
+    )
+    vm.must(OPENED)
+
+
+def verify(
+    vm: VM, binary: str, arguments: str, config: bool = True
+) -> tuple[int, dict[str, object]]:
+    """``verify --json``'s exit status and data (none when it is no JSON);
+    without ``config`` as the guides run it, with no file that names the
+    volume."""
     vm.must(f"printf 'hidden_volume_root = \"{MNT}\"\\n' > /run/verify.toml")
+    named = "--config /run/verify.toml " if config else ""
     done = vm.ssh(
-        f"cd / && {binary} --config /run/verify.toml verify --json {arguments} "
-        "2> /run/verify.err",
+        f"cd / && {binary} {named}verify --json {arguments} 2> /run/verify.err",
         timeout=600,
     )
     try:
@@ -732,8 +851,42 @@ WARNED = (
 )
 
 
+#: A recent-files list that names a file on the volume.
+RECENT = "/root/.local/share/recently-used.xbel"
+#: What a deep verify lists when it does not know the volume's path.
+UNKNOWN = "name the volume only by its mount point"
+
+
+def unnamed(vm: VM, found: Findings) -> None:
+    """Step 6: verify with no configuration, from the volume laid out as
+    ``init`` leaves it, finds what names the volume; from the decoy it says
+    that it does not know the path."""
+    sbin = f"{MNT}/usr/local/sbin"
+    vm.must(
+        f"set -e; test ! -e {RECENT}; mkdir -p {sbin} $(dirname {RECENT}); "
+        f"mv {MNT}/nails {sbin}/nails; ln -s usr/local/sbin/nails {MNT}/nails; "
+        f"echo '<bookmark href=\"file://{MNT}/x.odt\"/>' > {RECENT}; "
+        f"cp -L {MNT}/nails /root/nails-elsewhere"
+    )
+    code, payload = verify(vm, f"{MNT}/nails", "--deep", config=False)
+    text = messages(payload)
+    found.expect(
+        code >= 10 and f"references the hidden volume root: {RECENT}" in text,
+        f"verify without a configuration misses {RECENT}, ends {code}: {text}",
+    )
+    areas = str(payload.get("areas_not_checked"))
+    found.expect(UNKNOWN not in areas, f"verify does not know the volume: {areas}")
+    _, payload = verify(vm, "/root/nails-elsewhere", "--deep", config=False)
+    areas = str(payload.get("areas_not_checked"))
+    found.expect(UNKNOWN in areas, f"verify hides that it knows no volume: {areas}")
+    vm.must(
+        f"set -e; rm {RECENT} {MNT}/nails /root/nails-elsewhere; "
+        f"mv {sbin}/nails {MNT}/nails; rm -r {MNT}/usr"
+    )
+
+
 def live(vm: VM, found: Findings) -> None:
-    """Step 5a: verify on the running decoy, the volume closed."""
+    """Step 6a: verify on the running decoy, the volume closed."""
     tool = "/usr/local/bin/nails"
     vm.must(f"set -e; cp {MNT}/nails {tool}; umount {MNT}; cryptsetup close data")
     vm.must(f"{CRITICAL}; {WARNED}")
@@ -837,7 +990,7 @@ def examined(payload: dict[str, object]) -> set[str]:
 
 
 def offline(vm: VM, found: Findings) -> None:
-    """Step 5b: the examiner's view of a mounted disk image."""
+    """Step 6b: the examiner's view of a mounted disk image."""
 
     def audit() -> tuple[int, dict[str, object]]:
         vm.must(f"mount -o ro,noload {LOOP}p1 {ROOT}")
@@ -882,9 +1035,13 @@ def cell(vm: VM, programs: dict[str, bytes]) -> list[str]:
     found = Findings()
     prepare(vm, programs)
     refusals(vm, found)
+    held(vm, found)
+    linked(vm, found)
     warnings(vm, found)
     recorded(vm, found)
     gate(vm, found)
+    filled(vm, found)
+    unnamed(vm, found)
     live(vm, found)
     offline(vm, found)
     return found.verdict()

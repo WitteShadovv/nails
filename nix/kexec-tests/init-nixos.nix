@@ -64,11 +64,19 @@ let
         ])
         # The settings init writes with the network mode off.
         (import ../../nails-kexec/src/init-jobs.nix
-          (import ../../nails-kexec/src/init-check.nix own { network = "none"; }).jobsList
+          (import ../../nails-kexec/src/init-check.nix own {
+            network = "none";
+            identity = "shared";
+          }).jobsList
         )
         # As init-flake.nix: the network mode's module, with the mode off.
         ../../nails-kexec/src/tor-module.nix
-        { nails.network = "none"; }
+        {
+          nails = {
+            network = "none";
+            identity = "shared";
+          };
+        }
       ];
     }).config.system.build.toplevel;
   cache = pkgs.mkBinaryCache { rootPaths = [ expected ]; };
@@ -80,6 +88,10 @@ let
         hashedPassword = pkgs.lib.mkForce decoyHash;
         hashedPasswordFile = pkgs.lib.mkForce null;
       };
+      # A link-local address made from the machine-id, so the session's rows
+      # see the decoy's network settings and its machine-id at once.
+      systemd.network.networks."10-wired".networkConfig.IPv6LinkLocalAddressGenerationMode =
+        "stable-privacy";
       environment.systemPackages = [
         pkgs.nix
         pkgs.e2fsprogs

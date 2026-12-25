@@ -194,6 +194,7 @@ mod placed;
 mod plain;
 mod reads;
 mod root_place;
+mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -202,10 +203,12 @@ pub use judge::{claimed_devices, judge, shown_fstype};
 pub use known::unread_fstab_options;
 pub use lines::{decoys_own_mount, sharing};
 pub use loops::mounts_through_another_loop;
+pub(crate) use options::opens_plain;
 pub(crate) use paths::as_written;
 pub use paths::{NamedPaths, UntoldPath};
 pub use plain::{Unplain, UnplainLine, UnplainLines, read_crypttab, read_fstab};
 pub use root_place::{RootPlace, root_place};
+pub use tables::{TABLES, table_entries, table_lines};
 
 use crate::crypttab::CrypttabEntry;
 use crate::filesystem::mountinfo::MountEntry;
@@ -238,6 +241,13 @@ const SYSTEM_MOUNTS: &[&str] = &[
 pub const FSTAB: &str = "/etc/fstab";
 /// The file the crypttab entries come from.
 pub const CRYPTTAB: &str = "/etc/crypttab";
+
+/// The crypttab mkinitcpio copies into the initramfs as its `/etc/crypttab`,
+/// in place of the lines of [`CRYPTTAB`] with `x-initrd.attach`.
+pub const INITRAMFS_CRYPTTAB: &str = "/etc/crypttab.initramfs";
+
+/// Both crypttabs, read by the same rules.
+pub const CRYPTTABS: [&str; 2] = [CRYPTTAB, INITRAMFS_CRYPTTAB];
 /// Where the kernel lists every block device.
 pub const SYS_CLASS_BLOCK: &str = "/sys/class/block";
 
@@ -596,8 +606,11 @@ pub struct Scene<'a> {
     pub mounts: &'a [MountEntry],
     /// The decoy's `/etc/fstab`.
     pub fstab: &'a [FstabEntry],
-    /// The decoy's `/etc/crypttab`.
+    /// The decoy's `/etc/crypttab`, then its `/etc/crypttab.initramfs`.
     pub crypttab: &'a [CrypttabEntry],
+    /// How many of the last entries of [`Scene::crypttab`] are from
+    /// [`INITRAMFS_CRYPTTAB`].
+    pub initramfs_lines: usize,
     /// The block devices.
     pub devices: &'a DeviceMap,
     /// Inputs that exist but could not be read (never taken as empty).
@@ -619,6 +632,15 @@ pub struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
+    /// The file the entry of [`Scene::crypttab`] at `index` is in.
+    fn crypttab_file(&self, index: usize) -> &'static str {
+        if index + self.initramfs_lines < self.crypttab.len() {
+            CRYPTTAB
+        } else {
+            INITRAMFS_CRYPTTAB
+        }
+    }
+
     /// The path `spec` of an fstab line names, as [`Scene::paths`] holds it.
     /// One that was not looked up cannot be told.
     fn named_path(&self, spec: &str) -> Result<&'a Path, UntoldPath> {
@@ -811,7 +833,8 @@ impl Verdict {
                     )
                 }
                 Claimed::Encrypted(_) => {
-                    format!("it is stored on a device this computer unlocks through {CRYPTTAB}")
+                    "it is stored on a device this computer unlocks through its crypttab"
+                        .to_string()
                 }
             },
             Verdict::ImageFileOnDecoy { file, at } => format!(
@@ -889,7 +912,7 @@ pub enum EntryKind {
 pub struct EntryFinding {
     /// How serious it is.
     pub kind: EntryKind,
-    /// The file it is in ([`FSTAB`] or [`CRYPTTAB`]).
+    /// The file it is in ([`FSTAB`], or one of [`CRYPTTABS`] or [`TABLES`]).
     pub file: &'static str,
     /// The entry, as its first fields read.
     pub line: String,

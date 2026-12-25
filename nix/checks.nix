@@ -272,6 +272,14 @@ in
         diff <(awk '{ print $2 }' ${nails-release}/checksums.txt | sort) \
           <(cd ${nails-release} && ls | grep -vx checksums.txt | sort)
         diff -r ${nails-gui-bundle}/gui "$dir/gui"
+        cmp ${nails-release}/THIRD-PARTY-LICENSES.txt "$dir/THIRD-PARTY-LICENSES.txt"
+        # One crate of each program, and the two C and runtime parts.
+        for part in '^clap ' '^slint ' '^musl ' '^The Rust standard library'; do
+          grep -q "$part" "$dir/THIRD-PARTY-LICENSES.txt" || {
+            echo "THIRD-PARTY-LICENSES.txt has no line matching $part" >&2
+            exit 1
+          }
+        done
         [ -x "$dir/gui/bin/session" ] || { echo "the archive has no gui/bin/session" >&2; exit 1; }
 
         forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
@@ -433,6 +441,7 @@ in
       ./kexec-tests/py
       ./kexec-tests/layout.json
       ./kexec-tests/cells.json
+      ./kexec-tests/hidden-system.nix
       ./e2e-tests/py
       ../nails-fence/tests/fixtures/nails.conf
       ../nails-fence/tests/fixtures/crypt-params.txt

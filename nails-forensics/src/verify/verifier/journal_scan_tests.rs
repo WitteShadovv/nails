@@ -193,3 +193,58 @@ fn a_record_without_sudos_fields_is_no_sudo_record() {
         "{found:#?}"
     );
 }
+
+/// Without a configured root the volume is where the program lies, as long
+/// as that is a mount point: its path is looked for in the journal and in
+/// recent-files lists. A program that lies on the decoy itself names no
+/// volume, so its folder is not looked for, and the report says that the
+/// volume's path was not.
+#[test]
+fn the_volumes_own_path_is_searched_or_listed_as_not_checked() {
+    let root = crate::config::derive_hidden_volume_root();
+    let unknown = |result: &VerifyResult| {
+        let mut areas = result.areas_not_checked.iter();
+        areas.any(|area| area.starts_with("traces that name the volume only by its mount point"))
+    };
+    // What is mounted there, and whether that can be an opened volume. A
+    // tmpfs (/run) and a USB stick are mount points too.
+    for (on, mounted) in [
+        ("254:3 / ROOT rw - ext4 /dev/mapper/data rw", true),
+        ("254:3 / ROOT rw - ext4 /dev/dm-3 rw", true),
+        ("0:25 / ROOT rw - tmpfs tmpfs rw", false),
+        ("8:17 / ROOT rw - vfat /dev/sdb1 rw", false),
+        ("254:3 / /elsewhere rw - ext4 /dev/mapper/data rw", false),
+    ] {
+        let fs = MockFilesystem::new();
+        let line = format!("20 1 8:2 / / rw - ext4 /dev/sda2 rw\n40 20 {on}\n")
+            .replace("ROOT", &root.display().to_string());
+        fs.mock_add_file("/proc/self/mountinfo", &line);
+        let entry = format!("<bookmark href=\"file://{}/x.odt\"/>", root.display());
+        fs.mock_add_file("/root/.local/share/recently-used.xbel", &entry);
+        let record = format!("gvfsd: opened {}/x.odt", root.display());
+        let result = Verifier::with_config(
+            fs,
+            crate::config::Config::default(),
+            None,
+            StateFileStatus::NotChecked,
+        )
+        .with_journal_reader(Box::new(FakeJournalReader::with_entries([record.as_str()])))
+        .run(true)
+        .unwrap();
+        let recent = |f: &&Finding| f.message.starts_with("Desktop recency file references");
+        assert_eq!(
+            result.findings.iter().filter(recent).count(),
+            usize::from(mounted)
+        );
+        let path = |f: &&Finding| f.message.contains("the hidden volume mount path");
+        assert_eq!(
+            result.findings.iter().filter(path).count(),
+            usize::from(mounted)
+        );
+        assert_eq!(unknown(&result), !mounted);
+    }
+    assert!(
+        !unknown(&scan(MockFilesystem::new(), &[], None)),
+        "a configured root is searched"
+    );
+}

@@ -52,6 +52,16 @@ pub fn fits(wanted: Network, marker: Option<&str>) -> Result<(), Refusal> {
     ))
 }
 
+/// Refuse a system the volume open as `root` starts by `init` when it was
+/// not built with the mode `wanted` its settings ask for. Reads only the
+/// volume.
+pub fn check(root: BorrowedFd<'_>, wanted: Network, init: &str) -> Result<(), Refusal> {
+    match wanted {
+        Network::None => Ok(()),
+        _ => fits(wanted, marker_of(root, init)?.as_deref()),
+    }
+}
+
 /// What the mode does not hide, shown with the mode's row.
 pub const WARNING: &[&str] = &[
     "Tor mode hides where you connect. It does not hide that you use Tor. Your internet provider",

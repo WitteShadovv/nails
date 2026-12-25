@@ -69,7 +69,7 @@ window may open here, and starts the root helper (`nails helper --stdio`) and
 the window (`<root>/gui/bin/session`, as the calling user) on one socket pair.
 Its prompt comes back at once. In a hidden session the window always opens. On
 the decoy it opens only where the decoy keeps no persistent record and the
-desktop's trace test has passed; no desktop has passed yet. With `--json` it
+desktop's trace test has passed. No desktop has passed yet. With `--json` it
 reports the two process ids. [docs/gui.md](gui.md) describes the window.
 ";
 
@@ -92,14 +92,14 @@ A code means the same for every command, and each command returns only its own.
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found |
+| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found but notes |
 | 1 | The operation failed or was refused. A refusal of the first row's commands ends with its id in parentheses |
 | 2 | Command-line usage error |
 | 3 | The configuration file or the environment could not be used |
-| 4 | Refused: for `config`, for where the file lies; for `gui`, because this computer keeps records |
+| 4 | Refused: for `config`, for where the file lies. For `gui`, because this computer keeps records |
 | 5 | `gui` was not started as root |
-| 8 | `gui` was not tested on this desktop |
-| 10 | `verify` found warnings |
+| 8 | `gui` does not open on this desktop yet |
+| 10 | `verify` found warnings. The setup traces of `--examiner` count |
 | 11 | `verify` found critical artifacts |
 | 130 | Stopped by Ctrl+C |
 

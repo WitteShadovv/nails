@@ -50,14 +50,14 @@ Options of verify, config and completions:
           Print machine-readable JSON on stdout
 
       --no-log-file
-          Accepted for the window, which passes it; no command writes a log file
+          Accepted for the window, which passes it. No command writes a log file
 
 EXAMPLES:
   source <(nails completions bash)    Load completions in the current shell
   nails completions zsh               Print the zsh completion script
   nails completions fish              Print the fish completion script
 
-The script is written to stdout only; nothing is installed, so running this from
+The script is written to stdout only. Nothing is installed, so running this from
 the hidden session leaves no completion file on the decoy.
 
 ----- stderr -----

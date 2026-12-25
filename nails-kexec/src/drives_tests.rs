@@ -37,8 +37,10 @@ fn every_logging_drive_needs_its_own_line_and_one_refusal_names_them_all() {
         assert!(refused.text.contains(part), "{part}: {}", refused.text);
     }
     assert!(!refused.text.contains("S2"), "{}", refused.text);
+    assert!(refused.text.contains(" each keep a "), "{}", refused.text);
     let one = check(&all, &["S1".to_string()]).expect_err("the other still does");
     assert!(!one.text.contains("S1") && one.text.contains("S3"), "{}", one.text);
+    assert!(one.text.contains(" keeps a "), "{}", one.text);
     assert!(check(&all, &["S3".to_string(), "S1".to_string()]).is_ok());
 }
 
@@ -67,6 +69,10 @@ fn every_local_controller_is_asked_and_a_remote_one_is_not() {
     assert_eq!(check(&found, &["S0".into()]).expect_err("the decoy's").id, "drive-log");
     let none = drives(&dir.path().join("none"), identify).expect("no class");
     assert!(none.is_empty(), "a computer without NVMe");
+    // Only a class that is not there has no drives: one that does not list
+    // is an error, never a computer whose drives keep no log.
+    let unlisted = dir.path().join("nvme0/transport/nvme");
+    assert!(drives(&unlisted, identify).is_err(), "a file on the way");
 }
 
 #[test]

@@ -12,7 +12,7 @@ fn clean() -> Facts {
         limit_reboot: Some("-1\n".into()),
         cmdline: "init=/x quiet\n".into(),
         pid_ns: FIRST_PID_NS.into(),
-        kexec_units: Some("loaded\n\nloaded\n".into()),
+        power_off_units: Some("loaded\n\nloaded\n".into()),
         watchdogs: Some(Vec::new()),
         ..Facts::default()
     }
@@ -38,9 +38,12 @@ fn each_kexec_fact_refuses_with_its_own_id() {
         (Facts { limit_reboot: Some("2".into()), ..clean() }, "kexec-limit"),
         (Facts { default_kexec: Some("LOAD_KEXEC=\"true\"\n".into()), ..clean() }, "load-kexec"),
         (Facts { cmdline: "quiet systemd.watchdog_sec=30".into(), ..clean() }, "watchdog"),
-        (Facts { kexec_units: Some("masked\n\nloaded\n".into()), ..clean() }, "kexec-target"),
-        (Facts { kexec_units: Some("loaded\n\nnot-found\n".into()), ..clean() }, "kexec-target"),
-        (Facts { kexec_units: None, ..clean() }, "kexec-target"),
+        (Facts { power_off_units: Some("masked\n\nloaded\n".into()), ..clean() }, "kexec-target"),
+        (
+            Facts { power_off_units: Some("loaded\n\nnot-found\n".into()), ..clean() },
+            "kexec-target",
+        ),
+        (Facts { power_off_units: None, ..clean() }, "kexec-target"),
         (Facts { pid_ns: "pid:[4026532201]".into(), ..clean() }, "pid-namespace"),
     ];
     for (facts, id) in rows {
@@ -73,7 +76,7 @@ fn both_units_of_a_kexec_restart_must_be_loaded() {
         ("bad-setting\n\nloaded\n", false),
         ("error\n\nloaded\n", false),
     ] {
-        let facts = Facts { kexec_units: Some(text.into()), ..clean() };
+        let facts = Facts { power_off_units: Some(text.into()), ..clean() };
         assert_eq!(ids(&facts).is_empty(), passes, "{text:?}");
     }
     let namespaced = Facts { pid_ns: String::new(), ..clean() };
@@ -95,35 +98,35 @@ fn units(dir: &Path, held: &str, files: &str) -> PathBuf {
     tool(dir, "systemctl", &body)
 }
 
-/// The two units of a kexec restart: what systemd holds of them and their
+/// The two units of a power-off: what systemd holds of them and their
 /// files must both do, and systemd is asked for nothing it has to read.
 #[test]
 fn the_load_states_come_from_memory_and_the_unit_files() {
     let dir = tempfile::tempdir().expect("a directory");
-    let files = "kexec.target disabled enabled\\nsystemd-kexec.service static -\\n";
-    let states = |held: &str, files: &str| kexec_units(Some(&units(dir.path(), held, files)));
+    let files = "poweroff.target disabled enabled\\nsystemd-poweroff.service static -\\n";
+    let states = |held: &str, files: &str| power_off_units(Some(&units(dir.path(), held, files)));
     let idle = "a.service loaded active running A\\n";
     assert_eq!(states(idle, files).as_deref(), Some("loaded\nloaded\n"), "neither held");
     let asked = std::fs::read_to_string(dir.path().join("calls")).expect("the calls");
     assert!(asked.starts_with("list-units --all --plain --no-legend --no-pager --full\n"));
     assert!(asked.lines().skip(1).all(|call| call.starts_with("--root=/ list-unit-files ")));
-    let held = "kexec.target masked inactive dead\\n";
+    let held = "poweroff.target masked inactive dead\\n";
     assert_eq!(states(held, files).as_deref(), Some("masked\nloaded\n"), "masked in memory");
-    let held = "kexec.target loaded inactive dead\\n";
-    let masked = "kexec.target masked enabled\\nsystemd-kexec.service bad -\\n";
+    let held = "poweroff.target loaded inactive dead\\n";
+    let masked = "poweroff.target masked enabled\\nsystemd-poweroff.service bad -\\n";
     assert_eq!(states(held, masked).as_deref(), Some("masked\nbad\n"), "masked since");
-    let one = "systemd-kexec.service static -\\n";
+    let one = "systemd-poweroff.service static -\\n";
     assert_eq!(states(idle, one).as_deref(), Some("not-found\nloaded\n"));
     assert_eq!(states(idle, ""), None, "a list without either is no answer");
     let failing = tool(dir.path(), "failing", "exit 1");
-    assert_eq!(kexec_units(Some(&failing)), None, "a systemctl that failed");
-    assert_eq!(kexec_units(None), None, "no systemctl");
+    assert_eq!(power_off_units(Some(&failing)), None, "a systemctl that failed");
+    assert_eq!(power_off_units(None), None, "no systemctl");
 }
 
 #[test]
 fn a_unit_file_has_its_state_or_none() {
     let dir = tempfile::tempdir().expect("a directory");
-    let known = "kexec.target static -\\n";
+    let known = "poweroff.target static -\\n";
     let state = |files: &str| file_state(&units(dir.path(), "", files), "x.service");
     assert_eq!(state(&format!("{known}x.service enabled disabled\\n")).as_deref(), Some("enabled"));
     assert_eq!(state(known).as_deref(), Some(""), "no such unit");
@@ -192,7 +195,21 @@ fn the_innermost_unit_is_the_last_unit_name_of_the_unified_line() {
 
 fn login(user: &str, user_processes: bool) -> Login {
     let kill = Kill { user_processes, only: Vec::new(), exclude: vec!["root".into()] };
-    Login { user: user.into(), kill }
+    Login { user: user.into(), kill, systemd: Some(257) }
+}
+
+/// With `KillUserProcesses=yes` and nobody excluded, root's login is refused
+/// unless systemd is known to be one that lets root be all the same.
+#[test]
+fn a_root_login_nobody_excludes_is_refused_unless_systemd_is_known_to_be_older() {
+    let scope = "0::/user.slice/user-0.slice/session-3.scope\n";
+    for (systemd, refused) in
+        [(Some(254), false), (Some(258), false), (Some(259), true), (Some(262), true), (None, true)]
+    {
+        let kill = Kill { user_processes: true, ..Kill::default() };
+        let login = Login { user: "root".into(), kill, systemd };
+        assert_eq!(judge_unit(scope, Some(&login)).is_some(), refused, "{systemd:?}");
+    }
 }
 
 /// The entry runs only in a scope, and in a login's scope only when logind
@@ -496,4 +513,53 @@ fn a_refused_kept_check_is_named_by_its_documented_identifier() {
     let refusal = report(&[("hidden-volume".to_string(), failed)]).unwrap_err();
     assert_eq!(refusal.id, "kept-check");
     assert_eq!(refusal.text, "refused by hidden-volume");
+}
+
+/// Only a systemd that says it is new enough passes: an older one, no
+/// `busctl`, one that fails and an answer that is no version refuse.
+#[test]
+fn a_systemd_older_than_the_minimum_or_unknown_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = |answer: &str| tool(dir.path(), "busctl", answer);
+    for new in ["254", "254.26-1", "257.9-1~deb13u1", "261~rc1"] {
+        let new = busctl(&format!("echo 's \"{new}\"'"));
+        assert_eq!(systemd_version(Some(&new)), Ok(()));
+    }
+    for (answer, says) in [
+        ("echo 's \"253.9\"'", "runs systemd 253,"),
+        ("echo 's \"252.39-1~deb12u1\"'", "runs systemd 252,"),
+        ("echo 's \"\"'", "did not tell"),
+        ("echo 257", "did not tell"),
+        ("echo 's \"257\"'; exit 1", "did not tell"),
+    ] {
+        let refusal = systemd_version(Some(&busctl(answer))).expect_err(answer);
+        assert_eq!(refusal.id, "systemd-version");
+        assert!(refusal.text.contains(says), "{}", refusal.text);
+        assert!(!WITHHELD.iter().any(|word| refusal.text.contains(word)), "{}", refusal.text);
+    }
+    assert_eq!(systemd_version(None).expect_err("no busctl").id, "systemd-version");
+}
+
+/// `busctl` is asked for the one property, never for all of them.
+#[test]
+fn the_systemd_version_is_asked_for_alone() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = tool(
+        dir.path(),
+        "busctl",
+        "[ \"$2 $5 $6 $#\" = 'get-property org.freedesktop.systemd1.Manager Version 6' ] \
+         && echo 's \"257\"'",
+    );
+    assert_eq!(systemd_version(Some(&busctl)), Ok(()));
+}
+
+/// The harness gives the check no program to look for, so the VM cell
+/// (`ci/kexec_decoy.py`) shows the warning itself.
+#[test]
+fn the_check_before_the_copy_looks_in_the_callers_path() {
+    let source = include_str!("checks.rs");
+    let start = source.find("pub fn before_copy(").expect("before_copy");
+    let body = source.get(start..).expect("the body");
+    let body = body.get(..body.find("\n}").expect("its end")).expect("the body");
+    assert!(body.contains("RuntimeEnv::from_process_env().path"), "{body}");
 }

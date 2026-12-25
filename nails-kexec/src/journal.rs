@@ -4,9 +4,13 @@
 //! The entry journal: one line per event of an entry, in a file of the
 //! volume. `activate` writes `attempted` with the entry's key before it
 //! closes the volume; the session's tripwire writes `arrived` (with whether
-//! a display and a Wi-Fi driver bound) or `no-arrival`. A line `attempted`
+//! a display and a Wi-Fi driver bound) or `no-arrival`, and before either
+//! `update` when the volume's system started into an offline update or an
+//! SELinux relabel, where nobody logs in. A line `attempted`
 //! with nothing after it is an entry that never reached the session, or
-//! one whose session could not write (a hang, a crash, a reset).
+//! one whose session could not write (a hang, a crash, a reset). Where the
+//! volume could not be unmounted, `activate` writes `stopped`, and the
+//! attempt counts as none: no kernel was at fault.
 //!
 //! The key is what decides whether an entry can come back: the running
 //! kernel's release, the entered kernel's release and the firmware's
@@ -18,18 +22,24 @@
 //! what the last entry did and, after one that did not arrive, which
 //! kernel arrived last; when that is not the kernel it would boot and no
 //! `--kernel` was given, it offers that kernel once. `status` shows the
-//! last entry.
+//! last entry, and in a session its own.
 //!
 //! Every name is looked up through the volume's root with `RESOLVE_IN_ROOT`,
 //! so no link on the volume leads a read or the write onto another disk.
-//! A volume mounted read-only cannot take the attempt, and the entry is
-//! refused there.
+//! A volume mounted read-only or full cannot take the attempt: [`room`] says
+//! so before the question, and [`write_attempt`] when it changed since.
 
-use rustix::fd::{BorrowedFd, OwnedFd};
-use rustix::fs::{Mode, OFlags, ResolveFlags};
+use nails_sys::in_root::open_scoped;
+use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
+use rustix::fs::{Mode, OFlags, ResolveFlags, StatVfs, StatVfsMountFlags};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::FileExt;
+use std::path::Path;
+
+use crate::Refusal;
+use crate::volume::Volume;
+use nails_fence::sysfs::DevNum;
 
 /// The journal, relative to the volume's root.
 pub const PATH: &str = "var/lib/entry/journal";
@@ -76,6 +86,12 @@ pub enum Last {
     Arrived(String),
     /// The session said it did not arrive.
     NoArrival,
+    /// It started into an offline update or an SELinux relabel and nothing
+    /// came after: their own restart, a held power button or a crash.
+    Update,
+    /// It started into one, which the tripwire cut off at its limit. The
+    /// kernel ran for all that time, so it is not to blame.
+    CutOff,
     /// Nothing after `attempted`.
     Unknown,
 }
@@ -84,19 +100,28 @@ pub enum Last {
 /// first.
 fn entries(text: &str) -> Vec<(String, Last)> {
     let mut found: Vec<(String, Last)> = Vec::new();
+    let open = |last: &Last| matches!(last, Last::Unknown | Last::Update);
     for line in text.lines() {
         match line.split_once(' ').unwrap_or((line, "")) {
             ("attempted", key) => found.push((key.to_string(), Last::Unknown)),
             ("arrived", rest) => {
-                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                if let Some(entry) = found.last_mut().filter(|e| open(&e.1)) {
                     entry.1 = Last::Arrived(rest.to_string());
                 }
             }
             ("no-arrival", _) => {
-                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
-                    entry.1 = Last::NoArrival;
+                if let Some(entry) = found.last_mut().filter(|e| open(&e.1)) {
+                    let update = entry.1 == Last::Update;
+                    entry.1 = if update { Last::CutOff } else { Last::NoArrival };
                 }
             }
+            ("update", "") => {
+                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                    entry.1 = Last::Update;
+                }
+            }
+            // The close failed: this start never left the decoy.
+            ("stopped", _) => drop(found.pop_if(|entry| entry.1 == Last::Unknown)),
             _ => {}
         }
     }
@@ -120,7 +145,8 @@ fn entered_of(key: &str) -> Option<String> {
     key.split_whitespace().find_map(|word| word.strip_prefix("entered=")).map(String::from)
 }
 
-/// Whether the newest entry with the kernel `release` did not arrive.
+/// Whether the newest entry with the kernel `release` did not arrive. One
+/// into an offline update is no failure of its kernel, cut off or not.
 pub fn failed(text: &str, release: &str) -> bool {
     let release = word(release);
     let newest =
@@ -140,10 +166,21 @@ pub fn known(text: &str, key: &Key) -> bool {
     entries(text).iter().any(|(k, last)| *k == words && matches!(last, Last::Arrived(_)))
 }
 
+/// The sentence after a start into an offline update or an SELinux relabel:
+/// the journal cannot tell which, nor whether it finished.
+pub const UPDATED: &str =
+    "The last start was for an update or an SELinux relabel of this volume's system.";
+
+/// The sentence after an update or a relabel that ran into its limit
+/// ([`nails_tripwire::effects::UPDATE`]).
+pub const CUT_OFF: &str = "The last start was for an update or an SELinux relabel of this volume's system. It did not finish within two hours and was cut off.";
+
 /// The sentence for the last entry, if it needs one.
 pub fn about_last(text: &str) -> Option<String> {
     match last(text) {
         Last::None | Last::Arrived(_) => None,
+        Last::Update => Some(UPDATED.to_string()),
+        Last::CutOff => Some(CUT_OFF.to_string()),
         _ => Some(match last_arrived_kernel(text) {
             Some(release) => {
                 let release = release.escape_debug();
@@ -190,6 +227,10 @@ pub fn accepts(answer: &str) -> bool {
 /// The sentence for an entry on a new key.
 pub const TRIAL: &str = "First start with this kernel and firmware. If the screen stays dark, wait: the computer turns off by itself within about ten minutes. Do not hold the power button before that.";
 
+/// [`TRIAL`] when an update waits: how long to wait then is in
+/// [`crate::waiting::UPDATE_NOTE`], which `activate` and `check` say as well.
+pub const TRIAL_UPDATE: &str = "First start with this kernel and firmware.";
+
 /// What `status` says: the last entry, and whether a kernel is loaded. The
 /// journal's own text is escaped, so no byte of it reaches the terminal as
 /// a control.
@@ -197,7 +238,9 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
     let entry = match last(text) {
         Last::None => "No start yet.".to_string(),
         Last::Arrived(rest) => format!("The last start finished ({}).", rest.escape_debug()),
-        Last::NoArrival | Last::Unknown => about_last(text).unwrap_or_default(),
+        Last::NoArrival | Last::Update | Last::CutOff | Last::Unknown => {
+            about_last(text).unwrap_or_default()
+        }
     };
     let kernel = if loaded {
         "A kernel is loaded: save your work, then activate --cancel unloads it and turns the computer off at once."
@@ -205,6 +248,19 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
         "No kernel is loaded."
     };
     vec![entry, kernel.to_string()]
+}
+
+/// What `status` says in a session of its own start, the newest entry in
+/// `text`. The session writes `arrived` only once a user has logged in, so
+/// until then the entry reads as one that did not finish, which is not so.
+pub fn about_this_start(text: &str) -> String {
+    match last(text) {
+        Last::Arrived(rest) => format!("This session's start finished ({}).", rest.escape_debug()),
+        Last::CutOff => "This session's start was for an update or an SELinux relabel. It has run into its limit of two hours.".to_string(),
+        Last::None | Last::NoArrival | Last::Update | Last::Unknown => {
+            "This session's start is not recorded as finished yet.".to_string()
+        }
+    }
 }
 
 /// Open `path` below the directory `root` as if `root` were `/`, so a link
@@ -216,10 +272,8 @@ fn open(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> 
     // then refused as no regular file, instead of waiting for a writer.
     // openat2 takes no other flag beside O_PATH.
     let wait = if flags.contains(OFlags::PATH) { OFlags::empty() } else { OFlags::NONBLOCK };
-    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC | wait;
-    // A mode goes with O_CREAT only; openat2 refuses one otherwise.
-    let mode = if flags.contains(OFlags::CREATE) { 0o600 } else { 0 };
-    Ok(rustix::fs::openat2(root, path, flags, Mode::from_raw_mode(mode), resolve)?)
+    let flags = flags | OFlags::NOFOLLOW | wait;
+    Ok(open_scoped(root, path, flags, resolve)?)
 }
 
 /// `file`, when it is a regular file.
@@ -257,6 +311,28 @@ pub fn about_skipped(skipped: usize) -> Option<String> {
         .then(|| format!("{skipped} line(s) of the entry journal are no text and were skipped"))
 }
 
+/// Take the attempt back after the close of `volume` failed with `refusal`,
+/// which is returned. Written only while the volume is still mounted: once it
+/// is not, the same path is a folder of the decoy.
+pub fn take_back(volume: &Volume, refusal: Refusal) -> Refusal {
+    let write = || -> io::Result<()> {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let root = rustix::fs::open(&volume.root, flags, Mode::empty())?;
+        let dev = rustix::fs::fstat(&root)?.st_dev;
+        let dev = DevNum { major: rustix::fs::major(dev), minor: rustix::fs::minor(dev) };
+        if dev != volume.dev {
+            return Ok(());
+        }
+        // Never created: the attempt before it made the file.
+        let mut file = regular(open(root.as_fd(), PATH, OFlags::RDWR | OFlags::APPEND)?)?;
+        file.write_all(b"stopped\n")?;
+        file.sync_all()
+    };
+    // Without the line, the next start only says that this one did not finish.
+    drop(write());
+    refusal
+}
+
 /// Append `attempted` with `key` to the journal under `root`, and sync it.
 /// A last line a crash cut short is ended first, so the attempt stands on a
 /// line of its own.
@@ -281,6 +357,64 @@ pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
     let start = if last == *b"\n" { "" } else { "\n" };
     file.write_all(format!("{start}attempted {}\n", key.words()).as_bytes())?;
     file.sync_all()
+}
+
+/// What the attempt needs free on the volume: far more than its line, its
+/// file and their directories take.
+const BYTES: u64 = 64 * 1024;
+const INODES: u64 = 8;
+/// What ext4 keeps back even from root and still counts as free: a fiftieth
+/// of its blocks, and never more than this many (`s_resv_clusters`).
+const KEPT_BACK: u64 = 4096;
+
+/// The refusal of a volume with no room left.
+fn full(text: String) -> Refusal {
+    Refusal::new("volume-full", text)
+}
+
+/// Refuse a volume mounted at `root` that would not take the attempt, by what
+/// statvfs(2) says of it: nothing is written.
+pub fn room(root: &Path) -> Result<(), Refusal> {
+    let stat = rustix::fs::statvfs(root).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot read the volume's free space: {e}"))
+    })?;
+    judge_room(&stat)
+}
+
+/// [`room`]'s judgment. Root may use the blocks a file system reserves for
+/// it, so what is free counts, less what ext4 keeps back ([`KEPT_BACK`]):
+/// taken off on every file system, since 16 MiB is little anywhere. A file system that counts no inodes (btrfs) has
+/// none to run out of.
+fn judge_room(stat: &StatVfs) -> Result<(), Refusal> {
+    if stat.f_flag.contains(StatVfsMountFlags::RDONLY) {
+        let text = "the volume is mounted read-only, and the entry writes its journal there";
+        return Err(Refusal::new("journal-write", text));
+    }
+    let kept_back = KEPT_BACK.min(stat.f_blocks / 50);
+    let free = stat.f_bfree.saturating_sub(kept_back).saturating_mul(stat.f_frsize);
+    if free < BYTES {
+        return Err(full(format!(
+            "the volume is full ({free} bytes left to write), and the entry writes its journal there"
+        )));
+    }
+    if stat.f_files > 0 && stat.f_ffree < INODES {
+        return Err(full(format!(
+            "the volume can hold no more files ({} free), and the entry writes its journal there",
+            stat.f_ffree
+        )));
+    }
+    Ok(())
+}
+
+/// [`attempt`], refused when the volume does not take it.
+pub fn write_attempt(root: BorrowedFd<'_>, key: &Key) -> Result<(), Refusal> {
+    attempt(root, key).map_err(|e| {
+        let text = format!("cannot write the entry journal on the volume: {e}");
+        match e.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => full(text),
+            _ => Refusal::new("journal-write", text),
+        }
+    })
 }
 
 #[cfg(test)]

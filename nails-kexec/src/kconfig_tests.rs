@@ -127,3 +127,20 @@ fn a_system_none_of_whose_kernels_can_lock_down_is_refused_before_the_copy() {
     assert_eq!(judged(&[("6.1", Some("")), ("6.2", None)]), Ok(()));
     assert_eq!(judged(&[]), Ok(()));
 }
+
+/// A FIFO in the place of a kernel's configuration on `/boot` holds nothing
+/// up: the check of the finished copy decides.
+#[test]
+fn a_fifo_for_a_configuration_does_not_hold_the_check_before_the_copy() {
+    let (dir, view) = system_of(&[("6.1", None)]);
+    let paths = config_paths("6.1");
+    let path = paths.iter().find(|path| path.starts_with("boot/")).expect("one on /boot");
+    let fifo = dir.path().join(path);
+    std::fs::create_dir_all(fifo.parent().expect("a parent")).expect("mkdir");
+    let (kind, mode) = (rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600));
+    rustix::fs::mknodat(rustix::fs::CWD, &fifo, kind, mode, 0).expect("a FIFO");
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(before_copy(view.as_fd()).map_err(|r| r.id)));
+    let result = result.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(result.expect("it ended in time"), Ok(()));
+}

@@ -12,7 +12,7 @@ check
     enough for a release page (``NOTES_LIMIT``), nothing left under
     [Unreleased], and no link to a file the tree does not hold. Writes the
     release notes (that section, its relative links made links into the tag,
-    the alpha status and a pointer to docs/verify-release.md) to ``--notes`` and
+    a line for a prerelease and a pointer to docs/verify-release.md) to ``--notes`` and
     prints ``version=`` and ``prerelease=`` lines, the format of
     ``$GITHUB_OUTPUT``.
 known-open
@@ -293,7 +293,7 @@ def release_notes(section: str, tag: str, repo: str) -> str:
     """Turn a CHANGELOG section into release notes.
 
     A release page has no tree, so relative links become links into the tag.
-    Appends the alpha status and the verification pointer. Fails when the
+    Appends a line for a prerelease and the verification pointer. Fails when the
     notes reach ``NOTES_LIMIT`` characters.
     """
     tree = f"https://github.com/{repo}/blob/{tag}"
@@ -302,11 +302,11 @@ def release_notes(section: str, tag: str, repo: str) -> str:
         lambda match: f"]({tree}/{match['path']}{match['anchor'] or ''})",
         unwrap(section),
     )
-    kind = ", and this is a prerelease" if "-" in tag else ""
+    prerelease = "This is a prerelease.\n\n" if "-" in tag else ""
     notes = (
         f"{body}\n\n"
         "---\n\n"
-        f"NAILS is alpha software{kind}.\n\n"
+        f"{prerelease}"
         "Verify what you download before you run it, and not on the decoy "
         f"system: see [docs/verify-release.md]({guide}).\n"
     )

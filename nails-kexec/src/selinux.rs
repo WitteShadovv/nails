@@ -45,7 +45,7 @@ use crate::Refusal;
 use rustix::fs::{AtFlags, FileType, Mode as Perm, OFlags, ResolveFlags};
 use std::ffi::OsString;
 use std::io::{self, Read};
-use std::os::fd::OwnedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 /// What the copy's configuration asks for at its start.
@@ -270,6 +270,35 @@ fn same_domain_with(
             Ok(())
         });
     }
+    Ok(true)
+}
+
+/// The extended attribute that holds a file's label.
+const LABEL: &str = "security.selinux";
+
+/// Where SELinux runs, give the open `file` the label `like` has: systemd's
+/// domain may not run a memory file with the label it gets from a user's
+/// shell (`user_tmp_t` on Fedora), and may run the system's own programs. The
+/// label is the kernel's alone, in memory as the file is. It says whether the
+/// label was set.
+pub fn label_as(file: BorrowedFd<'_>, like: &Path) -> io::Result<bool> {
+    label_as_with(Path::new(ENFORCE), LABEL, file, like)
+}
+
+fn label_as_with(
+    enforce: &Path,
+    name: &str,
+    file: BorrowedFd<'_>,
+    like: &Path,
+) -> io::Result<bool> {
+    if nails_sys::nomount::file_type(enforce, false)?.is_none() {
+        return Ok(false);
+    }
+    let mut label = [0u8; 4096];
+    let size = rustix::fs::getxattr(like, name, &mut label)?;
+    let label = label.get(..size).filter(|label| !label.is_empty());
+    let label = label.ok_or_else(|| io::Error::other("a program without a label"))?;
+    rustix::fs::fsetxattr(file, name, label, rustix::fs::XattrFlags::empty())?;
     Ok(true)
 }
 

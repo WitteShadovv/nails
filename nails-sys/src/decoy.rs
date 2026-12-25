@@ -32,6 +32,7 @@
 //! `scripts/tests/test_decoy_reads.py` fails on a plain `std::fs` read in the
 //! crates the entry runs, unless it is listed there with its reason.
 
+use crate::in_root::open_scoped;
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, Statx, StatxFlags};
 use rustix::io::Errno;
@@ -56,10 +57,6 @@ static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 fn shared() -> MutexGuard<'static, Option<Kept>> {
     KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-/// How often a lookup the kernel could not finish against a rename or a
-/// mount is tried again.
-const RETRIES: usize = 64;
 
 /// Keeps the copy [`quiet`] made until it is dropped.
 #[derive(Debug)]
@@ -146,14 +143,7 @@ fn open_in(view: &OwnedFd, path: &Path, flags: OFlags) -> io::Result<OwnedFd> {
     } else {
         below
     };
-    let mut tries = 0;
-    loop {
-        let flags = flags | OFlags::CLOEXEC;
-        match rustix::fs::openat2(view, below, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
-            Err(Errno::AGAIN) if tries < RETRIES => tries += 1,
-            opened => return Ok(opened?),
-        }
-    }
+    Ok(open_scoped(view, below, flags, ResolveFlags::IN_ROOT)?)
 }
 
 /// Open `path` with `flags` through the copy a [`quiet`] guard keeps; `None`

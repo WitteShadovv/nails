@@ -56,7 +56,7 @@ exclude_re = [
     # one distinct bit (RDONLY is none), and no caller of InRoot::at passes
     # the CLOEXEC it adds, so `^` in place of a `|` between them passes the
     # same flags.
-    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|read|create_new)$',
+    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|plain_way|read|create_new)$',
 
     # The clone reads the running system (clone.rs) with flags that are each
     # one distinct bit: look's statx mask (TYPE, MODE), entries' and
@@ -76,7 +76,7 @@ exclude_re = [
     # walk before it has opened that same path with `PATH | DIRECTORY`
     # already, so a non-directory there was refused before this open (and
     # the empty path is the copy's root, a directory).
-    'nails-kexec/src/clone_inroot\.rs:71:\d+: replace \| with & in InRoot::dir$',
+    'nails-kexec/src/clone_inroot\.rs:70:\d+: replace \| with & in InRoot::dir$',
 
     # root_set_in opens the configuration with `NOFOLLOW | NONBLOCK`, two
     # distinct bits, so `^` in place of the `|` passes the same flags.
@@ -251,19 +251,54 @@ exclude_re = [
     # so no later name finds it.
     'nails-base/src/filesystem/real/dir_ops\.rs:\d+:\d+: replace > with >= in copy_dir_contents$',
 
+    # The decoy's reader (decoy.rs) and the lookups in a root (in_root.rs)
+    # open with constant flags that are each one distinct bit (RDONLY is
+    # none), so `^` in place of a `|` between them gives the same flags. The
+    # `|` that add CLOEXEC or NOATIME to a caller's flags are not listed:
+    # there the caller may have set the bit, and a test does. But open's
+    # `flags | CLOEXEC ^ NOATIME` (column 41) joins the two constants first.
+    'nails-sys/src/decoy\.rs:\d+:41: replace \| with \^ in open$',
+    'nails-sys/src/decoy\.rs:136:\d+: replace \| with \^ in open_in$',
+    'nails-sys/src/decoy\.rs:\d+:\d+: replace \| with \^ in (read|names|read_link|read_link_kept|look_kept)$',
+    'nails-sys/src/in_root\.rs:\d+:\d+: replace \| with \^ in (open_root|resolve_in_root|read_in_root)$',
+
+    # loop_device's record opens with NONBLOCK and CLOEXEC, two distinct bits.
+    'nails-sys/src/loop_device\.rs:\d+:\d+: replace \| with \^ in record$',
+
+    # open_flags_noatime adds O_NOATIME to a caller's flags, and no caller, all
+    # in this module's parent, passes that bit itself.
+    'nails-base/src/filesystem/real/noatime\.rs:\d+:\d+: replace \| with \^ in open_flags_noatime$',
+
+    # unmangle takes the first octal digit times 64 in a byte: `a + b'0'` in
+    # place of `a - b'0'` adds 96 * 64, a multiple of 256, so nothing.
+    'nails-base/src/fstab\.rs:\d+:31: replace - with \+ in unmangle$',
+
+    # node looks with NO_AUTOMOUNT and SYMLINK_NOFOLLOW, two distinct bits.
+    'nails-kexec/src/endings\.rs:\d+:\d+: replace \| with \^ in node$',
+
+    # names_path joins the two hex digits of a `%xx` as `(high << 4) | low`,
+    # and the two share no bit.
+    'nails-forensics/src/verify/verifier/deep_scan\.rs:\d+:\d+: replace \| with \^ in names_path$',
+
+    # saved_in opens a home with PATH and NOFOLLOW, two distinct bits, and a
+    # keyring with RDONLY, which is none, and NONBLOCK.
+    'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in saved_in$',
+
+    # defaults_of opens smartd's program with RDONLY, which is no bit,
+    # CLOEXEC and O_NOATIME, two distinct ones.
+    'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in defaults_of$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
     # hidden root with O_PATH | O_DIRECTORY | O_CLOEXEC and each file in it
-    # with O_RDONLY | O_CLOEXEC, and refuse_masks opens the hidden root with
-    # O_PATH | O_NOFOLLOW | O_CLOEXEC and O_DIRECTORY. `&` in place of a `|`
-    # there drops O_CLOEXEC, O_PATH or O_DIRECTORY: the descriptor is dropped
-    # before nails-init executes anything, a directory opens read-only as it
-    # opens with O_PATH, and a hidden root that is no directory fails all the
-    # same at the openat2 that follows, where a file cannot stand as the
-    # directory. No test can tell them apart.
+    # with O_RDONLY | O_CLOEXEC. `&` in place of a `|` there drops O_CLOEXEC,
+    # O_PATH or O_DIRECTORY: the descriptor is dropped before nails-init
+    # executes anything, a directory opens read-only as it opens with O_PATH,
+    # and a hidden root that is no directory fails all the same at the openat2
+    # that follows, where a file cannot stand as the directory. No test can
+    # tell them apart.
     'nails-init/src/hook\.rs:\d+:\d+: replace \| with & in same_binary$',
-    'nails-init/src/posture\.rs:116:\d+: replace \| with & in refuse_masks$',
 
     # `&` in place of the `|` of nails-init's read of the hardware clock drops
     # O_CLOEXEC. The descriptor lives for the one RTC_RD_TIME and is closed
@@ -317,8 +352,7 @@ exclude_re = [
     # The flags of these calls share no bit, and O_RDONLY is 0, so `^` in
     # place of any `|` between them gives the same flags: read_first's
     # (RDONLY, DIRECT, CLOEXEC, NOCTTY), open_in's resolve flags (IN_ROOT,
-    # NO_MAGICLINKS; column 41, while `^` in the other `|` of open_in clears
-    # a CLOEXEC the caller passed, which a test catches), names_in's
+    # NO_MAGICLINKS; column 41), names_in's
     # (RDONLY, DIRECTORY), open_root's (PATH, DIRECTORY, CLOEXEC), the
     # memory file's (CLOEXEC, ALLOW_SEALING), its seals (SEAL, SHRINK, GROW,
     # WRITE) and mlockall's (CURRENT, FUTURE).
@@ -368,4 +402,59 @@ exclude_re = [
     # but nothing in nails-kexec reads one: report prints a check's name and
     # result, and the registry's runs read only the name.
     'nails-kexec/src/checks\.rs:\d+:\d+: replace <impl PreFlightCheck<F> for (Blockers|Tools)>::description -> &.static str with "(xyzzy)?"$',
+
+    # read_in_root's `RDONLY & CLOEXEC` loses CLOEXEC on a descriptor that
+    # closes before the function returns: only a program another thread starts
+    # within the read would hold it. The other `|`, which carries O_NOATIME,
+    # is column 25, and a test catches it.
+    'nails-sys/src/in_root\.rs:\d+:42: replace \| with & in read_in_root$',
+
+    # record_lock_holder's `NOCTTY & CLOEXEC` loses both flags. The descriptor
+    # closes before the function returns, and NOCTTY matters only for a
+    # terminal put in the file's place while NAILS leads a session that has
+    # none.
+    'nails-base/src/filesystem/real/file_ops/record_lock\.rs:\d+:79: replace \| with & in record_lock_holder$',
+
+    # defaults_of's `RDONLY & CLOEXEC` loses CLOEXEC on a descriptor that
+    # closes before the function returns, as in read_in_root above.
+    'nails-kexec/src/pre_entry\.rs:\d+:36: replace \| with & in defaults_of$',
+
+    # open_lock's root is a directory, opened to look names up below it:
+    # `PATH & DIRECTORY` opens the same one for reading, `DIRECTORY & CLOEXEC`
+    # drops the check that it is one and closes on return as in read_in_root
+    # above.
+    'nails-kexec/src/clone_busy\.rs:\d+:(28|48): replace \| with & in open_lock$',
+
+    # tidy opens `.`, which is always a directory.
+    'nails-kexec/src/installed\.rs:\d+:56: replace \| with & in tidy$',
+
+    # regular looks at the name right before it opens it: NOFOLLOW and
+    # NONBLOCK count only for what took the name in between, and remove_file
+    # removes the name only while it still is the open file.
+    'nails-kexec/src/installed\.rs:\d+:(32|51): replace \| with & in regular$',
+
+    # Distinct bits: `^` sets the same ones as `|`.
+    'nails-kexec/src/(installed|clone_busy)\.rs:\d+:\d+: replace \| with \^ in (tidy|regular|open_lock)$',
+
+    # needed's mask only tells statx(2) what to fill at the least: Linux
+    # fills all of the basic fields these name on every local file system. The
+    # other mutants set the same distinct bits.
+    'nails-kexec/src/clone_ahead\.rs:\d+:(35|53): replace \| with [&^] in needed$',
+    'nails-kexec/src/clone_ahead\.rs:\d+:39: replace \| with \^ in needed$',
+
+    # `RDONLY | NONBLOCK`: RDONLY is 0, so `^` sets the same bits.
+    'nails-kexec/src/kconfig\.rs:\d+:\d+: replace \| with \^ in (before_copy|read_config)$',
+
+    # read_until reads a pipe without blocking: such a read is never
+    # interrupted, and has no error but WouldBlock to give. Were there one,
+    # the mutants end in an error too, as every answer that is not whole.
+    'nails-sys/src/tools\.rs:\d+:27: replace match guard e\.kind\(\) == ErrorKind::WouldBlock with true in read_until$',
+    'nails-sys/src/tools\.rs:\d+:27: replace match guard e\.kind\(\) == ErrorKind::Interrupted with (true|false) in read_until$',
+    'nails-sys/src/tools\.rs:225:36: replace == with != in read_until$',
+
+    # Only whether read_until pauses 5 ms before the next read.
+    'nails-sys/src/tools\.rs:\d+:18: replace match guard more with (true|false) in read_until$',
+
+    # One look more at the very end of kill_group's wait.
+    'nails-sys/src/tools\.rs:\d+:66: replace < with <= in kill_group$',
 ]

@@ -1258,6 +1258,9 @@ fn test_saved_state_carries_boot_id_and_owner_pid() {
 
     let loaded = StateFile::load(&state_path).unwrap();
     assert_eq!(loaded.owner_pid, std::process::id());
+    let started = nails_sys::proc::stat(std::process::id()).map(|stat| stat.start_time);
+    assert!(started.is_some());
+    assert_eq!(loaded.owner_start_time, started);
 }
 
 #[test]

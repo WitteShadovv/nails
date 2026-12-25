@@ -452,6 +452,7 @@ const REFUSAL_IDS: &[&str] = &[
     "guard",
     "hardware-watchdog",
     "init-build",
+    "init-evaluate",
     "init-install",
     "init-jobs",
     "init-link-taken",
@@ -461,9 +462,12 @@ const REFUSAL_IDS: &[&str] = &[
     "init-password",
     "init-source",
     "init-space",
+    "init-unfinished",
     "init-version",
     "init-write",
     "iommu-off",
+    "journal-write",
+    "identity",
     "kept-check",
     "kernel-amd-graphics",
     "kernel-header",
@@ -503,6 +507,7 @@ const REFUSAL_IDS: &[&str] = &[
     "module-missing",
     "module-name",
     "module-unreadable",
+    "mount-elsewhere",
     "network-mode",
     "no-diskseq",
     "not-confirmed",
@@ -524,6 +529,7 @@ const REFUSAL_IDS: &[&str] = &[
     "stack-unreadable",
     "storage-attached",
     "storage-unreadable",
+    "systemd-version",
     "terminal-recorded",
     "tools",
     "unit",
@@ -531,6 +537,8 @@ const REFUSAL_IDS: &[&str] = &[
     "visible-header",
     "vmd",
     "watch-mark",
+    "volume-busy",
+    "volume-full",
     "volume-mount",
     "watchdog",
 ];
@@ -588,6 +596,9 @@ const NOT_PRINTED: &[&str] = &[
     // The network mode's marker in the volume's system, read and never
     // named.
     "etc/nails/network-mode",
+    // The list of the network settings the last entry put on the volume,
+    // read and never named.
+    "etc/nails/identity",
     // The device-mapper name of the session's root, compared with the one
     // `/` is mounted from and never named.
     "nails-root",
@@ -860,8 +871,12 @@ const TERMINAL_NAMES: &[&str] = &[
 ];
 
 /// The files of the decoy side that may take the words out of a text for the
-/// terminal, and how often: its printer, and the readiness report's.
+/// terminal, and how often: its printer, the readiness report's, and the block
+/// of settings lines.
 const TERMINAL_PRINTERS: &[(&str, usize)] = &[
+    // The settings file's name in the block of lines to add, which is said only
+    // after the check that refuses a recorded terminal.
+    ("nails-kexec/src/accepts.rs", 1),
     ("nails-kexec/src/readiness.rs", 1),
     ("nails-kexec/src/terminal.rs", 2),
 ];

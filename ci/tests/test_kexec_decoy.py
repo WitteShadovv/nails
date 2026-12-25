@@ -34,6 +34,9 @@ class ReportTest(unittest.TestCase):
         self.assertIn("And read this line too.", checked["swap"][0].fix)
         self.assertNotIn("fix:", checked["swap"][0].text)
         self.assertEqual(checked["stack, disk and kernel"][0].mark, "skipped")
+        self.assertEqual(
+            decoy.refused_by(CHECK), {"decoy-persistence", "swap", "log-journal"}
+        )
         self.assertEqual(decoy.status(CHECK), 1)
         self.assertEqual(decoy.status("no status"), -1)
 
@@ -113,9 +116,7 @@ class FindingsTest(unittest.TestCase):
         found.expect(True, "", *decoy.ROWS)
         self.assertEqual(found.verdict(), [])
         found.expect(False, "gone", "auditd")
-        self.assertEqual(
-            found.verdict(), ["gone", "catalog row auditd was not proved"]
-        )
+        self.assertEqual(found.verdict(), ["gone", "catalog row auditd was not proved"])
         self.assertEqual(len(decoy.Findings().verdict()), len(decoy.ROWS))
 
     def test_every_row_a_step_names_is_a_row_of_the_cell(self) -> None:

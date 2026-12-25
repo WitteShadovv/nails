@@ -66,6 +66,20 @@ pub enum VerifyStatus {
     Critical,
 }
 
+impl VerifyStatus {
+    /// The status of findings with these severities: the heaviest one's. A
+    /// note alone leaves a scan secure.
+    pub(super) fn of(severities: impl IntoIterator<Item = Severity>) -> Self {
+        severities
+            .into_iter()
+            .fold(Self::Secure, |status, severity| match (status, severity) {
+                (_, Severity::Critical) | (Self::Critical, _) => Self::Critical,
+                (_, Severity::Warn) => Self::Warning,
+                (status, Severity::Info) => status,
+            })
+    }
+}
+
 /// Depth of verification scan
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "PascalCase")]
@@ -113,7 +127,7 @@ pub struct VerifyResult {
     /// the headline never overclaims.
     pub areas_not_checked: Vec<String>,
     /// The examiner audit of setup traces (`verify --offline --examiner`),
-    /// reported apart from the session findings and never changing `status`.
+    /// reported apart from the session findings; `status` counts both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub examiner: Option<super::ExaminerReport>,
 }
@@ -153,6 +167,16 @@ impl VerifyResult {
             areas_not_checked: Vec::new(),
             examiner: None,
         }
+    }
+
+    /// The findings that count for the status, notes left out: the session's
+    /// and the examiner's.
+    pub fn attention_count(&self) -> usize {
+        let setup = self.examiner.iter().flat_map(|report| report.findings());
+        let own = self.findings.iter().map(|finding| finding.severity);
+        own.chain(setup.map(|finding| finding.severity))
+            .filter(|severity| *severity != Severity::Info)
+            .count()
     }
 
     /// Create a secure result (no findings)

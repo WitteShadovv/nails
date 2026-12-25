@@ -27,12 +27,16 @@
 //! passthrough domain up to Linux 7.3: `amd_iommu=force_isolation` is what
 //! keeps it translated there. The word is one flag that only the AMD IOMMU
 //! driver reads, so a machine with Intel's IOMMU or with none runs as
-//! without it. It costs a device its PASID: AMD's NPU driver (amdxdna)
-//! needs one and does not work in the session; amdgpu asks the IOMMU for
-//! none. From Linux 7.4 on the word no longer covers AMD graphics, which
-//! get a passthrough domain whatever the words are; no word changes that,
-//! so a hidden kernel that new has no such guard for them. And it keeps
-//! from loading the NVIDIA
+//! without it. It hides a device's PASID, PRI and ATS from the IOMMU
+//! driver: AMD's NPU driver (amdxdna) asks for a PASID and does not work
+//! in the session as it comes; amdgpu asks the IOMMU for none, but
+//! translated graphics without ATS can flicker on some laptops with
+//! integrated graphics (the driver's remedy is its `sg_display=0`, set in
+//! the volume's system, since no such word is carried). From Linux 7.4 on
+//! the word no longer covers AMD graphics, which get a passthrough domain
+//! whatever these words are, so a hidden kernel that new would have no
+//! such guard for them: the entry refuses to start one on a machine with
+//! such graphics. And it keeps from loading the NVIDIA
 //! drivers, the firmware-attributes class (so no driver that writes
 //! firmware settings through it can load), Google's SMI firmware variables
 //! and the two pvpanic drivers, through which a QEMU guest tells its host
@@ -69,7 +73,12 @@
 //! with a value grammar, so a quote or any other word is dropped. A built-in
 //! driver reads them from the command line, a module modprobe loads later
 //! from `/proc/cmdline`, and one nails-init loads gets them as its load
-//! parameters ([`params`]). No input driver's word is carried
+//! parameters ([`params`]). So are the words that choose how udev names the
+//! network cards: systemd-networkd makes a stable link-local address, and
+//! NetworkManager the number in its DHCPv6 requests, from the card's name,
+//! so a session that names it otherwise looks like another computer on the
+//! network. The kernel itself reads none of them. No input driver's word is
+//! carried
 //! (`i8042.debug` and `i8042.unmask_kbd_data` would log keystrokes).
 
 use crate::{invalid, refuse};
@@ -119,16 +128,21 @@ pub fn is_output(word: &str) -> bool {
     plain(digits) && digits.chars().all(|c| c.is_ascii_digit()) && options.is_none_or(plain)
 }
 
-/// The carried words: a storage driver's parameter, by its name as the
-/// kernel reads it (dashes are underscores), the bytes its value may hold
-/// (no quote, no backslash, no space) and their most: 9 digits keep a
-/// number inside the driver's range, so it never fails after the kexec.
-pub const CARRIED: [(&str, &[u8], usize); 5] = [
+/// The carried words: a storage driver's parameter or how udev names the
+/// network cards, by its name as the kernel reads it (dashes are
+/// underscores), the bytes its value may hold (no quote, no backslash, no
+/// space) and their most: 9 digits keep a number inside the driver's range,
+/// so it never fails after the kexec. `net.ifnames` takes systemd's words for
+/// yes and no.
+pub const CARRIED: [(&str, &[u8], usize); 8] = [
     ("usb_storage.quirks", LIST, 64),
     ("usbcore.quirks", LIST, 64),
     ("libata.force", LIST, 64),
     ("nvme_core.default_ps_max_latency_us", DIGITS, 9),
     ("nvme_core.io_timeout", DIGITS, 9),
+    ("net.ifnames", b"01aeflnorstuyAEFLNORSTUY", 5), // pragma: allowlist secret
+    ("net.naming_scheme", b"abcdefghijklmnopqrstuvwxyz0123456789.-", 32),
+    ("biosdevname", b"01", 1),
 ];
 const DIGITS: &[u8] = b"0123456789";
 /// Quirk and force lists: `046d:c52b:u,...`, `1.00:noncq,3gbps`.
@@ -137,13 +151,12 @@ const LIST: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz:.,";
 /// The name of `word`'s parameter as the kernel reads it and its value,
 /// when `word` is carried.
 fn carried(word: &str) -> Option<(String, &str)> {
-    let (name, value) = word.split_once('=')?;
-    let name = name.replace('-', "_");
-    let fits = |set: &[u8], most| {
-        (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b))
-    };
-    let ok = CARRIED.iter().any(|&(carried, set, most)| carried == name && fits(set, most));
-    ok.then_some((name, value))
+    // Alone, this word means yes.
+    let word = if word == "net.ifnames" { "net.ifnames=1" } else { word };
+    let (name, value) = word.split_once('=').map(|(n, v)| (n.replace('-', "_"), v))?;
+    let &(_, set, most) = CARRIED.iter().find(|(carried, ..)| *carried == name)?;
+    let fits = (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b));
+    fits.then_some((name, value))
 }
 
 /// Whether the entry carries the decoy's `word` into the hidden command line:
