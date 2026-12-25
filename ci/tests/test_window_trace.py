@@ -666,6 +666,24 @@ class TraceTest(unittest.TestCase):
             problems = [p for c in self.machine.commands for p in shell_problems(c)]
             self.assertEqual(problems, [], focus)
 
+    def test_an_idle_packagekit_is_ended_each_time_it_starts(self) -> None:
+        plain = self.machine.execute
+        runs = iter([True, True, False, True] + 6 * [False])
+        busy = iter(['ao 1 "/1_a"', "ao 0", "ao 0"])
+
+        def execute(command: str, **_: Any) -> tuple[int, str]:
+            if "is-active --quiet packagekit" in command:
+                return (0 if next(runs) else 3), ""
+            if "GetTransactionList" in command:
+                return 0, next(busy)
+            return plain(command)
+
+        with mock.patch.object(self.machine, "execute", execute):
+            self.trace.refresh_packages()
+        stops = [c for c in self.machine.commands if "stop packagekit" in c]
+        self.assertEqual(len(stops), 2)
+        self.assertEqual([*runs, *busy], [])
+
     def test_the_login_leaves_the_overview_gnome_opens(self) -> None:
         for focus, asked in (("gnome", 1), ("kde", 0)):
             self.machine.commands.clear()

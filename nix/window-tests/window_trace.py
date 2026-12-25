@@ -1175,19 +1175,26 @@ class Trace:
 
     def refresh_packages(self) -> None:
         """Refresh PackageKit's metadata now, end its daemon, which would end
-        by itself minutes later, and wait until nothing has started it for a
-        minute. The software centre refreshes once a day on its own, which
-        would land in one phase and not the others."""
+        by itself ten minutes later, and wait until nothing has started it for
+        a minute. The software centre refreshes once a day on its own, which
+        would land in one phase and not the others. Its notifier asks for the
+        updates after a refresh, which starts the daemon again: an idle one is
+        ended each time."""
         m = self.machine
         m.succeed("pkcon refresh force --plain --noninteractive", timeout=900)
-        m.succeed("systemctl stop packagekit.service")
+        ask = (
+            "busctl call org.freedesktop.PackageKit /org/freedesktop/PackageKit "
+            "org.freedesktop.PackageKit GetTransactionList"
+        )
         quiet = 0
         deadline = time.monotonic() + REFRESH_SECONDS
         while quiet < 6:
+            time.sleep(10)
             active, _ = m.execute("systemctl is-active --quiet packagekit.service")
             quiet = 0 if active == 0 else quiet + 1
+            if active == 0 and m.execute(ask)[1].strip() == "ao 0":
+                m.succeed("systemctl stop packagekit.service")
             assert time.monotonic() < deadline, "PackageKit does not come to rest"
-            time.sleep(10)
 
     def run_timers(self) -> None:
         """Do now what each timer of the system and of the operator's session
