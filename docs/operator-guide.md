@@ -65,7 +65,7 @@ another device too.
 
 Turn the shell's history off before the first command that names the volume. Use
 `set +o history` in bash, `unset HISTFILE` in zsh or a new shell started with
-`fish --private`. A root shell from `su` or `sudo -i` keeps a history of its own, so turn
+`fish --private`. A root shell from `su`, `sudo -i` or `sudo -s` keeps a history of its own, so turn
 it off there too. Every command you run with `sudo` also goes to the journal, so the
 journal has to be in RAM before you start.
 
@@ -250,8 +250,8 @@ btrfs, and `ro,norecovery` for XFS and f2fs. If the decoy is encrypted, open it 
 
 `--deep` also searches the shell histories, the temporary directories and the
 desktop's recent-files lists. From another system `verify` cannot know where the
-decoy mounted the volume and lists that as not checked. Name the path in a file in
-memory:
+decoy mounted the volume and lists that as not checked. Name the path you used in a
+file in memory:
 
 ```bash
 echo 'hidden_volume_root = "/run/data"' > /dev/shm/nails.toml
@@ -284,7 +284,8 @@ Nothing is installed on the decoy, so there is nothing to uninstall there.
    choices.
 4. Look for setup traces as
    [Checking the decoy for traces](#checking-the-decoy-for-traces) says. They do not go
-   away with the volume.
+   away with the volume. `verify` does not list an empty folder you once mounted the
+   volume on. The [setup traces](residue-catalog.md#setup-traces) name it.
 
 ## Advice for you
 
