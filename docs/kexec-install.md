@@ -347,7 +347,7 @@ A small one to start from, `/run/data/nixos/flake.nix`:
 
 ```nix
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   outputs = { nixpkgs, ... }: {
     nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
@@ -365,7 +365,7 @@ A small one to start from, `/run/data/nixos/flake.nix`:
           # A desktop; leave these two lines out for a text console.
           services.displayManager.gdm.enable = true;
           services.desktopManager.gnome.enable = true;
-          system.stateVersion = "26.05";
+          system.stateVersion = "26.11";
         }
       ];
     };

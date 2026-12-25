@@ -85,7 +85,7 @@ bundles. Use cosign 3.1.3 or later, or 2.6.5 or later on the older 2.x line. Ear
 print `Verified OK` for an attestation that the command below must refuse
 ([GHSA-w6c6-c85g-mmv6](https://github.com/sigstore/cosign/security/advisories/GHSA-w6c6-c85g-mmv6),
 [GHSA-fx35-mq7g-6g98](https://github.com/sigstore/cosign/security/advisories/GHSA-fx35-mq7g-6g98)).
-`cosign version` prints the release you have. NixOS 26.05 has 3.1.3. The packages of Debian 13
+`cosign version` prints the release you have. NixOS 26.11 has 3.1.7. The packages of Debian 13
 (2.5.0), Ubuntu 26.04 (2.6.2) and Ubuntu 26.10 (3.1.1) are too old.
 [Sigstore's installation guide](https://docs.sigstore.dev/cosign/system_config/installation/)
 lists the other ways to get it. One is the static `cosign-linux-amd64` binary from cosign's
