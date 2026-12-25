@@ -67,8 +67,9 @@ FILTERS: dict[str, re.Pattern[str]] = {
     "fuzz": re.compile(r"^fuzz/"),
     # The side workspaces, setup/ and gui/, each a Cargo workspace of its own
     # outside the root one: the lint job checks their formatting and clippy,
-    # and the side-tests job runs their tests.
-    "side": re.compile(r"^(setup|gui)/"),
+    # and the side-tests job runs their tests. One of these holds the setup
+    # program's texts to the table of refusals.
+    "side": re.compile(r"^(setup|gui)/|^docs/kexec-refusals\.md$"),
     # The dependency graphs and their cargo-deny policies, the root workspace's
     # and the gui/ workspace's, and the root workspace's cargo-vet store (the
     # gui/ one is under side); the advisory check gates on these.
@@ -82,8 +83,11 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # alters the graph changes the lock too (--locked). Not even a change to
     # ci.yml or this file sets it without such a change.
     "lock": re.compile(r"^(gui/)?(Cargo\.lock|deny\.toml)$"),
-    # The flake and what it evaluates besides the Rust sources.
-    "nix": re.compile(r"^(flake\.(nix|lock)$|nix/|\.github/actions/setup-nix/)|\.nix$"),
+    # The flake and what it evaluates besides the Rust sources, the license
+    # that the release archive carries among it.
+    "nix": re.compile(
+        r"^(flake\.(nix|lock)$|nix/|LICENSE$|\.github/actions/setup-nix/)|\.nix$"
+    ),
     # The CI tooling: workflows, composite actions, the ci package, scripts,
     # the justfile, whose fuzz-target stub scripts/tests checks, and the hook
     # and license settings, which the hooks and lint-misc jobs read.
@@ -91,9 +95,14 @@ FILTERS: dict[str, re.Pattern[str]] = {
         r"^(\.github/|ci/|scripts/|LICENSES/|pyproject\.toml$|justfile$"
         r"|\.pre-commit-config\.yaml$|REUSE\.toml$)|\.sh$"
     ),
-    # The Markdown docs, the checker that lints them and the register of the
-    # docs' security claims that the docs-check job holds them to.
-    "docs": re.compile(r"\.md$|^scripts/docs-check\.sh$|^docs/claims\.toml$"),
+    # The Markdown docs, the images they show, the checker that lints them and
+    # the register of the docs' security claims that the docs-check job holds
+    # them to. codeql.yml skips a change to these alone, so no code belongs in
+    # it.
+    "docs": re.compile(
+        r"\.md$|^docs/assets/.+\.(gif|jpe?g|png|svg|txt)$"
+        r"|^scripts/docs-check\.sh$|^docs/claims\.toml$"
+    ),
     # What the release SBOM is made from and what makes it: the manifests and
     # the lock of the binary's crates and of the window's, the toolchain, the
     # flake that pins musl and the window bundle's libraries (and its list of
@@ -130,8 +139,8 @@ def select(paths: Iterable[str]) -> dict[str, bool]:
 def docs_only(paths: Iterable[str]) -> bool:
     """True when ``paths`` is not empty and the docs filter matches every path.
 
-    A path that no filter matches (LICENSE, say) is not docs, so a change to it
-    is no docs-only change.
+    A path that this filter does not match (LICENSE, say) is not docs, so a
+    change to it is no docs-only change.
     """
     paths = list(paths)
     return bool(paths) and all(FILTERS["docs"].search(path) for path in paths)

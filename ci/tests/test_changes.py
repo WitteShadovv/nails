@@ -150,10 +150,25 @@ class SelectTest(unittest.TestCase):
             "CHANGELOG.md",
             "ROADMAP.md",
             "CONTRIBUTING.md",
-            "LICENSE",
+            "docs/assets/architecture.png",
         ]
         self.assertEqual(changes.select(paths), only("docs"))
         self.assertEqual(changes.select(["docs/ci.md"]), only("docs", "testdata"))
+
+    def test_every_image_a_doc_shows_runs_the_docs_check(self) -> None:
+        # docs-check fails on a link to a file that is gone. A pull request that
+        # moves or deletes an image alone must run it.
+        shown = set()
+        for doc in (REPO_ROOT / "README.md", *(REPO_ROOT / "docs").glob("*.md")):
+            text = doc.read_text(encoding="utf-8")
+            for link in re.findall(r"[\w./-]+\.(?:gif|jpe?g|png|svg)\b", text):
+                image = (doc.parent / link).resolve()
+                if image.is_file():
+                    shown.add(str(image.relative_to(REPO_ROOT)))
+        self.assertIn("docs/assets/banner-dark.svg", shown)
+        for path in shown:
+            with self.subTest(path=path):
+                self.assertTrue(changes.select([path])["docs"])
 
     def test_no_change_runs_nothing(self) -> None:
         self.assertEqual(changes.select([]), NOTHING)
@@ -198,7 +213,6 @@ class SelectTest(unittest.TestCase):
         for path in (
             "copy-lint.toml",
             "nails.1",
-            "docs/assets/screenshots/help.txt",
             "docs/schemas/status.schema.json",
             "docs/schemas/config.schema.json",
         ):
@@ -211,7 +225,7 @@ class SelectTest(unittest.TestCase):
             "docs/decoy-requirements.md",
             "docs/operator-guide.md",
             "docs/threat-model.md",
-            "docs/kexec-refusals.md",
+            "docs/assets/screenshots/help.txt",
             "README.md",
         ):
             with self.subTest(path=path):
@@ -310,6 +324,31 @@ class SelectTest(unittest.TestCase):
                 self.assertEqual(changes.select([path]), only("side", "deps", "sbom"))
         self.assertFalse(changes.select(["docs/setup/notes.md"])["side"])
 
+    def test_the_files_the_side_workspaces_read_run_their_tests(self) -> None:
+        # A test of setup/ or gui/ that reads a file from outside both must run
+        # when that file alone changes.
+        found = set()
+        for folder in ("setup", "gui"):
+            for source in (REPO_ROOT / folder).rglob("*.rs"):
+                if "target" in source.relative_to(REPO_ROOT).parts:
+                    continue
+                for up, rest in re.findall(
+                    r'"((?:\.\./)+)([\w./-]+)"', source.read_text(encoding="utf-8")
+                ):
+                    # include_str! starts at the file, a join at the crate.
+                    crate = next(
+                        d for d in source.parents if (d / "Cargo.toml").is_file()
+                    )
+                    for start in (source.parent, crate):
+                        path = (start / up / rest).resolve()
+                        if path.is_file() and path.is_relative_to(REPO_ROOT):
+                            found.add(str(path.relative_to(REPO_ROOT)))
+        self.assertIn("docs/kexec-refusals.md", found)
+        for path in sorted(found):
+            with self.subTest(path=path):
+                selected = changes.select([path])
+                self.assertTrue(selected["rust"] or selected["side"])
+
     def test_gui_graph_and_policy_are_dependency_changes(self) -> None:
         # gui/ has a cargo-deny policy of its own, which the advisory check
         # covers; setup/ has none, so its lock above is no dependency change.
@@ -348,6 +387,8 @@ class SelectTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(changes.select([path])["nix"])
         self.assertEqual(changes.select(["flake.lock"]), only("nix", "sbom"))
+        # The release archive carries it.
+        self.assertEqual(changes.select(["LICENSE"]), only("nix"))
 
     def test_ci_tooling_runs_the_tooling_checks(self) -> None:
         for path in (
@@ -635,7 +676,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_passes_when_the_filters_skipped_every_job(self) -> None:
-        # A change no filter matches, such as an image under docs/assets/.
+        # A change no filter matches, such as .gitmessage.
         filters = dict.fromkeys(changes.FILTERS, "false")
         result = self.run_gate(gate_needs(filters=filters, work="skipped"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -769,6 +810,7 @@ class DocsOnlyTest(unittest.TestCase):
             "nails-core/README.md",
             "scripts/docs-check.sh",
             "docs/claims.toml",
+            "docs/assets/banner-dark.svg",
         ]
         self.assertTrue(changes.docs_only(paths))
 
@@ -788,6 +830,7 @@ class DocsOnlyTest(unittest.TestCase):
             "Cargo.lock",
             "LICENSE",
             "docs/schemas/status.json",
+            "docs/assets/render.py",
             "docs/md",
             "README.md.rs",
         ]:
