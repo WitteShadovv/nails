@@ -166,7 +166,13 @@ impl EventSink for Looks {
 #[test]
 fn the_helper_does_not_keep_the_program_open_while_it_runs() {
     within(|| {
-        let program = std::fs::canonicalize("/bin/sh").unwrap();
+        // A shell of this test's own: another test may have the common one
+        // open under the same number. `cp` writes it, so that no process
+        // another test starts here keeps it open for writing.
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().canonicalize().unwrap().join("sh");
+        let copied = Command::new("cp").arg("/bin/sh").arg(&program).status();
+        assert!(copied.unwrap().success());
         let script = format!("echo checking; echo '{QUESTION}'; read a");
         let args = ["-c".to_string(), script];
         let launch = command(Trusted::unjudged(&program), &args);
