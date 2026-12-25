@@ -48,6 +48,12 @@ REFUSED = r"(?i)\brefused\b"
 #: A row of the engine that refuses: `check`'s begins with the word, and
 #: `activate`'s ends with the refusal's id.
 REFUSAL = re.compile(r"^refused\b|\([a-z][a-z-]*\)$")
+#: What the kernel's crash store reads, and who may change it: a point release
+#: can take the write bit off a switch that the entry turns.
+CRASH_STORE = (
+    "ls -l /sys/module/pstore/parameters /sys/module/efi_pstore/parameters; "
+    "grep -H . /sys/module/pstore/parameters/* /sys/module/efi_pstore/parameters/*"
+)
 #: Where the window's entry waits while hold.c stands in for it.
 KEPT_ENTRY = "/session.kept"
 #: The name of the record of writes on each drive.
@@ -232,8 +238,8 @@ class Restart:
             self.scroll()
             print(f"further on the page:\n{self.text()}")
         _, said = self.machine.execute(
-            f"findmnt {MNT}; dmsetup ls; ps -eo pid,ppid,user,comm,cgroup; "
-            "journalctl -b --no-pager -n 40"
+            f"uname -r; findmnt {MNT}; dmsetup ls; {CRASH_STORE}; "
+            "ps -eo pid,ppid,user,comm,cgroup; journalctl -b --no-pager -n 40"
         )
         print(said)
 
