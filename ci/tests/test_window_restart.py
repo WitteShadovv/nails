@@ -201,9 +201,13 @@ class SessionEndTest(unittest.TestCase):
         )
         self.assertEqual(set(moved), {(640, 400)})
 
-    def sleeping(self, state: str, name: str, fd: str) -> tuple[Any, list[str]]:
-        """A Restart whose service is in ``state`` as a program ``name`` with
-        a file of the device ``fd`` open, and the commands it ran."""
+    def sleeping(
+        self, state: str, lines: list[list[str]], fd: str
+    ) -> tuple[Any, list[str]]:
+        """A Restart whose service is in ``state`` with the command ``lines``
+        one after the other and a file of the device ``fd`` open, and the
+        commands it ran. The kernel's name for it is NixOS's for a sleep."""
+        left = list(lines)
         ran: list[str] = []
 
         def succeed(command: str) -> str:
@@ -217,10 +221,14 @@ class SessionEndTest(unittest.TestCase):
             return f"{fd}\n" if command.startswith("stat") else ""
 
         machine = mock.Mock(succeed=succeed)
-        machine.execute.side_effect = lambda command: (
-            0,
-            f"{name}\n" if "/comm" in command else "status=127/n/a",
-        )
+
+        def execute(command: str) -> tuple[int, str]:
+            if "/cmdline" in command:
+                line = left.pop(0) if len(left) > 1 else left[0]
+                return 0, "".join(f"{word}\n" for word in line)
+            return 0, "/run/current-sy\n" if "/comm" in command else "status=127/n/a"
+
+        machine.execute.side_effect = execute
         restart = window_restart.Restart(
             mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
         )
@@ -230,12 +238,14 @@ class SessionEndTest(unittest.TestCase):
     def test_the_program_that_keeps_the_volume_busy_has_to_run_and_hold_it(
         self,
     ) -> None:
-        for state, name, fd, why in (
-            ("active", "sleep", "253:10", None),
-            ("failed", "", "253:10", "does not run .failed.:\nstatus=127"),
-            ("active", "sleep", "0:5", "holds 0:5, not 253:10"),
+        sleep = ["/run/bin/sleep", "infinity"]
+        ended: list[str] = []
+        for state, lines, fd, why in (
+            ("active", [sleep], "253:10", None),
+            ("failed", [ended], "253:10", "does not run .failed.:\nstatus=127"),
+            ("active", [sleep], "0:5", "holds 0:5, not 253:10"),
         ):
-            restart, ran = self.sleeping(state, name, fd)
+            restart, ran = self.sleeping(state, lines, fd)
             steps = ("click", "answer", "holds_nothing", "wait_for")
             with contextlib.ExitStack() as patched, self.subTest(why):
                 for step in steps:
@@ -247,6 +257,20 @@ class SessionEndTest(unittest.TestCase):
                 restart.refused_late()
                 start = next(c for c in ran if c.startswith("systemd-run"))
                 self.assertIn("/run/bin/sh -c 'exec /run/bin/sleep infinity", start)
+
+    def test_a_service_counts_only_once_it_is_the_sleep_itself(self) -> None:
+        sleep = ["/run/bin/sleep", "infinity"]
+        for before in (
+            ["/run/bin/sh", "-c", "exec /run/bin/sleep infinity < /x"],
+            ["/run/bin/unshare", "--mount", "--", *sleep],
+        ):
+            restart, _ = self.sleeping("active", [before, before, sleep], "253:10")
+            with (
+                self.subTest(before[0]),
+                mock.patch.object(window_restart.time, "sleep") as waited,
+            ):
+                self.assertEqual(restart.sleeper("unit", "{sleep} infinity"), 7)
+                self.assertEqual(waited.call_count, 2)
 
     def test_another_system_that_comes_up_ends_the_wait_by_its_name(self) -> None:
         for host, why in (

@@ -359,8 +359,10 @@ class Restart:
             said = m.succeed(f"systemctl show -p ActiveState,MainPID {unit}")
             now = dict(line.split("=", 1) for line in said.split())
             state, pid = now["ActiveState"], int(now["MainPID"])
-            _, name = m.execute(f"cat /proc/{pid}/comm")
-            if state == "active" and name.strip() == "sleep":
+            # Not by its name, which NixOS's sleep sets to the path it was
+            # called by, and not by the line's end, which unshare has too.
+            _, line = m.execute(f"tr '\\0' '\\n' < /proc/{pid}/cmdline")
+            if state == "active" and line.splitlines() == [paths["sleep"], "infinity"]:
                 return pid
             if state == "failed" or time.monotonic() > deadline:
                 _, why = m.execute(f"systemctl status --no-pager {unit}")
