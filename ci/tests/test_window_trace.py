@@ -303,7 +303,7 @@ class StubMachine:
             )
         if command.startswith("findmnt -rno TARGET"):
             return 0, "/\n/mnt/data\n/run\n"
-        if command.startswith("date +%s%N"):
+        if "date +%s%N" in command:
             return 0, "1000\n"
         stat = re.search(r"stat -c %s (\S+) && sha256sum", command)
         if stat:
@@ -981,6 +981,12 @@ class TraceTest(unittest.TestCase):
                     continue
                 with self.assertRaisesRegex(AssertionError, "session.desktop"):
                     self.trace.verdict()
+
+    def test_the_clock_is_read_without_dating_a_file(self) -> None:
+        self.trace.now_ns()
+        self.assertEqual(
+            self.machine.commands, [self.trace.quiet("date +%s%N && sleep 0.1")]
+        )
 
     def test_the_desktops_periodic_work_starts_anew_before_each_aging(self) -> None:
         self.trace.before_phase = "systemctl restart own.service"
