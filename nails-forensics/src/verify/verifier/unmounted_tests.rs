@@ -119,6 +119,23 @@ fn a_home_that_is_not_mounted_is_not_checked() {
     assert!(places(&result.areas_not_checked).is_empty());
 }
 
+/// One name in the passwd that is not UTF-8 hides no account.
+#[test]
+fn the_homes_of_a_passwd_that_is_not_utf_8_are_looked_at() {
+    let root = decoy(&["home"], &[]);
+    let passwd = b"jos\xe9:x:1000:100::/home/jose:/bin/bash\n\
+                   alice:x:1001:100:Al\xefce:/home/alice:/bin/bash\n";
+    std::fs::write(root.path().join("etc/passwd"), passwd).unwrap();
+    let result = scan(root.path(), false, false).unwrap();
+    assert_eq!(
+        unmounted(&result.areas_not_checked),
+        [
+            home_of("jos\u{fffd}", "/home/jose"),
+            home_of("alice", "/home/alice")
+        ]
+    );
+}
+
 /// The scans read the home of every account of uid 0, so one that is not
 /// mounted is listed too. An empty /root is not: nobody used it.
 #[test]

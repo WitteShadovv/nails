@@ -36,15 +36,16 @@ const FIRST_LOGIN_UID: u32 = 1000;
 const TEXT_LIMIT: u64 = 64 << 20;
 
 /// Per-home relative paths whose contents are searched for a reference to the
-/// configured hidden volume root.
-const DESKTOP_RECENT_FILES: &[&str] = &[
+/// configured hidden volume root, and by the examiner's view for a container.
+pub(super) const DESKTOP_RECENT_FILES: &[&str] = &[
     ".local/share/recently-used.xbel",
     ".config/VeraCrypt/History.xml",
     ".config/VeraCrypt/Favorite Volumes.xml",
 ];
 
-/// Shell history files, relative to a home, searched for NAILS commands.
-const HISTORY_FILES: &[&str] = &[
+/// Shell history files, relative to a home, searched for NAILS commands, and
+/// by the examiner's view for a container or an unlock.
+pub(super) const HISTORY_FILES: &[&str] = &[
     ".bash_history",
     ".zsh_history",
     ".local/share/fish/fish_history",

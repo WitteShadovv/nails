@@ -8,7 +8,7 @@ use crate::filesystem::real::{OpenKind, open_noatime, read_dir_noatime, read_sta
 use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
-use crate::verify::verifier::login_account;
+use crate::verify::verifier::{DESKTOP_RECENT_FILES, HISTORY_FILES, login_account};
 use nails_base::crypttab::parse_crypttab;
 use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
@@ -627,64 +627,41 @@ pub(super) fn history(
         if !read.insert(place) {
             continue;
         }
-        let recent = home.join(".local/share/recently-used.xbel");
-        if let Some(text) = read_decoy(root, &recent, PURPOSE, not_checked) {
-            for line in text.lines().filter(|line| line.contains("href=")) {
-                if names_container(line) {
-                    let href = line
-                        .split("href=\"")
-                        .nth(1)
-                        .and_then(|rest| rest.split('"').next())
-                        .unwrap_or(line.trim());
-                    out.push(finding(
-                        "container-history",
-                        Severity::Warn,
-                        recent.display().to_string(),
-                        format!("recently used: {href}"),
-                    ));
-                }
-            }
-        }
-        for name in ["History.xml", "Favorite Volumes.xml"] {
-            let rel = home.join(".config/VeraCrypt").join(name);
-            if let Some(text) = read_decoy(root, &rel, PURPOSE, not_checked) {
-                let volumes: Vec<&str> = text
-                    .split("<volume")
+        for name in DESKTOP_RECENT_FILES.iter().chain(HISTORY_FILES) {
+            let path = home.join(name);
+            let Some(text) = read_decoy(root, &path, PURPOSE, not_checked) else {
+                continue;
+            };
+            let traces: Vec<String> = if name.ends_with(".xbel") {
+                text.lines()
+                    .filter(|line| line.contains("href=") && names_container(line))
+                    .map(|line| {
+                        let href = line.split("href=\"").nth(1);
+                        let href = href.and_then(|rest| rest.split('"').next());
+                        format!("recently used: {}", href.unwrap_or(line.trim()))
+                    })
+                    .collect()
+            } else if name.ends_with(".xml") {
+                text.split("<volume")
                     .skip(1)
                     .filter_map(|rest| rest.split_once('>').map(|(_, tail)| tail))
                     .filter_map(|tail| tail.split("</volume>").next())
-                    .collect();
-                for volume in volumes {
-                    out.push(finding(
-                        "container-history",
-                        Severity::Warn,
-                        rel.display().to_string(),
-                        format!("VeraCrypt volume: {}", volume.trim()),
-                    ));
-                }
-            }
-        }
-        for name in [
-            ".bash_history",
-            ".zsh_history",
-            ".local/share/fish/fish_history",
-        ] {
-            let rel = home.join(name);
-            if let Some(text) = read_decoy(root, &rel, PURPOSE, not_checked) {
-                for line in text.lines() {
-                    let lower = line.to_lowercase();
-                    if UNLOCK_COMMANDS.iter().any(|cmd| lower.contains(cmd))
-                        || names_container(line)
-                    {
-                        out.push(finding(
-                            "container-history",
-                            Severity::Warn,
-                            rel.display().to_string(),
-                            format!("command: {}", line.trim()),
-                        ));
-                    }
-                }
-            }
+                    .map(|volume| format!("VeraCrypt volume: {}", volume.trim()))
+                    .collect()
+            } else {
+                text.lines()
+                    .filter(|line| {
+                        let lower = line.to_lowercase();
+                        UNLOCK_COMMANDS.iter().any(|cmd| lower.contains(cmd))
+                            || names_container(line)
+                    })
+                    .map(|line| format!("command: {}", line.trim()))
+                    .collect()
+            };
+            let place = path.display().to_string();
+            out.extend(traces.into_iter().map(|evidence| {
+                finding("container-history", Severity::Warn, place.clone(), evidence)
+            }));
         }
     }
     out
