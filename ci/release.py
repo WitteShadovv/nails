@@ -10,7 +10,9 @@ check
     not a ``-dev`` version, every workspace package in Cargo.lock carries it,
     and CHANGELOG.md has a section for it with at least one entry, short
     enough for a release page (``NOTES_LIMIT``), nothing left under
-    [Unreleased], and no link to a file the tree does not hold. Writes the
+    [Unreleased], and no link to a file the tree does not hold.
+    ``RELEASE_KEYS`` must hold two keys, the release key and its spare,
+    so that ``nails update`` can take a later release. Writes the
     release notes (that section, its relative links made links into the tag,
     a line for a prerelease and a pointer to docs/verify-release.md) to ``--notes`` and
     prints ``version=`` and ``prerelease=`` lines, the format of
@@ -124,6 +126,12 @@ ATTEST_MAX_SBOM_BYTES = 16 * 1024 * 1024
 ATTEST_CYCLONEDX_FIELDS = ("bomFormat", "serialNumber", "specVersion")
 
 
+# The public keys the program takes an update from.
+RELEASE_KEYS = Path("nails-kexec/src/release-keys.txt")
+# Test keys, whose secret keys are no secret.
+TEST_KEYS = Path("nails-kexec/tests/fixtures/update")
+
+
 class ReleaseError(Exception):
     """The tag, the tree or the SBOM is not fit for a release."""
 
@@ -216,6 +224,18 @@ def changelog_section(changelog: str, version: str) -> str:
     if not _has_entries(body):
         raise ReleaseError(f"the CHANGELOG.md section for {version} is empty")
     return body
+
+
+def check_keys(keys: str, tests: set[str]) -> None:
+    """Fail without two release keys, or with a key of the tests among them."""
+    found = {line for line in keys.splitlines() if line and not line.startswith("#")}
+    if len(found) < 2:
+        raise ReleaseError(
+            f"{RELEASE_KEYS} holds {len(found)} of the two keys it needs, the "
+            "release key and its spare"
+        )
+    if found & tests:
+        raise ReleaseError(f"{RELEASE_KEYS} holds a key of the tests")
 
 
 def _has_entries(body: str) -> bool:
@@ -324,6 +344,11 @@ def check_release(source: Path, tag: str) -> tuple[Release, str]:
         cargo_toml = (source / "Cargo.toml").read_text(encoding="utf-8")
         cargo_lock = (source / "Cargo.lock").read_text(encoding="utf-8")
         changelog = (source / "CHANGELOG.md").read_text(encoding="utf-8")
+        keys = (source / RELEASE_KEYS).read_text(encoding="utf-8")
+        tests = {
+            file.read_text(encoding="utf-8").strip()
+            for file in (source / TEST_KEYS).glob("*.pub")
+        }
     except (OSError, UnicodeDecodeError) as err:
         raise OSError(f"cannot read the release inputs: {err}") from err
     release = check_version(tag, workspace_version(cargo_toml))
@@ -336,6 +361,7 @@ def check_release(source: Path, tag: str) -> tuple[Release, str]:
     section = changelog_section(changelog, release.version)
     check_nothing_unreleased(changelog)
     check_links(section, source)
+    check_keys(keys, tests)
     return release, section
 
 

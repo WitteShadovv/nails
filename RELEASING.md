@@ -2,7 +2,7 @@
 
 A release is one annotated `v*` tag on `main` (a prerelease may also be tagged on `next`). Pushing it starts
 `.github/workflows/release.yml`, which builds, tests and attests the files and drafts the GitHub
-release. Publishing the draft is the only manual step after the tag.
+release. Signing the draft and publishing it are the manual steps after the tag.
 [docs/ci.md](docs/ci.md#release-workflow) describes the jobs, and
 [docs/verify-release.md](docs/verify-release.md) is what users run on the result.
 
@@ -70,9 +70,17 @@ release. Publishing the draft is the only manual step after the tag.
    maintainers only, and the download URLs work only once a release is published. So download
    the archive, `checksums.txt` and `provenance.sigstore.json` from the draft and follow
    [docs/verify-release.md](docs/verify-release.md) from step 2.
-9. **Publish** the draft. Once published, a release, its assets and its tag never change. For a
+9. **Sign** the archive on the computer that holds the release key, never on a build machine:
+
+   ```bash
+   scripts/sign-release.sh vX.Y.Z <secret key file>
+   ```
+
+   It checks the draft's build provenance first, signs the archive with minisign and adds the two
+   `.minisig` files that `nails update` reads. The draft then has twelve assets.
+10. **Publish** the draft. Once published, a release, its assets and its tag never change. For a
    candidate, keep "Set as a pre-release", which the workflow ticks for `-rc.N` versions.
-10. **Open the next cycle.** Bump `main` to the next `-dev` version (for example `0.4.1-dev` or
+11. **Open the next cycle.** Bump `main` to the next `-dev` version (for example `0.4.1-dev` or
     `0.5.0-dev`) with `Cargo.lock`, `fuzz/Cargo.lock` (`just fuzz-lock`) and `gui/Cargo.lock`
     (`just gui-lock`), in a pull request of its own.
 
@@ -91,6 +99,14 @@ release. Publishing the draft is the only manual step after the tag.
 - **A problem in the code, the version or the changelog**: never move or re-create a pushed tag.
   Delete the draft, fix the problem on `main`, and release the next version: a new `-rc.N`, or the
   next patch version.
+
+## The release keys
+
+`nails update` takes an archive only when a key in `nails-kexec/src/release-keys.txt` signed it.
+That file must hold two public keys before a release: the release key and a spare. The release
+workflow refuses a tag without both. Make each pair with `minisign -G` on a computer that is not
+used for building, and keep the spare's secret key somewhere else. If the release key is lost or
+stolen, sign the next release with the spare and put a new pair of keys in that release.
 
 ## One-time repository setup
 

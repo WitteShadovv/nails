@@ -314,6 +314,12 @@ class CheckCommandTest(unittest.TestCase):
         (root / "Cargo.toml").write_text(CARGO_TOML.format(version=version))
         (root / "Cargo.lock").write_text(CARGO_LOCK.format(cli=locked, core=locked))
         (root / "CHANGELOG.md").write_text(RELEASED)
+        for file, text in [
+            (release.RELEASE_KEYS, "# The keys.\nRWrelease\nRWspare\n"),
+            (release.TEST_KEYS / "test.pub", "RWtest\n"),
+        ]:
+            (root / file).parent.mkdir(parents=True, exist_ok=True)
+            (root / file).write_text(text)
         return root
 
     def run_check(self, root: Path, tag: str) -> tuple[int, str, str, Path]:
@@ -372,6 +378,24 @@ class CheckCommandTest(unittest.TestCase):
         code, _, err, _ = self.run_check(root, "v0.3.0")
         self.assertEqual(code, 1)
         self.assertIn("links to docs/gone.md, which", err)
+
+    def test_a_release_needs_two_keys_and_none_of_the_tests(self) -> None:
+        root = self.tree("0.3.0")
+        for keys, said in [
+            ("# None yet.\n", "holds 0 of the two keys"),
+            ("RWrelease\nRWrelease\n", "holds 1 of the two keys"),
+            ("RWrelease\nRWtest\n", "holds a key of the tests"),
+        ]:
+            (root / release.RELEASE_KEYS).write_text(keys)
+            code, _, err, notes = self.run_check(root, "v0.3.0")
+            self.assertEqual(code, 1)
+            self.assertIn(said, err)
+            self.assertFalse(notes.exists())
+
+    def test_the_repository_has_the_files_the_release_check_reads(self) -> None:
+        repo = Path(release.__file__).resolve().parents[1]
+        self.assertTrue((repo / release.RELEASE_KEYS).is_file())
+        self.assertTrue(list((repo / release.TEST_KEYS).glob("*.pub")))
 
     def test_missing_input_is_exit_2(self) -> None:
         root = self.tree("0.3.0")

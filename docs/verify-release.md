@@ -1,6 +1,6 @@
 # Verify a release
 
-Each release on the [Releases page](https://github.com/WitteShadovv/nails/releases) holds ten
+Each release on the [Releases page](https://github.com/WitteShadovv/nails/releases) holds these
 files:
 
 | File | What it is |
@@ -8,6 +8,8 @@ files:
 | `nails` | The static `x86_64-unknown-linux-musl` binary |
 | `nails-init` | The first program of the volume's system, static too, which `nails` needs beside it from the same release |
 | `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same two programs with `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
+| `nails-<version>-x86_64-unknown-linux-musl.tar.gz.minisig` | The project's signature of the archive, which `nails update` checks. Releases before that command, such as 0.4.0-rc.1, have none. |
+| `update.minisig` | The same signature under a name that stays, so `nails update` finds the newest version |
 | `THIRD-PARTY-LICENSES.txt` | The licence notices of the code linked into the programs |
 | `checksums.txt` | SHA-256 of the two programs, the archive and `THIRD-PARTY-LICENSES.txt` |
 | `provenance.sigstore.json` | The signed build provenance of the two programs and the archive |
@@ -32,7 +34,8 @@ tools below keep in the home directory. cosign keeps a copy of Sigstore's public
 - **First installation:** boot a live environment that keeps nothing. Open and mount the hidden
   volume there and download into it. [First install from Tails](install-from-tails.md) goes
   through it with Tails.
-- **Updates:** download from inside a hidden session, or on another computer.
+- **Updates:** run [`nails update`](kexec-install.md#a-new-release) in a hidden session. It checks the
+  signature for you.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
 `v0.4.0`. Until that release is published, the download below answers 404. Use the
