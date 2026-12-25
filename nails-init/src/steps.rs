@@ -253,5 +253,9 @@ pub fn run(k: &impl Kernel, booted: Booted) -> Why {
 }
 
 #[cfg(test)]
+#[path = "faults_tests.rs"]
+mod faults;
+
+#[cfg(test)]
 #[path = "steps_tests.rs"]
 mod tests;

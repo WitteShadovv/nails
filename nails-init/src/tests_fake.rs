@@ -25,6 +25,21 @@ type Then = fn(&Fake, usize);
 /// What a fake halt unwinds with: it never returns.
 pub(crate) struct Halted;
 
+/// One act that fails, by its place among those that can.
+#[derive(Default)]
+struct Fault {
+    /// Its place, from 0, and its errno.
+    at: Option<(usize, i32)>,
+    /// How many acts that can fail were tried.
+    tried: usize,
+    /// The act it struck.
+    struck: Option<String>,
+}
+
+/// A file by its path from the RAM disk's root, and the text that takes the
+/// place of its own, or none for a file that goes.
+type Spoiled = (PathBuf, Option<&'static str>);
+
 /// A kernel that records.
 pub(crate) struct Fake {
     /// The RAM disk.
@@ -33,6 +48,10 @@ pub(crate) struct Fake {
     /// The acts that fail: those whose log line starts with one of these,
     /// each with its errno.
     failing: Mutex<Vec<(String, i32)>>,
+    /// The one fault by its place.
+    fault: Mutex<Fault>,
+    /// A file that is spoiled as soon as it is there.
+    spoiled: Mutex<Option<Spoiled>>,
     /// The nodes made: block or not, and the number.
     nodes: Mutex<BTreeMap<PathBuf, (bool, DevNum)>>,
     /// What the disks hold, by number and byte offset; zeros elsewhere.
@@ -72,6 +91,8 @@ impl Fake {
             dir,
             log,
             failing,
+            fault: Mutex::default(),
+            spoiled: Mutex::default(),
             nodes,
             content,
             sleeps,
@@ -115,11 +136,60 @@ impl Fake {
         self.failing.lock().unwrap().push((prefix.to_string(), errno));
     }
 
-    /// Record `line`; fail as [`Fake::fail`] asked.
+    /// Make the act at place `nth` of those that can fail, from 0, fail
+    /// with `errno`, and no other.
+    pub(crate) fn fail_nth(&self, nth: usize, errno: i32) {
+        self.fault.lock().unwrap().at = Some((nth, errno));
+    }
+
+    /// Let the file `name` hold `text`, or be missing, from now on or as soon
+    /// as the kernel makes it.
+    pub(crate) fn spoil(&self, name: &Path, text: Option<&'static str>) {
+        *self.spoiled.lock().unwrap() = Some((name.to_path_buf(), text));
+        self.spoil_what_is_there();
+    }
+
+    fn spoil_what_is_there(&self) {
+        let mut spoiled = self.spoiled.lock().unwrap();
+        let Some((name, text)) = spoiled.as_ref() else { return };
+        let path = self.dir.path().join(name);
+        if path.exists() {
+            match text {
+                None => std::fs::remove_file(path).unwrap(),
+                Some(text) => std::fs::write(path, text).unwrap(),
+            }
+            *spoiled = None;
+        }
+    }
+
+    /// The policy of the attached program.
+    pub(crate) fn policy(&self) -> Option<Policy> {
+        self.policy.lock().unwrap().0.clone()
+    }
+
+    /// The act [`Fake::fail_nth`] made fail.
+    pub(crate) fn failed(&self) -> Option<String> {
+        self.fault.lock().unwrap().struck.clone()
+    }
+
+    /// How many acts that can fail were tried so far.
+    pub(crate) fn tried(&self) -> usize {
+        self.fault.lock().unwrap().tried
+    }
+
+    /// Record `line`; fail as [`Fake::fail`] or [`Fake::fail_nth`] asked.
     pub(crate) fn try_act(&self, line: String) -> io::Result<()> {
         let failing = self.failing.lock().unwrap();
         let errno = failing.iter().find(|(prefix, _)| line.starts_with(prefix)).map(|f| f.1);
         drop(failing);
+        let mut fault = self.fault.lock().unwrap();
+        let here = fault.at.filter(|(place, _)| *place == fault.tried).map(|(_, errno)| errno);
+        fault.tried += 1;
+        if here.is_some() {
+            fault.struck = Some(line.clone());
+        }
+        drop(fault);
+        let errno = here.or(errno);
         self.act(line);
         // Errno 0 stands for an error with no OS code: a file that does not
         // open, as the kernel's side reports it.
@@ -376,6 +446,7 @@ impl Kernel for Fake {
                 mapped.push((name, dev));
                 let path = format!("virtual/block/dm-{}", dev.minor);
                 self.block(&path, dev, 0, false, None);
+                self.spoil_what_is_there();
                 buf.header.dev = dev.encode()?;
                 Ok(())
             }
@@ -412,12 +483,12 @@ impl Kernel for Fake {
     }
 
     fn kexec(&self) -> io::Result<()> {
-        self.act("kexec".to_string());
+        self.try_act("kexec".to_string())?;
         Err(io::Error::from_raw_os_error(*self.kexec.lock().unwrap()))
     }
 
     fn rtc(&self) -> io::Result<RtcTime> {
-        self.act("rtc".to_string());
+        self.try_act("rtc".to_string())?;
         (*self.clock.lock().unwrap()).map_err(io::Error::from_raw_os_error)
     }
 
