@@ -219,6 +219,8 @@ impl FakePowerOff {
             args: vec!["poweroff".into(), "--no-ask-password".into()],
             grace,
             limit: Duration::from_secs(5),
+            begun: self.dir.join("begun"),
+            begun_limit: Duration::from_secs(2),
         }
     }
 

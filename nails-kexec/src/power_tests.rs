@@ -81,6 +81,12 @@ fn a_power_off_that_hangs_restarts_the_computer_at_the_limit() {
     assert_eq!(acts, ["sync", "synced", "power-off", "restart"]);
 }
 
+/// The window asks systemd for a power-off only once the restart is overdue.
+#[test]
+fn the_window_waits_longer_than_the_limit() {
+    assert!(nails_api::kexec_session::POWER_OFF_BEGUN_WAIT > limit::LIMIT);
+}
+
 /// The power-off clears a wake alarm the session set before it powers off,
 /// on every path through `panic_off` (the chord, the lid, the listener's
 /// errors and `emergency`).
