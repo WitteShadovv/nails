@@ -21,7 +21,21 @@ be cloned (`clone-image-based`).
 
 In the commands, `/dev/sdX2` is the partition or whole disk of the volume. `data` is
 its mapping name and `/mnt/data` its mount point. Keep names neutral and set no file
-system label. Type the commands with shell history off (`set +o history` in bash).
+system label.
+
+Turn the shell's history off in every terminal you use for this guide. Do it before
+the first command. Type the line for your shell and press Enter, and only then paste
+anything:
+
+- bash: `set +o history`
+- zsh: `unset HISTFILE`
+- fish: `fish --private` with a space before it
+
+With default settings bash and zsh then save nothing from that terminal, and fish saves
+nothing after that line. A bash or zsh that saves each command as it runs still keeps
+that one line. Delete it in the same terminal with
+`sed -i '/^set +o history$/d' ~/.bash_history` or
+`sed -i '/unset HISTFILE$/d' ~/.zsh_history`.
 
 ## The steps in short
 
@@ -162,7 +176,7 @@ so the same path keeps working.
 
 ### Opening the volume on the decoy
 
-Do this each time on the prepared and restarted decoy with shell history off:
+Do this each time on the prepared and restarted decoy with the shell's history off:
 
 ```bash
 sudo mkdir -p /mnt/data
@@ -446,7 +460,8 @@ Restart and [open the volume](#opening-the-volume-on-the-decoy). Then run:
 sudo /mnt/data/nails init --clone
 ```
 
-For a LUKS volume `activate` also needs a line in [the settings file](#the-settings-file).
+For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
+that into [the settings file](#the-settings-file). Any other answer stops the clone.
 
 [About `init --clone`](#about-init---clone) says what it copies.
 
@@ -486,58 +501,60 @@ sudo systemctl stop snapd.socket snapd.service
 sudo /mnt/data/nails init --clone
 ```
 
-For a LUKS volume `activate` also needs a line in [the settings file](#the-settings-file).
+For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
+that into [the settings file](#the-settings-file). Any other answer stops the clone.
 
 ## Fedora 44 and 45
 
-This is for a default Workstation install. You can paste it as one block:
+This is for a default Workstation install. You can paste it as one block. Leave
+out the last two lines if you log in through a domain.
 
 ```bash
 sudo dnf install -y cryptsetup tar policycoreutils
-# IOMMU: one word for Intel, one for AMD. Each acts only on its own vendor.
 sudo grubby --update-kernel=ALL --args="intel_iommu=on amd_iommu=force_isolation"
-# ACPI ERST off, no effect on a computer without it
 sudo grubby --update-kernel=ALL --args=erst_disable
-# journal in RAM (Fedora keeps it on disk by default)
 sudo mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nStorage=volatile\n' |
   sudo tee /etc/systemd/journald.conf.d/50-volatile.conf
 sudo systemctl restart systemd-journald
-# auditd (its unit refuses a plain `systemctl stop`)
 sudo systemctl disable auditd.service
 sudo systemctl mask auditd.service
 sudo auditctl --signal stop
-# rsyslog
 sudo systemctl mask --now syslog.socket rsyslog.service
-# plocate, which would index the volume
 sudo dnf remove -y plocate
-# tuned without a log file of its own
 sudo mkdir -p /etc/systemd/system/tuned.service.d /etc/systemd/system/tuned-ppd.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/sbin/tuned -P\nStandardError=journal\n' |
   sudo tee /etc/systemd/system/tuned.service.d/50-journal.conf
 printf '[Service]\nExecStart=\nExecStart=/usr/sbin/tuned-ppd\nStandardError=journal\n' |
   sudo tee /etc/systemd/system/tuned-ppd.service.d/50-journal.conf
-# firewalld logs to the journal
 echo 'FIREWALLD_ARGS=--log-target=syslog' | sudo tee /etc/sysconfig/firewalld
-# ABRT, the crash reporter
 sudo systemctl disable --now abrtd.service
-# core dumps
 sudo mkdir -p /etc/systemd/coredump.conf.d
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
   sudo tee /etc/systemd/coredump.conf.d/50-discard.conf
-# sssd: a warning, not a refusal; skip this if you log in through a domain
 sudo systemctl disable --now sssd.service sssd-kcm.socket
+sudo rm -f /var/lib/sss/db/config_kcm.ldb /var/lib/sss/secrets/secrets.ldb
 ```
 
-[tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt) says
-why those three are in it. Fedora's swap on zram is in RAM and fine. Restart and
-[open the volume](#opening-the-volume-on-the-decoy). Then run:
+What it does:
+
+- It turns the IOMMU on and the ACPI ERST crash store off. A computer without ERST
+  ignores that word.
+- It moves the journal into RAM and turns off auditd, rsyslog, ABRT and core dumps.
+- It removes plocate and turns sssd off.
+- It makes tuned and firewalld log to the journal
+  ([more](decoy-requirements.md#tuned-firewalld-and-abrt)).
+
+Fedora's swap on zram is in RAM and fine. Restart and
+[delete the old logs](kexec-refusals.md#how-a-refusal-reads). Then
+[open the volume](#opening-the-volume-on-the-decoy) and run:
 
 ```bash
 sudo /mnt/data/nails init --clone
 ```
 
-For a LUKS volume `activate` also needs a line in [the settings file](#the-settings-file).
+For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
+that into [the settings file](#the-settings-file). Any other answer stops the clone.
 
 SELinux stays enforcing. `init --clone` labels the copy with the copy's own policy
 through the decoy's `setfiles`, which is in `policycoreutils`. It refuses a copy whose
@@ -573,7 +590,8 @@ restart and the clone, because the copy needs the running kernel's modules. Then
 sudo /mnt/data/nails init --clone
 ```
 
-For a LUKS volume `activate` also needs a line in [the settings file](#the-settings-file).
+For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
+that into [the settings file](#the-settings-file). Any other answer stops the clone.
 
 The clone refuses while pacman's lock `/var/lib/pacman/db.lck` exists
 (`clone-busy`). If no pacman runs, one that stopped halfway left the lock. Remove it.

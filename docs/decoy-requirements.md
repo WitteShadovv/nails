@@ -233,7 +233,7 @@ Type every command that names the volume in a shell that keeps no history:
 
 - bash: `set +o history`
 - zsh: `unset HISTFILE`
-- fish: start one with `fish --private`
+- fish: start one with `fish --private`, with a space before it
 
 Do it before the first such command. `activate` kills the decoy's interactive
 shells right before the restart, so a shell that saves its history only when

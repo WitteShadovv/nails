@@ -48,13 +48,14 @@ volume's path. `check` warns (`old-records`) while such files are there. It does
 not read them. After the restart and before you unlock the volume, delete them:
 
 ```bash
-sudo rm -r /var/log/journal                       # the journal
-sudo rm -r /var/log/audit                         # auditd
-# a syslog daemon
+sudo rm -r /var/log/journal
+sudo rm -r /var/log/audit
 sudo find /var/log -maxdepth 1 -type f -regextype posix-extended \
   -regex '/var/log/(acpid|auth|cron|crond|daemon|debug|dhcpd|error|errors|everything|iptables|kern|kernel|lpr|mail|maillog|messages|news|ppp|secure|spooler|syslog|user|uucp|warn)([.-].*)?' -delete
 ```
 
+The first command deletes the journal and the second auditd's records. One that finds
+nothing to delete says so, and that is fine.
 The last command takes the files that rsyslog, syslog-ng and syslogd write by
 the rules your distribution installs them with. The kernel's lines (`kern.log`)
 date each mount of the volume. If you gave the daemon rules of your own, delete
