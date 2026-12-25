@@ -140,9 +140,10 @@ KONSOLE_READS = frozenset(
 DISK_SERVICE = "udisks2.service"
 DISK_CHECK = "Error performing housekeeping for drive "
 #: What the kernel says, once a boot at most, when a timer's interrupt ran so
-#: late that the next timer was due already. The first reason it names for that
-#: in a virtual machine is a host that did not let it run (hrtimer_interrupt,
-#: kernel/time/hrtimer.c). It says how long, and nothing of any program.
+#: late that the next timer was due already. Its source names tracing, slow
+#: timers and, in a virtual machine, a host that did not let it run
+#: (hrtimer_interrupt, kernel/time/hrtimer.c). It says how long, and nothing of
+#: any program.
 LATE_TIMER = re.compile(r"hrtimer: interrupt took [0-9]+ ns")
 #: The programs of the decoy a phase runs with access times on, beside su and
 #: sudo.
@@ -166,6 +167,9 @@ WARM_LIMIT = 20
 MINUTE_ROUNDS = 2
 #: What the wait after each takes, for the effect and the cache's writer.
 WARM_SECONDS = 4
+#: Where the desktop's shaders lie. On Debian all of them share a few files, so
+#: a shader for NAILS' window alone has no path of its own.
+SHADERS = "mesa_shader_cache"
 #: How long the second Konsole before the phases stays open.
 KONSOLE_SECONDS = 10
 #: Plasma's setting for the windows open at a logout, "On login, launch apps
@@ -393,7 +397,8 @@ def is_late_timer(entry: dict[str, Any]) -> bool:
     """Whether the journal entry is the kernel's own word on a late timer, and
     nothing beside it."""
     said = LATE_TIMER.fullmatch(str(entry.get("MESSAGE")))
-    return entry.get("_TRANSPORT") == "kernel" and said is not None
+    by = (entry.get("_TRANSPORT"), entry.get("SYSLOG_IDENTIFIER"))
+    return by == ("kernel", "kernel") and said is not None
 
 
 def journal_key(entry: dict[str, Any]) -> str:
@@ -960,7 +965,7 @@ class Trace:
         if not self.neutral:
             return
         cache = self.quiet(
-            f"find /home/{self.user}/.cache -path '*mesa_shader_cache*' -type f"
+            f"find /home/{self.user}/.cache -path '*{SHADERS}*' -type f"
             " -printf '%p %s %T@\\n' 2>/dev/null | sort"
         )
         before = self.machine.succeed(cache)
@@ -974,6 +979,7 @@ class Trace:
                 pid = self._open_neutral()
                 if pid is not None and "focus" in kind:
                     self._focus(int(pid))
+                    self._keyboard(CLIP_CANARY)
                 if "minute" in kind:
                     time.sleep(60 - self.now_ns() / 10**9 % 60 + WARM_SECONDS)
                 self._close_neutral(pid)
@@ -982,6 +988,7 @@ class Trace:
                 if now != before:
                     changed_by.append(rounds)
                 elif rounds >= least:
+                    self.report.setdefault("shader_rounds", {})[kind] = changed_by
                     print(
                         f"FINDING: the shader cache is settled after {rounds} {kind},"
                         f" changed by those with the numbers {changed_by}"
@@ -1698,8 +1705,20 @@ class Trace:
             if is_disk_check(e) and journal_key(e) in self.report["disk_checks_before"]
         }
         print(f"FINDING: the disk service's checks passed over: {sorted(repeated)}")
-        late = [e["MESSAGE"] for e in window["journal"] if is_late_timer(e)]
-        print(f"FINDING: the kernel's late timers passed over: {late}")
+        late = {
+            label: [e["MESSAGE"] for e in phase["journal"] if is_late_timer(e)]
+            for label, phase in self.phases.items()
+        }
+        self.report["late_timers"] = late
+        print(f"FINDING: the kernel's late timers, passed over: {late}")
+        # The warm-up left nothing to compile. What a control compiles all the
+        # same would hide a shader for NAILS' window alone in the same file.
+        self.report["shaders_of_controls"] = [
+            f"{label}: {path}"
+            for label in ("control", "control2")
+            for path in self.phases[label]["changes"]
+            if SHADERS in path
+        ]
         only_journal = [
             {
                 "key": journal_key(e),
@@ -2030,6 +2049,9 @@ class Trace:
             ],
             "window bus calls the monitor did not see": r["window_bus_live"],
             "journal entries": r["window_only_journal"],
+            "shaders a control compiled, which may hide the window's": (
+                r["shaders_of_controls"]
+            ),
             "resource use that stands out in the journal": r["window_use_stands_out"],
             "entries of the window's group": r["window_group_entries"],
             "session bus calls": r["window_unexplained_calls"],

@@ -11,6 +11,7 @@ to a shell with ``-c``, at any depth.
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import importlib.util
 import itertools
@@ -156,13 +157,20 @@ class StubMachine:
         #: What a phase's journal holds beside JOURNAL, by the phase, and what
         #: the disk service's holds, as "disk-service".
         self.says: dict[str, str] = {}
+        #: What changed in a phase beside LISTING, by the phase.
+        self.changes: dict[str, str] = {}
         self.timers = {"system": ["fwupd-refresh.timer"], "session": ["clean.timer"]}
         #: The access time of what Konsole's name has read once one opened.
         self.konsole_read = 5
 
     def _file(self, path: str) -> bytes:
         if path.endswith("-listing.json"):
-            return json.dumps(LISTING).encode()
+            of = path.rsplit("/", 1)[-1].removesuffix("-listing.json")
+            found: dict[str, Any] = copy.deepcopy(LISTING)
+            if of in self.changes:
+                entry = {**found["entries"][1], "path": self.changes[of]}
+                found["entries"].append(entry)
+            return json.dumps(found).encode()
         if path.endswith("-journal.jsonl"):
             of = path.rsplit("/", 1)[-1].removesuffix("-journal.jsonl")
             return (JOURNAL + self.says.get(of, "")).encode()
@@ -722,14 +730,20 @@ class TraceTest(unittest.TestCase):
             mock.patch.object(self.module.time, "sleep") as slept,
         ):
             steps = mock.Mock()
-            for name, of in (("open", opened), ("close", closed), ("sleep", slept)):
+            for name, of in (
+                ("open", opened),
+                ("focus", focused),
+                ("close", closed),
+                ("sleep", slept),
+            ):
                 steps.attach_mock(of, name)
             self.trace.warm_shaders()
         self.focused = focused.mock_calls
+        # A window that gets the focus only after the minute would show nothing.
         held = [
             after.args[0]
             for step, after in itertools.pairwise(steps.mock_calls)
-            if step[0] == "open" and after[0] == "sleep"
+            if step[0] in ("open", "focus") and after[0] == "sleep"
         ]
         return int(opened.call_count), held
 
@@ -745,6 +759,33 @@ class TraceTest(unittest.TestCase):
         # And here the second one with the focus.
         self.assertEqual(self.warm(["a"] * 4 + ["a b"] * 20), (2 + 3 + 6, [51] * 5))
         self.assertEqual(self.focused, [mock.call(7)] * 3)
+        self.assertEqual(
+            self.trace.report["shader_rounds"],
+            {
+                "windows over a full minute": [],
+                "windows with the focus over a full minute": [2],
+                "windows": [],
+            },
+        )
+
+    def test_a_shader_a_control_compiles_fails_the_verdict(self) -> None:
+        cache = "/home/testuser/.cache/mesa_shader_cache_db/part0/mesa_cache.db"
+        for phase, path, clean in (
+            ("control", cache, False),
+            ("control2", cache, False),
+            ("control", "/home/testuser/.cache/other", True),
+        ):
+            with self.subTest(phase=phase, path=path):
+                self.setUp()
+                # The window's own is hidden behind it: the paths are the same.
+                self.machine.changes = {phase: path, "window": path}
+                self.run_all()
+                self.assertEqual(self.trace.report["window_only_changes"], [])
+                if clean:
+                    self.trace.verdict()
+                    continue
+                with self.assertRaisesRegex(AssertionError, "a control compiled"):
+                    self.trace.verdict()
 
     def test_a_second_konsole_opens_and_closes_beside_the_first(self) -> None:
         with self.assertRaisesRegex(AssertionError, "no second Konsole"):
@@ -813,25 +854,31 @@ class TraceTest(unittest.TestCase):
             self.trace.window_action(None)
             polls = [c for c in slept.mock_calls if c == mock.call(3)]
             self.assertGreaterEqual(3 * len(polls), 55)
+            slept.reset_mock()
+            self.trace._konsole_action(None)
+            self.assertIn(mock.call(55), slept.mock_calls)
 
     def test_only_the_kernels_word_on_a_late_timer_is_passed_over(self) -> None:
         late = "hrtimer: interrupt took 3225271 ns"
-        for message, transport, clean in (
-            (late, "kernel", True),
-            (late, "syslog", False),
-            (late, None, False),
-            (late + " in nails", "kernel", False),
-            ("nails: " + late, "kernel", False),
-            ("perf: interrupt took too long", "kernel", False),
+        for message, transport, by, clean in (
+            (late, "kernel", "kernel", True),
+            (late, "syslog", "kernel", False),
+            (late, None, "kernel", False),
+            # What a program writes to /dev/kmsg.
+            (late, "kernel", "nails", False),
+            (late + " in nails", "kernel", "kernel", False),
+            ("nails: " + late, "kernel", "kernel", False),
+            ("perf: interrupt took too long", "kernel", "kernel", False),
         ):
-            with self.subTest(message=message, transport=transport):
+            with self.subTest(message=message, transport=transport, by=by):
                 self.setUp()
-                said = {"SYSLOG_IDENTIFIER": "kernel", "MESSAGE": message}
+                said = {"SYSLOG_IDENTIFIER": by, "MESSAGE": message}
                 if transport:
                     said["_TRANSPORT"] = transport
                 self.machine.says = {"window": json.dumps(said) + "\n"}
                 self.run_all()
                 if clean:
+                    self.assertEqual(self.trace.report["late_timers"]["window"], [late])
                     self.trace.verdict()
                     continue
                 with self.assertRaisesRegex(AssertionError, "journal entries"):
