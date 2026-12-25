@@ -23,14 +23,18 @@ You keep your normal Linux system, called the *decoy*. When you run
 the system on the volume. Your files, logs and shell history stay on the volume.
 When you are done the computer powers off, and the next start is the decoy again.
 
+With the volume unlocked and mounted at `/mnt/data`:
+
 ```bash
-# with the volume unlocked and mounted at /mnt/data
-sudo /mnt/data/nails init --clone    # once: copy this system (NixOS differs)
-sudo /mnt/data/nails check           # what to fix first, and how
-sudo /mnt/data/nails activate        # start the hidden system
-# in the hidden system:
-sudo /nails deactivate               # power off
+sudo /mnt/data/nails init --clone
+sudo /mnt/data/nails check
+sudo /mnt/data/nails activate
 ```
+
+`init --clone` copies your system onto the volume. You do that once, and
+[NixOS](docs/kexec-install.md#nixos) does it differently. `check` says what to
+fix first and how. `activate` starts the hidden system. To leave it, run
+`sudo /nails deactivate` and the computer powers off.
 
 NAILS is for experienced Linux users who worry that someone takes their computer
 and examines its disk later. That person may also force them to unlock the normal
