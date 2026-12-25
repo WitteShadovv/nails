@@ -49,6 +49,8 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# Its mount call, for the test that mounts a filesystem below a root.
+rustix = { workspace = true, features = ["mount"] }
 # Self dev-dependency, as in nails-core: the test-only hooks and fixtures for
 # this crate's own tests.
 nails-forensics = { path = ".", features = ["test-hooks", "test-support"] }

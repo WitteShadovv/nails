@@ -993,3 +993,76 @@ fn lvm_metadata_that_cannot_be_read_is_not_checked() {
         lines(&report)
     );
 }
+
+/// The audit reads every history and recent-files list that the table of
+/// traces names, as the deep scan does.
+#[test]
+fn a_container_is_found_in_every_history_the_catalog_names() {
+    let row = residue_catalog::class("container-history").unwrap();
+    let crate::residue_catalog::Channel::Paths(paths) = row.channel else {
+        panic!("{:?} names no path", row.channel);
+    };
+    let root = clean_root();
+    let trace = b"<bookmark href=\"file:///srv/x.hc\"/> <volume>/srv/x.hc</volume>\n";
+    let files: Vec<String> = paths
+        .iter()
+        .map(|path| path.replace('~', "/home/alice"))
+        .collect();
+    for file in &files {
+        write(root.path(), file, trace);
+    }
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert_eq!(histories(&report), files);
+}
+
+/// A file the container walk may not open is named, and of many such files
+/// the first eight are, with the number of the others.
+#[test]
+fn a_file_the_container_walk_cannot_open_is_not_checked() {
+    let root = clean_root();
+    let locked = |n: usize| root.path().join(format!("srv/{n}.img"));
+    std::fs::create_dir(root.path().join("srv")).unwrap();
+    for n in 0..10 {
+        std::fs::write(locked(n), container(1 << 20)).unwrap();
+        std::fs::set_permissions(locked(n), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    if std::fs::File::open(locked(0)).is_ok() {
+        // root opens any file.
+        return;
+    }
+    let area = "container files in /srv/0.img, /srv/1.img, /srv/2.img, /srv/3.img, /srv/4.img, \
+                /srv/5.img, /srv/6.img, /srv/7.img, 2 more (could not be read)";
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert!(
+        report.not_checked.iter().any(|line| line == area),
+        "{:#?}",
+        report.not_checked
+    );
+    assert!(report.groups.is_empty(), "{:#?}", report.groups);
+}
+
+/// The container walk stays on the filesystem of the root. What is mounted
+/// below it is named.
+#[test]
+fn a_filesystem_mounted_below_the_root_is_not_checked() {
+    use nails_base::test_support::{Rerun, ScratchTmpfs};
+    let test = nails_base::test_path!(a_filesystem_mounted_below_the_root_is_not_checked);
+    let _ = Rerun::new(test).in_user_mount_ns().run(|| {
+        let root = ScratchTmpfs::new("");
+        let data = root.path().join("srv/data");
+        std::fs::create_dir_all(&data).unwrap();
+        let flags = rustix::mount::MountFlags::empty();
+        rustix::mount::mount("tmpfs", &data, "tmpfs", flags, None).unwrap();
+        write(root.path(), "/srv/data/vault.img", &container(1 << 20));
+
+        let report = examine(root.path(), &ExaminerOptions::default());
+        let area = "container files in /srv/data (on another filesystem, which the container walk \
+                    does not enter)";
+        assert!(
+            report.not_checked.iter().any(|line| line == area),
+            "{:#?}",
+            report.not_checked
+        );
+        assert!(report.groups.is_empty(), "{:#?}", report.groups);
+    });
+}
