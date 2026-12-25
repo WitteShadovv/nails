@@ -292,6 +292,13 @@ class AtimesTest(unittest.TestCase):
                 )
             finally:
                 os.kill(int(Path(tmp, "pid").read_text()), signal.SIGKILL)
+                # What started the read writes one last file once it ends. The
+                # folder must not go before that.
+                for _ in range(300):
+                    if ended := list(Path(tmp).glob("record.*.whole")):
+                        break
+                    time.sleep(0.1)
+            self.assertEqual(len(ended), 1)
 
     def test_a_reader_is_named_by_its_unit_or_by_who_started_it(self) -> None:
         self.assertEqual(
