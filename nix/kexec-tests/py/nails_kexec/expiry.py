@@ -2,9 +2,10 @@
 ``activate`` and its guard together left loaded.
 
 After that kill the first of the entry's two units (nails-kexec's
-``handover``) still runs. It takes an ordinary restart for what it is, no
-power-off of the entry's, and powers off at once, since the image holds the
-keys. So an ordinary restart boots the image only after three kills:
+``handover``) still runs. ``activate`` never told it of a power-off, so it
+takes neither an ordinary restart nor an ordinary power-off for the entry's.
+At both it powers off at once, since the image holds the keys. So an ordinary
+restart boots the image only after three kills:
 ``activate``, its guard and that unit's program. The image's own bound in
 nails-init is for that case, and the rows that test it make all three.
 
@@ -33,7 +34,8 @@ own, answered ``yes``. The watch:
    too, and marks the hardware clock before and after. nails-init cannot tell
    the move from that time passing, and its bound is :data:`BOUND`. The bound
    itself is never changed: the binary under test is the one that ships;
-4. asks for an ordinary ``systemctl reboot``. systemctl asks logind to reboot
+4. asks for an ordinary ``systemctl reboot``, and in the powered-off row for an
+   ordinary ``systemctl poweroff``. At the reboot systemctl asks logind to reboot
    by kexec, which logind does when a kernel is loaded, so with nothing in the
    way the decoy's shutdown kexecs the image the entry left.
 
@@ -42,12 +44,13 @@ kills the operator's shells, perhaps the test driver's with them, and the
 host reads the watch's marks on the console (:func:`read_marks`,
 :func:`marks`). Then:
 
-- **restarted**: the unit must power the decoy off within :data:`UNIT_OFF`
-  seconds of the restart. The console must never show the decoy's hold, which
-  comes right before a kexec, so neither the image nor the hidden system
-  starts. The row is judged by ``verdict.judge_power_off``, and what the
-  decoy wrote from the cut on must be a part of what an ordinary power-off of
-  the same decoy wrote in a boot of its own (:func:`flow._ordinary_off`);
+- **restarted** and **powered-off**: the unit must power the decoy off within
+  :data:`UNIT_OFF` seconds of the call. The console must never show the
+  decoy's hold, which comes right before a kexec, so neither the image nor the
+  hidden system starts. Both rows are judged by ``verdict.judge_power_off``,
+  and what the decoy wrote from the cut on must be a part of what an ordinary
+  power-off of the same decoy wrote in a boot of its own
+  (:func:`flow._ordinary_off`);
 - **expired**: at the decoy's hold the window turns ``strict``. nails-init must
   stop with :data:`STALE` before the hidden system, and QEMU must end in
   ``guest-shutdown`` with no byte written on any drive in the strict phase, the
@@ -105,6 +108,8 @@ class Row(Enum):
 
     #: The unit lives: the restart ends in its power-off.
     RESTARTED = "restarted"
+    #: The unit lives: so does a power-off that is not the entry's.
+    POWERED_OFF = "powered-off"
     #: The unit's program killed too, and the hardware clock past the bound.
     EXPIRED = "expired"
     #: The unit's program killed too, and the clock left alone.
@@ -113,7 +118,7 @@ class Row(Enum):
     @property
     def boots(self) -> bool:
         """Whether the restart boots the image."""
-        return self is not Row.RESTARTED
+        return self in (Row.EXPIRED, Row.WITHIN)
 
 
 @dataclass(frozen=True)
@@ -149,7 +154,7 @@ def marks(found: Marks, row: Row) -> list[str]:
     """The failures of ``row``'s marks: the kill must come after the load
     (``kexec_loaded`` 1) and before the reboot call (not ``stopping``), and
     leave no process of the scope; the unit's program must live on in the
-    restarted row and be gone in the others; the image must still be loaded
+    rows that boot no image and be gone in the others; the image must still be loaded
     once the guard's thirty seconds are over; in the expired row the hardware
     clock must have moved past the bound, and in the others not at all."""
     failures = []
@@ -210,5 +215,5 @@ def watch(row: Row) -> str:
             "read -r after < /sys/class/rtc/rtc0/since_epoch",
             f'echo "{CLOCK} $before $after" > /dev/ttyS0',
         ]
-    steps.append("systemctl reboot")
+    steps.append(f"systemctl {'poweroff' if row is Row.POWERED_OFF else 'reboot'}")
     return "; ".join(steps)

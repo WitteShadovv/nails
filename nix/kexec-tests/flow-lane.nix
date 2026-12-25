@@ -6,11 +6,11 @@
 # with the decoy's test key. A cell marked `init` is init-nixos.nix's. A cell
 # marked `off` instead boots the decoy once per row, each ending in the decoy's
 # own power-off, and a cell marked `expiry` once per row, each restarting the
-# decoy as usual with an image loaded that the entry left, after a boot that
-# powers off as usual. A cell marked `crash` crashes the decoy twice more at
-# its end, as an `off` cell does. Both name in `pstore_switch` whether their
-# decoy's kernel lets efi_pstore be switched off. `decoy` names the decoy
-# (default.nix's `decoys`), the LTS one without it.
+# decoy or powering it off as usual with an image loaded that the entry left,
+# after a boot that powers off as usual with none. A cell marked `crash`
+# crashes the decoy twice more at its end, as an `off` cell does. Both name in
+# `pstore_switch` whether their decoy's kernel lets efi_pstore be switched off.
+# `decoy` names the decoy (default.nix's `decoys`), the LTS one without it.
 {
   pkgs,
   lane,

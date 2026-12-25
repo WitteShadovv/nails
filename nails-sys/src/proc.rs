@@ -352,6 +352,7 @@ fn joins(pid: u32, node: &Node, own_cgroup: Option<&str>) -> bool {
 /// It holds a pidfd, so a signal can never reach a later process that reuses
 /// the pid. Without pidfds (before Linux 5.3) it checks the recorded start time
 /// right before a plain `kill`, narrowing the reuse window to that instant.
+#[derive(Debug)]
 pub struct ProcessHandle {
     pid: u32,
     start_time: u64,

@@ -25,10 +25,17 @@
 //! So whatever fails on the way leaves the ordinary power-off that logind
 //! was asked for: a first unit that ends badly, is killed or overruns
 //! [`STOP`] queues no second one, and neither does one whose stop finds no
-//! kernel loaded. A stop with a kernel loaded that is no power-off's (a
-//! restart of the decoy, a stop by hand) powers off at once: the loaded
-//! image holds the keys, and a restart would leave them in memory
-//! ([`stopped`]).
+//! kernel loaded. A stop with a kernel loaded that is not the entry's
+//! power-off powers off at once: the loaded image holds the keys, and a
+//! restart would leave them in memory ([`stopped`]). Such a stop is a restart
+//! of the decoy, a stop by hand, or a power-off that somebody asks for after
+//! `activate` and its guard were killed.
+//!
+//! `activate` tells the first unit's program of its power-off with a SIGUSR1
+//! right before it asks logind ([`arm`]). A small window stays: when
+//! `activate` ends between that signal and the call, and the guard with it, a
+//! later power-off by somebody else still ends in the kexec. So does one after
+//! logind took the call and then dropped it with no guard left.
 //!
 //! The units start before the final load ([`start`]): a systemd that takes
 //! them not refuses the entry with nothing loaded. The first unit's life
@@ -97,6 +104,17 @@ pub struct Units {
     pub first: String,
     /// The one that turns the power-off into the kexec.
     pub last: String,
+}
+
+/// The two units as systemd holds them.
+#[derive(Debug)]
+pub struct Held {
+    /// Their names.
+    pub names: Units,
+    /// The first one's program. [`start`] opens it by the number systemd names.
+    /// The unit starts one program only, so a unit that is [`alive`] after that
+    /// shows that this is it.
+    program: ProcessHandle,
 }
 
 impl Units {
@@ -225,7 +243,7 @@ pub fn start_args(names: &Units, program: &str, words: &[&str], before: &[&str])
 /// Have systemd start the two units and wait until the first one's program
 /// has reported in. An error leaves at most a unit that ends by itself once
 /// this process has.
-pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
+pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Held> {
     let systemctl = systemctl.ok_or_else(|| io::Error::other("no systemctl"))?;
     let mut id = [0u8; 4];
     io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut id)?;
@@ -253,13 +271,36 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
         }
         std::thread::sleep(POLL);
     }
+    let object = object(&names.first);
+    let ask = ["get-property", SYSTEMD, &object, "org.freedesktop.systemd1.Service", "MainPID"];
+    let said = tools::run_output(busctl, &ask, TOOL_BUDGET);
+    let program = said.as_deref().and_then(main_pid).and_then(ProcessHandle::open);
+    let program = program.ok_or_else(|| io::Error::other("systemd did not name its program"))?;
     // systemd holds the unit now, since the second one names it.
     let said = tools::run_output(busctl, &POWER_OFF_COMMANDS, TOOL_BUDGET);
     match said.filter(|said| !said.trim().is_empty()) {
-        Some(said) if no_command(&said) => Ok(names),
+        Some(said) if no_command(&said) => Ok(Held { names, program }),
         Some(_) => Err(io::Error::other("systemd-poweroff.service runs a command")),
         None => Err(io::Error::other("systemd did not say what systemd-poweroff.service runs")),
     }
+}
+
+/// The path on the message bus of `unit`, one of ours: its name has no byte to
+/// escape but these two.
+fn object(unit: &str) -> String {
+    format!("{OBJECT}/unit/{}", unit.replace('-', "_2d").replace('.', "_2e"))
+}
+
+/// The number of a unit's main process in `busctl`'s answer, with its type
+/// before it. systemd says 0 for a unit with no process.
+fn main_pid(said: &str) -> Option<u32> {
+    said.trim().strip_prefix("u ")?.parse().ok().filter(|pid| *pid != 0)
+}
+
+/// Tell the first unit's program that the next power-off is the entry's.
+/// `false` when it did not get that: the kexec would not come.
+pub fn arm(held: &Held) -> bool {
+    held.program.signal(rustix::process::Signal::USR1)
 }
 
 /// The arguments of `busctl` for the commands of `systemd-poweroff.service`,
@@ -315,17 +356,19 @@ pub fn powers_off(jobs: &str) -> bool {
 pub enum Stopped {
     /// Let the network functions go: the second unit then runs.
     LetGo,
-    /// Power off at once: a kernel is loaded and no power-off is under way.
+    /// Power off at once: a kernel is loaded and the entry's power-off is not
+    /// under way.
     PowerOff,
     /// End as failed: with nothing loaded, a kexec would be a plain restart.
     Fail,
 }
 
-/// What a stop of the first unit means, from systemd's `jobs` ([`LIST_JOBS`];
-/// `None` when it did not answer) and whether a kernel is `loaded`; one that
-/// does not read counts as loaded, but is never entered.
-pub fn stopped(jobs: Option<&str>, loaded: &io::Result<bool>) -> Stopped {
-    match (jobs.is_some_and(powers_off), loaded) {
+/// What a stop of the first unit means, from whether `activate` announced its
+/// power-off (`armed`, [`arm`]), systemd's `jobs` ([`LIST_JOBS`]; `None` when
+/// it did not answer) and whether a kernel is `loaded`; one that does not read
+/// counts as loaded, but is never entered.
+pub fn stopped(armed: bool, jobs: Option<&str>, loaded: &io::Result<bool>) -> Stopped {
+    match (armed && jobs.is_some_and(powers_off), loaded) {
         (true, Ok(true)) => Stopped::LetGo,
         (true, Err(_)) | (_, Ok(false)) => Stopped::Fail,
         (false, Ok(true) | Err(_)) => Stopped::PowerOff,
@@ -368,13 +411,15 @@ fn report_in(socket: &std::ffi::OsStr) -> io::Result<()> {
 /// number and `systemctl` the tool `activate` found. It never gets `busctl`,
 /// since the message bus may stop before it does.
 pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGPIPE, SIGTERM};
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGPIPE, SIGTERM, SIGUSR1};
     // systemd counts an end by one of these four as a good one.
     for signal in [SIGHUP, SIGINT, SIGPIPE] {
         crate::ignore(signal)?;
     }
     let term = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(SIGTERM, Arc::clone(&term))?;
+    let armed = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(SIGUSR1, Arc::clone(&armed))?;
     let entry = entry.parse().ok().and_then(ProcessHandle::open);
     let entry = entry.ok_or_else(|| io::Error::other("the entry has ended"))?;
     let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
@@ -387,7 +432,7 @@ pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
         }
     }
     let jobs = tools::run_output(systemctl, &LIST_JOBS, TOOL_BUDGET);
-    match stopped(jobs.as_deref(), &loaded()) {
+    match stopped(armed.load(Ordering::SeqCst), jobs.as_deref(), &loaded()) {
         Stopped::LetGo => {
             quiet(systemctl, Path::new(manager::SOCKET))?;
             netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)

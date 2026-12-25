@@ -70,6 +70,9 @@ impl Machine for Fake {
         self.unit_looks += 1;
         self.let_go_from.is_none_or(|from| look < from)
     }
+    fn arm_restart(&mut self) -> bool {
+        self.act("arm").is_ok()
+    }
     fn ask_power_off(&mut self) -> Outcome {
         self.acts.push("reboot");
         self.reboot.unwrap_or(Outcome::Done)
@@ -82,8 +85,10 @@ impl Machine for Fake {
     }
 }
 
-const ORDER: [&str; 11] =
-    ["hold", "guard", "kill", "alive", "held", "load", "zero", "kill", "alive", "held", "reboot"];
+const ORDER: [&str; 12] = [
+    "hold", "guard", "kill", "alive", "held", "load", "zero", "kill", "alive", "held", "arm",
+    "reboot",
+];
 
 /// The acts of an end that stops at its first look at the guard.
 const STOPPED_BEFORE: [&str; 6] = ["hold", "guard", "kill", "alive", "zero", "unload"];
@@ -94,7 +99,7 @@ fn the_guard_reports_in_first_and_the_shells_die_before_the_load_and_the_reboot(
     assert_eq!(finish(&mut fake), Ended::Handed);
     assert_eq!(fake.acts, ORDER);
     let last_kill = fake.acts.iter().rposition(|act| *act == "kill");
-    let last = fake.acts.len() - 4;
+    let last = fake.acts.len() - 5;
     assert_eq!(
         last_kill,
         Some(last),
@@ -119,9 +124,9 @@ fn a_live_guard_goes_on() {
     assert_eq!(next("alive"), Some("held"));
     assert_eq!(next("held"), Some("load"), "the first looks come right before the load");
     assert_eq!(
-        fake.acts.get(fake.acts.len() - 3),
+        fake.acts.get(fake.acts.len() - 4),
         Some(&"alive"),
-        "the last right before the reboot"
+        "the last right before the unit is told and the reboot"
     );
     assert_eq!((fake.looks, fake.unit_looks), (2, 2));
 }
@@ -152,7 +157,7 @@ fn a_guard_gone_after_the_load_powers_off_and_unloads_first() {
     assert_eq!(why.id, "end");
     assert!(why.text.contains("the guard ended or was stopped before the restart"), "{}", why.text);
     assert!(!why.text.contains("the volume is closed"), "{}", why.text);
-    let mut acts = ORDER[..ORDER.len() - 2].to_vec();
+    let mut acts = ORDER[..ORDER.len() - 3].to_vec();
     acts.extend(["alive", "unload"]);
     assert_eq!(fake.acts, acts);
     assert!(!fake.loaded);
@@ -179,6 +184,14 @@ fn units_systemd_does_not_hold_stop_the_end() {
     let Ended::PowerOff(why) = ended else { panic!("a power-off: {ended:?}") };
     assert!(why.text.contains("let the restart go before it"), "{}", why.text);
     assert!(fake.acts.ends_with(&["alive", "held", "alive"]), "{:?}", fake.acts);
+    assert!(!fake.acts.contains(&"reboot"));
+    // A unit that is told nothing would take the power-off for somebody
+    // else's: told after the load only, and no power-off asked for without it.
+    let mut fake = Fake { fail: vec!["arm"], ..Fake::default() };
+    let ended = finish(&mut fake);
+    let Ended::PowerOff(why) = ended else { panic!("a power-off: {ended:?}") };
+    assert!(why.text.contains("the restart's unit was gone"), "{}", why.text);
+    assert!(fake.acts.ends_with(&["held", "arm", "alive"]), "{:?}", fake.acts);
     assert!(!fake.acts.contains(&"reboot"));
 }
 
@@ -253,7 +266,7 @@ fn ways_out_after_the_load() -> Vec<(&'static str, Fake, &'static [&'static str]
         (
             "logind refused",
             Fake { reboot: Some(Outcome::Refused), ..Fake::default() },
-            &["held", "reboot", "alive"],
+            &["arm", "reboot", "alive"],
         ),
     ]
 }
