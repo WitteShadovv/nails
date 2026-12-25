@@ -96,6 +96,22 @@ fn settings_that_do_not_open_refuse() {
 }
 
 #[test]
+fn settings_that_are_a_fifo_refuse_without_waiting() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("etc/nails")).expect("the folder");
+    let (at, mode) = (dir.path().join(SETTINGS), rustix::fs::Mode::from_raw_mode(0o600));
+    rustix::fs::mknodat(rustix::fs::CWD, &at, rustix::fs::FileType::Fifo, mode, 0).expect("a FIFO");
+    let root = nails_enter::kernel::open_root(dir.path()).expect("the root");
+    // An open that blocks would hang the test: it is waited for elsewhere.
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        done.send(settings(rustix::fd::AsFd::as_fd(&root)).map_err(|refusal| refusal.id))
+    });
+    let answer = answer.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(answer, Ok(Err("settings-unreadable")));
+}
+
+#[test]
 fn a_volume_at_a_place_of_the_systems_own_is_not_set_up() {
     for place in ["/home", "/home/alice", "/opt", "/usr/local", "/srv", "/var/lib", "/boot/efi"] {
         let refusal = own_place(Path::new(place)).expect_err(place);

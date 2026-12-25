@@ -140,17 +140,21 @@ pub fn init_beside(origin: &Path) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-/// The text of the volume's settings file; empty when it has none.
+/// The text of the volume's settings file; empty when it has none. Opened with
+/// O_NONBLOCK and only a regular file read: a FIFO there would block for good.
 pub fn settings(root: BorrowedFd<'_>) -> Result<String, Refusal> {
     let unreadable = |e: io::Error| {
         Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
     };
-    let file = match open_in(root, SETTINGS, OFlags::RDONLY) {
+    let mut file = match open_in(root, SETTINGS, OFlags::RDONLY | OFlags::NONBLOCK) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
-        file => file.map_err(unreadable)?,
+        file => File::from(file.map_err(unreadable)?),
     };
+    if !file.metadata().map_err(unreadable)?.is_file() {
+        return Err(unreadable(io::Error::other("they are no regular file")));
+    }
     let mut text = String::new();
-    File::from(file).read_to_string(&mut text).map_err(unreadable)?;
+    file.read_to_string(&mut text).map_err(unreadable)?;
     Ok(text)
 }
 
