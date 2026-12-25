@@ -115,6 +115,11 @@ impl End {
         !self.asked && self.ran.is_none()
     }
 
+    /// Whether the power-off began.
+    pub(crate) fn passed(&self) -> bool {
+        self.ran.as_ref().is_some_and(Ran::passed)
+    }
+
     /// The question before the power-off.
     pub(crate) fn question() -> Question {
         Question {

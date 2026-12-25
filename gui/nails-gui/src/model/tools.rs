@@ -14,7 +14,7 @@
 
 use nails_api::protocol::{MAX_LINE_BYTES, Op, PROTOCOL_VERSION, Request, validate};
 
-use super::{CheckView, Effect, Group, Model, Page, Rest, View};
+use super::{CheckView, Effect, Group, Model, Page, Rest, Stage, View};
 use crate::client::Answer;
 use crate::text;
 use crate::worker::{Ask, Kind};
@@ -273,7 +273,11 @@ impl Model {
     /// Back from a tool to the main page, whose status a hidden session asks
     /// for again.
     pub fn back(&mut self) -> Option<Ask> {
-        if self.question.is_some() || self.running.is_some() || self.kexec_in_flight {
+        if matches!(self.stage, Stage::Ended(_))
+            || self.question.is_some()
+            || self.running.is_some()
+            || self.kexec_in_flight
+        {
             return None;
         }
         if let Some(Tool::Verify(verify)) = &mut self.tool
@@ -281,7 +285,13 @@ impl Model {
         {
             return None;
         }
-        if matches!(&self.tool, Some(Tool::SessionEnd(end)) if !end.offers()) {
+        // This computer goes down: no other page has anything to ask.
+        let goes_down = match &self.tool {
+            Some(Tool::SessionEnd(end)) => !end.offers(),
+            Some(Tool::Kexec(entry)) => entry.handed(),
+            _ => false,
+        };
+        if goes_down {
             return None;
         }
         self.tool.take()?;
@@ -346,7 +356,7 @@ impl Model {
         self.tool_action(label)
     }
 
-    fn context(&self) -> Context {
+    pub(super) fn context(&self) -> Context {
         Context {
             hidden: self.in_kexec_session,
             running: self.running,

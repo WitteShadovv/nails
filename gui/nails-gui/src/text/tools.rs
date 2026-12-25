@@ -270,6 +270,17 @@ pub fn list_all(engine: Option<&Path>, command: &str) -> String {
         launch::sudo_line(engine, command)
     )
 }
+/// The helper went after a yes, and nobody can say how far that came.
+pub const KEXEC_CUT_OFF: &str = "Wait a Moment";
+/// The yes was to the entry.
+pub const KEXEC_CUT_OFF_ENTERING: &str = "The window lost its connection to NAILS after your \
+     yes, so this system is shutting down now or the entry stopped and it stays on.";
+/// What to do about it, and when.
+pub const KEXEC_CUT_OFF_STILL_HERE: &str = "If this page is still here after five minutes, \
+     hold the power button until the computer is off.";
+/// The yes was to the unload.
+pub const KEXEC_CUT_OFF_CANCELLING: &str = "The window lost its connection to NAILS after your \
+     yes, so this computer is powering off now or the unload stopped and it stays on.";
 /// The word of a refusal the window does not know.
 pub const UNKNOWN_REFUSAL: &str = "Unknown refusal";
 /// The word of a refusal.

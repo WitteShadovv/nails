@@ -185,6 +185,25 @@ fn a_helper_that_goes_during_the_end_fires_the_emergency() {
 }
 
 #[test]
+fn a_helper_that_goes_once_the_end_began_is_the_power_off() {
+    let mut model = session();
+    open(&mut model, ToolKind::SessionEnd);
+    model.action();
+    model.answer(true);
+    model.apply(Update::Running(Kind::SessionEnd));
+    model.apply(answered(
+        Kind::SessionEnd,
+        ended("session_end", Some(0), &[]),
+    ));
+    model.apply(Update::Ended(Failure::Lost { in_flight: false }));
+    let page = model.page();
+    assert_eq!(page.heading, text::SESSION_ENDED);
+    assert_eq!(page.note, text::SESSION_ENDED_WHAT);
+    assert!(page.emergency && !page.back && page.action.is_none());
+    assert!(!model.take_fail_closed());
+}
+
+#[test]
 fn the_emergency_page_powers_off_at_once_without_a_question() {
     let mut model = session();
     open(&mut model, ToolKind::SessionEmergency);

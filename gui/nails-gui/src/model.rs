@@ -235,6 +235,8 @@ pub struct Model {
     pub(crate) kexec_offered: bool,
     emergency_fired: bool,
     helper_gone: bool,
+    /// What ran when the helper went.
+    cut_off: Option<Kind>,
     in_kexec_session: bool,
     session_status: Option<tools::session::Ran>,
     fail_closed: bool,
@@ -263,6 +265,7 @@ impl Model {
             kexec_offered: false,
             emergency_fired: false,
             helper_gone: false,
+            cut_off: None,
             in_kexec_session: false,
             session_status: None,
             fail_closed: false,
@@ -349,7 +352,7 @@ impl Model {
                 if self.running == Some(Kind::SessionEnd) {
                     self.fail_closed = true;
                 }
-                self.running = None;
+                self.cut_off = self.running.take();
                 self.kexec_in_flight = false;
                 self.helper_gone = true;
                 self.close_question();
@@ -492,7 +495,9 @@ impl Model {
             Stage::WaitingForPassword => {
                 busy_page(text::WAITING_FOR_PASSWORD, text::WAITING_FOR_PASSWORD_WHY)
             }
-            Stage::Ended(failure) => self.failure_page(failure),
+            Stage::Ended(failure) => self
+                .going_down_page(failure)
+                .unwrap_or_else(|| self.failure_page(failure)),
             Stage::Connected => self.tool_page().unwrap_or_else(|| self.session_page()),
         };
         if let Some(notice) = &self.notice {

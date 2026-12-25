@@ -320,6 +320,9 @@ shuts this system down and starts the volume's system.
   confirmed**).
 - After a yes the page shows **Shutting down**. This system shuts down and the volume's system
   starts.
+- The shutdown can end the window's connection before the answer came. The page then shows
+  **Wait a Moment**, because the window cannot know whether the entry goes on or stopped. If
+  that page is still there after five minutes, hold the power button until the computer is off.
 - **Last Entry** shows what `nails status` says, which is the last entry from the entry journal
   and whether a kernel is loaded. When the last start did not finish, the page says to enter with
   the release it names or to check the volume's system first. The checks say so too. The window

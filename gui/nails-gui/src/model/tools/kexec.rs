@@ -130,9 +130,12 @@ impl KexecEntry {
     /// Whether the status is read again after a run: not once the entry
     /// handed over, nor when the page says to switch off.
     pub(crate) fn reads_status_again(&self) -> bool {
-        let handed =
-            matches!(&self.outcome, Some(Outcome::Ended(code)) if kexec_lines::passed(*code));
-        !handed && !kexec_lines::switch_off(&self.lines)
+        !self.handed() && !kexec_lines::switch_off(&self.lines)
+    }
+
+    /// Whether the entry handed over: this system shuts down.
+    pub(crate) fn handed(&self) -> bool {
+        matches!(&self.outcome, Some(Outcome::Ended(code)) if kexec_lines::passed(*code))
     }
 
     /// Whether `status` said a kernel is loaded.
@@ -254,8 +257,8 @@ impl KexecEntry {
             Some(Kind::KexecStatus) => Some(text::KEXEC_READING_STATUS.to_string()),
             _ => None,
         };
-        let handed =
-            matches!(&self.outcome, Some(Outcome::Ended(code)) if kexec_lines::passed(*code));
+        // This system shuts down: there is nothing to go back to.
+        page.back = !self.handed();
         // The keys may be in memory, or a power-off did not happen: switching
         // off by hand is the one instruction, and nothing else is offered.
         let switch_off = kexec_lines::switch_off(&self.lines);
@@ -265,7 +268,7 @@ impl KexecEntry {
             page.urgent = true;
         }
         // Never in a hidden session, by either reading: fail closed.
-        if !cx.hidden && !handed && !switch_off {
+        if !cx.hidden && !self.handed() && !switch_off {
             // A kernel left loaded refuses every entry until it is unloaded.
             page.action = Some(if self.offers_cancel() {
                 text::KEXEC_CANCEL
@@ -291,6 +294,39 @@ impl KexecEntry {
             page.groups.insert(0, group);
         }
         page
+    }
+
+    /// The page once the helper went while `ran` ran: this computer goes down
+    /// as asked, or nobody can say whether it does. `None` where nothing was
+    /// answered with yes.
+    pub(crate) fn cut_off_page(&self, ran: Option<Kind>, cx: &Context) -> Option<Page> {
+        let mut page = self.page(cx);
+        if self.handed() || kexec_lines::switch_off(&self.lines) {
+            return Some(page);
+        }
+        // What `status` said is of the entry before this one.
+        page.groups
+            .retain(|group| group.title != text::GROUP_KEXEC_STATUS);
+        let (what, then, groups) = match ran {
+            Some(Kind::Apply) => (
+                text::KEXEC_CUT_OFF_ENTERING,
+                text::KEXEC_CUT_OFF_STILL_HERE,
+                page.groups,
+            ),
+            // The lines are those of the run before it.
+            Some(Kind::KexecCancel) => (
+                text::KEXEC_CUT_OFF_CANCELLING,
+                text::POWER_BUTTON_IF_STILL_ON,
+                Vec::new(),
+            ),
+            _ => return None,
+        };
+        Some(Page {
+            heading: text::KEXEC_CUT_OFF.to_string(),
+            fix: then.to_string(),
+            groups,
+            ..tool_page(ToolKind::Kexec, what)
+        })
     }
 
     /// The last entry and what is loaded, as `status` said it.
