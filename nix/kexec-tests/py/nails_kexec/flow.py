@@ -71,6 +71,7 @@ a guard that does not leave at that SIGTERM holds the scope's stop for 90 s.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -102,7 +103,7 @@ from . import (
     usbguard,
     verdict,
 )
-from .console import after_power_off, unspliced
+from .console import LAST_WAIT, after_power_off, unspliced
 from .layout import load as load_layout
 from .limit import BOOT, Limit, LimitPassed
 
@@ -213,10 +214,13 @@ GUARD_OFF = 50
 #: down, and any value but -1 must refuse the entry.
 LOAD_LIMIT = 2
 #: What ``activate`` says of the decoy's serial console, and what the serial
-#: line may not show once the shutdown is released: the start of a kernel
-#: whose console it is, and a word of nails-init's.
+#: line may not show once the shutdown is held: the start of a kernel whose
+#: console it is, and a word of nails-init's.
 SERIAL_DROPPED = "console=ttyS0 (a serial line, which another machine can record)"
 ON_SERIAL = re.compile(r"Linux version|nails-init")
+#: How many lines of the console a failure logs from the hold on, or past the
+#: session's start where that is what it shows.
+FROM_HOLD = 100
 #: What the console shows of the decoy kernel's panic, and the seconds the
 #: crash rows wait for it, and then for QEMU to pause at the panic's restart.
 PANIC_LINE = "Kernel panic - not syncing"
@@ -532,14 +536,21 @@ def _boot(
 
 
 def _quit(boot: Boot) -> None:
-    """End QEMU. Raises when the boot's limit has done that already."""
+    """End QEMU, and wait until the driver has read its console to the end.
+    Raises when the boot's limit has done that already."""
     try:
         boot.machine.send_monitor_command("quit")
     except Exception:  # noqa: BLE001 - QEMU may be gone already
         if boot.machine.process is not None:
             boot.machine.process.terminate()
     boot.machine.wait_for_shutdown()
+    # The driver reads the console in a thread of its own, which ends with
+    # QEMU's last line. A line it has not read yet would count as missing.
+    reader = boot.machine.serial_thread
+    reader.join(LAST_WAIT)
     boot.limit.end()
+    if reader.is_alive():
+        raise FlowError(f"QEMU's console had no end {LAST_WAIT:.0f} s after QEMU's")
 
 
 def _hidden_bytes(layout: Any) -> int:
@@ -1344,9 +1355,7 @@ def _run(
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
         failures += nvme.judge(after)
-    released = unspliced(machine.get_console_log()).rpartition(RELEASED)[2]
-    if shown := ON_SERIAL.search(released):
-        failures.append(f"the session's start reached the serial line: {shown[0]!r}")
+    failures += _from_the_hold(unspliced(machine.get_console_log()), log, said)
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
     failures += _guard_time(boot, log, said)
@@ -2105,6 +2114,32 @@ def _crash_row(
     verdict.report(judged, log)
     failures += [f"the {name} row's oracle: finding: {f}" for f in judged.findings]
     failures += [f"the {name} row's oracle: error: {e}" for e in judged.errors]
+    return failures
+
+
+def _from_the_hold(console: str, log: Callable[[str], None], said: str) -> list[str]:
+    """The failures of what the entry's ``console`` shows from the hold on: the
+    decoy must say that it took the release, and the session's start may not
+    follow. The decoy's own start stands before the hold, so a missing mark is
+    never taken for the session's. A failure logs those lines, a line that
+    repeats once with its count."""
+    _, held, after = console.partition(HOLD)
+    if not held:
+        return [f"the entry's console shows no {HOLD!r}, so nothing to judge after it"]
+    failures = []
+    if RELEASED not in after:
+        failures.append(
+            f"the decoy did not take the release: no {RELEASED!r} after its hold"
+        )
+    if shown := ON_SERIAL.search(after):
+        failures.append(f"the session's start reached the serial line: {shown[0]!r}")
+    if failures:
+        same = itertools.groupby((HOLD + after).split("\n"))
+        lines = [(line, len(list(run))) for line, run in same]
+        first = next((i for i, (x, _) in enumerate(lines) if ON_SERIAL.search(x)), 0)
+        for line, times in lines[: first + FROM_HOLD]:
+            count = f" ({times} times)" if times > 1 else ""
+            log(f"{said} the entry's console: {line}{count}")
     return failures
 
 

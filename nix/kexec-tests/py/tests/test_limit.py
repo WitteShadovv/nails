@@ -20,6 +20,8 @@ class Process:
     def kill(self) -> None:
         self.gone.set()
 
+    terminate = kill
+
 
 class Machine:
     """The driver's machine with a guest that never answers."""
@@ -27,6 +29,11 @@ class Machine:
     def __init__(self) -> None:
         self.process: Process | None = Process()
         self.lines: list[str] = []
+        self.serial_thread = threading.Thread(target=self.read)
+        self.serial_thread.start()
+
+    def read(self) -> None:
+        """The driver's reader of the console, which has nothing to read."""
 
     def log(self, line: str) -> None:
         self.lines.append(line)
@@ -182,3 +189,31 @@ class RowsTest(unittest.TestCase):
             threading.Event().wait(0.02)
         with self.assertRaisesRegex(limit.LimitPassed, "the guest was running"):
             flow._quit(boot)
+
+
+class QuitTest(unittest.TestCase):
+    def test_the_console_is_read_to_its_end(self) -> None:
+        class Late(Machine):
+            def read(self) -> None:
+                threading.Event().wait(0.3)
+                self.lines.append("QEMU's last line")
+
+        machine = Late()
+        flow._quit(mock.Mock(machine=machine))
+        self.assertEqual(machine.lines, ["QEMU's last line"])
+
+    def test_a_console_without_an_end_is_no_whole_one(self) -> None:
+        more = threading.Event()
+
+        class Stuck(Machine):
+            def read(self) -> None:
+                more.wait(20)
+
+        boot = mock.Mock(machine=Stuck())
+        with (
+            mock.patch.object(flow, "LAST_WAIT", 0.1),
+            self.assertRaisesRegex(flow.FlowError, "console had no end"),
+        ):
+            flow._quit(boot)
+        boot.limit.end.assert_called_once_with()
+        more.set()

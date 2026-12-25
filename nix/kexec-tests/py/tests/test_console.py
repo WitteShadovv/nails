@@ -138,8 +138,10 @@ class AfterPowerOffTest(NoSleep):
     def test_a_console_without_the_kernels_last_word_is_read_in_the_end(self) -> None:
         text = console.after_power_off(LateMachine("a\nnails-init: stop 23\n", 3))
         self.assertEqual(fence.stop_of(text), "23")
-        text = console.after_power_off(LateMachine(W10, 1000))
-        self.assertIsNone(fence.stop_of(text))
+        late = LateMachine(W10, 1000)
+        with mock.patch.object(late, "log") as log:
+            self.assertIsNone(fence.stop_of(console.after_power_off(late)))
+        self.assertIn("no last word of the kernel", log.call_args.args[0])
 
 
 class StopTest(NoSleep):
