@@ -1060,6 +1060,14 @@ kind = "kexec-cell"
 proof = ["kexec-fence-e19"]
 
 [[claim]]
+id = "kx-partition-table-read-again"
+doc = "docs/kexec-preview.md"
+anchor = "So when the disk named shows no partition, `unfence` asks the kernel to read the table again."
+kind = "rust-test"
+proof = ["nails-kexec/src/media_tests.rs::a_disk_that_shows_no_partition_has_its_table_read_again", "nails-kexec/src/media_tests.rs::a_disk_whose_partitions_show_or_that_stays_closed_is_not_read_again", "nails-kexec/src/media_tests.rs::the_kernel_is_asked_nothing_of_a_node_that_is_not_the_disk_named"]
+note = "Cell E19 shows it with a real partition table and compares the disk's bytes."
+
+[[claim]]
 id = "kx-init-link-taken"
 doc = "docs/kexec-preview.md"
 anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link or the running program itself"

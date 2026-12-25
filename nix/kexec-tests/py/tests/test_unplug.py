@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -105,6 +107,83 @@ class Guest(Machine):
         return 1, REFUSED
 
 
+class Hard(Machine):
+    """A session with the partitioned disk ``sda``, whose file is ``image``.
+    ``early`` shows its partition before the unfence, ``hidden`` not even
+    after it, and ``writes`` has the unfence write to the disk."""
+
+    def __init__(self, image: Path, case: str) -> None:
+        super().__init__(STICK)
+        self.image = image
+        self.case = case
+
+    def succeed(self, command: str) -> str:
+        return "0\n" if command.endswith("/removable") else ""
+
+    def wait_until_succeeds(self, command: str, timeout: int) -> None:
+        pass
+
+    def write(self) -> None:
+        with self.image.open("r+b") as disk:
+            disk.seek(unplug.TABLE_START * 512)
+            disk.write(bytes(4096))
+
+    def execute(self, command: str) -> tuple[int, str]:
+        if command.startswith("test -e /sys/block"):
+            return int(self.case != "early"), ""
+        if " unfence " in command:
+            if self.case == "writes":
+                self.write()
+            return 0, ""
+        if command.startswith("test -b"):
+            return (1, "") if self.case == "hidden" else (0, "kexec-partition")
+        if command == unplug.product_write("sda1"):
+            if self.case != "elsewhere":
+                self.write()
+            return 0, "rc=0\n"
+        return 0, f"media {DISK} fenced {unplug.TABLE_BYTES} -\n"
+
+
+class PartitionedTest(unittest.TestCase):
+    def failures(self, case: str) -> list[str]:
+        found: list[str] = []
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {"TMPDIR": tmp}),
+            mock.patch.multiple(
+                unplug,
+                ask=mock.DEFAULT,
+                shown=mock.Mock(return_value="sda"),
+                identity=mock.Mock(return_value=DISK),
+            ),
+        ):
+            guest = Hard(Path(tmp, "kexec-unplug-table.img"), case)
+            unplug.partitioned(guest, mock.Mock(), found.append)
+        return found
+
+    def test_each_wrong_answer_of_the_partitioned_disk_fails(self) -> None:
+        self.assertEqual(self.failures("sound"), [])
+        for case, words in (
+            ("early", "shows before the unfence"),
+            ("hidden", "does not open"),
+            ("writes", "wrote to the disk"),
+            ("elsewhere", "does not reach the disk's file"),
+        ):
+            with self.subTest(case=case):
+                [failure] = self.failures(case)
+                self.assertIn(words, failure)
+
+    def test_the_table_holds_one_partition_that_starts_with_the_mark(self) -> None:
+        image = unplug.partitioned_image()
+        self.assertEqual(image[510:512], b"\x55\xaa")
+        kind, start, sectors = struct.unpack("<4xB3xII", image[446:462])
+        self.assertEqual((kind, start), (0x83, unplug.TABLE_START))
+        self.assertEqual((start + sectors) * 512, unplug.TABLE_BYTES)
+        self.assertEqual(image[462:510], bytes(48))
+        self.assertTrue(image[start * 512 :].startswith(unplug.TABLE_MARK))
+        self.assertLess(len(image), unplug.TABLE_BYTES)
+
+
 class StepsTest(unittest.TestCase):
     """The steps that wait for a disk to leave the list."""
 
@@ -118,6 +197,7 @@ class StepsTest(unittest.TestCase):
             stick=mock.Mock(return_value="sda"),
             opened=mock.Mock(return_value=DISK),
             identity=mock.Mock(return_value="8:0:9"),
+            partitioned=mock.DEFAULT,
             loop_comes_and_goes=mock.DEFAULT,
         ):
             if step == "closed":
