@@ -123,3 +123,25 @@ fn a_volume_at_a_place_of_the_systems_own_is_not_set_up() {
     }
     assert!(own_place(Path::new("/home/alice/data")).is_ok(), "a folder made for it");
 }
+
+/// Real mounts in a user and mount namespace (the kernel lane).
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    #[test]
+    fn a_volume_mounted_read_only_is_not_set_up() {
+        let _ = Rerun::new(nails_core::test_path!(a_volume_mounted_read_only_is_not_set_up))
+            .in_user_mount_ns()
+            .run(|| {
+                let volume = ScratchTmpfs::new("");
+                writable(volume.path()).expect("writable");
+                let flags = nix::mount::MsFlags::MS_REMOUNT | nix::mount::MsFlags::MS_RDONLY;
+                nix::mount::mount(None::<&str>, volume.path(), None::<&str>, flags, None::<&str>)
+                    .expect("remount the volume read-only");
+                let refused = writable(volume.path()).expect_err("read-only");
+                assert_eq!(refused.id, "init-write");
+                assert!(refused.text.contains("remount,rw"), "{refused}");
+            });
+    }
+}
