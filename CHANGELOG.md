@@ -41,6 +41,8 @@ of this changelog for that version becomes the release notes word for word, and
   off after the decoy had shut down, and nothing said why.
 - nails-init waits its full time for the volume's disk when another disk of the same size is there.
   Before, it stopped at once (stop 21) and a volume on USB could come too late.
+- A session no longer powers off at its start when a disk shows up a moment after the others. The
+  fence denies such a disk like every other one.
 
 ## [0.4.0-rc.1]
 
