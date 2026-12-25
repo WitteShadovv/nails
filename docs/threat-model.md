@@ -139,6 +139,7 @@ restart. There is no override. A refusal prints its identifier, and
 **The decoy's own records up to the kexec.** These are refused:
 
 - a journal, syslog or audit log on a disk, or process accounting
+- a program that saves the disks' counters with the time, such as sysstat
 - a program that records the terminal
 - an armed crash kernel, a crash reporter or a crash store that cannot be muted
 - a locate database run

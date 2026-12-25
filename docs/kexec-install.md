@@ -226,6 +226,8 @@ unlock the volume. Change them, restart and unlock only after that.
 - There is no syslog daemon and none of its sockets (`log-syslog`).
 - There is no audit daemon (`log-audit`).
 - There is no process accounting and no atop daemon (`log-accounting`).
+- No program saves the disks' counters with the time (`log-accounting`). sysstat does, and
+  a default Ubuntu has it on.
 - There is no tuned that writes its own log file (`decoy-persistence`).
 - Nothing records the terminal (`terminal-recorded`). That means no sudo I/O logging
   (`log_input`, `log_output`) and no `script`, tlog or other recorder. NAILS asks this
@@ -307,6 +309,7 @@ Leave these off:
 - `security.auditd`
 - `services.tuned`
 - `services.locate`
+- `services.sysstat`
 - `boot.resumeDevice`
 
 To turn a running auditd off, set `security.auditd.enable = false`, run
@@ -453,9 +456,10 @@ What it does:
 python3-gi keeps unattended-upgrades' shutdown helper from writing two lines to its log
 each time it starts.
 
-If you added a syslog daemon, auditd, plocate or a crash reporter, turn those off too. The
-table in [kexec-refusals.md](kexec-refusals.md#debian-13) lists each case. Use the distribution's
-generic kernel, because cloud kernels build the NVMe driver in (`kernel-storage`).
+If you added a syslog daemon, auditd, plocate, sysstat or a crash reporter, turn those off
+too. The table in [kexec-refusals.md](kexec-refusals.md#debian-13) lists each case. Use the
+distribution's generic kernel, because cloud kernels build the NVMe driver in
+(`kernel-storage`).
 Restart and [open the volume](#opening-the-volume-on-the-decoy). Then run:
 
 ```bash
@@ -477,12 +481,14 @@ sudo systemctl mask --now syslog.socket rsyslog.service
 sudo systemctl disable --now apport.service
 sudo systemctl mask apport-coredump-hook@.service
 sudo systemctl disable --now kdump-tools
-sudo apt purge -y plocate
+sudo apt purge -y plocate sysstat
+sudo rm -rf /var/log/sysstat
 ```
 
 It turns off rsyslog, the crash reporter apport and the kernel's crash dumps, and it removes
-plocate. Not every release has all of them. An error about a unit that does not exist is
-fine.
+plocate and sysstat. sysstat saves the disks' counters every ten minutes, and its old
+records can show each time the volume was open. Not every release has all of these
+programs. An error about a unit that does not exist is fine.
 
 The Debian block turns off Ubuntu's swap file `/swap.img` too. Leave out its last two lines
 if there is no `/etc/initramfs-tools`.
@@ -607,7 +613,7 @@ sudo rm -rf /var/log/journal
 ```
 
 Turn off any swap on a disk with `sudo swapoff -a` and `sudo systemctl mask swap.target`.
-Turn off any syslog daemon, auditd or plocate you added
+Turn off any syslog daemon, auditd, plocate or sysstat you added
 ([kexec-refusals.md](kexec-refusals.md#arch)). Restart and
 [open the volume](#opening-the-volume-on-the-decoy). Do not upgrade the kernel between the
 restart and the clone, because the copy needs the running kernel's modules. Then run:
