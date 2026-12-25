@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::log_sockets::socket_inode;
 use std::os::unix::fs::symlink;
 
 const VOLUME: DevNum = DevNum { major: 253, minor: 3 };
@@ -47,13 +48,13 @@ sk               Eth Pid        Groups   Rmem     Wmem     Dump  Locks    Drops 
 
 #[test]
 fn the_log_sockets_are_read_by_path_and_the_audit_ones_by_protocol() {
-    let found = inputs(UNIX, NETLINK);
+    let found = inputs(UNIX, NETLINK, None);
     let unix: Vec<(u64, &str)> = found.unix.iter().map(|(i, p)| (*i, p.as_str())).collect();
     assert_eq!(
         unix,
         [(101, JOURNAL_SOCKET), (102, "/run/systemd/journal/dev-log"), (103, SYSLOG_SOCKET)]
     );
-    assert_eq!(found.audit.into_iter().collect::<Vec<_>>(), [202]);
+    assert_eq!(found.audit.into_iter().collect::<Vec<_>>(), [(202, false)]);
     assert_eq!(socket_inode("socket:[42]"), Some(42));
     assert_eq!(socket_inode("pipe:[42]"), None);
 }
@@ -83,7 +84,7 @@ fn fdinfo_gives_the_flags_the_mount_and_each_mark() {
 
 #[test]
 fn a_persistent_journal_refuses_and_one_in_ram_does_not() {
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let on_disk = proc_with(
         300,
         "systemd-journald",
@@ -111,7 +112,7 @@ fn a_persistent_journal_refuses_and_one_in_ram_does_not() {
 
 #[test]
 fn a_file_on_a_mount_not_in_the_table_counts_as_on_a_disk() {
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let journald = proc_with(
         300,
         "systemd-journald",
@@ -122,7 +123,7 @@ fn a_file_on_a_mount_not_in_the_table_counts_as_on_a_disk() {
 
 #[test]
 fn systemd_holding_the_journal_sockets_passes_and_the_syslog_listener_refuses() {
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let systemd = proc_with(
         1,
         "systemd",
@@ -140,7 +141,7 @@ fn systemd_holding_the_journal_sockets_passes_and_the_syslog_listener_refuses() 
 
 #[test]
 fn a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal() {
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let rsyslog = proc_with(400, "rsyslogd", vec![fd("socket:[102]", 0o2, None)]);
     assert_eq!(ids(&judge_logs(&[rsyslog], &inputs)), ["log-syslog"]);
     let imjournal = proc_with(
@@ -165,7 +166,7 @@ fn a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal() {
 
 #[test]
 fn an_audit_reader_that_writes_to_a_disk_refuses() {
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let auditd = proc_with(
         612,
         "auditd",
@@ -176,6 +177,57 @@ fn an_audit_reader_that_writes_to_a_disk_refuses() {
     let sender =
         proc_with(700, "sshd", vec![fd("socket:[202]", 0o2, None), fd("/dev/null", 0o2, Some(21))]);
     assert!(judge_logs(&[sender], &inputs).is_empty());
+}
+
+/// snapd on Ubuntu 26.04 holds an audit socket to send messages of its own.
+/// No record comes to it, and it runs on every start of a default desktop.
+fn snapd() -> Process {
+    proc_with(
+        1622,
+        "snapd",
+        vec![fd("socket:[202]", 0o2, None), fd("/var/lib/snapd/state.lock", 0o102, Some(20))],
+    )
+}
+
+#[test]
+fn a_program_that_only_sends_audit_messages_is_no_reader() {
+    let refused = |netlink: &str, daemon: Option<u32>| {
+        ids(&judge_logs(&[snapd()], &inputs(UNIX, netlink, daemon)))
+    };
+    assert!(refused(NETLINK, Some(0)).is_empty());
+    assert_eq!(refused(NETLINK, None), ["log-audit"], "the kernel did not say");
+    for groups in ["00000001", "?"] {
+        let joined = NETLINK.replace("612        00000000", &format!("612        {groups}"));
+        assert_ne!(joined, NETLINK);
+        assert_eq!(refused(&joined, Some(0)), ["log-audit"], "{groups}");
+    }
+}
+
+#[test]
+fn an_audit_daemon_the_kernel_names_refuses_with_no_socket_in_sight() {
+    let inputs = inputs(UNIX, NETLINK, Some(612));
+    let unseen = judge_logs(&[snapd()], &inputs);
+    assert_eq!(ids(&unseen), ["log-audit"]);
+    assert!(unseen[0].text.contains("process 612"), "{}", unseen[0].text);
+    assert!(!unseen[0].text.contains("snapd"), "{}", unseen[0].text);
+    let idle = proc_with(612, "auditd", Vec::new());
+    let seen = judge_logs(&[idle], &inputs);
+    assert_eq!(ids(&seen), ["log-audit"]);
+    assert!(seen[0].text.contains("auditd (process 612)"), "{}", seen[0].text);
+}
+
+#[test]
+fn a_kernel_that_does_not_name_its_audit_daemon_counts_every_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut places = tripping_system(dir.path());
+    let audit = |places: &Places| {
+        ids(&check_at(places, TARGET).unwrap()).iter().filter(|id| **id == "log-audit").count()
+    };
+    assert_eq!(audit(&places), 1, "the daemon is told once");
+    places.audit_daemon = || Err(io::ErrorKind::TimedOut.into());
+    assert_eq!(audit(&places), 1);
+    places.audit_daemon = || Ok(0);
+    assert_eq!(audit(&places), 0);
 }
 
 fn watcher(pid: u32, on: On) -> Process {
@@ -456,7 +508,7 @@ fn a_place_that_cannot_be_looked_into_is_not_taken_for_empty() {
 fn every_kind_of_logger_is_read_with_its_mounts() {
     let info = "pos:\t0\nflags:\t02\nmnt_id:\t21\n";
     let mountinfo = "21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
-    let known = inputs(UNIX, NETLINK);
+    let known = inputs(UNIX, NETLINK, None);
     for (name, target) in [
         ("rsyslogd", "socket:[102]"),
         ("auditd", "socket:[202]"),
@@ -486,7 +538,14 @@ fn check_at_refuses_a_saved_state_alone() {
     let smartd = dir.path().join("smartmontools");
     std::fs::create_dir_all(&smartd).unwrap();
     std::fs::write(smartd.join("smartd.X-1.nvme.state"), "").unwrap();
-    let places = Places { proc, passwd, smartd, accounting: Vec::new(), systemctl: None };
+    let places = Places {
+        proc,
+        passwd,
+        smartd,
+        accounting: Vec::new(),
+        systemctl: None,
+        audit_daemon: || Ok(0),
+    };
     let found = check_at(&places, TARGET).unwrap();
     let smartd_log: Vec<&Refusal> = found.iter().filter(|r| r.id == "smartd-log").collect();
     assert_eq!(smartd_log.len(), 1, "{found:?}");
@@ -771,7 +830,7 @@ fn a_thread_of_an_ended_leader_is_judged_through_the_real_proc() {
 
 #[test]
 fn every_refusal_says_what_to_do() {
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let mut refused = judge_logs(
         &[
             proc_with(2, "j", vec![fd("socket:[101]", 0, None), fd("/var/j.journal", 2, Some(20))]),
@@ -896,7 +955,14 @@ fn tripping_system(dir: &Path) -> Places {
     std::fs::write(home.join(".local/share/keyrings/login.keyring"), GVFS_LUKS).unwrap();
     let passwd = dir.join("passwd");
     std::fs::write(&passwd, passwd_text(&home)).unwrap();
-    Places { proc, passwd, smartd, accounting: Vec::new(), systemctl: None }
+    Places {
+        proc,
+        passwd,
+        smartd,
+        accounting: Vec::new(),
+        systemctl: None,
+        audit_daemon: || Ok(612),
+    }
 }
 
 fn passwd_text(home: &Path) -> String {
@@ -949,7 +1015,14 @@ fn a_clean_system_passes_check_at() {
     std::fs::write(&pacct, "old").unwrap();
     let accounting = vec![pacct, dir.path().join("none/pacct")];
     let smartd = dir.path().join("none");
-    let places = Places { proc, passwd, smartd, accounting, systemctl: Some(systemctl) };
+    let places = Places {
+        proc,
+        passwd,
+        smartd,
+        accounting,
+        systemctl: Some(systemctl),
+        audit_daemon: || Ok(0),
+    };
     assert!(check_at(&places, TARGET).unwrap().is_empty());
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
 }
@@ -1142,7 +1215,7 @@ fn a_name_from_another_user_is_shown_escaped() {
     let log = format!("/var/log/{ESCAPE}.journal");
     let atop = proc_with(7, "atop", vec![fd(&log, 0o102001, Some(20))]);
     refused.extend(judge_accounting(&[atop], &[], &[]));
-    let inputs = inputs(UNIX, NETLINK);
+    let inputs = inputs(UNIX, NETLINK, None);
     let journal = fd("socket:[101]", 0o2, None);
     let reads = fd("/run/log/journal/ab/system.journal", 0o100000, Some(21));
     for (held, id) in [(journal, "log-journal"), (reads, "log-syslog")] {

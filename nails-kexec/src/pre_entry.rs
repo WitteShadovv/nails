@@ -17,8 +17,12 @@
 //!   `/dev/log` socket; or a process other than the journal reads a journal
 //!   file while it holds a file open for writing on a disk (rsyslog's
 //!   `imjournal`).
-//! - `log-audit`: a process other than the journal and systemd holds an
-//!   audit netlink socket and a file open for writing on a disk.
+//! - `log-audit`: the kernel names a process it sends its audit records to,
+//!   or a process other than the journal and systemd holds an audit netlink
+//!   socket that joined a group and a file open for writing on a disk. A
+//!   socket without a group belongs to a sender (snapd holds one): it counts
+//!   only when the kernel does not say who its daemon is
+//!   ([`nails_sys::audit`]).
 //! - `log-accounting`: BSD process accounting is on: the kernel writes a
 //!   dated record of every program that ends, `activate`'s and `cryptsetup`'s
 //!   among them, and no process holds that file. Its fact is an active unit
@@ -70,6 +74,7 @@
 //! a process that ended between the reading and the close.
 
 use crate::Refusal;
+use crate::log_sockets::{DEV_LOG, Inputs, JOURNAL_SOCKET, SYSLOG_SOCKET, inputs};
 use nails_fence::sysfs::DevNum;
 use nails_sys::decoy;
 use nails_sys::mountinfo::{self, MountEntry};
@@ -83,14 +88,6 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-/// The journal's own socket: its holder, other than systemd, is the journal.
-pub const JOURNAL_SOCKET: &str = "/run/systemd/journal/socket";
-/// The socket the journal forwards to a syslog daemon.
-pub const SYSLOG_SOCKET: &str = "/run/systemd/journal/syslog";
-/// The syslog sockets programs write to.
-pub const DEV_LOG: [&str; 2] = ["/dev/log", "/run/systemd/journal/dev-log"];
-/// `NETLINK_AUDIT`.
-pub const NETLINK_AUDIT: u32 = 9;
 /// The file systems that keep nothing past a power-off.
 pub const VOLATILE: [&str; 17] = [
     "tmpfs",
@@ -200,60 +197,6 @@ pub struct Process {
     /// For smartd, the kinds of record its build writes with no option
     /// ([`smartd_defaults`]).
     pub defaults: Vec<&'static str>,
-}
-
-/// The sockets that carry logs, by inode.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Inputs {
-    /// Unix sockets bound to a log path, with the path.
-    pub unix: BTreeMap<u64, String>,
-    /// Audit netlink sockets.
-    pub audit: BTreeSet<u64>,
-}
-
-impl Inputs {
-    /// The log paths `process` holds the sockets of.
-    fn paths(&self, process: &Process) -> BTreeSet<&str> {
-        process
-            .fds
-            .iter()
-            .filter_map(|fd| socket_inode(&fd.target))
-            .filter_map(|inode| self.unix.get(&inode).map(String::as_str))
-            .collect()
-    }
-
-    /// Whether `process` holds an audit socket.
-    fn audit(&self, process: &Process) -> bool {
-        let mut inodes = process.fds.iter().filter_map(|fd| socket_inode(&fd.target));
-        inodes.any(|inode| self.audit.contains(&inode))
-    }
-}
-
-/// The inode of a socket's link target, `socket:[<inode>]`.
-pub fn socket_inode(target: &str) -> Option<u64> {
-    target.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
-}
-
-/// The log sockets in `unix` (the text of `/proc/net/unix`) and `netlink`
-/// (of `/proc/net/netlink`).
-pub fn inputs(unix: &str, netlink: &str) -> Inputs {
-    let mut found = Inputs::default();
-    for line in unix.lines().skip(1) {
-        let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-        let (Some(inode), Some(path)) = (fields.get(6), fields.get(7)) else { continue };
-        let logs = DEV_LOG.contains(path) || [JOURNAL_SOCKET, SYSLOG_SOCKET].contains(path);
-        if let (true, Ok(inode)) = (logs, inode.parse()) {
-            found.unix.insert(inode, (*path).to_owned());
-        }
-    }
-    for line in netlink.lines().skip(1) {
-        let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-        let audit = fields.get(1).and_then(|eth| eth.parse::<u32>().ok()) == Some(NETLINK_AUDIT);
-        if let (true, Some(Ok(inode))) = (audit, fields.last().map(|i| i.parse())) {
-            found.audit.insert(inode);
-        }
-    }
-    found
 }
 
 /// The kernel's device number in `fdinfo` (`MAJOR << 20 | MINOR`), in hex.
@@ -383,8 +326,14 @@ pub fn judge_logs(processes: &[Process], inputs: &Inputs) -> Vec<Refusal> {
          and the others that `check` names",
     );
     let audit_fix = fix("stop and disable the audit daemon", "sudo rm -r /var/log/audit");
+    let mut found: Vec<_> = processes.iter().filter_map(|p| logger(p, inputs)).collect();
+    if let Some(pid) = inputs.audit_daemon.filter(|pid| *pid != 0) {
+        let name = processes.iter().find(|p| p.pid == pid).map(|p| p.name.as_str());
+        let who = format!("{} (process {pid})", name.unwrap_or("a program").escape_debug());
+        found.push(("log-audit", format!("the kernel sends its audit records to {who}")));
+    }
     let mut refused = Vec::new();
-    for (id, text) in processes.iter().filter_map(|process| logger(process, inputs)) {
+    for (id, text) in found {
         refused.push(match id {
             "log-journal" => Refusal::new("log-journal", with_fix(text, &journal_fix)),
             "log-audit" => Refusal::new("log-audit", with_fix(text, &audit_fix)),
@@ -1064,6 +1013,8 @@ pub struct Places {
     pub accounting: Vec<PathBuf>,
     /// systemctl, when found.
     pub systemctl: Option<PathBuf>,
+    /// Asks the kernel for its audit daemon.
+    pub audit_daemon: fn() -> io::Result<u32>,
 }
 
 impl Places {
@@ -1075,6 +1026,7 @@ impl Places {
             smartd: PathBuf::from(SMARTD_DIR),
             accounting: ACCOUNTING_FILES.map(PathBuf::from).into(),
             systemctl: tools::find(None, "systemctl"),
+            audit_daemon: nails_sys::audit::daemon,
         }
     }
 }
@@ -1154,7 +1106,8 @@ fn elsewhere(proc: &Path, dev: DevNum) -> Result<Option<Refusal>, Refusal> {
 pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
     let read = |path: &Path| decoy::read_text(path).map_err(unreadable(path.display()));
     let net = places.proc.join("self/net");
-    let inputs = inputs(&read(&net.join("unix"))?, &read(&net.join("netlink"))?);
+    let daemon = (places.audit_daemon)().ok();
+    let inputs = inputs(&read(&net.join("unix"))?, &read(&net.join("netlink"))?, daemon);
     let processes = processes(&places.proc, &inputs)?;
     let mut refused = judge_logs(&processes, &inputs);
     refused.extend(judge_marks(&processes, target));
