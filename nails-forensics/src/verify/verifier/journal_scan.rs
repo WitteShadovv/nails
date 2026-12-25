@@ -39,9 +39,22 @@ struct JournalPlace {
     under_sudo: bool,
 }
 
+/// How much of the journal a scan searched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Searched {
+    /// Nothing that can be told apart from nothing: the scan did not look, or
+    /// it found no entry and journalctl could not read them all.
+    No,
+    /// Entries were found, and there are others that were not read, for the
+    /// reason given.
+    InPart(String),
+    /// Every entry.
+    Whole,
+}
+
 impl<F: Filesystem> Verifier<F> {
     /// Grep the live systemd journal for the tokens that reveal the hidden
-    /// environment, returning the findings and whether the journal was
+    /// environment, returning the findings and how much of the journal was
     /// searched.
     ///
     /// The root overlay and the power-off that ends every session keep the
@@ -52,9 +65,10 @@ impl<F: Filesystem> Verifier<F> {
     /// command name. A needle's hits are split into sudo's records of commands
     /// and other entries, each group rated by where it was found (see
     /// `journal_finding`). When the journal cannot be searched (no journald, no
-    /// access) nothing is reported as clean: the second element is `false` so
-    /// the caller records the journal as an area it could not inspect.
-    pub(super) fn scan_journal(&self, in_session: bool) -> (Vec<Finding>, bool) {
+    /// access), or not all of it, nothing is reported as clean: the second
+    /// element says so, and the caller records the journal as an area it could
+    /// not inspect.
+    pub(super) fn scan_journal(&self, in_session: bool) -> (Vec<Finding>, Searched) {
         let place = JournalPlace {
             in_session,
             on_disk: self.journal_keeps_files_on_disk(),
@@ -64,16 +78,24 @@ impl<F: Filesystem> Verifier<F> {
                 .is_some_and(|user| !user.is_empty()),
         };
         let mut findings = Vec::new();
+        let mut unread = None;
 
         for (needle, label) in self.journal_needles() {
-            let Ok(hits) = self.journal.grep(&needle) else {
-                // A single unreadable probe means the journal is not available
-                // to this run at all; stop and report it as not-checked rather
-                // than as clean.
-                return (findings, false);
+            let hits = match self.journal.grep(&needle) {
+                Ok(hits) => hits,
+                // A search that does not run to its end (no journalctl, or a
+                // journal too long for the deadline) ends no better for the
+                // next token; stop here.
+                Err(error) => {
+                    unread = Some(error.to_string());
+                    break;
+                }
             };
-            let (sudo, other): (Vec<String>, Vec<String>) =
-                hits.into_iter().partition(|hit| is_sudo_record(hit));
+            unread = unread.or(hits.unread);
+            let (sudo, other): (Vec<String>, Vec<String>) = hits
+                .entries
+                .into_iter()
+                .partition(|hit| is_sudo_record(hit));
             for (kind, group) in [(EntryKind::SudoRecord, sudo), (EntryKind::Other, other)] {
                 if !group.is_empty() {
                     findings.push(journal_finding(kind, &group, &needle, label, place));
@@ -81,7 +103,12 @@ impl<F: Filesystem> Verifier<F> {
             }
         }
 
-        (findings, true)
+        let searched = match unread {
+            None => Searched::Whole,
+            Some(_) if findings.is_empty() => Searched::No,
+            Some(why) => Searched::InPart(why),
+        };
+        (findings, searched)
     }
 
     /// The tokens the journal leak search greps for, each with a human label.

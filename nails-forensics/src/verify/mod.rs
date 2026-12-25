@@ -39,7 +39,7 @@ mod tests;
 
 // Re-export public types
 pub use examiner::{ExaminerFinding, ExaminerGroup, ExaminerOptions, ExaminerReport};
-pub use journal::{JournalReader, JournalctlReader};
+pub use journal::{JournalHits, JournalReader, JournalctlReader};
 pub use scanners::{
     ArtifactScan, ArtifactScanner, DebianPackageDriftScanner, NixOsStateNoteScanner,
     PACKAGE_BASELINE_DIR,

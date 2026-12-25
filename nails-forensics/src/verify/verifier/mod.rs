@@ -379,7 +379,7 @@ impl<F: Filesystem> Verifier<F> {
         }
 
         // 7. Deep scan if requested (homes, histories, temp directories).
-        let mut journal_searched = false;
+        let mut journal_searched = Searched::No;
         if deep {
             findings.extend(self.deep_scan()?);
             ran.extend([
@@ -395,10 +395,10 @@ impl<F: Filesystem> Verifier<F> {
             if !offline {
                 let (journal_findings, searched) = self.scan_journal(in_session);
                 findings.extend(journal_findings);
-                journal_searched = searched;
-                if searched {
+                if searched == Searched::Whole {
                     ran.insert("journal-scan");
                 }
+                journal_searched = searched;
             }
         }
 
@@ -432,7 +432,7 @@ impl<F: Filesystem> Verifier<F> {
         let severities = findings.iter().map(|f| f.severity);
         let status = VerifyStatus::of(severities.chain(setup.map(|f| f.severity)));
 
-        let mut areas_not_checked = self.areas_not_checked(deep, journal_searched);
+        let mut areas_not_checked = self.areas_not_checked(deep, &journal_searched);
         areas_not_checked.extend(scanner_not_checked);
         // An offline scan says it among the places it could not read.
         if deep && !offline {
@@ -463,24 +463,28 @@ impl<F: Filesystem> Verifier<F> {
 
     /// The honest list of areas this run did not inspect, so the headline can say
     /// what a clean result does *not* prove.
-    fn areas_not_checked(&self, deep: bool, journal_searched: bool) -> Vec<String> {
+    fn areas_not_checked(&self, deep: bool, journal_searched: &Searched) -> Vec<String> {
         let mut areas = Vec::new();
-        if journal_searched {
-            // A deep live scan greps the journal, but only for the known leak
-            // tokens (tool name, hidden volume path where it is known, backend
-            // command names), so a clean result is not proof the journal holds
-            // nothing else.
-            let path = if self.volume_path().is_some() {
-                "hidden volume path, "
-            } else {
-                ""
-            };
-            areas.push(format!(
-                "the systemd journal beyond the known leak tokens (tool name, {path}backend \
-                 command names)"
-            ));
-        } else {
-            areas.push("the systemd journal (not searched by verify)".to_string());
+        match journal_searched {
+            Searched::Whole => {
+                // A deep live scan greps the journal, but only for the known
+                // leak tokens (tool name, hidden volume path where it is known,
+                // backend command names), so a clean result is not proof the
+                // journal holds nothing else.
+                let path = if self.volume_path().is_some() {
+                    "hidden volume path, "
+                } else {
+                    ""
+                };
+                areas.push(format!(
+                    "the systemd journal beyond the known leak tokens (tool name, {path}backend \
+                     command names)"
+                ));
+            }
+            Searched::InPart(why) => areas.push(format!(
+                "the systemd journal (searched only in part: {why})"
+            )),
+            Searched::No => areas.push("the systemd journal (not searched by verify)".to_string()),
         }
         if !deep {
             areas.push(
@@ -610,6 +614,7 @@ mod deep_scan;
 mod deep_scan_tests;
 pub(super) use deep_scan::login_account;
 mod journal_scan;
+use journal_scan::Searched;
 #[cfg(test)]
 mod journal_scan_tests;
 #[cfg(test)]
