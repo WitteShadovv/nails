@@ -175,6 +175,9 @@ is in it (`crypt-keyring`). If a desktop's disk tool opened the volume without
 it, `activate` runs `cryptsetup refresh --disable-keyring` itself on your
 terminal and asks for the passphrase.
 
+While the volume is mounted, other accounts on this computer can read files on it, so
+let nobody else be logged in then.
+
 You can find out whether this computer fits before you install a system.
 `sudo /mnt/data/nails check` looks at the IOMMU, the display, the disks and the decoy
 already now. It still refuses for the missing system.
