@@ -11,12 +11,12 @@
    initrd's last archive (a stray-dm stop boots a program that makes a
    device-mapper device and then runs nails-init as the same PID 1; a
    no-init stop has no /init and must halt in the kernel's panic);
-3. for a stop, waits for nails-init's stop line and checks its number, or for
-   the kernel's panic; for a cell or an end, waits for nails-init's switch
-   line and the hidden system's backdoor, waits until every drive of the
-   cell shows in sysfs, reads the guest's block devices to fill the attack
-   table's targets, and (for a cell) runs the table and the device-number
-   sweep;
+3. for a stop, waits for the power-off and checks the number in nails-init's
+   stop line, or waits for the kernel's panic; for a cell or an end, waits for
+   nails-init's switch line and the hidden system's backdoor, waits until
+   every drive of the cell shows in sysfs, reads the guest's block devices to
+   fill the attack table's targets, and (for a cell) runs the table and the
+   device-number sweep;
 4. writes 200 MB and a canary token of its own to the hidden root, which only
    the hidden data area may take (in paced pieces on the SD card);
 5. for a cell with a breach, starts the breach phase, pauses nails-init's
@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from . import attacks, bitmaps, cells, sweep, unplug, usbguard, verdict
+from .console import after_power_off, unspliced
 from .layout import Layout
 from .layout import load as load_layout
 
@@ -108,12 +109,6 @@ BREACH_POWER_OFF = 3.0
 #: The tripwire's alarm line, and the alarm a breach must give (an excess).
 TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
 BREACH_ALARM = "5"
-#: A kernel line the serial console printed in the middle of another line:
-#: its timestamp follows something other than a line's start. The newest
-#: kernel's console printer can be taken over mid-record (by the power-off's
-#: own lines, say), which leaves ``nails-init: trip`` before the other lines
-#: and ``wire 5`` after them (F4 on hosted runners).
-SPLICED = re.compile(r"(?<=[^\n])\[ *\d+\.\d{6}\] [^\n]*\n")
 #: The liveness write in MiB. On the SD card it goes in pieces with a pause
 #: after each: QEMU's SD card model writes its blocks synchronously while it
 #: holds QEMU's global lock, so one long write stalls every vCPU that leaves
@@ -511,8 +506,8 @@ class Run:
 
 
 def _wait_for_nails_init(machine: Any) -> str | None:
-    """Wait for nails-init's switch or stop line: the stop's number, or
-    ``None`` at the switch."""
+    """Wait for nails-init's switch or stop line, where it must switch: the
+    stop's number, or ``None`` at the switch."""
     machine.wait_for_console_text(LINE.pattern, timeout=BOOT)
     return stop_of(machine.get_console_log())
 
@@ -521,14 +516,24 @@ def _stop(machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run:
     if cell.end == verdict.PANIC:
         machine.wait_for_console_text(KERNEL_PANIC, timeout=BOOT)
         window.stop_at_panic(qmp)
-        if LINE.search(machine.get_console_log()):
+        if LINE.search(after_power_off(machine)):
             run.fail("nails-init ran, in a cell whose initrd has no /init")
         return
-    stop = _wait_for_nails_init(machine)
     want = cells.STOP_LINES[cell.stop]
+    # nails-init powers off right after its line, so the line is read once the
+    # guest is off (:mod:`nails_kexec.console`).
+    bound = BOOT.total_seconds() + POWER_OFF
+    try:
+        window.wait_for_power_off(qmp, timeout=bound)
+    except TimeoutError as e:
+        said = [m.group(0) for m in LINE.finditer(after_power_off(machine))]
+        raise CellError(
+            f"no power-off within {bound:.0f} s of the start, where nails-init must "
+            f"stop with stop {want}: its last line is {said[-1] if said else None!r}"
+        ) from e
+    stop = stop_of(after_power_off(machine))
     if stop != want:
         run.fail(f"nails-init stopped with {stop or 'no stop'}, not stop {want}")
-    window.wait_for_power_off(qmp, timeout=POWER_OFF)
 
 
 def offline_update(machine: Any, wait_for_power_off: Callable[[], None]) -> list[str]:
@@ -539,7 +544,7 @@ def offline_update(machine: Any, wait_for_power_off: Callable[[], None]) -> list
     machine.wait_for_console_text(UPDATE_STARTED, timeout=BOOT)
     machine.wait_for_console_text(UPDATE_FINISHED, timeout=UPDATE)
     wait_for_power_off()
-    alarms = tripwire_alarms(_console_after_power_off(machine))
+    alarms = tripwire_alarms(after_power_off(machine))
     return [f"tripwire: alarms {alarms} in an offline update"] if alarms else []
 
 
@@ -665,7 +670,7 @@ def _session(
                 f"tripwire: no power-off within {BREACH_POWER_OFF} s of the breach"
             )
         else:
-            alarms = tripwire_alarms(_console_after_power_off(machine))
+            alarms = tripwire_alarms(after_power_off(machine))
             if alarms != [BREACH_ALARM]:
                 run.fail(f"tripwire: the breach gave {alarms}, not [{BREACH_ALARM!r}]")
             return
@@ -693,26 +698,9 @@ def _session(
             check_return=False,
         )
     window.wait_for_power_off(qmp, timeout=power_off_bound(cell))
-    alarms = tripwire_alarms(_console_after_power_off(machine))
+    alarms = tripwire_alarms(after_power_off(machine))
     if alarms:
         run.fail(f"tripwire: alarms {alarms} in a session with no breach")
-
-
-def _console_after_power_off(machine: Any) -> str:
-    """The console log once the guest's last lines reached the driver. The
-    wait is the host's: the guest is off, so a guest command would hang."""
-    time.sleep(1)
-    return str(machine.get_console_log())
-
-
-def unspliced(console: str) -> str:
-    """``console`` with every kernel line printed inside another line taken
-    out, until none is left, so the line it split reads whole again."""
-    while True:
-        joined = SPLICED.sub("", console)
-        if joined == console:
-            return console
-        console = joined
 
 
 def tripwire_alarms(console: str) -> list[str]:
