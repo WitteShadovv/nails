@@ -170,6 +170,8 @@ class StubMachine:
 
     def _answer(self, command: str) -> tuple[int, str]:
         self.commands.append(command)
+        if command.startswith("stat -c %.Y "):
+            return 0, "1700000009.25\n"
         if "find /proc/[0-9]*/fd" in command:
             self.looks += 1
             held = self.held_from is not None and self.looks >= self.held_from
@@ -536,6 +538,39 @@ class TraceTest(unittest.TestCase):
             p for command in self.machine.commands for p in shell_problems(command)
         ]
         self.assertEqual(problems, [])
+
+    def test_a_new_login_starts_the_machine_again_where_the_cell_says_how(self) -> None:
+        self.trace.login()
+        self.trace.focus = "kde"
+        restart = "systemctl restart display-manager.service"
+        self.trace.kept_at_logout()
+        self.assertEqual(self.machine.commands.count(restart), 1)
+        self.machine.commands.clear()
+        self.trace.start_again = lambda: self.machine.commands.append("REBOOT")
+        self.trace.kept_at_logout()
+        commands = self.machine.commands
+        self.assertNotIn(restart, commands)
+        # The mark comes back with its time: the search for what the first
+        # logout wrote starts there.
+        at = commands.index("REBOOT")
+        self.assertEqual(commands[at - 1], "stat -c %.Y /run/window-trace-logout")
+        self.assertEqual(
+            commands[at + 1], "touch -d @1700000009.25 /run/window-trace-logout"
+        )
+
+    def test_a_desktop_that_does_not_come_up_shows_the_journal(self) -> None:
+        def execute(command: str, **_: object) -> tuple[int, str]:
+            return 0, f"ran {command}"
+
+        failed = mock.Mock(side_effect=RuntimeError("timed out"))
+        with (
+            mock.patch.object(self.machine, "wait_until_succeeds", failed),
+            mock.patch.object(self.machine, "execute", execute),
+            mock.patch("builtins.print") as said,
+            self.assertRaisesRegex(RuntimeError, "timed out"),
+        ):
+            self.trace.login()
+        self.assertIn("journalctl -b", said.call_args.args[0])
 
     def test_a_file_deleted_before_it_is_named_counts_by_its_name(self) -> None:
         events = self.module.fatrace_events

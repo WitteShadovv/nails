@@ -113,6 +113,30 @@ let
             "sleep-inactive-ac-type='nothing'\n"
         )
 
+
+        def boot_once_more():
+            # The reboot, followed to the new backdoor on the console.
+            since = len(vm.full_console_log)
+            vm.execute("(sleep 1; systemctl reboot) >/dev/null 2>&1 &", check_return=False, check_output=False)
+            vm.connected = False
+            deadline = time.monotonic() + 600
+            while not window_trace.backdoor_announced(vm.full_console_log[since:]):
+                assert time.monotonic() < deadline, "no backdoor after the reboot"
+                time.sleep(1)
+            vm.connect()
+            vm.wait_for_unit("multi-user.target")
+
+
+        def put_volume():
+            vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
+            trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
+
+
+        def start_again():
+            boot_once_more()
+            put_volume()
+
+
         vm.start(allow_reboot=True)
         vm.wait_for_unit("multi-user.target")
         print(vm.succeed("cat /etc/os-release; uname -r; findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS"))
@@ -159,16 +183,7 @@ let
                 + f"cat > /usr/share/glib-2.0/schemas/zz-operator.gschema.override <<'EOF'\n{GSETTINGS}EOF\n"
                 + "glib-compile-schemas /usr/share/glib-2.0/schemas; fi"
             )
-            # The reboot, followed to the new backdoor on the console.
-            since = len(vm.full_console_log)
-            vm.execute("(sleep 1; systemctl reboot) >/dev/null 2>&1 &", check_return=False, check_output=False)
-            vm.connected = False
-            deadline = time.monotonic() + 600
-            while not window_trace.backdoor_announced(vm.full_console_log[since:]):
-                assert time.monotonic() < deadline, "no backdoor after the reboot"
-                time.sleep(1)
-            vm.connect()
-            vm.wait_for_unit("multi-user.target")
+            boot_once_more()
 
         trace = window_trace.Trace(
             machine=vm,
@@ -189,14 +204,14 @@ let
             dbus_monitor="${pkgs.dbus}/bin/dbus-monitor",
             fatrace="${desktop.writers}",
             opens="${parts.writes}/bin/writes opens",
+            start_again=start_again,
         )
 
         with subtest("the desktop runs, logged in by its display manager on Wayland"):
             trace.login()
 
         with subtest("the hidden root with the engine and the window on it"):
-            vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
-            trace.install("${parts.engine}/bin/nails", "${parts.bundle}/gui")
+            put_volume()
 
         ${steps.${part}.run}
         with subtest("the verdict: no unexplained trace"):

@@ -436,6 +436,10 @@ class Trace:
     fatrace: str = "fatrace -t -t -f '+WD<>' -o"
     #: What records who opened what, up to the file it writes to.
     opens: str = "writes opens"
+    #: Starts the machine again and puts the volume back, for a new login: on
+    #: Fedora the session that a restarted display manager opens ends at once.
+    #: ``None`` where restarting the display manager is enough.
+    start_again: Callable[[], None] | None = None
     user: str = "testuser"
     work: str = "/run/window-trace"
     #: The report's file: a cell with two traces names one of them itself.
@@ -517,9 +521,13 @@ class Trace:
         assert here == [self.distribution, self.release], (
             f"the cell stands for {self.distribution} {self.release}, not {here}"
         )
-        m.wait_until_succeeds(
-            f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=900
-        )
+        try:
+            m.wait_until_succeeds(
+                f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=900
+            )
+        except Exception:
+            print(m.execute("loginctl; journalctl -b --no-pager -n 400")[1])
+            raise
         uid = m.succeed(f"id -u {self.user}").strip()
         # The socket has the name the compositor took: a login screen of the
         # same account may hold wayland-0.
@@ -1878,7 +1886,15 @@ class Trace:
         return sorted(set(out.splitlines()))
 
     def _log_in_again(self) -> None:
-        self.machine.succeed("systemctl restart display-manager.service")
+        """A new login by autologin, after which the volume is mounted."""
+        m = self.machine
+        if self.start_again is None:
+            m.succeed("systemctl restart display-manager.service")
+        else:
+            # Below /run, so it ends with the start.
+            marked = m.succeed(f"stat -c %.Y {LOGOUT_MARK}").strip()
+            self.start_again()
+            m.succeed(f"touch -d @{marked} {LOGOUT_MARK}")
         self.login()
         time.sleep(SETTLE_SECONDS)
 
