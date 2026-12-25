@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use nails_fence::program::Verdict;
 use std::cell::RefCell;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, symlink};
 use std::sync::{Arc, Mutex};

@@ -59,7 +59,7 @@ use crate::Refusal;
 use crate::power::Power;
 use crate::removable::{removable, serial};
 use nails_fence::devices::{self, Majors};
-use nails_fence::program::{self, Policy, Rule, Verdict};
+use nails_fence::program::{self, Policy};
 use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -578,9 +578,8 @@ pub fn policy(places: &Places, open: &[DevNum]) -> Result<Policy, Refusal> {
     let text = std::fs::read_to_string(&places.devices).map_err(|e| unreadable("majors", e))?;
     let majors: Majors = devices::parse(&text).map_err(|e| unreadable("majors", e))?;
     let tpm = places.sysfs().tpm_devices().map_err(|e| unreadable("TPM devices", e))?;
-    let mut policy = program::hidden_session(&majors, &[places.root], &tpm);
-    policy.block.extend(open.iter().map(|dev| Rule(dev.major, Some(dev.minor), Verdict::Allow)));
-    Ok(policy)
+    let own: Vec<DevNum> = std::iter::once(places.root).chain(open.iter().copied()).collect();
+    Ok(program::hidden_session(&majors, &own, &tpm))
 }
 
 /// The revocation's rule and unit below `/run`, which nails-init's posture
