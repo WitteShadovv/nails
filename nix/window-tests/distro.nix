@@ -69,6 +69,25 @@ let
         "[k]deconnectd"
       ];
     };
+    ubuntu-26-04-gnome = {
+      # A cell's name has no dot, as it is an attribute of the flake.
+      image = "ubuntu-26.04-gnome";
+      family = "ubuntu";
+      shell = "[g]nome-shell";
+      focus = "gnome";
+      openKernel = "False";
+      # Its software centre is a snap and nothing asks PackageKit.
+      packages = false;
+      writers = "${pkgs.fatrace}/bin/fatrace -t -t -f '+WD<>' -o";
+      background = [
+        "[d]ing.js"
+        "[e]volution-source-registry"
+        "[l]ib/snapd/snapd"
+        "[l]ocalsearch"
+        "[s]napd-desktop-integration"
+        "[u]pdate-notifier"
+      ];
+    };
   };
 
   # The text recognition needs its programs, and the screen the standard VGA
@@ -102,13 +121,13 @@ let
       steps = import ./steps.nix {
         inherit parts;
         inherit (desktop) openKernel;
-        packages = true;
+        packages = desktop.packages or true;
       };
     in
     withScreen (desktopVm {
       name = "${name}-${part}";
       inherit (desktop) family;
-      inherit (images.${name}) source;
+      inherit (images.${desktop.image or name}) source;
       testScript = checked "${name}-${part}" ''
         import sys
         import time
@@ -185,12 +204,17 @@ let
             )
             # The test gives a window the focus as a click does, through
             # GNOME Shell's Eval, which only --unsafe-mode answers. Its unit
-            # has the session's type for a name, and from GNOME 50 on its mode.
+            # names the session's type, and from GNOME 50 on the unit is one for
+            # every mode. The command stays the distribution's own.
             vm.succeed(
-                "if command -v gnome-shell >/dev/null; then for name in wayland user; do "
-                + "d=/etc/systemd/user/org.gnome.Shell@$name.service.d && mkdir -p $d && "
-                + "printf '[Service]\\nExecStart=\\nExecStart=%s --unsafe-mode\\n' "
-                + "\"$(command -v gnome-shell)\" > $d/unsafe.conf || exit 1; done; fi"
+                "if command -v gnome-shell >/dev/null; then found=; "
+                + "for unit in org.gnome.Shell@wayland.service org.gnome.Shell@.service; do "
+                + "at=/usr/lib/systemd/user/$unit; [ -e $at ] || continue; "
+                + "d=/etc/systemd/user/$unit.d; mkdir -p $d; "
+                + "{ printf '[Service]\\nExecStart=\\n'; "
+                + "sed -n 's/^ExecStart=.*/& --unsafe-mode/p' $at; } > $d/unsafe.conf; "
+                + "grep -q unsafe-mode $d/unsafe.conf || exit 1; found=1; done; "
+                + "[ -n \"$found\" ]; fi"
             )
             vm.succeed(
                 "if [ -d /usr/share/glib-2.0/schemas ]; then "

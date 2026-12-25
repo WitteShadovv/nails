@@ -463,7 +463,7 @@ class Trace:
     """One desktop's trace test on ``machine``."""
 
     machine: Any
-    #: XDG_CURRENT_DESKTOP's name of the desktop.
+    #: The whole XDG_CURRENT_DESKTOP value of the desktop.
     desktop: str
     #: The os-release ID and the whole VERSION_ID the cell stands for, as
     #: cells.json and ADMITTED_DESKTOPS name them.
@@ -635,9 +635,10 @@ class Trace:
         print(f"the desktop session's environment: {self.session_env}")
         self.report["desktop"] = self.desktop
         self.report["session_env"] = self.session_env
-        assert self.desktop in self.session_env.get("XDG_CURRENT_DESKTOP", "").split(
-            ":"
-        ), self.session_env
+        # The gate compares the whole value.
+        assert self.session_env.get("XDG_CURRENT_DESKTOP") == self.desktop, (
+            self.session_env
+        )
         display = self.session_env.get("WAYLAND_DISPLAY")
         assert display, self.session_env
         m.succeed(f"test -S /run/user/{uid}/{display}")

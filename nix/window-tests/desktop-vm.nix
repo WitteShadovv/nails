@@ -35,6 +35,11 @@ let
       (vmPkgs.callPackage (nix-vm-test + "/debian") { inherit generic system; }).prepareDebianImage (
         common // { inherit originalImage; }
       );
+    ubuntu =
+      originalImage:
+      (vmPkgs.callPackage (nix-vm-test + "/ubuntu") { inherit generic system; }).prepareUbuntuImage (
+        common // { inherit originalImage; }
+      );
     # With SELinux enforcing, as Fedora ships it.
     fedora =
       originalImage:

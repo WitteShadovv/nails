@@ -27,8 +27,15 @@
 #                    welcome page's Fedora part. LibreOffice and Media Writer
 #                    are missing too and have no unit, autostart entry or D-Bus
 #                    service.
+#   ubuntu-26-04-gnome
+#                    the installer's default selection (casper/minimal.manifest
+#                    of the 26.04.1 disc). The packages the image lacks are for
+#                    other languages, another kernel's and some libraries. All
+#                    of its snaps are missing, and four of them have a service
+#                    in the session.
 { pkgs }:
 let
+  inherit (pkgs) lib;
   fetch =
     bases:
     map (
@@ -93,6 +100,23 @@ let
           hash = "sha256-CorcugAUamimJ+hcxRuCS6sUm8plXKlt99VZrb23aQ4="; # pragma: allowlist secret
         }
       ];
+  # A revision names a snap's content, which the store signs. These are the ones
+  # the channels had on 2026-12-25, with the bases and the shared content first.
+  snaps = lib.concatMapStringsSep "\n    " (snap: "snap install ${snap}") [
+    "snapd --channel=latest/stable --revision=28332"
+    "core24 --channel=latest/stable --revision=2322"
+    "bare --channel=latest/stable --revision=5"
+    "gtk-common-themes --channel=latest/stable/ubuntu-26.04 --revision=1535"
+    "gnome-46-2404 --channel=latest/stable/ubuntu-26.04 --revision=188"
+    "mesa-2404 --channel=latest/stable/ubuntu-26.04 --revision=1839"
+    "desktop-security-center --channel=1/stable/ubuntu-26.04 --revision=252"
+    "firefox --channel=latest/stable/ubuntu-26.04 --revision=9372"
+    "firmware-updater --channel=1/stable/ubuntu-26.04 --revision=293"
+    "hwctl --channel=latest/stable/ubuntu-26.04 --revision=146"
+    "prompting-client --channel=1/stable/ubuntu-26.04 --revision=286"
+    "snap-store --channel=2/stable/ubuntu-26.04 --revision=1522"
+    "snapd-desktop-integration --channel=latest/stable/ubuntu-26.04 --revision=391"
+  ];
 in
 {
   # Shell that installs what is missing, before the decoy is made amnesic.
@@ -120,5 +144,26 @@ in
     dnf -y --disablerepo='*' --no-gpgchecks install --allowerasing ${toString rpms}
     grep -qx 'VARIANT_ID=kde' /etc/os-release
     systemctl preset sshd.socket sshd.service cups.socket cups.path cups.service
+  '';
+  # nix-vm-test takes the network from NetworkManager and masks snapd: both are
+  # put back. snapd looks for newer snaps at a time of its own, which is a timer
+  # like those the test masks. Last, what docs/kexec-install.md tells a user of
+  # Ubuntu to turn off beside rsyslog (hidden-root.nix).
+  # The console names each step, as a failure says only that one failed.
+  ubuntu-26-04-gnome = ''
+    set -eux
+    rm /etc/netplan/99_config.yaml
+    netplan generate
+    systemctl restart NetworkManager.service
+    nm-online -t 120
+    systemctl unmask snapd.service snapd.socket snapd.seeded.service
+    systemctl start snapd.socket snapd.service
+    snap wait system seed.loaded
+    ${snaps}
+    snap refresh --hold=48h
+    snap list
+    systemctl disable --now apport.service
+    systemctl mask apport-coredump-hook@.service
+    systemctl disable --now kdump-tools.service
   '';
 }
