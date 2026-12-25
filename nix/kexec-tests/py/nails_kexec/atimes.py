@@ -262,7 +262,7 @@ def stamped(machine: Any, name: str, run: Callable[[], None]) -> set[str]:
     run()
     paths = set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
     machine.log(f"{MARK}: atimes: {name} stamped {sorted(paths)}")
-    trace = machine.succeed(quiet(READERS))
+    trace, _ = record(machine)
     pids = " ".join(sorted({pid for _, pid, _, _ in events(trace)}, key=int))
     units = machine.succeed(quiet(UNITS.replace("PIDS", pids))) if pids else ""
     machine.succeed(quiet(RELEASE))
@@ -323,10 +323,24 @@ WATCH = "; ".join(
         ),
     )
 )
-#: Empty the record, print it, and print the unit of each of its programs that
-#: still runs.
-FORGET = f"[ ! -e {TRACE}/trace ] || echo > {TRACE}/trace"
-READERS = f"[ ! -e {TRACE}/trace ] || grep -v '^#' {TRACE}/trace || true"
+#: Empty the record and let it run.
+FORGET = (
+    f"[ ! -e {TRACE}/trace ] || "
+    f"{{ echo > {TRACE}/trace && echo 1 > {TRACE}/tracing_on; }}"
+)
+#: The seconds one read of the record may take, and the most bytes kept of it.
+READ_LIMIT = 60
+READ_BYTES = 8_000_000
+#: What the log says of a read that was stopped or failed.
+ENDED = "the read of the record ended with"
+#: Stop the record and print it. A read of a record that still runs may never
+#: come to its end, and can meet lines that are written over meanwhile.
+READERS = (
+    f"[ ! -e {TRACE}/trace ] || {{ echo 0 > {TRACE}/tracing_on && "
+    f"{{ timeout -k 5 {READ_LIMIT} sed '/^#/d' {TRACE}/trace || "
+    f'echo "{ENDED} $?"; }} | head -c {READ_BYTES}; }}'
+)
+#: Print the unit of each of the record's programs that still runs.
 UNITS = (
     "for p in PIDS; do "
     'if read -r unit < "/proc/$p/cgroup"; then echo "$p ${unit##*:}"; fi; '
@@ -334,6 +348,10 @@ UNITS = (
 )
 #: ``<program>-<pid> [cpu] flags seconds: event: what``.
 EVENT = re.compile(r"^\s*(.+)-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): (\w+): (.*)$", re.M)
+#: What a whole ``read`` and a whole ``name`` say. The kernel writes ``(fault)``
+#: for a text it could not read.
+READ = re.compile(r'name="([^"]*)" parent="([^"]*)" flags=0x([0-9a-f]+)$')
+NAME = re.compile(r'name="([^"]*)"$')
 #: The ``MNT_NOATIME`` and ``MNT_READONLY`` of a mount's flags. A read on a
 #: read-only mount, which many services have of ``/etc``, dates nothing.
 NOATIME = 0x08
@@ -346,25 +364,40 @@ READONLY = 0x40
 PHASES = ("before", "as the times are set back", "after")
 
 
+def record(machine: Any) -> tuple[str, bool]:
+    """The kernel's record so far, which stops until :data:`FORGET`, and whether
+    all of it was read. It helps whoever reads the log and judges nothing, so a
+    read that fails is logged and breaks nothing off."""
+    status, trace = machine.execute(quiet(READERS), timeout=READ_LIMIT + 30)
+    if status or ENDED in trace[-200:]:
+        said = trace[-200:].strip().rsplit("\n", 1)[-1]
+        machine.log(f"{MARK}: atimes: the trace was not read ({status}): {said}")
+        return ("" if status else trace), False
+    if len(trace.encode()) >= READ_BYTES:
+        machine.log(f"{MARK}: atimes: the trace was cut at {READ_BYTES} bytes")
+        return trace, False
+    return trace, True
+
+
 def events(trace: str) -> list[tuple[str, str, str, str]]:
     """The reads and lookups of the record ``trace`` outside the harness's
     ``noatime`` mounts, in order: when (:data:`PHASES`), the pid, its program,
-    and what."""
+    and what. An event that is cut or names a fault is shown as it is."""
     found = []
     finds = 0
     for comm, pid, seconds, event, what in EVENT.findall(trace):
-        said = dict(re.findall(r'(\w+)="?([^"\s]*)"?', what))
         at = f"{seconds} {PHASES[min(finds, len(PHASES) - 1)]}"
-        if event == "sched_process_exec" and said["filename"].endswith("/find"):
-            finds += 1
-        elif (
-            event == "read" and not (flags := int(said.get("flags", "0"), 16)) & NOATIME
-        ):
-            where = " on a read-only mount" if flags & READONLY else ""
-            read = f"read {said['parent']}/{said['name']}{where}"
-            found.append((at, pid, comm, read))
-        elif event == "name":
-            found.append((at, pid, comm, f"asked for {said['name']}"))
+        if event == "sched_process_exec":
+            finds += bool(re.search(r"filename=\S*/find( |$)", what))
+        elif event == "read" and (said := READ.search(what)):
+            name, parent, mount = said[1], said[2], int(said[3], 16)
+            if not mount & NOATIME:
+                where = " on a read-only mount" if mount & READONLY else ""
+                found.append((at, pid, comm, f"read {parent}/{name}{where}"))
+        elif event == "name" and (said := NAME.search(what)):
+            found.append((at, pid, comm, f"asked for {said[1]}"))
+        elif event in PROBES:
+            found.append((at, pid, comm, f"left a broken {event}: {what}"))
     return found
 
 
@@ -400,6 +433,14 @@ def readers(trace: str, units: str) -> list[str]:
         if read not in seen:
             seen.add(read)
             lines.append(f"{at}: {comm}-{pid} ({origin(pid) or 'ended'}) {what}")
+    broken = [
+        line
+        for line in trace.split("\n")
+        if line.strip() and not line.startswith("#") and not EVENT.match(line)
+    ]
+    lines += [f"not a whole line: {line.strip()}" for line in broken[:SHOWN]]
+    if len(broken) > SHOWN:
+        lines.append(f"{len(broken) - SHOWN} more lines that are not whole")
     return lines
 
 
@@ -474,9 +515,8 @@ def prepare(
     said = machine.succeed(f"{quiet(WATCH)} 2>&1").strip()
     machine.log(f"{MARK}: atimes: the trace is set up: {said or 'all of it'}")
     machine.succeed(f"read -r _ < {PROBE}")
-    if f"/{PROBE.rsplit('/', 1)[1]}" not in str(
-        events(machine.succeed(quiet(READERS)))
-    ):
+    trace, whole = record(machine)
+    if whole and f"/{PROBE.rsplit('/', 1)[1]}" not in str(events(trace)):
         raise AtimeError(f"the trace recorded no read of {PROBE}: {said}")
     settle(machine)
 

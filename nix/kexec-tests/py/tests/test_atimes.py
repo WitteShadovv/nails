@@ -45,6 +45,7 @@ class FakeMachine:
         self.scans = scans[:1] * atimes.TRIES + scans[1:]
         self.options = options
         self.trace = TRACED
+        self.read = 0
         self.logged: list[str] = []
         self.said = said
         self.ran: list[str] = []
@@ -56,11 +57,12 @@ class FakeMachine:
         if "awk" in commands[0]:
             # The last scan is the idle stretch's.
             return "\n".join(sorted(self.scans.pop(0) if self.scans else ()))
-        if atimes.READERS in commands[0].replace("'\"'\"'", "'"):
-            return self.trace
         return ""
 
     def execute(self, command: str, timeout: int | None = None) -> tuple[int, str]:
+        if atimes.READERS in command.replace("'\"'\"'", "'"):
+            self.ran.append(command)
+            return self.read, self.trace
         return 0, self.said
 
     def wait_until_succeeds(self, command: str, timeout: int) -> None:
@@ -167,6 +169,74 @@ class AtimesTest(unittest.TestCase):
         with self.assertRaisesRegex(atimes.AtimeError, "recorded no read"):
             scan(machine)
 
+    def test_a_trace_that_cannot_be_read_is_said_and_fails_nothing(self) -> None:
+        for read, trace, said in (
+            (124, "", "was not read (124)"),
+            (0, f"{TRACED}{atimes.ENDED} 124\n", f"(0): {atimes.ENDED} 124"),
+            (0, "x" * atimes.READ_BYTES, "was cut at"),
+        ):
+            with self.subTest(said=said):
+                machine = FakeMachine([CONTROL, CONTROL])
+                machine.read, machine.trace = read, trace
+                self.assertEqual(scan(machine), [])
+                self.assertTrue(any(said in line for line in machine.logged))
+
+    def test_a_cut_line_and_a_fault_are_shown_as_they_are(self) -> None:
+        at = "systemd-1 [000] d..2. 3.5: read: (touch_atime+0x0/0x2) "
+        shown = "3.5 after: systemd-1 (in /init.scope) left a broken read: "
+        probe = "(touch_atime+0x0/0x2) "
+        for what in (
+            'name="static"',
+            'name="static" parent="e',
+            'name="static" parent=(fault) flags=0x20',
+            'name="static" parent="etc" flags=0x',
+            'name="static" parent="etc" flags=(fault)',
+        ):
+            with self.subTest(what=what):
+                lines = atimes.readers(f"{TRACED}{at}{what}\n", "1 /init.scope\n")
+                self.assertEqual(lines[-1], f"{shown}{probe}{what}")
+                self.assertEqual(lines[:-1], atimes.readers(TRACED, "1 /init.scope\n"))
+        name = "systemd-1 [000] d..2. 3.5: name: (a+0x1/0x2 <- b) name=(fault)\n"
+        self.assertIn("left a broken name", atimes.readers(TRACED + name, "")[-1])
+        # A start that lost its file name is no find and breaks nothing off.
+        cut = "find-8 [001] ..... 2.7: sched_process_exec: filena\n"
+        self.assertEqual(atimes.events(TRACED + cut), atimes.events(TRACED))
+
+    def test_a_line_that_is_no_event_is_shown_and_only_so_many(self) -> None:
+        lost = "CPU:1 [LOST 7 EVENTS]\n"
+        self.assertEqual(
+            atimes.readers(lost, ""), ["not a whole line: CPU:1 [LOST 7 EVENTS]"]
+        )
+        lines = atimes.readers(lost * (atimes.SHOWN + 2), "")
+        self.assertEqual(len(lines), atimes.SHOWN + 1)
+        self.assertEqual(lines[-1], "2 more lines that are not whole")
+
+    def test_the_record_stops_for_its_read_and_runs_again_after(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp, "instances/kexec-atimes")
+            base.mkdir(parents=True)
+            trace, on = base / "trace", base / "tracing_on"
+            trace.write_text("# a header\nan event\n")
+            on.write_text("1\n")
+
+            def run(script: str) -> str:
+                script = script.replace(atimes.TRACING, tmp)
+                script = script.replace(f"-k 5 {atimes.READ_LIMIT} ", "-k 5 1 ")
+                return subprocess.run(
+                    ["sh", "-c", script], check=True, capture_output=True, text=True
+                ).stdout
+
+            self.assertEqual(run(atimes.READERS), "an event\n")
+            self.assertEqual(on.read_text(), "0\n")
+            run(atimes.FORGET)
+            self.assertEqual((trace.read_text(), on.read_text()), ("\n", "1\n"))
+            # Longer than what is kept, and one that never comes to its end.
+            trace.write_text("an event\n" * (atimes.READ_BYTES // 8))
+            self.assertEqual(len(run(atimes.READERS)), atimes.READ_BYTES)
+            trace.unlink()
+            os.mkfifo(trace)
+            self.assertEqual(run(atimes.READERS), f"{atimes.ENDED} 124\n")
+
     def test_a_reader_is_named_by_its_unit_or_by_who_started_it(self) -> None:
         self.assertEqual(
             atimes.readers(TRACED, "1 /init.scope\n"),
@@ -193,13 +263,13 @@ class AtimesTest(unittest.TestCase):
         steps = [
             step
             for ran in machine.ran
-            for step in ("awk", "grep -v", "kill", "sleep infinity")
+            for step in ("awk", "/^#/d", "kill", "sleep infinity")
             if step in ran
         ]
         first = steps.index("sleep infinity")
         self.assertEqual(
             steps[first : first + 5],
-            ["sleep infinity", "awk", "grep -v", "kill", "sleep infinity"],
+            ["sleep infinity", "awk", "/^#/d", "kill", "sleep infinity"],
         )
 
     def test_a_refused_probe_leaves_the_others(self) -> None:
