@@ -176,12 +176,15 @@ let
     "virtualisation.libvirtd.enable"
     "virtualisation.incus.enable"
     "virtualisation.lxc.enable"
-    # Removed from the pinned nixpkgs, read should it come back.
+    "virtualisation.xen.enable"
+    # Removed from the pinned nixpkgs, read where an older one has them.
+    "virtualisation.lxd.enable"
     "virtualisation.multipass.enable"
     "virtualisation.virtualbox.host.enable"
     "virtualisation.vmware.host.enable"
     "virtualisation.waydroid.enable"
     "services.k3s.enable"
+    "services.rke2.enable"
     "services.kubernetes.kubelet.enable"
   ];
   # Interfaces that put frames on the wire beside the host's stack.

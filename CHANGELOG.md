@@ -26,6 +26,8 @@ of this changelog for that version becomes the release notes word for word, and
   now (`logind-silent`).
 - A SIGTERM or SIGHUP while `init` asks for a password no longer leaves a terminal that does not show
   what you type.
+- With `network tor`, `init` also refuses a NixOS configuration with RKE2, LXD or Xen, as it does with
+  other container engines and hypervisors.
 
 ## [0.4.0-rc.1]
 

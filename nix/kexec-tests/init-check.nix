@@ -464,6 +464,20 @@ let
       };
       expected = "virtualisation\nend\n";
     };
+    tor-rke2 = {
+      network = "tor";
+      config = {
+        services.rke2.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-xen = {
+      network = "tor";
+      config = {
+        virtualisation.xen.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
     tor-container = {
       network = "tor";
       config = {
