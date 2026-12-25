@@ -90,7 +90,8 @@ history can be recovered.
    sudo mkdir /run/data/old
    sudo mv /run/data/nails /run/data/old/
    sudo mv /run/data/gui /run/data/old/
-   sudo install -m0755 nails nails-init /run/data/
+   sudo cp --remove-destination nails nails-init /run/data/
+   sudo chmod 0755 /run/data/nails /run/data/nails-init
    ```
 
    The old program does not work from the new place. It is only there in case
