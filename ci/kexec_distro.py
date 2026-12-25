@@ -1425,6 +1425,8 @@ SHOW_DENIALS = (
 #: What the wait for the entry reads, without its access times: whether it
 #: comes before the kexec is chance.
 READ_LOG = "cat /run/activate.log"
+#: Seconds the decoy's shutdown may take once ``activate`` has ended with 0.
+SHUTDOWN_LIMIT = 120
 #: What the decoy logged last, for an entry that ended with the decoy up.
 LOGGED = "journalctl -b -n 80 -o short-monotonic --no-pager"
 #: The kernel's last line of the decoy.
@@ -1730,6 +1732,25 @@ def setup_packages(
 
 #: Terminal control sequences: CSI, OSC and two-byte escapes.
 ESCAPES = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)")
+
+
+def entry_wrong(said: str, since: float) -> str | None:
+    """What is wrong with an entry whose session has not opened yet, from what
+    ``activate`` said and the seconds since its end was read. Nothing is while
+    it runs, nor for :data:`SHUTDOWN_LIMIT` after an end with 0: logind took
+    the power-off then, and the decoy answers until its shutdown stops sshd.
+    The daily line also ends with 0 after a refusal, which the limit finds."""
+    ended = re.search(r"activate-ended=(\d+)", said)
+    if not ended:
+        return None
+    if ended[1] != "0":
+        return f"activate ended and the decoy stayed up: {said.strip()}"
+    if since > SHUTDOWN_LIMIT:
+        return (
+            f"activate ended and the decoy stayed up for {SHUTDOWN_LIMIT} s: "
+            f"{said.strip()}"
+        )
+    return None
 
 
 def restarted(lines: list[str]) -> bool:
@@ -2648,6 +2669,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     started = len(vm.lines)
     vm.ssh(f"{enter} > /run/activate.log 2>&1 < /dev/null &", timeout=60)
     end = time.time() + 1800
+    # What activate said, and when its end was read.
+    said, ended = "", 0.0
     while True:
         status = qmp.call("query-status")
         if isinstance(status, dict) and status.get("status") == "shutdown":
@@ -2662,16 +2685,21 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             )
         if opened:
             continue
-        try:
-            done = vm.ssh(aged.at.quiet(READ_LOG) if aged else READ_LOG, timeout=20)
-        except subprocess.TimeoutExpired:
-            continue
-        if "activate-ended=" in done.stdout:
-            (work / "activate.log").write_text(done.stdout)
-            log("the decoy's journal", vm.ssh(LOGGED, timeout=60).stdout)
-            raise CellFailed(
-                f"activate ended and the decoy stayed up: {done.stdout.strip()}"
-            )
+        # Once the end is read the clock runs on, whether ssh answers or not.
+        if "activate-ended=" not in said:
+            try:
+                read = aged.at.quiet(READ_LOG) if aged else READ_LOG
+                said = vm.ssh(read, timeout=20).stdout
+            except subprocess.TimeoutExpired:
+                continue
+            ended = time.time()
+        if stuck := entry_wrong(said, time.time() - ended):
+            (work / "activate.log").write_text(said)
+            try:
+                log("the decoy's journal", vm.ssh(LOGGED, timeout=60).stdout)
+            except subprocess.TimeoutExpired:
+                log("the decoy's journal", "ssh does not answer")
+            raise CellFailed(stuck)
     session = dirty(qmp) if opened else None
     log(
         "session window",
