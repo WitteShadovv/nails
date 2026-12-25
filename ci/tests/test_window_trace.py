@@ -142,6 +142,10 @@ class StubMachine:
         #: How often the exit race is won, by whether it is the window's group.
         self.taken = {False: 3, True: 0}
         self.saved = "[0]\nappId=org.kde.konsole\n"
+        #: Plasma's setting: it saves the windows with this value alone.
+        self.login_mode = "restorePreviousLogout"
+        #: What Plasma saves with another value.
+        self.saved_anyway = ""
         self.kept = ""
         #: From which look at the files open for writing on one is found.
         self.held_from: int | None = None
@@ -172,6 +176,11 @@ class StubMachine:
             return 0, "nixos 26.11\n"
         if command.startswith("id -u"):
             return 0, "1000\n"
+        if "kwriteconfig6" in command:
+            self.login_mode = shlex.split(command)[-1].split()[-1]
+            return 0, ""
+        if "kreadconfig6" in command:
+            return 0, f"{self.login_mode}\n"
         if "show-environment" in command:
             return 0, "XDG_CURRENT_DESKTOP=KDE\nWAYLAND_DISPLAY=wayland-0\nLANG=C\n"
         if "sudo env" in command:
@@ -203,7 +212,8 @@ class StubMachine:
         if "^(Gid|Groups):" in command:
             return 0, "Gid:\t65534\t65534\t65534\t65534\nGroups:\t \n"
         if "plasmasessionrestorestaterc" in command:
-            return 0, self.saved
+            saves = self.login_mode == "restorePreviousLogout"
+            return 0, self.saved if saves else self.saved_anyway
         if "xargs -0r grep -aHioE" in command:
             return 0, self.kept
         if command.startswith("grep tried"):
@@ -487,6 +497,45 @@ class TraceTest(unittest.TestCase):
         self.trace.focus = "kde"
         with self.assertRaisesRegex(AssertionError, "saved no Konsole"):
             self.trace.kept_at_logout()
+
+    def test_plasma_saves_windows_where_its_setting_says_so_alone(self) -> None:
+        self.trace.login()
+        self.trace.focus = "kde"
+        self.assertEqual(self.trace.kept_at_logout(), [])
+        self.assertEqual(self.trace.report["login_modes"], ["restorePreviousLogout"])
+        self.assertEqual(len(self.trace.report["saved_windows"]), 2)
+        # Off by the distribution: nothing is saved, then it is turned on.
+        for mode in ("emptySession", "default"):
+            with self.subTest(mode):
+                self.trace.report = {}
+                self.machine.login_mode = mode
+                self.assertEqual(self.trace.kept_at_logout(), [])
+                saved = self.trace.report["saved_windows"]
+                self.assertEqual(
+                    [len(words) for words in saved.values()], [0, 2, 2], saved
+                )
+        # Off, and saved all the same.
+        self.machine.login_mode = "emptySession"
+        self.machine.saved_anyway = self.machine.saved
+        with self.assertRaisesRegex(AssertionError, "with loginMode emptySession"):
+            self.trace.kept_at_logout()
+        # Turned on, and still nothing.
+        self.machine.saved = self.machine.saved_anyway = ""
+        with self.assertRaisesRegex(AssertionError, "saved no Konsole"):
+            self.trace.kept_at_logout()
+        problems = [
+            p for command in self.machine.commands for p in shell_problems(command)
+        ]
+        self.assertEqual(problems, [])
+
+    def test_a_file_deleted_before_it_is_named_counts_by_its_name(self) -> None:
+        events = self.module.fatrace_events
+        seen = {
+            "ref": 0,
+            "fatrace": "1.0 su(7): W /var/l.db-journal\n"
+            "2.0 su(7): CW /var/l.db-journal (deleted)\n",
+        }
+        self.assertEqual(events(seen), {"/var/l.db-journal": [1.0, 2.0]})
 
     def test_every_command_the_harness_sends_parses_at_every_depth(self) -> None:
         self.run_all()

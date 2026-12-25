@@ -134,6 +134,11 @@ KONSOLE_READS = frozenset(
 )
 #: How long what the aging woke (indexers, watchers) gets to settle.
 SETTLE_SECONDS = 30
+#: Plasma's setting for the windows open at a logout, "On login, launch apps
+#: that were open": its place, and the one value with which a logout saves
+#: them, Plasma's own default (plasma-workspace, startkde/plasma-shutdown).
+LOGIN_MODE = "--file ksmserverrc --group General --key loginMode"
+SAVES_WINDOWS = "restorePreviousLogout"
 
 #: The session bus calls the window makes at every start, each with why it is
 #: no trace on the decoy: the bus daemon's own bookkeeping, in
@@ -263,13 +268,19 @@ NAMELESS = re.compile(r"/#\d+ \(deleted\)$")
 def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
     """The seconds into the phase at which fanotify saw each path written,
     created, deleted or moved (``fatrace -t -t``: seconds since the epoch).
-    The files without a name in one folder count as one path."""
+    The files without a name in one folder count as one path. One that is
+    deleted before fatrace asks for its name, as SQLite's journal may be,
+    counts by the name it had."""
     ref = phase["ref"] / 1e9
     events: dict[str, list[float]] = {}
     for line in phase["fatrace"].splitlines():
         m = FATRACE.match(line)
         if m:
-            path = NAMELESS.sub("/#N (deleted)", m.group(2))
+            path = m.group(2)
+            if NAMELESS.search(path):
+                path = NAMELESS.sub("/#N (deleted)", path)
+            else:
+                path = path.removesuffix(" (deleted)")
             events.setdefault(path, []).append(float(m.group(1)) - ref)
     return events
 
@@ -1741,15 +1752,28 @@ class Trace:
         """The lines the desktop wrote to the decoy's disk since the logout
         that name the window (see :meth:`end_session`). On KDE the saved
         windows must hold the Konsole, so that an empty answer means
-        something. There it logs in and out a second time, with the window
-        open and no Konsole, and records what Plasma saved then."""
+        something. A distribution may ship Plasma with that saving off, as
+        Fedora does: there the first logout must save nothing, and the next
+        ones run with it turned on, as a person can in the settings. Last it
+        logs in and out with the window open and no Konsole, and records what
+        Plasma saved then."""
+        kde = self.focus == "kde"
+        mode = self._login_mode() if kde else ""
         self.end_session()
         saved = self._saved_windows("with a Konsole open")
-        if self.focus == "kde":
+        if kde and mode != SAVES_WINDOWS:
+            assert not saved, f"Plasma saved windows with loginMode {mode}: {saved!r}"
+            self._log_in_again()
+            self.machine.succeed(
+                self._as_plasma(f"kwriteconfig6 {LOGIN_MODE} {SAVES_WINDOWS}")
+            )
+            now = self._login_mode()
+            assert now == SAVES_WINDOWS, f"the setting stayed {now!r}"
+            self.end_session()
+            saved = self._saved_windows("with a Konsole open and the saving turned on")
+        if kde:
             assert "org.kde.konsole" in saved, f"Plasma saved no Konsole: {saved!r}"
-            self.machine.succeed("systemctl restart display-manager.service")
-            self.login()
-            time.sleep(SETTLE_SECONDS)
+            self._log_in_again()
             self.end_session(konsole=False)
             self._saved_windows("with no Konsole open")
         names = "|".join(
@@ -1768,6 +1792,26 @@ class Trace:
             )
         )
         return sorted(set(out.splitlines()))
+
+    def _log_in_again(self) -> None:
+        self.machine.succeed("systemctl restart display-manager.service")
+        self.login()
+        time.sleep(SETTLE_SECONDS)
+
+    def _as_plasma(self, command: str) -> str:
+        """``command`` of the operator's with the folders of settings of the
+        session, to which a distribution adds its own."""
+        folders = "$(systemctl --user show-environment | grep ^XDG_CONFIG_DIRS=)"
+        return f"{self.as_user} sh -c {shlex.quote(f'env {folders} {command}')}"
+
+    def _login_mode(self) -> str:
+        """What Plasma does with the open windows at a logout, as it reads it."""
+        mode = self.machine.succeed(
+            self._as_plasma(f"kreadconfig6 {LOGIN_MODE} --default {SAVES_WINDOWS}")
+        ).strip()
+        print(f"FINDING: Plasma's loginMode: {mode}")
+        self.report.setdefault("login_modes", []).append(mode)
+        return mode
 
     def _saved_windows(self, when: str) -> str:
         """The file in which Plasma keeps the windows of the last session."""
