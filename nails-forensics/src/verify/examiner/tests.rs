@@ -910,3 +910,40 @@ fn the_history_of_every_account_of_uid_0_is_read() {
         ["/root/.bash_history", "/var/backup/.bash_history"]
     );
 }
+
+/// Fedora's image-based systems keep the homes in /var/home and make /home a
+/// link to it. alice's home has two names there, and what lies in it is one
+/// finding, under the name her account has.
+#[test]
+fn a_home_with_two_names_is_read_once() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/etc/passwd",
+        b"alice:x:1000:100::/var/home/alice:/bin/bash\n",
+    );
+    for home in ["alice", "bob"] {
+        let history = format!("/var/home/{home}/.bash_history");
+        write(root.path(), &history, b"cryptsetup open /dev/sdb1 x\n");
+    }
+    std::os::unix::fs::symlink("var/home", root.path().join("home")).unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert_eq!(
+        histories(&report),
+        ["/var/home/alice/.bash_history", "/home/bob/.bash_history"]
+    );
+}
+
+/// A folder of /home whose name is not UTF-8 was looked for under another
+/// name, so its history was never read.
+#[test]
+fn a_home_whose_name_is_not_utf_8_is_read() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = clean_root();
+    let name = std::ffi::OsStr::from_bytes(b"jos\xe9");
+    let home = root.path().join("home").join(name);
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join(".bash_history"), "cryptsetup open /dev/sdb1 x\n").unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert_eq!(histories(&report), ["/home/jos\u{fffd}/.bash_history"]);
+}
