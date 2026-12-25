@@ -238,7 +238,8 @@ However you start it, another program of your account can operate the window
 through the accessibility bus. It can press buttons and fill in fields, as a
 screen reader does. An input method that learns also keeps what you type into
 the window's fields, except the password fields. It keeps that in its own files
-on the system you type it on.
+on the system you type it on. Fedora Workstation comes with one
+(`ibus-typing-booster`), and GNOME uses it while its screen keyboard is open.
 
 ## How the window knows where it runs
 
