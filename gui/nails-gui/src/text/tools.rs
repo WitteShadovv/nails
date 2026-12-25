@@ -244,6 +244,15 @@ pub const KEXEC_HANDED_WHAT: &str = "This system shuts down now and the volume's
 pub const GROUP_REFUSALS: &str = "Refusals";
 /// The group of the program's other lines.
 pub const GROUP_KEXEC_LINES: &str = "What it said";
+/// The line in place of the `count` lines before the ones shown.
+#[must_use]
+pub fn earlier_lines(count: usize) -> String {
+    if count == 1 {
+        "1 earlier line is not shown.".to_string()
+    } else {
+        format!("{count} earlier lines are not shown.")
+    }
+}
 /// The word of a refusal the window does not know.
 pub const UNKNOWN_REFUSAL: &str = "Unknown refusal";
 /// The word of a refusal.

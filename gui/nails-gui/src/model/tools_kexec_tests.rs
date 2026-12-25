@@ -243,6 +243,43 @@ fn lines_show_as_they_come() {
     );
 }
 
+/// The renderer panics on a page of more than 32767 pixels, and with the
+/// window went the run it showed.
+#[test]
+fn a_long_run_shows_its_newest_lines_and_every_warning() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(Update::Running(Kind::Plan));
+    let mut said = vec![
+        "First start with this kernel and firmware. Wait for the screen".to_string(),
+        "no IOMMU (iommu-off)".to_string(),
+    ];
+    said.extend((1..=500).map(|line| format!("line {line}")));
+    for text in said {
+        model.apply(Update::Event(Event::KexecLine { text }));
+    }
+    let shown: Vec<String> = rows(&model, text::GROUP_KEXEC_LINES)
+        .into_iter()
+        .map(|row| row.1)
+        .collect();
+    assert_eq!(shown.len(), 102, "{shown:?}");
+    assert_eq!(shown[0], "400 earlier lines are not shown.");
+    assert!(shown[1].starts_with("First start"), "{shown:?}");
+    assert_eq!(shown[2], "line 401");
+    assert_eq!(shown[101], "line 500");
+    assert_eq!(rows(&model, text::GROUP_REFUSALS).len(), 1);
+
+    // Few lines as long as the helper sends them are cut as well.
+    for _ in 0..3 {
+        model.apply(Update::Event(Event::KexecLine {
+            text: "x".repeat(4096),
+        }));
+    }
+    let shown = rows(&model, text::GROUP_KEXEC_LINES);
+    assert_eq!(shown.len(), 3, "the count, the warning and one line");
+    assert_eq!(shown[0].1, "502 earlier lines are not shown.");
+}
+
 #[test]
 fn enter_by_restart_is_offered_only_where_nails_kexec_lies() {
     let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false);

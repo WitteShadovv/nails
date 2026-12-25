@@ -349,7 +349,44 @@ fn status_row(line: &str) -> CheckView {
     )
 }
 
-/// The rows of `read`: the refusals, then every other line.
+/// The most plain lines a page shows, and the most letters in them. The
+/// toolkit's renderer counts a page's pixels in 16 bits and panics past them,
+/// which a long copy's lines reached. This many fit on a screen that draws
+/// three pixels for one.
+const NOTES: usize = 100;
+const NOTE_LETTERS: usize = 8_000;
+
+/// `others` with its newest plain lines only, after a line that says how many
+/// earlier ones are missing. Every warning stays.
+fn newest(others: Vec<CheckView>) -> Vec<CheckView> {
+    let all = others.len();
+    let (mut notes, mut letters) = (0, 0);
+    let mut kept: Vec<CheckView> = others
+        .into_iter()
+        .rev()
+        .filter(|line| {
+            if line.outcome != CheckOutcome::Skipped {
+                return true;
+            }
+            notes += 1;
+            letters += line.message.chars().count();
+            notes == 1 || (notes <= NOTES && letters <= NOTE_LETTERS)
+        })
+        .collect();
+    let missing = all - kept.len();
+    if missing > 0 {
+        kept.push(row(
+            CheckOutcome::Skipped,
+            text::SEVERITY_NOTE,
+            text::earlier_lines(missing),
+            String::new(),
+        ));
+    }
+    kept.reverse();
+    kept
+}
+
+/// The rows of `read`: the refusals, then the other lines ([`newest`]).
 pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
     let mut refusals = Vec::new();
     let mut others = Vec::new();
@@ -413,7 +450,7 @@ pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
             )),
         }
     }
-    (refusals, others)
+    (refusals, newest(others))
 }
 
 /// The question before `activate --cancel`, which powers off at once.

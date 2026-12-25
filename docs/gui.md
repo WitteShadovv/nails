@@ -422,7 +422,9 @@ below that of `nails-root`.
   window does not know shows as the raw line, marked **Unknown refusal**.
 - **A kept check**, `<name>: refused: <message>` or `<name>: warning:
   <message>`. The line after it, if it has no other shape, is its fix.
-- **Anything else** is a note, shown as printed under **What it said**.
+- **Anything else** is a note, shown as printed under **What it said**. A page
+  shows the newest 100 notes at most, fewer if they are long, and says how many
+  came before them.
 
 A line that says the power-off did not happen, or that the running kernel may
 hold the volume's keys, is marked **Switch off**. Hold the power button until the computer is
