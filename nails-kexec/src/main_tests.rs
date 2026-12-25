@@ -108,7 +108,7 @@ fn a_recorded_terminal_is_refused_before_the_core_dumps() {
 
 mod kernel_tests {
     use super::*;
-    use nails_core::test_support::Rerun;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
     use nix::mount::{MsFlags, mount};
     use std::os::unix::fs::symlink;
 
@@ -121,7 +121,7 @@ mod kernel_tests {
             Rerun::new(nails_core::test_path!(status_in_a_session_reads_past_the_stores_own_mount))
                 .in_user_mount_ns()
                 .run(|| {
-                    let dir = tempfile::tempdir().expect("a directory");
+                    let dir = ScratchTmpfs::new("");
                     let top = dir.path();
                     let store = top.join("nix/store");
                     let units = store.join("system/etc/systemd/system/multi-user.target.wants");
