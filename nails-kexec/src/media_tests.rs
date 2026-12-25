@@ -184,6 +184,9 @@ struct Recorder {
     nodes: RefCell<Vec<(PathBuf, DevNum)>>,
     looks: RefCell<Vec<PathBuf>>,
     at_look: Option<Box<dyn Fn()>>,
+    /// The disks whose partition table was asked for, and what it shows.
+    rescans: RefCell<Vec<(PathBuf, Identity)>>,
+    at_rescan: Option<Box<dyn Fn() -> io::Result<()>>>,
     /// Whether no node can be made, and what the fake sysfs turns into
     /// while the nodes are asked for.
     fail_node: bool,
@@ -226,6 +229,11 @@ impl Fence for Recorder {
         if let Some(found) = &self.at_look {
             found();
         }
+    }
+
+    fn rescan(&self, path: &Path, id: Identity) -> io::Result<()> {
+        self.rescans.borrow_mut().push((path.to_path_buf(), id));
+        self.at_rescan.as_ref().map_or(Ok(()), |found| found())
     }
 }
 
@@ -490,6 +498,82 @@ fn a_partition_the_kernel_finds_at_the_open_is_opened_with_its_node() {
     let uevent = fake.sys().join("dev/block/8:18/uevent");
     assert_eq!(std::fs::read_to_string(uevent).expect("uevent"), "change");
     assert_eq!(fake.list(), "8:16:12 1048576\n");
+}
+
+#[test]
+fn a_disk_that_shows_no_partition_has_its_table_read_again() {
+    // A USB hard disk: the fence denied the kernel's look at its table.
+    let fake = Fake::session();
+    let disk = fake.late(Below::Usb);
+    let sys = fake.sys();
+    let at_rescan: Box<dyn Fn() -> io::Result<()>> = Box::new(move || {
+        partition(&sys, &disk, "sdc1", "8:33");
+        Ok(())
+    });
+    let recorder = Recorder { at_rescan: Some(at_rescan), ..Recorder::default() };
+    let words = unfence(&fake.places(), &recorder, "8:32:14").expect("opened");
+    assert_eq!(words.len(), 3, "{words:?}");
+    let dev = fake.places().dev;
+    let named = (dev.join("sdc"), Identity::parse("8:32:14").expect("an identity"));
+    assert_eq!(*recorder.rescans.borrow(), [named], "the disk named, once");
+    let policy = recorder.last();
+    assert!(open(&policy, 8, 32) && open(&policy, 8, 33) && !open(&policy, 8, 16));
+    assert!(recorder.nodes.borrow().contains(&(dev.join("sdc1"), DevNum { major: 8, minor: 33 })));
+}
+
+#[test]
+fn a_disk_whose_partitions_show_or_that_stays_closed_is_not_read_again() {
+    let fake = Fake::session();
+    fake.late(Below::Usb);
+    let recorder = Recorder::default();
+    unfence(&fake.places(), &recorder, "8:16:12").expect("opened");
+    for refused in ["8:0:1", "8:32:13", "8:17:12"] {
+        unfence(&fake.places(), &recorder, refused).expect_err("refused");
+    }
+    let fails = Recorder { fail: true, ..Recorder::default() };
+    unfence(&fake.places(), &fails, "8:32:14").expect_err("the fence did not change");
+    assert!(recorder.rescans.borrow().is_empty() && fails.rescans.borrow().is_empty());
+}
+
+#[test]
+fn a_table_that_cannot_be_read_again_is_told_and_leaves_the_disk_open() {
+    let fake = Fake::session();
+    fake.late(Below::Usb);
+    let other = "the partitions of 8:32:14 were not looked for: no answer";
+    // What the kernel says of a disk that is mounted whole.
+    let mounted = "8:32:14 is in use as a whole disk, so no partition was looked for";
+    for (busy, told) in [(false, other), (true, mounted)] {
+        let at_rescan: Box<dyn Fn() -> io::Result<()>> = Box::new(move || {
+            Err(if busy { rustix::io::Errno::BUSY.into() } else { io::Error::other("no answer") })
+        });
+        let recorder = Recorder { at_rescan: Some(at_rescan), ..Recorder::default() };
+        let words = unfence(&fake.places(), &recorder, "8:32:14").expect("opened");
+        assert_eq!(words[1], told);
+        assert_eq!(words.len(), 4);
+        assert!(open(&recorder.last(), 8, 32));
+    }
+}
+
+#[test]
+fn a_medium_changed_at_the_rescan_is_closed_again() {
+    let fake = Fake::session();
+    let seq = fake.late(Below::Usb).join("diskseq");
+    let at_rescan: Box<dyn Fn() -> io::Result<()>> = Box::new(move || std::fs::write(&seq, "15\n"));
+    let recorder = Recorder { at_rescan: Some(at_rescan), ..Recorder::default() };
+    let refusal = unfence(&fake.places(), &recorder, "8:32:14").expect_err("refused");
+    assert_eq!(refusal.id, "media-changed");
+    assert!(!open(&recorder.last(), 8, 32));
+}
+
+#[test]
+fn the_kernel_is_asked_nothing_of_a_node_that_is_not_the_disk_named() {
+    let fake = Fake::session();
+    let id = Identity::parse("8:16:12").expect("an identity");
+    for other in [fake.places().sys.join("devices/sdb/dev"), PathBuf::from("/dev/null")] {
+        let error = Real.rescan(&other, id).expect_err("no disk");
+        assert_eq!(error.to_string(), "the node is not 8:16:12", "{}", other.display());
+    }
+    assert!(Real.rescan(&fake.dir.path().join("missing"), id).is_err());
 }
 
 #[test]

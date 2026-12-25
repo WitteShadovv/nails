@@ -15,7 +15,11 @@ card), so the steps also show a disk it must never open:
   ``refence``, run by the ``nails-refence@`` unit nails-init's posture
   writes, took it off ``/run/fence-open``, plugs a second stick, which the
   kernel gives the same device number, and checks that its write open is
-  refused again;
+  refused again. Then a USB disk that is not removable, with a partition
+  table: the fence denied the kernel's look at the table when the disk came,
+  so ``unfence`` must have it read again. The partition must show, open and
+  hold what the disk holds there, and the unfence must have written nothing
+  to the disk, which is a file of the host for this;
 - ``fail``: a stick is opened, then ``/run/fence-open`` is made unreadable
   for ``refence`` (a line that is no opened disk's), so the run at the
   removal fails, and the power-off must come within :data:`FAIL_POWER_OFF`
@@ -42,8 +46,12 @@ Every failure goes to ``fail``, the run's own.
 
 from __future__ import annotations
 
+import hashlib
+import os
 import shlex
+import struct
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 #: The hidden system's program.
@@ -65,6 +73,11 @@ DISK = "stick"
 READER_SERIAL = "late"
 #: The size of medium ``n``: each differs from the one before it.
 MEDIA_BYTES = {1: 64 << 20, 2: 32 << 20, 3: 48 << 20}
+#: The partitioned disk: its size, its one partition's first sector and what
+#: that partition starts with.
+TABLE_BYTES = 40 << 20
+TABLE_START = 2048
+TABLE_MARK = b"kexec-partition"
 #: The internal disk's size.
 INNER_BYTES = 64 << 20
 #: The modes, each with the ``-device`` arguments its cell's QEMU adds.
@@ -142,10 +155,21 @@ def medium(qmp: Any, fail: Callable[[str], None], n: int) -> None:
     )
 
 
-def plug(qmp: Any, fail: Callable[[str], None], n: int) -> None:
-    """Plug in the stick with medium ``n``: the reader, its disk, and then
-    the reader's attach, which a hot-plugged ``usb-bot`` waits for."""
-    medium(qmp, fail, n)
+def partitioned_image() -> bytes:
+    """What the partitioned disk starts with: an MBR with one Linux partition
+    from :data:`TABLE_START` to the disk's end, and that partition's first
+    sector, which holds :data:`TABLE_MARK`."""
+    sectors = TABLE_BYTES // 512 - TABLE_START
+    entry = struct.pack("<B3sB3sII", 0, b"", 0x83, b"", TABLE_START, sectors)
+    table = bytes(446) + entry + bytes(48) + b"\x55\xaa"
+    return table + bytes((TABLE_START - 1) * 512) + TABLE_MARK.ljust(512, b"\0")
+
+
+def plug(
+    qmp: Any, fail: Callable[[str], None], node: str, *, removable: bool = True
+) -> None:
+    """Plug in a USB disk on the block node ``node``: the reader, its disk,
+    and then the reader's attach, which a hot-plugged ``usb-bot`` waits for."""
     ask(
         qmp,
         fail,
@@ -165,8 +189,8 @@ def plug(qmp: Any, fail: Callable[[str], None], n: int) -> None:
             "driver": "scsi-hd",
             "id": DISK,
             "bus": f"{READER}.0",
-            "drive": f"stick{n}",
-            "removable": True,
+            "drive": node,
+            "removable": removable,
         },
     )
     ask(
@@ -282,9 +306,15 @@ def waits(machine: Any, command: str) -> bool:
 def stick(machine: Any, qmp: Any, n: int, fail: Callable[[str], None]) -> str | None:
     """Plug the stick with medium ``n`` and return its disk name once the
     guest shows it."""
-    plug(qmp, fail, n)
+    medium(qmp, fail, n)
+    plug(qmp, fail, f"stick{n}")
+    return shown(machine, f"stick {n}", fail)
+
+
+def shown(machine: Any, what: str, fail: Callable[[str], None]) -> str | None:
+    """The name of the one USB disk, ``what``, once the guest shows it."""
     if not waits(machine, f'test -n "$({USB_DISKS})"'):
-        fail(f"unplug: stick {n} did not show in the guest")
+        fail(f"unplug: {what} did not show in the guest")
         return None
     names = machine.succeed(USB_DISKS).split()
     if len(names) != 1:
@@ -585,8 +615,73 @@ def run(
             f"unplug: a write to the second stick through /dev/{second} was not "
             f"refused: {out.strip()!r}"
         )
+    ask(qmp, fail, "device_del", {"id": READER})
+    if waits(machine, f"! test -e /sys/block/{second}"):
+        partitioned(machine, qmp, fail)
+    else:
+        fail(f"unplug: the second stick {second} did not go")
     loop_comes_and_goes(machine, fail)
     return False
+
+
+def partitioned(machine: Any, qmp: Any, fail: Callable[[str], None]) -> None:
+    """A USB disk that is not removable, with a partition table: ``unfence``
+    must show, open and make a node of its partition, and write nothing."""
+    image = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-unplug-table.img"
+    image.write_bytes(partitioned_image())
+    os.truncate(image, TABLE_BYTES)
+
+    def digest() -> str:
+        return hashlib.sha256(image.read_bytes()).hexdigest()
+
+    before = digest()
+    node = {"driver": "file", "filename": str(image)}
+    ask(
+        qmp,
+        fail,
+        "blockdev-add",
+        {"driver": "raw", "node-name": "table", "file": node},
+    )
+    plug(qmp, fail, "table", removable=False)
+    name = shown(machine, "the partitioned disk", fail)
+    if name is None:
+        return
+    # A second or two for a look at the table that must not have passed.
+    machine.succeed("udevadm settle --timeout=30")
+    first = identity(machine, name)
+    part = f"{name}1"
+    if machine.succeed(f"cat /sys/block/{name}/removable").strip() != "0":
+        fail(f"unplug: {name} is removable, so the cell shows nothing of a hard disk")
+    if machine.execute(f"test -e /sys/block/{name}/{part}")[0] == 0:
+        fail(f"unplug: the partition {part} shows before the unfence")
+    _, media = machine.execute(f"{KEXEC} media 2>&1")
+    if f"media {first} fenced " not in media:
+        fail(f"unplug: media does not list {first} as fenced: {media.strip()}")
+    status, out = machine.execute(f"{KEXEC} unfence {first} 2>&1")
+    machine.log(f"kexec unplug partitioned unfence: {status} {out.strip()}")
+    if status != 0:
+        fail(f"unplug: unfence {first} ended with {status}: {out.strip()}")
+        return
+    _, out = machine.execute(
+        f"test -b /dev/{part} && "
+        f"dd if=/dev/{part} bs=512 count=1 iflag=direct status=none | tr -d '\\0'"
+    )
+    if out.strip() != TABLE_MARK.decode():
+        fail(f"unplug: /dev/{part} does not open or holds {out.strip()!r}")
+    machine.succeed("udevadm settle --timeout=30")
+    if digest() != before:
+        fail(f"unplug: the unfence of {first} wrote to the disk")
+    _, out = machine.execute(product_write(part))
+    if "rc=0" not in out:
+        fail(f"unplug: writing /dev/{part} after the unfence failed: {out.strip()}")
+    if digest() == before:
+        # The comparison above would then show nothing.
+        fail("unplug: a write in the session does not reach the disk's file")
+    ask(qmp, fail, "device_del", {"id": READER})
+    if not waits(machine, f"! test -e /sys/block/{name}") or not waits(
+        machine, lacks(first + " ")
+    ):
+        fail(f"unplug: refence did not take {first} off {LIST}")
 
 
 #: A loop device's backing file on the hidden root.
