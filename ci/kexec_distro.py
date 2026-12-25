@@ -458,6 +458,9 @@ POSTURE_TMPFS = (
 ALARM_CLEARED = "nails-init: wake alarm cleared"
 #: What the cells look for on the session's screen at its power-off.
 SCREEN_WORDS = (ALARM_CLEARED, KEXEC_ALARM_CLEARED, ORDERLY)
+#: How much of the screen before and after a word :func:`screen_lines` reads:
+#: a text console of 128 columns and 48 rows, two bytes a character.
+SCREEN_BYTES = 128 * 48 * 2
 
 #: The distributions' periodic jobs, each the stem of a timer and its
 #: service, with what it writes. One that fires while ``init --clone`` runs
@@ -872,6 +875,8 @@ def emit(value):
 emit(0)
 while not os.path.exists("/run/cell-lid-close"):
     time.sleep(0.2)
+with open("/dev/kmsg", "w") as log:
+    log.write("<5>cell-lid: closing\n")
 emit(1)
 time.sleep(600)
 """
@@ -1249,6 +1254,18 @@ def alarm_on(qmp: Qmp) -> bool:
     return bool(int(value[1], 16) & 0x20)
 
 
+def guest_off(reply: Mapping[str, object]) -> float | None:
+    """The host's time of the guest's own power-off, when ``reply`` is QEMU's
+    event of it. The harness's ``quit`` makes a second SHUTDOWN event, which
+    is not the guest's and can arrive before the reply to ``quit``."""
+    data, at = reply.get("data"), reply.get("timestamp")
+    if reply.get("event") != "SHUTDOWN" or not isinstance(data, dict):
+        return None
+    if data.get("guest") is not True or not isinstance(at, dict):
+        return None
+    return float(at["seconds"] + at["microseconds"] / 1e6)
+
+
 class Qmp:
     """QEMU's monitor protocol on a Unix socket: one command at a time."""
 
@@ -1278,9 +1295,7 @@ class Qmp:
                 self.file.flush()
                 while line := self.file.readline():
                     reply = json.loads(line)
-                    if reply.get("event") == "SHUTDOWN":
-                        at = reply["timestamp"]
-                        self.off = at["seconds"] + at["microseconds"] / 1e6
+                    self.off = guest_off(reply) or self.off
                     if "return" in reply:
                         return reply["return"]
                     if "error" in reply:
@@ -2093,6 +2108,26 @@ def on_screen(memory: Path, words: str) -> bool:
         return re.search(b"(?s)" + cells, held) is not None
 
 
+def screen_lines(memory: Path) -> list[str]:
+    """The kernel's lines, each with its time, on the text console that shows
+    :data:`KEXEC_ALARM_CLEARED` in the dump ``memory``: when the lid closed,
+    when the listener cleared the alarm and when the kernel said it powers
+    down. They tell a slow machine from an ending that hung."""
+    cells = b"".join(re.escape(c.encode()) + b"." for c in KEXEC_ALARM_CLEARED)
+    with (
+        memory.open("rb") as file,
+        mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as held,
+    ):
+        at = re.search(b"(?s)" + cells, held)
+        if at is None:
+            return []
+        first = max(at.start() - SCREEN_BYTES, at.start() % 2)
+        text = held[first : at.start() + SCREEN_BYTES : 2].decode("latin-1")
+    stamp = r"\[ *\d+\.\d{6}\]"
+    said = re.findall(stamp + r"[ -~]*?(?= {2,}|" + stamp + r"|[^ -~]|$)", text)
+    return [line.strip() for line in said]
+
+
 def screen_words(memory: Path) -> set[str]:
     """Which of :data:`SCREEN_WORDS` the screen in the dump ``memory`` shows."""
     return {words for words in SCREEN_WORDS if on_screen(memory, words)}
@@ -2836,6 +2871,11 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         dump = {"paging": False, "protocol": f"file:{memory}"}
         qmp.call("dump-guest-memory", **dump)
         screen = screen_words(memory)
+        if spec.get("ending"):
+            took = qmp.off - times["ready"] if qmp.off and "ready" in times else None
+            log("the ending", took, "s from ready to off")
+            for line in screen_lines(memory)[-12:]:
+                log("the ending's screen", line)
         memory.unlink()
     quit_qemu(vm, qmp)
     if aged:

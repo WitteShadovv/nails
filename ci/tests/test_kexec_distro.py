@@ -252,6 +252,33 @@ class ProbeTest(unittest.TestCase):
             memory.write_bytes(b"\0" * 99 + cleared)
             self.assertTrue(kexec_distro.alarm_wrong(kexec_distro.screen_words(memory)))
 
+    def test_only_the_guest_s_own_power_off_counts(self) -> None:
+        # As QEMU sends them: the guest's power-off, and the harness's quit.
+        at = {"seconds": 1798209098, "microseconds": 500000}
+        event = {"event": "SHUTDOWN", "timestamp": at}
+        own = event | {"data": {"guest": True, "reason": "guest-shutdown"}}
+        self.assertEqual(kexec_distro.guest_off(own), 1798209098.5)
+        ours = event | {"data": {"guest": False, "reason": "host-qmp-quit"}}
+        self.assertIsNone(kexec_distro.guest_off(ours))
+        self.assertIsNone(kexec_distro.guest_off({"return": {}}))
+        self.assertIsNone(kexec_distro.guest_off(own | {"event": "STOP"}))
+
+    def test_the_ending_s_times_are_read_from_the_screen(self) -> None:
+        rows = [
+            "[   30.250000] cell-lid: closing",
+            f"[   30.260000] {kexec_distro.KEXEC_ALARM_CLEARED}",
+            "[   31.300000] reboot: Power down",
+        ]
+        screen = "".join(row.ljust(80) for row in rows).encode()
+        shown = b"".join(bytes((c, 7)) for c in screen)
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Path(tmp, "memory")
+            for before in (b"", b"\0" * 99, b"\xff" * 40000):
+                memory.write_bytes(before + shown + b"\0" * 9)
+                self.assertEqual(kexec_distro.screen_lines(memory), rows)
+            memory.write_bytes(screen)
+            self.assertEqual(kexec_distro.screen_lines(memory), [])
+
     def test_every_clone_wants_the_listener_running(self) -> None:
         decoy = {"hostkey": "k", "release": "6.12.0"}
         for name, spec in kexec_distro.DISTROS.items():
