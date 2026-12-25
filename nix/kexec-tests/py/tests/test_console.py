@@ -116,6 +116,32 @@ class UnsplicedTest(unittest.TestCase):
         self.assertEqual(console.unspliced(whole), whole)
 
 
+class LateMachine(Machine):
+    """A machine whose last lines reach the driver after ``looks`` looks."""
+
+    def __init__(self, text: str, looks: int) -> None:
+        super().__init__(text)
+        self.looks = looks
+
+    def get_console_log(self) -> str:
+        self.looks -= 1
+        return self.text if self.looks < 0 else self.text.split("\n")[0]
+
+
+class AfterPowerOffTest(NoSleep):
+    def test_the_last_lines_are_waited_for(self) -> None:
+        for looks in (0, 1, 60):
+            with self.subTest(looks=looks):
+                text = console.after_power_off(LateMachine(W10, looks))
+                self.assertEqual(fence.stop_of(text), "23")
+
+    def test_a_console_without_the_kernels_last_word_is_read_in_the_end(self) -> None:
+        text = console.after_power_off(LateMachine("a\nnails-init: stop 23\n", 3))
+        self.assertEqual(fence.stop_of(text), "23")
+        text = console.after_power_off(LateMachine(W10, 1000))
+        self.assertIsNone(fence.stop_of(text))
+
+
 class StopTest(NoSleep):
     def stop(
         self, text: str, name: str = "kexec-fence-w10", off: bool = True
