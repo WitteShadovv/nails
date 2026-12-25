@@ -10,7 +10,10 @@ night its `produce-kexec` job runs a kexec session on a stock Debian 13 and a
 stock Fedora 44 cloud image, set up from the release archive
 (`ci/kexec_distro.py --images`), and its `scan-kexec` job runs `run-scan.sh`
 over the decoy's disk before, after a restart without a session (control) and
-after the session, in `ORACLE_IMAGES_DIR` mode. Its `scan-btrfs` job runs
+after the session, in `ORACLE_IMAGES_DIR` mode. The decoy keeps its name and
+address in these runs. The same tests change both before the session when they
+keep no images, and the scan would take that change for a trace of the session.
+Its `scan-btrfs` job runs
 `run-scan.sh` over the synthetic btrfs images `make-sample-images.sh` builds.
 plaso cannot open btrfs, so a btrfs scan runs no timeline and its verdict is
 `partial` at best, never `clean` (see [btrfs: no timeline](#btrfs-no-timeline)). `oracle-nightly.yml` in this

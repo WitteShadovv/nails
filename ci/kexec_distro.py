@@ -1934,6 +1934,16 @@ def ending_wrong(
     return wrong
 
 
+def moves(spec: Mapping[str, object], images: Path | None) -> bool:
+    """Whether the cell's decoy takes a new name and address (:data:`MOVE`)
+    before the entry. In a run that keeps images for the oracle it does not:
+    ``before`` and ``control`` are made by then, so the scan would find the
+    change in ``after`` alone and take it for the session's. It cannot come
+    before them either, because a restart undoes the address of a card that
+    no profile keeps."""
+    return bool(spec.get("moved")) and not images
+
+
 def decoy_identity(output: str, moved: bool) -> dict[str, str]:
     """The decoy's ``id-`` rows; a row without a value, or a decoy that did
     not take the change of its name and address, fails the cell."""
@@ -2554,14 +2564,15 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     }
     if aged:
         qmp, ordinary = ordinary_power_off(vm, qmp, aged)
-    if spec.get("moved"):
+    move = moves(spec, images)
+    if move:
         vm.must("cat > /run/cell-move", stdin=MOVE)
         vm.ssh("systemd-run --unit=cell-move sh -e /run/cell-move", timeout=60)
         follow(qmp, vm.port)
         time.sleep(20)
         vm.wait_ssh(300)
         vm.must("! systemctl is-failed -q cell-move")
-    decoy |= decoy_identity(vm.must(IDENTITY, 300), bool(spec.get("moved")))
+    decoy |= decoy_identity(vm.must(IDENTITY, 300), move)
     log("decoy", json.dumps(decoy))
     eject_seed(vm, qmp)
     # The session window starts at the kernel's kexec line, a notice, which

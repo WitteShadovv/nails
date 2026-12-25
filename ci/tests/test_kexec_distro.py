@@ -136,6 +136,17 @@ class ProbeTest(unittest.TestCase):
         for name in cells:
             self.assertIs(kexec_distro.DISTROS[name]["moved"], True)
 
+    def test_no_decoy_moves_in_a_run_that_keeps_images(self) -> None:
+        spec = kexec_distro.DISTROS["kexec-clone-f44"]
+        self.assertTrue(kexec_distro.moves(spec, None))
+        self.assertFalse(kexec_distro.moves(spec, Path("images")))
+        self.assertFalse(kexec_distro.moves({}, None))
+        # The step and the judgement of the decoy's name follow the same answer.
+        source = Path(kexec_distro.__file__).read_text()
+        self.assertEqual(source.count("moves(spec, images)"), 1)
+        self.assertIn('    if move:\n        vm.must("cat > /run/cell-move"', source)
+        self.assertIn("decoy_identity(vm.must(IDENTITY, 300), move)", source)
+
     def test_a_cell_adds_its_own_wants(self) -> None:
         extra = {"hostkey": "abc", "lockdown": "integrity"}
         lines = [*GOOD, "PROBE hostkey=abc", "PROBE lockdown=none"]
