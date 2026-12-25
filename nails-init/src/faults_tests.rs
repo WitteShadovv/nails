@@ -126,7 +126,8 @@ fn may_go_on(what: &str, errno: i32) -> Option<&'static str> {
     if is("mknod b253:0 ") || is("read 253:0 ") {
         Some("the search for the hidden disk looks again")
     } else if is("mount efivarfs ") {
-        Some("the self-test asks only that this mount fails")
+        let none = [libc::ENODEV, libc::EOPNOTSUPP].contains(&errno);
+        none.then_some("the answer of a kernel without EFI variables")
     } else if is("module ") && !is("module lib/modules/rtc-cmos.ko") {
         let fine = [libc::EEXIST, libc::ENODEV, libc::ENOENT].contains(&errno);
         fine.then_some("loaded before or without a device: the denied names are checked next")
