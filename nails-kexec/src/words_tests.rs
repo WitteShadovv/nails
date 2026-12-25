@@ -18,8 +18,8 @@ fn only_output_and_storage_driver_words_are_carried() {
 }
 
 /// Command lines of default installs, some with the words the guide adds:
-/// Fedora Workstation, Debian, Arch, NixOS (without its `lsm=`, below), Ubuntu
-/// with kdump-tools, Arch on an encrypted disk, and Fedora on LVM.
+/// Fedora Workstation, Debian, Arch, NixOS, Ubuntu with kdump-tools, Arch on an
+/// encrypted disk, and Fedora on LVM.
 const DEFAULTS: [&str; 7] = [
     "BOOT_IMAGE=(hd0,msdos2)/vmlinuz-6.19.10-300.fc44.x86_64 \
      root=UUID=d5044671-80d8-4a79-99c1-4030eac675a2 ro rootflags=subvol=root \
@@ -30,7 +30,7 @@ const DEFAULTS: [&str; 7] = [
     "BOOT_IMAGE=/boot/vmlinuz-linux root=UUID=d5044671-80d8-4a79-99c1-4030eac675a2 rw \
      net.ifnames=0 rootflags=compress=zstd:1 console=tty0 init_on_free=1",
     "initrd=\\EFI\\nixos\\initrd.efi init=/nix/store/kszx0-nixos-system-decoy-26.11/init \
-     root=fstab loglevel=4 intel_iommu=on",
+     root=fstab loglevel=4 lsm=landlock,yama,bpf intel_iommu=on",
     "BOOT_IMAGE=/vmlinuz-6.17.0-8-generic root=/dev/mapper/ubuntu--vg-ubuntu--lv ro quiet \
      splash crashkernel=2G-4G:320M,4G-32G:512M,32G-64G:1024M,64G-128G:2048M,128G-:4096M \
      vt.handoff=7",
@@ -47,12 +47,14 @@ fn a_default_install_has_no_word_the_session_misses() {
     }
 }
 
-/// NixOS names the security modules to start. The session's kernel starts with
-/// its own list, so AppArmor would be off there: the word stays listed.
+/// Only the list of a default NixOS is left out. Whether the session's kernel
+/// starts another module depends on how that kernel is built.
 #[test]
-fn the_list_of_security_modules_is_listed() {
-    let line = "init=/nix/store/x/init root=fstab loglevel=4 lsm=landlock,yama,bpf";
-    assert_eq!(dropped_words(line), ["lsm=landlock,yama,bpf"]);
+fn any_other_list_of_security_modules_is_listed() {
+    for list in ["landlock,yama,apparmor,bpf", "landlock,yama,bpf,selinux", "landlock", ""] {
+        let word = format!("lsm={list}");
+        assert_eq!(dropped_words(&format!("root=fstab {word} loglevel=4")), [word]);
+    }
 }
 
 /// A word for the hardware, or one whose value is not the constant's, is
