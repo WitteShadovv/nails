@@ -79,6 +79,24 @@ fn the_accepted_header_is_one_line_of_the_copys_settings() {
     crate::settings::read(&text).expect("settings this program reads");
 }
 
+/// Every account taken here is one the session's ten-minute limit counts
+/// (`nails-tripwire`): uid 1000 to 59999, with a login shell.
+#[test]
+fn a_system_where_only_root_logs_in_is_refused_before_the_copy() {
+    let root = "root:x:0:0:root:/root:/bin/bash\nnobody:x:65534:65534::/:/usr/sbin/nologin\n";
+    let sss = ["/var/lib/sss".to_string()];
+    for alone in ["", "svc:x:999:999::/srv:/bin/sh\n", "op:x:1000:1000::/home/op:/sbin/nologin\n"] {
+        let passwd = format!("{root}{alone}");
+        let refusal = someone(&passwd, &["/opt".into()]).expect_err("root alone");
+        assert_eq!(refusal.id, "clone-source");
+        assert!(refusal.text.contains("ten minutes"), "{}", refusal.text);
+        assert!(refusal.text.contains("nothing was copied"), "{}", refusal.text);
+        assert_eq!(someone(&passwd, &sss), Ok(()), "a domain's account may log in");
+    }
+    let normal = format!("{root}op:x:1000:1000:Op,,,:/home/op:/bin/bash\n");
+    assert_eq!(someone(&normal, &[]), Ok(()));
+}
+
 /// The copy holds the link, not what it leads to.
 #[test]
 fn a_link_is_counted_as_itself() {
