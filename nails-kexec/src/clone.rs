@@ -10,11 +10,10 @@
 //! this program and `nails-init` on it, run from there as root. In this
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
-//!    dm-crypt, not empty or a file system of the decoy's own (mounted at a
-//!    system place, or by a line of its fstab), a swap on a disk (the `swap` check `activate`
-//!    makes: the password must not be paged out), an automount point
-//!    anywhere the copy would read;
-//!    a system whose kernels a copy could not start, a volume without the room
+//!    dm-crypt, everything of the decoy and the computer that `check` refuses
+//!    ([`crate::readiness`]), the newest kernel here too, which the copy
+//!    starts, a volume that is not empty, an automount point
+//!    anywhere the copy would read, a volume without the room
 //!    ([`ahead`]); then the questions, also before anything is copied: whether
 //!    the volume's visible header is accepted, and the copy's new password,
 //!    twice and refused when it opens an account of the decoy. It stays in one
@@ -71,7 +70,6 @@
 //! so only modules signed with the kernel's build key load in it.
 
 use crate::Refusal;
-use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::password::{self, Decoy};
 use nails_enter::kernel;
@@ -830,11 +828,13 @@ fn init_by(
         ));
     }
     let volume = crate::volume::to_set_up(origin)?;
-    let disk = crate::init_nixos::crypt_only(volume.dev)?;
+    crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
-    // An encrypted file system of this system's own is no volume.
-    crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
-    crate::checks::systemd_here()?;
+    // What `activate` would refuse this system or this computer for, before
+    // anything is asked or copied. A disk swap is among it: it could take the
+    // pages that hold the new password (here and in chpasswd). So is a file
+    // system of this system's own.
+    crate::readiness::before_init(origin, &volume, true)?;
     let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
     // Before the look: another run's half copy is no reason for a new file system.
     let _only = crate::init_nixos::only_run(&top)?;
@@ -843,9 +843,6 @@ fn init_by(
     // engine, or anything else, at the volume's `nails` (init-link-taken).
     let program = crate::init_nixos::program_id(origin)?;
     crate::init_nixos::link_slot(&top, program)?;
-    // A disk swap could take the pages that hold the new password (here and
-    // in chpasswd): refused as activate refuses it, before anything is written.
-    crate::checks::swap_on(&nails_core::RealFilesystem)?;
     let init = crate::volume::init_beside(origin)?;
     let tar = TAR;
     let list = |path: &str| listing(path).map_err(refused("clone-copy"));
@@ -860,11 +857,6 @@ fn init_by(
     ahead::someone(&String::from_utf8_lossy(&passwd.map_err(refused("clone-source"))?), with)?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
-    // A warning only: a drive that does not answer now stops `activate`, not
-    // the copy. The header has a question of its own below.
-    if let Err(refusal) = crate::init_nixos::warn_to_accept(disk, &root, Accepts::without_header) {
-        say(&format!("warning: `activate` would refuse now: {refusal}"));
-    }
     say("looking at what to copy");
     let found = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     // After the walk, which refuses an automount point the copy would read;

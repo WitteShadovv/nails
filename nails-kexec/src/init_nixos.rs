@@ -7,9 +7,10 @@
 //! The volume must be dm-crypt over a partition or a whole disk, as for
 //! `activate`. The operator unlocks and mounts the empty volume, puts this program and
 //! `nails-init` on it, and runs the program from there, as root, as for
-//! `activate` ([`crate::volume`]). Before anything is written, the drive
-//! check `activate` makes: a drive that keeps the persistent event log
-//! refuses unless the volume's settings accept it. Then, in this order:
+//! `activate` ([`crate::volume`]). Before anything is written or asked,
+//! `check`'s rows of the decoy and the computer ([`crate::readiness`]): what
+//! `activate` would refuse stops `init` too, and what the volume's settings
+//! have to accept is a warning. Then, in this order:
 //! 1. a wrapper flake in the volume ([`WRAPPER`]) takes the configuration
 //!    from the flake directory (always as a `path:` input, so no other tool
 //!    reads the directory) and adds the module the volume's system needs
@@ -54,7 +55,6 @@
 //! times, so reading the configuration dates nothing.
 
 use crate::Refusal;
-use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
@@ -787,8 +787,9 @@ pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
 /// How `init` reads the volume's crypt stack and names its disk.
 pub type CryptOnly = dyn Fn(DevNum) -> Result<(DevNum, u32), Refusal>;
 
-/// How `init` checks the disk's drive for the volume at a path.
-pub type Drive = dyn Fn((DevNum, u32), &Path) -> Result<(), Refusal>;
+/// How `init` checks the running system and the computer, for the program at
+/// a path and its volume.
+pub type Ready = dyn Fn(&Path, &crate::volume::Volume) -> Result<(), Refusal>;
 
 /// What `init` asks of the running system, which the tests replace.
 pub struct System {
@@ -801,9 +802,9 @@ pub struct System {
     /// Refuse unless a device is dm-crypt over a partition or a whole disk,
     /// and name that disk and the partition's number (0 for the whole disk).
     pub crypt_only: Box<CryptOnly>,
-    /// Warn of what `activate` refuses until the settings of the volume
-    /// mounted at a path accept it.
-    pub drive: Box<Drive>,
+    /// Refuse what `activate` would refuse this system or this computer for,
+    /// and warn of what the volume's settings have to accept.
+    pub ready: Box<Ready>,
     /// Start a command without access times.
     pub isolate: fn(&mut Command),
     /// The system's own `nix`.
@@ -830,7 +831,7 @@ impl System {
             may_isolate: Box::new(nails_sys::noatime::may_spawn_without_access_times),
             volume: Box::new(crate::volume::to_set_up),
             crypt_only: Box::new(crypt_only),
-            drive: Box::new(drive),
+            ready: Box::new(|origin, volume| crate::readiness::before_init(origin, volume, false)),
             isolate: nails_sys::noatime::spawn_without_access_times,
             nix: nails_sys::tools::find(None, "nix"),
             path: std::env::var_os("PATH"),
@@ -876,8 +877,8 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
         ));
     }
     let volume = (sys.volume)(origin)?;
-    let disk = (sys.crypt_only)(volume.dev)?;
-    (sys.drive)(disk, &volume.root)?;
+    (sys.crypt_only)(volume.dev)?;
+    (sys.ready)(origin, &volume)?;
     init_on(&volume.root, origin, &source, sys, &stop)
 }
 
@@ -891,32 +892,6 @@ pub(crate) fn crypt_only(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
     })?;
     nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev)
         .map(|s| (s.disk, s.range.partition))
-}
-
-/// The volume's drives and header at setup, once it is known to be none of
-/// this system's own file systems and systemd is recent enough:
-/// [`warn_to_accept`].
-fn drive(disk: (DevNum, u32), root: &Path) -> Result<(), Refusal> {
-    crate::checks::not_this_systems(&nails_core::RealFilesystem, root)?;
-    crate::checks::systemd_here()?;
-    warn_to_accept(disk, root, |all| all)
-}
-
-/// Say, before anything is built or copied, all that `activate` will refuse
-/// until the settings of the volume at `root` accept it
-/// ([`crate::activate::to_accept`]), with the lines to add; `told` takes out
-/// what the caller asks about itself. What could not be read refuses.
-pub(crate) fn warn_to_accept(
-    disk: (DevNum, u32),
-    root: &Path,
-    told: impl FnOnce(Accepts) -> Accepts,
-) -> Result<(), Refusal> {
-    let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
-    let top = nails_enter::kernel::open_root(root)
-        .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;
-    let (_, accepts) = crate::activate::to_accept(&sys, disk, &std::fs::File::from(top))?;
-    told(accepts).warn(root, say);
-    Ok(())
 }
 
 /// Ask for each account's own password, refuse one that opens an account of

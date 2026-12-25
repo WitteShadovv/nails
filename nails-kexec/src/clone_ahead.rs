@@ -148,14 +148,11 @@ pub fn header_of(dev: nails_fence::sysfs::DevNum) -> Result<Option<&'static str>
     header::found(&sys, disk, partition, nails_enter::close::read_first)
 }
 
-/// Refuse a running system whose finished copy would be refused: none of its
-/// kernels could start there ([`crate::kconfig::before_copy`]), no hash method
+/// Refuse a running system whose finished copy would be refused: no hash method
 /// for the passwords, or no way to label it ([`crate::selinux::before_copy`]).
 /// Without a quiet view of it the checks of the finished copy decide alone.
 pub fn finishable() -> Result<(), Refusal> {
-    use rustix::fd::AsFd;
     let Some(view) = nails_sys::noatime::quiet_copy(Path::new("/")) else { return Ok(()) };
-    crate::kconfig::before_copy(view.as_fd())?;
     hashable(Path::new("/etc/login.defs"))?;
     crate::selinux::before_copy(&view)
 }

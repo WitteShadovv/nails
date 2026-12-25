@@ -11,7 +11,8 @@ collected, so one run names them all.
    one at a time by the remedy the program printed (:attr:`Fault.remedy`,
    which must stand in that text), and after each the fault's refusal must be
    gone and every other one still there. With none left, ``activate`` must get
-   past the kept checks.
+   past the kept checks. With every fault there, ``init --clone`` must refuse
+   by the same identifiers, ask for no password and leave the volume as it was.
 2. **Warnings** of the same checks that block nothing (:data:`WARNINGS`).
 3. **A recorded terminal.** With sudo set to log what it runs, ``check`` and
    ``activate`` must say that alone (:func:`recorded`).
@@ -304,6 +305,32 @@ def activate_wrong(output: str, left: tuple[Fault, ...]) -> list[str]:
     return wrong
 
 
+#: The check of :data:`FAULTS` that only the entry refuses.
+AT_THE_ENTRY = "unattended-upgrade-run"
+
+
+def set_up_wrong(output: str, faults: tuple[Fault, ...]) -> list[str]:
+    """What ``init --clone``'s output gets wrong with ``faults`` on the decoy:
+    it must fail as ``check`` does, before it asks for the password."""
+    wrong = []
+    if status(output) in (0, -1) or "(init-not-ready)" not in output:
+        wrong.append(f"init --clone ended={status(output)} without init-not-ready")
+    if "new password for" in output:
+        wrong.append("init --clone asked for a password")
+    said = report(output)
+    for fault in faults:
+        if fault.check != AT_THE_ENTRY:
+            wrong += fault_wrong(said, fault, True)
+        elif [x.mark for x in said.get(fault.check, [])] != ["warning"]:
+            wrong.append(f"init --clone does not only warn of {fault.name}")
+    wrong += [
+        f"init --clone does not say {words!r}"
+        for words in ("logs hold the unlock", "unset HISTFILE")
+        if words not in output
+    ]
+    return wrong
+
+
 #: The account of the operator, who may run anything through sudo.
 OPERATOR = "op"
 
@@ -393,6 +420,15 @@ def refusals(vm: VM, found: Findings) -> None:
         "persistent-journal": 'referencing the tool name ("nails")',
     }.items():
         found.expect(words in text, f"verify does not report {words!r}: {text}", row)
+    before = vm.must(f"sync; {LISTING.format(MNT)}")
+    output = program(vm, MNT, "init --clone")
+    wrong = set_up_wrong(output, FAULTS)
+    found.expect(not wrong, f"{'; '.join(wrong)}\n{output}")
+    after = vm.must(f"sync; {LISTING.format(MNT)}")
+    found.expect(
+        before == after,
+        f"a refused init --clone changed the volume, from\n{before}\nto\n{after}",
+    )
     while True:
         at = f"with {len(left)} faults: "
         output = program(vm, MNT, "check")

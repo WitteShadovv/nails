@@ -224,8 +224,9 @@ refuses I/O logging and recorders before anything else is printed.
 The journal holds your unlock and mount commands, `activate` and the decoy's
 shutdown. On a volatile journal all of it is in RAM and is not carried into
 the session. The next power-on starts an empty journal. `init` and
-`init --clone` do **not** check the journal, so make it volatile and run `check` before
-them. A journal that was on the disk until then stays there and keeps those
+`init --clone` refuse while the journal is on the disk (`log-journal`). By then it
+holds the unlock, the mount and that command, so make it volatile before you open
+the volume. A journal that was on the disk until then stays there and keeps those
 commands. [Delete it](kexec-refusals.md).
 
 ### Shell history hardening

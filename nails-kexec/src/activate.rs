@@ -639,12 +639,12 @@ fn builtin_of(text: impl Fn(&str) -> Result<String, Refusal>) -> Result<String, 
 pub(crate) fn resolve(
     root: &File,
     sys: &Sysfs,
-    k: &kernel::Kernel,
+    tree: &str,
     layers: &[stack::Layer],
     disk: nails_fence::sysfs::DevNum,
 ) -> Result<Modules, Refusal> {
     let read_tree = |name: &str| -> Result<Vec<u8>, Refusal> {
-        let path = format!("{}/{name}", k.modules);
+        let path = format!("{tree}/{name}");
         let file = kernel::open_in(root.as_fd(), &path, rustix::fs::OFlags::RDONLY)
             .map_err(unreadable(name))?;
         let mut bytes = Vec::new();
@@ -708,7 +708,7 @@ pub(crate) fn resolve(
         modules: ram(&paths)?,
         providers: ram(&provider_paths)?,
         noproviders,
-        files: initrd::read_modules(root.as_fd(), &k.modules, &all)?,
+        files: initrd::read_modules(root.as_fd(), tree, &all)?,
     })
 }
 
@@ -968,7 +968,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
     let clock = clock_for(&start, decoy_clock)?;
     let identity = identity::decide(root.as_fd(), &start, settings.identity)?;
-    let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
+    let mut found =
+        resolve(view.as_ref().unwrap_or(&root), &sys, &k.modules, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
     // here, or the volume's file system could not go away at the close.
     drop(view);

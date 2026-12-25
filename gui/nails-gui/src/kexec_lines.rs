@@ -226,6 +226,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Set up needs the computer's first namespace. Run it outside containers.",
     ),
     (
+        "init-not-ready",
+        "Nothing was copied. This system or this computer is not ready. Do what each line above marked refused says, then install again.",
+    ),
+    (
         "init-option",
         "The configuration turns on something the volume's system may not have, or a folder to copy too is a link or missing. See the text. Change a configuration in a session or on another computer, with no editor here.",
     ),
