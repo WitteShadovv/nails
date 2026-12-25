@@ -226,11 +226,12 @@ class Restart:
         )
         self.device = m.succeed(f"findmnt -no MAJ:MIN {MNT}").strip()
 
-    def in_a_terminal(self, command: str) -> str:
+    def in_a_terminal(self, command: str, trace: Any = None) -> str:
         """``command`` of the engine as the operator runs it under sudo in a
-        terminal of the desktop, which has a scope of its own."""
+        terminal of the desktop, which has a scope of its own. The desktop is
+        the decoy's, or that of ``trace``."""
         line = f"systemd-run --user --scope --quiet --collect {command}"
-        return str(self.trace.operator(line))
+        return str((trace or self.trace).operator(line))
 
     def refusals(self) -> str:
         """Every row that refuses the entry now, by its id and text. The page
@@ -462,7 +463,9 @@ class Restart:
         Trace of that desktop's operator) opens it, and its ``end``."""
         m = self.machine
         hidden.login()
-        out = m.succeed(hidden.operator(f"sudo {hidden.engine} --json gui"))
+        # From a terminal here too: polkit lets the programs of an active
+        # session power off, which is all a window without its helper has.
+        out = m.succeed(self.in_a_terminal(f"sudo {hidden.engine} --json gui", hidden))
         opened = json.loads(out.strip().splitlines()[-1])
         assert opened["ok"] is True, opened
         self.wait_for("End Session", seconds=180, fail=ERRORS)
@@ -484,12 +487,23 @@ class Restart:
         else:
             if end == "stopped":
                 # A helper that does not answer: the window powers off itself.
+                self.may_power_off(hidden, opened["data"]["window_pid"])
                 m.succeed(f"kill -STOP {opened['data']['helper_pid']}")
             self.click("Emergency")
             self.wait_for("Power Off at Once", fail=ERRORS)
             m.screenshot(f"{self.shot}-emergency")
             self.click("Power Off at Once")
-        reason = self._wait_for_power_off(END_SECONDS[end])
+        try:
+            reason = self._wait_for_power_off(END_SECONDS[end])
+        except AssertionError:
+            m.screenshot(f"{self.shot}-still-on")
+            _, said = m.execute(
+                "ps -eo pid,ppid,user,stat,comm,cgroup; loginctl --no-pager; "
+                "systemd-inhibit --list --no-pager; journalctl -b --no-pager -n 60",
+                timeout=60,
+            )
+            print(f"the hidden system is still on: {self.text()}\n{said}")
+            raise
         console = m.get_console_log()[since:]
         orderly = "Shutting down" in console or "systemd-shutdown" in console
         written = self._written()
@@ -505,6 +519,18 @@ class Restart:
         assert written["volume"] > 0, "the record of writes saw none to the volume"
         assert written["decoy"] == 0, f"the session wrote to the decoy: {written}"
         assert orderly == (end != "emergency"), f"not the end expected:\n{console}"
+
+    def may_power_off(self, hidden: Any, window: int) -> None:
+        """polkit lets the window's process power off without a password, and
+        not one outside the desktop's session, so the question tells them
+        apart."""
+        asks = "pkcheck --action-id org.freedesktop.login1.power-off --process"
+        inside, said = self.machine.execute(f"{asks} {window} 2>&1")
+        outside, other = self.machine.execute(hidden.operator(f"{asks} $$ 2>&1"))
+        print(f"FINDING: may the window power off: {inside} {said.strip()!r}")
+        print(f"FINDING: may a shell outside the session: {outside} {other.strip()!r}")
+        assert inside == 0, f"polkit refuses the window's power-off: {said}"
+        assert outside != 0, "polkit lets every process power off"
 
     def text(self) -> str:
         """What the screen reads."""
