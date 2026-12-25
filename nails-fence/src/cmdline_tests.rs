@@ -183,6 +183,47 @@ fn the_check_refuses_an_extra_missing_or_moved_word() {
     }
 }
 
+/// Every line one character away from the constant, and every line with one
+/// word left out, doubled or moved: the check accepts one only when its
+/// words are still the constant's.
+#[test]
+fn the_check_accepts_no_line_one_edit_away() {
+    let line = format!("{HIDDEN},nvme,vmd");
+    let words: Vec<&str> = line.split(' ').collect();
+    let same = |text: &str| text.split_ascii_whitespace().eq(words.iter().copied());
+    let judge = |text: &str| assert_eq!(check(text).is_ok(), same(text), "{text:?}");
+    let bytes = line.as_bytes();
+    let mut spaced = 0;
+    for at in 0..=bytes.len() {
+        let (front, back) = line.split_at(at);
+        for other in (b' '..=b'~').chain(*b"\t").map(char::from) {
+            let inserted = format!("{front}{other}{back}");
+            judge(&inserted);
+            spaced += usize::from(same(&inserted));
+            if let Some(rest) = back.get(1..) {
+                judge(&format!("{front}{other}{rest}"));
+            }
+        }
+        if let Some(rest) = back.get(1..) {
+            judge(&format!("{front}{rest}"));
+        }
+    }
+    assert!(spaced > words.len(), "more blanks change no word");
+    for from in 0..words.len() {
+        let mut without = words.clone();
+        let word = without.remove(from);
+        judge(&without.join(" "));
+        for to in 0..=without.len() {
+            let mut moved = without.clone();
+            moved.insert(to, word);
+            judge(&moved.join(" "));
+            let mut doubled = words.clone();
+            doubled.insert(to, word);
+            judge(&doubled.join(" "));
+        }
+    }
+}
+
 /// With EFI runtime services the hidden kernel reads shim's MokList again
 /// and trusts a key the decoy's owner enrolled: a module signed with it
 /// loads in the session. `efi=noruntime` is what refuses it, so it is the
