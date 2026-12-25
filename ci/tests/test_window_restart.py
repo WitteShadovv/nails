@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import queue
+import socket
 import sys
 import unittest
 from pathlib import Path
@@ -162,14 +164,19 @@ class SessionEndTest(unittest.TestCase):
 
         def succeed(*commands: str) -> str:
             said.extend(commands)
+            if commands[0].startswith("readlink"):
+                return commands[0]
             return json.dumps(opened)
 
         machine = mock.Mock()
         machine.succeed = succeed
         machine.execute.side_effect = [(1, "busy"), (0, "")]
-        window_restart.Restart(
+        restart = window_restart.Restart(
             mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
-        ).unplug()
+        )
+        with mock.patch.object(restart, "sleeper", return_value=9):
+            restart.unplug()
+        self.assertIn("grep -q ' /run/stick ' /proc/9/mountinfo", said)
         entry, kept = "/gui/bin/session", window_restart.KEPT_ENTRY
         self.assertIn(f"mv {entry} {kept} && mv /gui/hold {entry}", said)
         self.assertEqual(said[-1], f"mv {kept} {entry}")
@@ -194,6 +201,72 @@ class SessionEndTest(unittest.TestCase):
         )
         self.assertEqual(set(moved), {(640, 400)})
 
+    def sleeping(self, state: str, name: str, fd: str) -> tuple[Any, list[str]]:
+        """A Restart whose service is in ``state`` as a program ``name`` with
+        a file of the device ``fd`` open, and the commands it ran."""
+        ran: list[str] = []
+
+        def succeed(command: str) -> str:
+            ran.append(command)
+            if command.startswith("command -v "):
+                return f"/run/bin/{command.split()[-1]}\n"
+            if command.startswith("systemctl show"):
+                return f"MainPID=7\nActiveState={state}\n"
+            if "kexec_loaded" in command:
+                return "0\n"
+            return f"{fd}\n" if command.startswith("stat") else ""
+
+        machine = mock.Mock(succeed=succeed)
+        machine.execute.side_effect = lambda command: (
+            0,
+            f"{name}\n" if "/comm" in command else "status=127/n/a",
+        )
+        restart = window_restart.Restart(
+            mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
+        )
+        restart.device = "253:10"
+        return restart, ran
+
+    def test_the_program_that_keeps_the_volume_busy_has_to_run_and_hold_it(
+        self,
+    ) -> None:
+        for state, name, fd, why in (
+            ("active", "sleep", "253:10", None),
+            ("failed", "", "253:10", "does not run .failed.:\nstatus=127"),
+            ("active", "sleep", "0:5", "holds 0:5, not 253:10"),
+        ):
+            restart, ran = self.sleeping(state, name, fd)
+            steps = ("click", "answer", "holds_nothing", "wait_for")
+            with contextlib.ExitStack() as patched, self.subTest(why):
+                for step in steps:
+                    patched.enter_context(mock.patch.object(restart, step))
+                if why is not None:
+                    with self.assertRaisesRegex(AssertionError, why):
+                        restart.refused_late()
+                    continue
+                restart.refused_late()
+                start = next(c for c in ran if c.startswith("systemd-run"))
+                self.assertIn("/run/bin/sh -c 'exec /run/bin/sleep infinity", start)
+
+    def test_another_system_that_comes_up_ends_the_wait_by_its_name(self) -> None:
+        for host, why in (
+            ("hidden", "the hidden system came up, no refusal: .*'Programs'"),
+            ("decoy", "a system named 'decoy' came up"),
+        ):
+            ours, theirs = socket.socketpair()
+            with ours, theirs, self.subTest(host):
+                machine = mock.Mock(shell=ours)
+                machine.succeed.return_value = f"{host}\n"
+                restart = window_restart.Restart(
+                    mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
+                )
+                restart.still_the_same_system("Programs")
+                machine.connect.assert_not_called()
+                theirs.sendall(b"Spawning backdoor root shell...\n")
+                with self.assertRaisesRegex(AssertionError, why):
+                    restart.wait_for("Programs")
+                machine.connect.assert_called_once_with()
+
     def test_a_refusal_fails_with_the_id_and_text_of_every_row(self) -> None:
         said = {
             "activate": "Reads the volume.\nrefused: a program uses it (volume-busy)\n",
@@ -210,6 +283,7 @@ class SessionEndTest(unittest.TestCase):
         restart = window_restart.Restart(trace, "gui", "hold", "/dev/volume", "shot")
         page = [[("Refused", 416, 255, 80, 20)]]
         with (
+            mock.patch.object(restart, "still_the_same_system"),
             mock.patch.object(restart, "screen", return_value=page),
             mock.patch.object(restart, "scroll"),
             self.assertRaises(AssertionError) as failed,

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import re
+import select
+import socket
 import tempfile
 import time
 from pathlib import Path
@@ -38,6 +40,12 @@ ENGINE = f"{MNT}/usr/local/sbin/nails"
 HIDDEN_HOST = "hidden"
 #: The root-owned program that keeps the volume busy for the late refusal.
 HOLDER = "window-restart-holder"
+#: The one that keeps a copy of the mounts, and with it the stick.
+COPIER = "window-restart-copier"
+#: What a system's shell says once it answers (the test driver's backdoor).
+GREETING = b"Spawning backdoor root shell"
+#: How long a program that sets up a fault may take to run.
+FAULT_SECONDS = 30
 
 #: How many steps scroll through the longest page.
 SCROLLS = 6
@@ -148,9 +156,11 @@ class Restart:
         self, label: str, beside: str = "", seconds: int = 120, fail: str = ""
     ) -> tuple[int, int]:
         """Wait until the screen reads ``label`` and return where. ``fail``, a
-        pattern, ends the wait at once when the screen reads it."""
+        pattern, ends the wait at once when the screen reads it. So does
+        another system that comes up."""
         deadline = time.monotonic() + seconds
         while True:
+            self.still_the_same_system(label)
             lines = self.screen()
             at = window_screen.place(lines, label, beside)
             if at is not None:
@@ -165,6 +175,26 @@ class Restart:
                     f"the screen never read {label!r}; {why}it reads:\n{text}"
                 )
             self.scroll()
+
+    def still_the_same_system(self, label: str) -> None:
+        """Fail when another system came up while the screen was to read
+        ``label``. Its shell greets where the last one answered, and a command
+        sent before that is read gets the greeting for an answer."""
+        m = self.machine
+        if not select.select([m.shell], [], [], 0)[0]:
+            return
+        if GREETING not in m.shell.recv(1024, socket.MSG_PEEK):
+            return
+        m.connected = False
+        m.connect()
+        host = m.succeed("cat /proc/sys/kernel/hostname").strip()
+        came = (
+            "the hidden system came up, no refusal"
+            if host == HIDDEN_HOST
+            else f"a system named {host!r} came up"
+        )
+        m.screenshot(f"{self.shot}-lost")
+        raise AssertionError(f"{came}: the screen was to read {label!r}")
 
     def click(self, label: str, beside: str = "", **wait: Any) -> None:
         x, y = self.wait_for(label, beside, **wait)
@@ -312,6 +342,31 @@ class Restart:
         self.wait_for("Shut Down and Enter", seconds=300, fail=REFUSED)
         self.machine.screenshot(f"{self.shot}-question")
 
+    def sleeper(self, unit: str, command: str) -> int:
+        """Run ``command``, which becomes ``{sleep} infinity``, as the service
+        ``unit`` and return its process id once it is that. A service finds
+        no program by its name on NixOS, so ``{sh}``, ``{sleep}`` and
+        ``{unshare}`` stand for the paths this shell finds."""
+        m = self.machine
+        paths = {
+            name: m.succeed(f"command -v {name}").strip()
+            for name in ("sh", "sleep", "unshare")
+        }
+        assert all(path.startswith("/") for path in paths.values()), paths
+        m.succeed(f"systemd-run --quiet --unit={unit} {command.format(**paths)}")
+        deadline = time.monotonic() + FAULT_SECONDS
+        while True:
+            said = m.succeed(f"systemctl show -p ActiveState,MainPID {unit}")
+            now = dict(line.split("=", 1) for line in said.split())
+            state, pid = now["ActiveState"], int(now["MainPID"])
+            _, name = m.execute(f"cat /proc/{pid}/comm")
+            if state == "active" and name.strip() == "sleep":
+                return pid
+            if state == "failed" or time.monotonic() > deadline:
+                _, why = m.execute(f"systemctl status --no-pager {unit}")
+                raise AssertionError(f"{unit} does not run ({state}):\n{why}")
+            time.sleep(1)
+
     def refused_late(self) -> None:
         """A program opens a file of the volume while the question stands, so
         the entry refuses after the answer: the window stays and says that
@@ -322,10 +377,9 @@ class Restart:
         # The entry runs now, and its own check counts every program that has
         # a file of the volume open.
         self.holds_nothing()
-        m.succeed(
-            f"systemd-run --quiet --unit={HOLDER} "
-            f"sh -c 'exec sleep infinity < {ENGINE}'"
-        )
+        pid = self.sleeper(HOLDER, f"{{sh}} -c 'exec {{sleep}} infinity < {ENGINE}'")
+        held = m.succeed(f"stat -L -c '%Hd:%Ld' /proc/{pid}/fd/0").strip()
+        assert held == self.device, f"{HOLDER} holds {held}, not {self.device}"
         self.click("Shut Down and Enter")
         self.wait_for("Programs named in", seconds=180)
         m.screenshot(f"{self.shot}-late-refusal")
@@ -367,11 +421,12 @@ class Restart:
             m.succeed(f"mount {device} {at}")
             pids: list[int] = []
             if who == "control":
-                m.succeed(
-                    "systemd-run --quiet --unit=stick-copy "
-                    "unshare --mount sleep infinity"
+                pid = self.sleeper(COPIER, "{unshare} --mount {sleep} infinity")
+                own, system = (
+                    m.succeed(f"readlink /proc/{of}/ns/mnt") for of in (pid, 1)
                 )
-                m.wait_until_succeeds("pgrep -x sleep", timeout=30)
+                assert own != system, f"{COPIER} has no mounts of its own: {own}"
+                m.succeed(f"grep -q ' {at} ' /proc/{pid}/mountinfo")
             else:
                 out = m.succeed(f"SUDO_UID=1000 {ENGINE.removeprefix(MNT)} --json gui")
                 opened = json.loads(out.strip().splitlines()[-1])
@@ -382,7 +437,7 @@ class Restart:
             print(f"{who}: the stick's device: {said.strip()}")
             if who == "control":
                 assert busy, "a copy of the mounts did not keep the device busy"
-                m.succeed("systemctl stop stick-copy")
+                m.succeed(f"systemctl stop {COPIER}")
             else:
                 assert not busy, f"the window keeps the stick mounted: {said}"
                 m.succeed("kill -0 " + " ".join(str(pid) for pid in pids))
