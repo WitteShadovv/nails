@@ -230,22 +230,8 @@ impl<F: Filesystem> Verifier<F> {
         homes.insert(PathBuf::from("/root"));
 
         if let Some(content) = self.passwd_text() {
-            for line in content.lines() {
-                let fields: Vec<&str> = line.split(':').collect();
-                if fields.len() < 7 {
-                    continue;
-                }
-                let uid: u32 = match fields[2].parse() {
-                    Ok(uid) => uid,
-                    Err(_) => continue,
-                };
-                let home = fields[5];
-                let is_real_user =
-                    uid == 0 || (uid >= FIRST_LOGIN_UID && is_login_shell(fields[6]));
-                if is_real_user && !home.is_empty() {
-                    homes.insert(PathBuf::from(home));
-                }
-            }
+            let accounts = content.lines().filter_map(login_account);
+            homes.extend(accounts.map(|(_, home)| PathBuf::from(home)));
         }
 
         // Prefer the invoking user's real home when running under sudo on the
@@ -330,9 +316,22 @@ fn beyond_limit(subject: &str) -> Finding {
     )
 }
 
+/// The name and the home of the account on the `/etc/passwd` line `line` when
+/// the scans read that home: of every account of uid 0, root's and any other,
+/// and of every account from [`FIRST_LOGIN_UID`] on with a login shell.
+pub(in crate::verify) fn login_account(line: &str) -> Option<(&str, &str)> {
+    let fields: Vec<&str> = line.split(':').collect();
+    let [user, _, uid, _, _, home, shell, ..] = fields[..] else {
+        return None;
+    };
+    let uid = uid.parse::<u32>().ok()?;
+    let login = uid == 0 || (uid >= FIRST_LOGIN_UID && is_login_shell(shell));
+    (login && !home.is_empty()).then_some((user, home))
+}
+
 /// Whether `shell`, the last field of an `/etc/passwd` line, lets its account
 /// log in: set, and neither `nologin` nor `false`.
-pub(in crate::verify) fn is_login_shell(shell: &str) -> bool {
+fn is_login_shell(shell: &str) -> bool {
     !shell.is_empty() && !shell.ends_with("/nologin") && !shell.ends_with("/false")
 }
 

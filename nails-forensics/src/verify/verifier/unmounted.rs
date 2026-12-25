@@ -7,7 +7,7 @@
 //! to the decoy's disk.
 
 use super::crypt_open::opening;
-use super::deep_scan::is_login_shell;
+use super::deep_scan::login_account;
 use super::*;
 use crate::filesystem::MountEntry;
 use nails_base::crypttab::parse_crypttab;
@@ -151,23 +151,18 @@ impl<F: Filesystem> Verifier<F> {
         areas
     }
 
-    /// The login accounts of the decoy's `/etc/passwd` (from
-    /// [`FIRST_LOGIN_UID`] on, with a login shell) and their homes.
+    /// The accounts of the decoy's `/etc/passwd` whose homes the scans read
+    /// ([`login_account`]), and those homes. `/root` is left out: a system
+    /// where nobody used it has it empty, and one that keeps it on a
+    /// filesystem of its own names that in its fstab.
     fn login_homes(&self) -> Vec<(String, PathBuf)> {
         let Some(text) = self.passwd_text() else {
             return Vec::new();
         };
         text.lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.split(':').collect();
-                let [user, _, uid, _, _, home, shell] = fields[..] else {
-                    return None;
-                };
-                let login = uid.parse::<u32>().is_ok_and(|uid| uid >= FIRST_LOGIN_UID)
-                    && is_login_shell(shell)
-                    && home.starts_with('/');
-                login.then(|| (user.to_string(), PathBuf::from(home)))
-            })
+            .filter_map(login_account)
+            .filter(|(_, home)| home.starts_with('/') && *home != "/root")
+            .map(|(user, home)| (user.to_string(), PathBuf::from(home)))
             .collect()
     }
 

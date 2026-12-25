@@ -38,6 +38,15 @@ fn ids(report: &ExaminerReport) -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// Where the report found a history that names a container or an unlock.
+fn histories(report: &ExaminerReport) -> Vec<&str> {
+    report
+        .findings()
+        .filter(|finding| finding.catalog_id == "container-history")
+        .map(|finding| finding.location.as_str())
+        .collect()
+}
+
 use std::collections::BTreeSet;
 
 /// A decoy root holding nothing an examiner would flag.
@@ -616,12 +625,7 @@ fn a_history_in_a_login_home_outside_home_is_read() {
         write(root.path(), &history, b"cryptsetup open /dev/sdb1 x\n");
     }
     let report = examine(root.path(), &ExaminerOptions::default());
-    let found: Vec<_> = report
-        .findings()
-        .filter(|finding| finding.catalog_id == "container-history")
-        .map(|finding| finding.location.as_str())
-        .collect();
-    assert_eq!(found, ["/srv/people/alice/.bash_history"]);
+    assert_eq!(histories(&report), ["/srv/people/alice/.bash_history"]);
 }
 
 #[test]
@@ -885,4 +889,24 @@ fn a_fifo_does_not_hold_the_audit() {
             report.not_checked
         );
     }
+}
+
+/// root is not always the only account of uid 0. The audit reads the home of
+/// each, whatever its shell, as the deep scan does.
+#[test]
+fn the_history_of_every_account_of_uid_0_is_read() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/etc/passwd",
+        b"root:x:0:0::/root:/bin/sh\nbackup:x:0:0::/var/backup:/usr/sbin/nologin\n",
+    );
+    for home in ["/root", "/var/backup"] {
+        let history = format!("{home}/.bash_history");
+        write(root.path(), &history, b"cryptsetup open /dev/sdb1 x\n");
+    }
+    assert_eq!(
+        histories(&examine(root.path(), &ExaminerOptions::default())),
+        ["/root/.bash_history", "/var/backup/.bash_history"]
+    );
 }
