@@ -30,6 +30,8 @@ of this changelog for that version becomes the release notes word for word, and
   other container engines and hypervisors.
 - `verify` warns about a shell history it cannot read and exits with 10. It printed a line of
   information and exited with 0, as for a clean system.
+- `verify --examiner` finds a container in a desktop's recent files when its path has a blank, an
+  umlaut or an ampersand.
 
 ## [0.4.0-rc.1]
 

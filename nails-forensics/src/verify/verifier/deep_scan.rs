@@ -243,12 +243,14 @@ impl<F: Filesystem> Verifier<F> {
 }
 
 /// Whether the recent-files list `content` names `path`: as it is, or as a
-/// list writes it, with the XML entities and the percent escapes of a
-/// `file://` address.
+/// list writes it ([`unescaped`]).
 fn names_path(content: &str, path: &str) -> bool {
-    if content.contains(path) {
-        return true;
-    }
+    content.contains(path) || unescaped(content).contains(path)
+}
+
+/// A recent-files list's `content` without the XML entities and the percent
+/// escapes of a `file://` address.
+pub(in crate::verify) fn unescaped(content: &str) -> String {
     let text = [
         ("&lt;", "<"),
         ("&gt;", ">"),
@@ -276,7 +278,7 @@ fn names_path(content: &str, path: &str) -> bool {
         bytes.push(escaped.unwrap_or(byte));
         at += if escaped.is_some() { 3 } else { 1 };
     }
-    String::from_utf8_lossy(&bytes).contains(path)
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// What the deep scan says of the decoy's `path`, a `what` (a directory or a
