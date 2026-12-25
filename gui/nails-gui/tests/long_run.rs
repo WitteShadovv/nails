@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use i_slint_backend_testing::ElementHandle;
 use nails_api::Event;
 use nails_api::protocol::KexecPlanData;
 use nails_gui::AppWindow;
@@ -18,12 +19,13 @@ use nails_gui::client::{Answer, PlanData, ours};
 use nails_gui::mailbox::TURN;
 use nails_gui::model::Model;
 use nails_gui::model::tools::ToolKind;
+use nails_gui::text;
 use nails_gui::ui::{Controller, Hooks};
 use nails_gui::worker::{Kind, Update};
 use serde_json::json;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalSize, Rgb8Pixel};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, Rgb8Pixel};
 
 /// More turns than a copy of a system prints lines for.
 const TURNS: usize = 16;
@@ -98,6 +100,48 @@ impl Drawn {
 
 fn line(text: String) -> Update {
     Update::Event(Event::KexecLine { text })
+}
+
+/// A refusal of the entry can be longer than the page has room for, with what
+/// to do as its last lines. The page scrolls until they stand above the
+/// buttons.
+#[test]
+fn a_page_scrolls_to_the_end_of_a_long_refusal() {
+    let mut window = Drawn::open(ToolKind::Kexec, 480.0, 1.0);
+    let said = "The volume cannot be closed while programs use it: a program (process 1969) has a \
+                file of the volume open; in a terminal that stands there type 'cd /', close the \
+                other programs, then try again";
+    let plan = KexecPlanData {
+        lines: Vec::new(),
+        question: "Type yes to go on:".to_string(),
+        token: "ab".repeat(16),
+    };
+    window.app.invoke_action_activated();
+    window.turn([Update::Planned(PlanData::Kexec(plan))]);
+    let line = format!("{said} (volume-busy)");
+    let envelope = json!({"schema_version": 2, "command": "kexec_apply", "ok": false,
+        "data": {"code": 1, "lines": [line]}});
+    window.turn([Update::Answered(Kind::Apply, Answer { exit: 1, envelope })]);
+    window
+        .app
+        .window()
+        .dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(240.0, 270.0),
+            delta_x: 0.0,
+            delta_y: -10_000.0,
+        });
+    let bottom = |label: &str| {
+        let element = ElementHandle::find_by_accessible_label(&window.app, label)
+            .last()
+            .unwrap_or_else(|| panic!("{label:?} is out of the page"));
+        let top = element.absolute_position().y;
+        (top, top + element.size().height)
+    };
+    let refusal = text::kexec_refusal("volume-busy", said);
+    let (_, end) = bottom(&format!("{}: {refusal}", text::REFUSED_WORD));
+    let (buttons, _) = bottom(text::KEXEC_ENTER);
+    let gap = buttons - end;
+    assert!((18.0..60.0).contains(&gap), "{gap} px above the buttons");
 }
 
 /// The narrowest window on the finest screen, where a page is highest.
