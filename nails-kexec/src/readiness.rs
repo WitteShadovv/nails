@@ -252,7 +252,7 @@ pub fn remedy(id: &str) -> Text {
         }
         "platform" => {
             terminal!(
-                "if the text names a file to take off the volume, do what it says there: on NixOS change the volume's configuration and run `init` again; otherwise make what it names readable as root; then check again"
+                "if the text names a file to take off the volume, do what it says there: on NixOS change the volume's configuration on another computer, with no editor on this one, and run `init` again; otherwise make what it names readable as root; then check again"
             )
         }
         "unreadable"
@@ -335,7 +335,7 @@ pub fn remedy(id: &str) -> Text {
         }
         "settings-line" => {
             terminal!(
-                "correct the line the text names in etc/nails/kexec.conf on the volume; remove it only if you do not want that setting"
+                "correct the line the text names in etc/nails/kexec.conf on the volume, on another computer and with no editor on this one, which keeps the names of files; remove it only if you do not want that setting"
             )
         }
         "nvme-other" => terminal!("unplug the other NVMe drive, or put the volume on the only one"),
@@ -455,7 +455,10 @@ fn system_remedy(id: &str) -> Option<Text> {
             "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says, but only if you entered that copy before: one whose `init --clone` was stopped must be made again on a new file system. Do not empty the volume for this: that erases its files"
         )),
         "init-evaluate" => Some(terminal!(
-            "correct the configuration where Nix's output above names the error (or, when Nix did not start, what the text gives as the reason), then run `init` again"
+            "correct the configuration where Nix's output above names the error (or, when Nix did not start, what the text gives as the reason), then run `init` again. Change it in a session or on another computer, with no editor on this one, which keeps the names of files"
+        )),
+        "init-jobs" | "init-option" => Some(terminal!(
+            "if the text names something in the configuration, change it in a session or on another computer, with no editor on this one, which keeps the names of files. Then run `init` again"
         )),
         "init-unfinished" => Some(terminal!(
             "on NixOS run `init` again. A copy whose `init --clone` was stopped is not complete: make it again on a new file system. A copy that you entered before is complete: put the new program there as docs/kexec-install.md says, and do not empty the volume, which erases its files"

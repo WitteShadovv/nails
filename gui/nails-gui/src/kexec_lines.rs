@@ -203,7 +203,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "init-evaluate",
-        "Nix did not start or could not evaluate the configuration. Correct the error in the text, then install again.",
+        "Nix did not start or could not evaluate the configuration. Correct the error in the text, in a session or on another computer and with no editor here. Then install again.",
     ),
     (
         "init-install",
@@ -211,7 +211,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "init-jobs",
-        "The configuration runs a job on its own that set up cannot name or turn off. See the text.",
+        "The configuration runs a job on its own that set up cannot name or turn off. See the text. Change the configuration in a session or on another computer, with no editor here.",
     ),
     (
         "init-link-taken",
@@ -227,7 +227,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "init-option",
-        "The configuration turns on something the volume's system may not have. See the text.",
+        "The configuration turns on something the volume's system may not have, or a folder to copy too is a link or missing. See the text. Change a configuration in a session or on another computer, with no editor here.",
     ),
     (
         "init-password",
@@ -392,7 +392,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "settings-line",
-        "A settings file has a line the entry cannot read. See the text.",
+        "A settings file has a line the entry cannot read. See the text. If it is on the volume, correct it on another computer, with no editor here.",
     ),
     (
         "settings-unreadable",

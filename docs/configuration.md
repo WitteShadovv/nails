@@ -9,7 +9,8 @@ every volume.
 | `config/nails.toml` | `verify`, `config` | mostly settings of releases before 0.4.0, which do nothing now |
 
 You configure the volume's system like any other system. On NixOS that is the
-configuration you give to `init`. On a clone you do it inside a session.
+[configuration you give to `init`](kexec-install.md#the-volumes-system). Change either kind
+inside a session, and on NixOS run `init` again on the decoy after that.
 
 ## The volume's settings file
 
@@ -18,6 +19,9 @@ The file is `etc/nails/kexec.conf` below the volume's top, for example
 write it before `init`. For a clone write it after `init --clone`, which takes only an
 empty volume. `init --clone` writes `accept-visible-header` itself when you answer `yes`
 to its question about the header.
+
+Do not open the file with an editor on the decoy, whose disk would keep its name.
+[This command](kexec-install.md#the-settings-file) adds a line without one.
 
 It holds one setting per line. Blank lines and lines that start with `#` are
 skipped. Any other line stops `nails` with `settings-line`, so an older version

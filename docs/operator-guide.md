@@ -57,7 +57,8 @@ another device too.
    which copies the running decoy. Both ask for new passwords and refuse one that
    opens an account of the decoy.
 6. Write the settings file `etc/nails/kexec.conf` on the volume if you need it
-   ([configuration.md](configuration.md#the-volumes-settings-file)).
+   ([configuration.md](configuration.md#the-volumes-settings-file)). Use
+   [the command](kexec-install.md#the-settings-file) and no editor on the decoy.
 
 ### History off on the decoy
 
@@ -128,9 +129,10 @@ stays on the other side, and the same account on the decoy can bring it back.
 
 ### Updating the volume's system
 
-On NixOS, change the configuration and run `init` again from the decoy. Never run
-`nixos-rebuild switch` in a Tor mode session. Update a clone with its own package
-manager inside a session.
+On NixOS, change the configuration in a session, where it is `/nixos/flake.nix`. Then run
+`init` again from the decoy. Don't open it in an editor on the decoy
+([why](kexec-install.md#the-volumes-system)). Never run `nixos-rebuild switch` in a Tor
+mode session. Update a clone with its own package manager inside a session.
 
 Some updates install at a restart, such as GNOME Software's "Restart & Install" and
 `dnf system-upgrade`. In a session that restart powers the computer off. Run
