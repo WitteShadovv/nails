@@ -629,7 +629,8 @@ ISSUE = OOMD.replace("systemd_oomd_t", "systemd_ssh_issue_t")
 def fedora(*lines: str, extra: tuple[str, ...] = ()) -> dict[str, list[str]]:
     """A Fedora probe with the denial ``lines``."""
     probe = ["PROBE begin", "PROBE selinux=Enforcing", "PROBE keys-relabel=0"]
-    probe += ["PROBE clock-relabel=0"]
+    probe += ["PROBE clock-relabel=0", "PROBE policy=rebuilt"]
+    probe += ["PROBE policy-modules=410", "PROBE policy-bytes=3700000,3690000"]
     probe += [f"PROBE avc={len(lines)}", *extra]
     probe += [f"PROBE avc-line=[    3.6] audit: {x}" for x in lines]
     return kexec_distro.probe_results(probe)
@@ -663,7 +664,18 @@ class FedoraTest(unittest.TestCase):
         ]:
             self.assertIn(word, kexec_distro.selinux_wrong(fedora(extra=extra)))
         wrong = kexec_distro.selinux_wrong(kexec_distro.probe_results(["PROBE begin"]))
-        self.assertEqual(len(wrong), 4, wrong)
+        self.assertEqual(len(wrong), 7, wrong)
+        for key, value, word in (
+            ("policy", "failed", "want rebuilt"),
+            ("policy-modules", "0", "want 100 or more"),
+            ("policy-modules", "", "want 100 or more"),
+            ("policy-bytes", "3700000,1200", "not the old one's size"),
+            ("policy-bytes", "3700000,", "not the old one's size"),
+        ):
+            probe = fedora(OOMD)
+            probe[key] = [value]
+            (only,) = kexec_distro.selinux_wrong(probe)
+            self.assertIn(word, only)
         probe = fedora(OOMD)
         probe["avc"] = ["2"]
         self.assertTrue(kexec_distro.selinux_wrong(probe))
