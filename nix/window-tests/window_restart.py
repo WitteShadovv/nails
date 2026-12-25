@@ -483,7 +483,8 @@ class Restart:
             self.click("Power Off", fail=ERRORS)
             self.wait_for("Power Off Now")
             m.screenshot(f"{self.shot}-end-question")
-            self.click("Power Off")
+            # The page keeps its own "Power Off…" below the question.
+            self.click("Power Off", beside="Cancel")
         else:
             if end == "stopped":
                 # A helper that does not answer: the window powers off itself.
