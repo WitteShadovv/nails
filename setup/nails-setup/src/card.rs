@@ -37,7 +37,9 @@ pub const STEPS: &[Step] = &[
         refusal: "log-audit",
     },
     Step {
-        what: "Turn off process accounting and atop's daemon for good, and delete what they kept",
+        what: "Turn off process accounting and atop's daemon for good and remove sysstat, which a \
+               default Ubuntu has. Delete what they kept (/var/log/account, /var/account, \
+               /var/log/atop, /var/log/sysstat, /var/log/sa)",
         refusal: "log-accounting",
     },
     Step {

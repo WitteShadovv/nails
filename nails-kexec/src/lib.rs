@@ -99,6 +99,7 @@
 
 pub mod accepts;
 pub mod activate;
+pub mod activity;
 mod again;
 pub mod battery;
 pub mod checks;

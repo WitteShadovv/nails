@@ -55,12 +55,14 @@ not read them. After the restart and before you unlock the volume, delete them:
 ```bash
 sudo rm -r /var/log/journal
 sudo rm -r /var/log/audit
+sudo rm -rf /var/log/sysstat /var/log/sa
 sudo find /var/log -maxdepth 1 -type f -regextype posix-extended \
   -regex '/var/log/(acpid|auth|cron|crond|daemon|debug|dhcpd|error|errors|everything|iptables|kern|kernel|lpr|mail|maillog|messages|news|ppp|secure|spooler|syslog|user|uucp|warn)([.-].*)?' -delete
 ```
 
 The first command deletes the journal and the second auditd's records. One that finds
-nothing to delete says so, and that is fine.
+nothing to delete says so, and that is fine. The third deletes what sysstat saved, which can
+show each time the volume was open.
 The last command takes the files that rsyslog, syslog-ng and syslogd write by
 the rules your distribution installs them with. The kernel's lines (`kern.log`)
 date each mount of the volume. If you gave the daemon rules of your own, delete
@@ -88,6 +90,8 @@ the record. Set up a decoy's logging before the first unlock.
 | The volume's NVMe drive or another one of the computer keeps a persistent event log | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints for each drive to the settings file, or use a computer whose drives keep none. |
 | A server's management controller (IPMI), which logs every start and power-off | `management-log` | Add the `accept-controller-log <uuid>` line the refusal prints to the settings file, or use a computer without one. |
 | atop's daemon is installed and running and keeps lists of the running programs | `log-accounting` | Run `sudo systemctl mask --now atop.service atopacct.service`. Delete the files in `/var/log/atop` and restart. On NixOS set `programs.atop.enable = false`. |
+| sysstat's collector is on. It saves the disks' counters every ten minutes, and an open volume shows there as one more disk. | `log-accounting` | Remove it with your distribution's command below. Delete its records, restart, and unlock the volume only after that. |
+| Another program of that kind has written since the start: PCP's `pmlogger`, collectd or munin. Debian and Ubuntu turn each on when you install it. Fedora does so for PCP. | `log-accounting` | Remove it and delete its records. For PCP run `sudo apt purge pcp` (Fedora: `sudo dnf remove pcp`) and delete `/var/log/pcp/pmlogger`. For collectd run `sudo apt purge collectd collectd-core` and delete `/var/lib/collectd/rrd`. For munin run `sudo apt purge munin munin-node` and delete `/var/lib/munin`. Then restart. |
 | A USB stick, memory card, disc or virtual CD is attached | `storage-attached` | Unplug it or eject the disc. |
 | The volume's disk is behind Thunderbolt or USB4 | `disk-tunnel` | Plug it into a USB port on another controller. |
 | Only the NVIDIA GPU drives a connected display | `display-nvidia-only` | Set the firmware to hybrid or integrated graphics, or connect the display to the other graphics. |
@@ -114,6 +118,7 @@ the record. Set up a decoy's logging before the first unlock.
 | A syslog daemon (rsyslog, syslog-ng, a syslogd) | `decoy-persistence`, `log-syslog` | Run `sudo systemctl mask --now syslog.socket rsyslog.service` or remove the package. Then restart and delete its files in `/var/log`. |
 | auditd | `decoy-persistence`, `log-audit` | Run `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service` and `sudo auditctl --signal stop`. Then restart and delete `/var/log/audit`. |
 | The `acct` package, whose unit turns process accounting on when it is installed | `log-accounting` | Run `sudo systemctl mask --now acct.service` or remove the package. Delete the files in `/var/log/account` and restart. |
+| sysstat, if you installed it and its collector is on | `log-accounting` | Run `sudo apt purge sysstat`. Delete `/var/log/sysstat` if it is still there and restart. |
 | kdump-tools armed, or a crash kernel loaded | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
 | plocate | `locate-database` | Run `sudo apt purge plocate`. Or mask `plocate-updatedb.timer` and `plocate-updatedb.service` and remove `/etc/cron.daily/plocate`. |
 | unattended-upgrades with `Unattended-Upgrade::InstallOnShutdown` on | `decoy-persistence` | Set it to `false` or leave it unset. |
@@ -131,6 +136,7 @@ Everything in the Debian table applies here too. Ubuntu adds:
 | Found | Identifier | What to do |
 |---|---|---|
 | rsyslog, started by `syslog.socket` | `decoy-persistence`, `log-syslog` | Mask both with `sudo systemctl mask --now syslog.socket rsyslog.service`. Then restart and delete its files in `/var/log`. |
+| sysstat, which every default desktop and server install has with its collector on | `log-accounting` | Run `sudo apt purge sysstat`. Delete `/var/log/sysstat` if it is still there and restart. |
 | apport | `crash-reporter` | `sudo systemctl disable --now apport.service`. Where systemd-coredump is installed, also mask `apport-coredump-hook@.service`. |
 | kerneloops where installed, while every user may read the kernel log | `crash-reporter` | Stop and disable it, or set `kernel.dmesg_restrict=1`. |
 | kdump-tools, which the installer arms from 24.10 on a computer with enough CPU threads, memory and disk space | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
@@ -146,6 +152,7 @@ Everything in the Debian table applies here too. Ubuntu adds:
 | auditd, Fedora's default. Its unit refuses a plain `systemctl stop`. | `decoy-persistence`, `log-audit` | Run `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service` and `sudo auditctl --signal stop`. Then restart and delete `/var/log/audit`. |
 | rsyslog, on by default in Workstation | `decoy-persistence`, `log-syslog` | Run `sudo systemctl mask --now syslog.socket rsyslog.service`. Then restart and delete its files in `/var/log`. |
 | psacct, where enabled | `log-accounting` | Run `sudo systemctl mask --now psacct.service`. Delete the files in `/var/account` and restart. |
+| sysstat, if you installed it. Its collector is on from the next start. | `log-accounting` | Run `sudo dnf remove sysstat`. Delete `/var/log/sa` and restart. |
 | kdump armed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump`, then restart. |
 | tuned and tuned-ppd, on by default in Workstation, started with a log file (`-l`) | `decoy-persistence` | Add a drop-in for each that starts it without `-l`. See [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |
 | abrt runs, as by default in Workstation | `crash-reporter` | `activate` stops it and refuses only when it does not stop. `sudo systemctl disable --now abrtd.service` keeps it off. |
@@ -168,6 +175,7 @@ Fedora's swap on zram passes.
 | A swap file or partition (the cloud image has one) | `swap` | Run `sudo swapoff -a` and `sudo systemctl mask swap.target`. |
 | The kernel was upgraded and the system not restarted | `clone-source` | Restart into the new kernel, then clone. The copy needs the running kernel's image and module index. |
 | A syslog daemon, auditd or plocate you added | as in the Debian table | As in the Debian table. Remove plocate with `sudo pacman -Rns plocate`. |
+| sysstat, if you turned its collector on | `log-accounting` | Run `sudo pacman -Rns sysstat`. Delete `/var/log/sa` and restart. |
 | The copy's kernel would not start the lockdown module | `kernel-lockdown-lsm` | Use a kernel whose configuration builds and starts it. Arch's packages ship no configuration, so this check passes. The session itself stops when lockdown did not start. |
 
 Modules from outside the kernel's package (DKMS, `nvidia-open`) do not load in
@@ -182,6 +190,7 @@ as [kexec-install.md](kexec-install.md#nixos) shows:
 - no `services.rsyslogd` or `services.syslog-ng`
 - no `security.auditd`
 - no `services.tuned` or `services.locate`
+- `services.sysstat.enable = false`, which is the default. If it was on, delete `/var/log/sa`.
 - no `swapDevices`
 
 `init` itself can also stop:
@@ -268,7 +277,7 @@ check the advice.
 | `hidden-volume` | The volume is mounted a second time. | Unmount the other mount. |
 | `incremental-history-flush` | This is a warning. The shell writes or may write each command as it starts it. | Turn that option off for the shell you type into. |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
-| `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. | Turn it off for good. Delete the records it kept (`/var/log/account`, `/var/account`, `/var/log/atop`) because they date the programs that ran, `nails` too. Restart and unlock the volume only after that. |
+| `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. Or sysstat or another program has saved the disks' counters since the start. | Turn it off for good or remove it. Delete the records it kept. Those in `/var/log/account`, `/var/account` and `/var/log/atop` date the programs that ran, `nails` too. Those in `/var/log/sysstat` or `/var/log/sa` can show every earlier opening of the volume. Restart and unlock the volume only after that. |
 | `log-audit` | An audit daemon runs, or a program that gets the audit records writes to a disk. | Turn it off, restart and delete the records it kept. Unlock the volume only after that. |
 | `log-journal` | The journal is kept on a disk. | Make it volatile, restart and delete the old journal. Unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart and delete the files it kept. Unlock the volume only after that. |

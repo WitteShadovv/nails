@@ -6,9 +6,11 @@
 //! `log-journal`, `log-syslog` and `log-audit` refuse a logger that writes
 //! now. Turned off, it leaves its files where they are, and with them each
 //! command that ran under sudo while it wrote, the unlock and the mount of the
-//! volume among them. `check` names those files. Their names alone are
-//! read, through the reader that changes no access time: whether one names
-//! the volume is not looked at, and the note says so.
+//! volume among them. The records of a program such as sysstat
+//! ([`crate::activity`]) stay as well, and can date each time it was open.
+//! `check` names those files. Their names alone are read, through the reader
+//! that changes no access time: whether one names the volume is not looked
+//! at, and the note says so.
 
 use nails_sys::decoy;
 use nails_sys::mountinfo::{self, MountEntry};
@@ -17,8 +19,8 @@ use rustix::fs::{CWD, FileType, StatxFlags};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Where the loggers keep their files.
-const LOG_DIR: &str = "/var/log";
+/// Where the loggers keep their files, below the root.
+const LOG_DIR: &str = "var/log";
 /// The files right in [`LOG_DIR`] that a syslog daemon writes by the rules it
 /// is installed with, each up to its first `.` or `-` (so `auth` is `auth.log`
 /// and `auth.log.2.gz`): rsyslog's of Debian, Ubuntu and Fedora, syslog-ng's
@@ -70,7 +72,7 @@ fn is_dir(path: &Path) -> bool {
 
 /// The names in `dir`, none when it does not exist or is on a file system of
 /// `mounts` that keeps nothing past a power-off.
-fn names(mounts: &[MountEntry], dir: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn names(mounts: &[MountEntry], dir: &Path) -> io::Result<Vec<String>> {
     let on = dir.ancestors().find_map(|at| mountinfo::top_mount_at(mounts, at));
     if on.is_some_and(|mount| crate::pre_entry::VOLATILE.contains(&mount.fstype.as_str())) {
         return Ok(Vec::new());
@@ -114,20 +116,27 @@ fn note(found: &[PathBuf]) -> Option<String> {
     (!shown.is_empty()).then(|| {
         format!(
             "logs from before are on this system's disk: {}. This check did not read them. If \
-             you ever unlocked the volume or ran this program while that logging was on, they hold \
-             those commands with their dates and the volume's path, and turning the logging off \
-             does not remove them. Once it is off, delete them (sudo rm -r, with those paths). \
-             On an SSD, or on a file system with snapshots, deleted data can stay readable",
+             you ever unlocked the volume or ran this program while that logging was on, they can \
+             show when, and most hold those commands with the volume's path. Turning the logging \
+             off does not remove them. Once it is off, delete them (sudo rm -r, with those \
+             paths). On an SSD, or on a file system with snapshots, deleted data can stay readable",
             shown.join(", ")
         )
     })
 }
 
+/// Every logger's and collector's files below `root` that are on a disk.
+fn all(mounts: &[MountEntry], root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut logs = found(mounts, &root.join(LOG_DIR))?;
+    logs.extend(crate::activity::kept(mounts, root)?);
+    Ok(logs)
+}
+
 /// What to say about the logs this system kept before, none when it has none
 /// on a disk.
 pub fn check() -> Option<String> {
-    mountinfo::read_mountinfo().and_then(|mounts| found(&mounts, Path::new(LOG_DIR))).map_or_else(
-        |e| Some(format!("cannot look for logs from before in {LOG_DIR}: {e}")),
+    mountinfo::read_mountinfo().and_then(|mounts| all(&mounts, Path::new("/"))).map_or_else(
+        |e| Some(format!("cannot look for logs from before on this system: {e}")),
         |found| note(&found),
     )
 }
@@ -182,6 +191,17 @@ mod tests {
         let note = note(&found).expect("a note");
         assert!(note.contains("auth.log.2.gz") && note.contains("sudo rm -r"), "{note}");
         assert!(note.contains("SSD"), "{note}");
+    }
+
+    #[test]
+    fn the_samples_of_a_collector_that_is_off_are_named_too() {
+        let dir = tempfile::tempdir().expect("a directory");
+        write(dir.path(), "var/log/auth.log");
+        write(dir.path(), "var/log/sysstat/sa25");
+        let note = note(&all(&[], dir.path()).expect("read")).expect("a note");
+        for log in ["var/log/auth.log", "var/log/sysstat"] {
+            assert!(note.contains(&dir.path().join(log).display().to_string()), "{log}: {note}");
+        }
     }
 
     /// The command that deletes them in the guide takes the same files.
