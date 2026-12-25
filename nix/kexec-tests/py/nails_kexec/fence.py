@@ -122,10 +122,12 @@ LAST_RESORT = "sysrq: Resetting"
 #: How long it waits, in seconds (nails-fence's ``LIMIT``). A cell's
 #: ``within`` holds the other end.
 LAST_RESORT_AFTER = 30.0
-#: The lines of the kernel's log that time such an end. A passing cell keeps
-#: them beside its verdict, with the seconds the end took.
+#: logind's line when it starts a power-off.
+LOGIND_OFF = "System is powering down"
+#: The console's lines that time such an end. A passing cell keeps them beside
+#: its verdict, with the seconds the end took.
 HUNG_END = re.compile(
-    r"shutdown\[1\]: Sending |Synchronizing SCSI cache|" + re.escape(LAST_RESORT)
+    rf"{LOGIND_OFF}|shutdown\[1\]: Sending |Synchronizing SCSI cache|{LAST_RESORT}"
 )
 #: The start of every line of systemd-shutdown in the kernel's log.
 SHUTDOWN = re.compile(r"shutdown\[1\]: ")
@@ -784,6 +786,9 @@ def _end(
             run.fail(f"stuck driver: the restart came after {took:.1f} s, too early")
         if not any(LAST_RESORT in line for line in lines):
             run.fail(f"stuck driver: the kernel's log has no {LAST_RESORT!r}")
+        beside = end.name == attacks.LID_LOGIND_END
+        if beside and not any(LOGIND_OFF in line for line in lines):
+            run.fail("lid: logind started no power-off beside the listener's")
     if end.name == attacks.TRIPWIRE_END:
         alarms = tripwire_alarms(after_power_off(machine, whole=True))
         if alarms != [UNCOUNTED_ALARM]:
@@ -905,6 +910,9 @@ DESKTOP_LID_LOCK = (
     "(setsid systemd-inhibit --what=handle-lid-switch --who=desktop "
     "--why=lid --mode=block sleep infinity </dev/null >/dev/null 2>&1 &)"
 )
+#: How long logind takes no lid's close after its start, in seconds (its
+#: ``HoldoffTimeoutSec``).
+LOGIND_HOLDOFF = 30.0
 
 
 def _listening(machine: Any) -> None:
@@ -993,10 +1001,24 @@ def prepare_lid(machine: Any, qmp: Any) -> list[str]:
     return failures
 
 
+def prepare_lid_logind(machine: Any, qmp: Any) -> list[str]:
+    """As :func:`prepare_lid`, then the desktop's lock goes, so that logind
+    takes the next close too. The lock held until the lid was open, since
+    logind powers off at a lid that is closed from its start."""
+    failures = prepare_lid(machine, qmp)
+    machine.succeed("pkill -x systemd-inhibit")
+    machine.wait_until_succeeds(
+        "! systemd-inhibit --list --no-legend | grep -q handle-lid-switch", timeout=30
+    )
+    time.sleep(LOGIND_HOLDOFF)
+    return failures + _alive(machine, "an open lid with no lock")
+
+
 #: What each quick ending's cell does before its end row.
 QUICK: dict[str, Callable[[Any, Any], list[str]]] = {
     "end-chord": prepare_chord,
     "end-lid": prepare_lid,
+    attacks.LID_LOGIND_END: prepare_lid_logind,
 }
 
 

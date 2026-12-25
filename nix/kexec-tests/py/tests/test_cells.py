@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 28)
+        self.assertEqual(kinds.count("end"), 29)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -217,6 +217,7 @@ class NewCellsTest(unittest.TestCase):
             "e26": "end-emergency",
             "e27": "end-deactivate",
             "e28": "end-tripwire",
+            "e29": attacks.LID_LOGIND_END,
         }
         self.assertEqual(stuck, {f"kexec-fence-{k}": v for k, v in want.items()})
         for cell in ends:

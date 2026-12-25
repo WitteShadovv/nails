@@ -579,6 +579,13 @@
       "end": "end-tripwire",
       "stuck_driver": true,
       "within": 42
+    },
+    "kexec-fence-e29": {
+      "like": "kexec-fence-f1",
+      "end": "end-lid-logind",
+      "stuck_driver": true,
+      "within": 105,
+      "kexec": true
     }
   },
   "flows": {

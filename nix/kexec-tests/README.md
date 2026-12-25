@@ -100,6 +100,7 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 | E26 | as F1 | | a power-off that hangs: `scsi_debug` gives the session a disk with a write cache and then answers no command, so the kernel's power-off waits for the flush of that cache in the disk's shutdown. `emergency` must restart the computer (QEMU's `guest-reset`) by its last resort (`sysrq: Resetting` in the kernel's log), 30 to 40 s after the call (its 30 s limit, the lane's 1 s delay and slack), with nothing written outside the data area. Built only with nails in the image |
 | E27 | as E26 | | `deactivate` with the same disk: systemd's shutdown runs in order, and its hook, which powers off for every verb, must restart the computer within 105 s of the call |
 | E28 | as E26 | | the tripwire ends the session with the same disk: the disks' I/O is no longer counted, which is its alarm 2. Its watchdog sends SIGABRT five seconds into the power-off, and it must live on and restart the computer within 42 s |
+| E29 | as E26 | | the lid closes with the same disk and no `handle-lid-switch` lock held, so logind powers off beside the listener. The computer must restart 30 to 105 s after the close. With systemd 257 or later systemd's shutdown waits in the kernel for the listener's power-off, so the listener's limit counts. If the shutdown kills the listener first, the hook's does |
 
 ## The network cells
 
