@@ -573,6 +573,10 @@ pub fn line(alarm: Alarm) -> String {
     }
 }
 
+#[cfg(kani)]
+#[path = "judge_proofs.rs"]
+mod proofs;
+
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 pub(crate) mod tests;

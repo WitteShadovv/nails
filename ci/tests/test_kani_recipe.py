@@ -57,18 +57,25 @@ class KaniRecipeTest(unittest.TestCase):
         self, sources: list[str], report: str, status: int = 0
     ) -> subprocess.CompletedProcess[str]:
         """The recipe, run as just runs it in a tree whose nails-fence/src
-        holds ``sources``, with a cargo that prints ``report`` and ends with
-        ``status``. bash reads no startup file."""
+        holds ``sources``, with a cargo that prints ``report`` for it and ends
+        with ``status``. nails-tripwire/src holds one proof, which this cargo
+        verifies. bash reads no startup file."""
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, "nails-fence", "src")
             src.mkdir(parents=True)
             for number, source in enumerate(sources):
                 Path(src, f"proofs_{number}.rs").write_text(source, encoding="utf-8")
             Path(tmp, "report-nails-fence").write_text(report, encoding="utf-8")
+            other = Path(tmp, "nails-tripwire", "src")
+            other.mkdir(parents=True)
+            Path(other, "proofs.rs").write_text(PROOF, encoding="utf-8")
+            Path(tmp, "report-nails-tripwire").write_text(
+                harness("proof") + summary(1, 1), encoding="utf-8"
+            )
             tools = Path(tmp, "bin")
             tools.mkdir()
             cargo = tools / "cargo"
-            # The recipe runs `cargo kani -p <crate> --output-format terse`.
+            # The recipe runs `cargo kani -p <crate> --output-format terse ...`.
             cargo.write_text(
                 f'#!/bin/sh\ncat "{tmp}/report-$3"\nexit {status}\n', encoding="utf-8"
             )
@@ -115,6 +122,18 @@ class KaniRecipeTest(unittest.TestCase):
     def test_sources_without_a_cover_pass_when_kani_reports_none(self) -> None:
         done = self.run_recipe([PROOF], harness("proof") + summary(1, 1))
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_it_proves_every_crate_that_holds_a_proof(self) -> None:
+        crates = re.search(r"for crate in ([\w -]+); do", kani_recipe())
+        self.assertIsNotNone(crates)
+        root = Path(__file__).resolve().parents[2]
+        held = {
+            path.relative_to(root).parts[0]
+            for path in root.glob("nails-*/src/**/*.rs")
+            if re.search(r"^\s*#\[kani::proof\]", path.read_text("utf-8"), re.M)
+        }
+        assert crates is not None
+        self.assertEqual(set(crates.group(1).split()), held)
 
     def test_sources_without_a_proof_fail_with_the_reason(self) -> None:
         done = self.run_recipe(["fn plain() {}\n"], summary(0, 0))

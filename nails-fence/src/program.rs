@@ -282,6 +282,18 @@ pub fn program(policy: &Policy) -> io::Result<Vec<Insn>> {
     assemble(&ops)
 }
 
+#[cfg(kani)]
+#[path = "program_proofs.rs"]
+mod proofs;
+
+#[cfg(kani)]
+#[path = "program_run_tests.rs"]
+mod run;
+
+#[cfg(test)]
+#[path = "program_run_tests.rs"]
+mod run;
+
 #[cfg(test)]
 #[path = "program_tests.rs"]
 mod tests;

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use super::run::run;
 use super::*;
 use crate::devices::tests::{FAMILIES, fixture};
 use proptest::prelude::*;
@@ -8,47 +9,6 @@ use proptest::prelude::*;
 const MKNOD: u32 = 1;
 const READ: u32 = 2;
 const WRITE: u32 = 4;
-
-/// Run `prog` the way the kernel would for one access: an interpreter of
-/// the seven opcodes [`program`] emits. Panics on anything else, on a load
-/// from outside the context, on a jump out of the program and on a run that
-/// does not end.
-fn run(prog: &[Insn], dev_type: u32, access: u32, major: u32, minor: u32) -> u64 {
-    let ctx = [(access << 16) | dev_type, major, minor];
-    let mut regs = [0u64; 11];
-    let mut pc = 0usize;
-    for _ in 0..10_000 {
-        let i = prog[pc];
-        let dst = usize::from(i.regs & 0x0f);
-        let imm = i64::from(i.imm) as u64;
-        let jump = |taken: bool| {
-            let to = if taken { i64::from(i.off) } else { 0 };
-            usize::try_from(pc as i64 + 1 + to).expect("a jump before the start")
-        };
-        pc = match i.code {
-            LDX_W => {
-                assert_eq!(i.regs >> 4, 1, "loads come from the context");
-                regs[dst] = u64::from(ctx[usize::try_from(i.off).unwrap() / 4]);
-                pc + 1
-            }
-            AND_K => {
-                regs[dst] &= imm & 0xffff_ffff;
-                pc + 1
-            }
-            MOV64_K => {
-                regs[dst] = imm;
-                pc + 1
-            }
-            JEQ_K => jump(regs[dst] == imm),
-            JNE_K => jump(regs[dst] != imm),
-            JA => jump(true),
-            EXIT => return regs[0],
-            other => panic!("unexpected opcode {other:#x}"),
-        };
-        assert!(pc < prog.len(), "a jump out of the program");
-    }
-    panic!("the program does not end");
-}
 
 /// Every instruction is reached by some path, as the verifier demands,
 /// every jump lands inside the program, no path runs off its end, and
@@ -75,14 +35,6 @@ fn assert_well_formed(prog: &[Insn]) {
         }
     }
     assert!(seen.iter().all(|&s| s), "an instruction no path reaches");
-}
-
-fn verdict_of(result: u64) -> Verdict {
-    match result {
-        1 => Verdict::Allow,
-        0 => Verdict::Deny,
-        other => panic!("r0 = {other}"),
-    }
 }
 
 fn verdict() -> impl Strategy<Value = Verdict> {
@@ -122,7 +74,7 @@ proptest! {
         let prog = program(&policy).unwrap();
         assert_well_formed(&prog);
         let want = policy.verdict(dev_type, major, minor);
-        prop_assert_eq!(verdict_of(run(&prog, dev_type, access, major, minor)), want);
+        prop_assert_eq!(run(&prog, dev_type, access, major, minor), want);
     }
 }
 
@@ -173,7 +125,8 @@ fn the_sweep_denies_exactly_the_table_on_every_family_s_kernel() {
                     for (dev_type, block) in [(DEV_BLOCK, true), (DEV_CHAR, false)] {
                         let want = table_denies(&majors, block, major, minor);
                         for access in [READ, WRITE, MKNOD, READ | WRITE] {
-                            let denied = run(&prog, dev_type, access, major, minor) == 0;
+                            let denied =
+                                run(&prog, dev_type, access, major, minor) == Verdict::Deny;
                             assert_eq!(
                                 denied, want,
                                 "{family} {name}: {dev_type} {major}:{minor} {access}"
@@ -190,7 +143,7 @@ fn the_sweep_denies_exactly_the_table_on_every_family_s_kernel() {
 fn the_hidden_session_denies_the_named_devices_of_a_real_kernel() {
     let majors = crate::devices::parse(&fixture("debian-13", "proc-devices-providers")).unwrap();
     let prog = program(&hidden_session(&majors, &[OWN], &[])).unwrap();
-    let denied = |dev_type, major, minor| run(&prog, dev_type, READ, major, minor) == 0;
+    let denied = |dev_type, major, minor| run(&prog, dev_type, READ, major, minor) == Verdict::Deny;
     // The decoy's disks, its partitions on blkext, d0 and the lower layers.
     for (major, minor) in [(8, 0), (8, 1), (259, 0), (252, 0), (252, 2), (179, 0), (9, 0)] {
         assert!(denied(DEV_BLOCK, major, minor), "block {major}:{minor}");
@@ -242,7 +195,7 @@ fn a_policy_that_never_allows_has_no_allow_block() {
     let prog = program(&deny).unwrap();
     assert_well_formed(&prog);
     assert_eq!(prog.iter().filter(|i| i.code == EXIT).count(), 1);
-    assert_eq!(run(&prog, DEV_CHAR, READ, 1, 3), 0);
+    assert_eq!(run(&prog, DEV_CHAR, READ, 1, 3), Verdict::Deny);
 }
 
 #[test]
@@ -333,7 +286,7 @@ fn both_tpm_nodes_of_an_intel_ptt_stay_denied() {
     .unwrap();
     assert_eq!(majors.char_named("tpm"), [253]);
     let prog = program(&hidden_session(&majors, &[OWN], &[])).unwrap();
-    let denied = |major, minor| run(&prog, DEV_CHAR, READ, major, minor) == 0;
+    let denied = |major, minor| run(&prog, DEV_CHAR, READ, major, minor) == Verdict::Deny;
     assert!(denied(10, 224), "/dev/tpm0");
     assert!(denied(253, 65536), "/dev/tpmrm0");
     assert!(!denied(10, 223), "uinput stays allowed");
@@ -349,7 +302,7 @@ fn the_tpm_devices_sysfs_names_are_denied_by_number() {
     .unwrap();
     let tpm = [DevNum { major: 254, minor: 0 }, DevNum { major: 252, minor: 65536 }];
     let prog = program(&hidden_session(&majors, &[OWN], &tpm)).unwrap();
-    let denied = |major, minor| run(&prog, DEV_CHAR, READ, major, minor) == 0;
+    let denied = |major, minor| run(&prog, DEV_CHAR, READ, major, minor) == Verdict::Deny;
     assert!(denied(254, 0));
     assert!(denied(252, 65536));
     assert!(!denied(254, 1));
@@ -363,6 +316,6 @@ fn a_firewire_node_is_denied() {
     let majors =
         crate::devices::parse("Character devices:\n236 firewire\n237 x\n\nBlock devices:\n");
     let prog = program(&hidden_session(&majors.unwrap(), &[OWN], &[])).unwrap();
-    assert_eq!(run(&prog, DEV_CHAR, READ, 236, 3), 0);
-    assert_eq!(run(&prog, DEV_CHAR, READ, 237, 3), 1);
+    assert_eq!(run(&prog, DEV_CHAR, READ, 236, 3), Verdict::Deny);
+    assert_eq!(run(&prog, DEV_CHAR, READ, 237, 3), Verdict::Allow);
 }
