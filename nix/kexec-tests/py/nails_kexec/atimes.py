@@ -254,19 +254,30 @@ def aged(command: str) -> str:
     return quiet(f"{scope} {shlex.quote(script)}")
 
 
-def stamped(machine: Any, name: str, run: Callable[[], None]) -> set[str]:
+def stamped(
+    machine: Any, name: str, run: Callable[[], None], known: set[str] | None = None
+) -> set[str]:
     """The paths of the decoy's root that have another access time since
     ``run``, an :func:`aged` command, set them back. The paths go to the log
-    under ``name``, with who read what (:func:`readers`)."""
+    under ``name``. Who read what (:func:`readers`) follows only where it can
+    explain something: when a path is not in ``known``, what the control
+    stamped, and in the first control, which has no ``known``. There the record
+    must hold the read of the probe, or it is dead and would explain nothing."""
     machine.succeed(quiet(FORGET))
     run()
     paths = set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
     machine.log(f"{MARK}: atimes: {name} stamped {sorted(paths)}")
-    trace, _ = record(machine)
-    pids = " ".join(sorted({pid for _, pid, _, _ in events(trace)}, key=int))
-    units = machine.succeed(quiet(UNITS.replace("PIDS", pids))) if pids else ""
+    lines: list[str] = []
+    if known is None or paths - known:
+        trace, whole = record(machine)
+        found = events(trace)
+        if known is None and whole and PROBE[1:] not in str(found):
+            raise AtimeError(f"the trace recorded no read of {PROBE}")
+        pids = " ".join(sorted({pid for _, pid, _, _ in found}, key=int))
+        units = machine.succeed(quiet(UNITS.replace("PIDS", pids))) if pids else ""
+        lines = readers(trace, units)
     machine.succeed(quiet(RELEASE))
-    for line in readers(trace, units):
+    for line in lines:
         machine.log(f"{MARK}: atimes: {name}: {line}")
     return paths
 
@@ -323,22 +334,35 @@ WATCH = "; ".join(
         ),
     )
 )
+#: There once a read of the record never ended. The record is left alone then.
+STUCK = "/run/kexec-atimes/stuck"
 #: Empty the record and let it run.
 FORGET = (
-    f"[ ! -e {TRACE}/trace ] || "
+    f"[ ! -e {TRACE}/trace ] || [ -e {STUCK} ] || "
     f"{{ echo > {TRACE}/trace && echo 1 > {TRACE}/tracing_on; }}"
 )
-#: The seconds one read of the record may take, and the most bytes kept of it.
+#: The seconds one read of the record may take, those the test waits for it, and
+#: the most bytes kept of it.
 READ_LIMIT = 60
+READ_WAIT = READ_LIMIT + 15
 READ_BYTES = 8_000_000
 #: What the log says of a read that was stopped or failed.
 ENDED = "the read of the record ended with"
-#: Stop the record and print it. A read of a record that still runs may never
-#: come to its end, and can meet lines that are written over meanwhile.
+#: Stop the record and print it. A read of a record that still runs can meet
+#: lines that are written over meanwhile. A read can also stand still where no
+#: signal ends it. So it runs in the background, holds nothing of the driver's
+#: shell open and writes to a file, which is printed once it is whole.
 READERS = (
-    f"[ ! -e {TRACE}/trace ] || {{ echo 0 > {TRACE}/tracing_on && "
-    f"{{ timeout -k 5 {READ_LIMIT} sed '/^#/d' {TRACE}/trace || "
-    f'echo "{ENDED} $?"; }} | head -c {READ_BYTES}; }}'
+    f"[ ! -e {TRACE}/trace ] || {{ to=/run/kexec-atimes/record.$$; "
+    f"if [ ! -e {STUCK} ] && echo 0 > {TRACE}/tracing_on; then "
+    f"{{ {{ timeout -k 5 {READ_LIMIT} sed '/^#/d' {TRACE}/trace || "
+    f'echo "{ENDED} $?"; }} | head -c {READ_BYTES} > "$to"; : > "$to.whole"; }} '
+    "</dev/null >/dev/null 2>&1 & "
+    f'n=0; while [ ! -e "$to.whole" ] && [ $n -lt {READ_WAIT} ]; '
+    "do sleep 1; n=$((n + 1)); done; "
+    f'[ -e "$to.whole" ] || : > {STUCK}; fi; '
+    'if [ -e "$to.whole" ]; then cat "$to"; rm "$to" "$to.whole"; '
+    f'else echo "{ENDED} nothing"; fi; }}'
 )
 #: Print the unit of each of the record's programs that still runs.
 UNITS = (
@@ -514,10 +538,6 @@ def prepare(
     machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
     said = machine.succeed(f"{quiet(WATCH)} 2>&1").strip()
     machine.log(f"{MARK}: atimes: the trace is set up: {said or 'all of it'}")
-    machine.succeed(f"read -r _ < {PROBE}")
-    trace, whole = record(machine)
-    if whole and f"/{PROBE.rsplit('/', 1)[1]}" not in str(events(trace)):
-        raise AtimeError(f"the trace recorded no read of {PROBE}: {said}")
     settle(machine)
 
 
@@ -750,9 +770,12 @@ def scan(
     def control_run() -> None:
         machine.succeed(aged("true"), f"read -r _ < {PROBE}")
 
-    control = set.intersection(
-        *(stamped(machine, f"control {n + 1}", control_run) for n in range(TRIES))
+    first = stamped(machine, "control 1", control_run)
+    again = (
+        stamped(machine, f"control {n + 1}", control_run, first)
+        for n in range(1, TRIES)
     )
+    control = first.intersection(*again)
     machine.log(f"{MARK}: atimes: the control stamped {sorted(control)}")
     failures = judge_control(control)
     longest = 0.0
@@ -765,7 +788,7 @@ def scan(
         runs: list[set[str]] = []
         while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):
             began = time.monotonic()
-            runs.append(stamped(machine, f"{name} {len(runs) + 1}", run))
+            runs.append(stamped(machine, f"{name} {len(runs) + 1}", run, control))
             longest = max(longest, time.monotonic() - began)
         machine.log(f"kexec atimes: {name} said: {said[0].strip()}")
         for out in said:
@@ -779,5 +802,5 @@ def scan(
 
     # Unjudged: what the decoy reads by itself in as long a time, with no
     # command and no scope.
-    stamped(machine, f"idle for {ceil(longest)} s", idle_run)
+    stamped(machine, f"idle for {ceil(longest)} s", idle_run, control)
     return failures

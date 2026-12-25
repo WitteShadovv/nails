@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -150,18 +152,32 @@ class AtimesTest(unittest.TestCase):
         machine.scans = [CONTROL | {"/a"}, CONTROL, CONTROL, *[CONTROL | {"/a"}] * 3]
         self.assertIn("/a", scan(machine)[0])
 
-    def test_the_log_names_who_read_what_a_run_stamped(self) -> None:
+    def _explained(self, machine: FakeMachine) -> list[str]:
+        """The runs whose readers the log names."""
+        named = [line.split("atimes: ")[1:] for line in machine.logged]
+        runs = [said[0].split(":")[0] for said in named if "3.0 after: " in said[-1]]
+        reads = [ran for ran in machine.ran if atimes.ENDED in ran]
+        self.assertEqual(len(reads), len(runs))
+        return runs
+
+    def test_a_green_run_reads_the_record_once(self) -> None:
         machine = FakeMachine([CONTROL, CONTROL])
         self.assertEqual(scan(machine), [])
-        kept = [line for line in machine.logged if line.startswith(MARK)]
-        # A green cell keeps these lines alone.
-        runs = ["control 1", "control 2", "control 3", "check 1", "idle for 1 s"]
-        for run in runs:
-            with self.subTest(run=run):
-                self.assertTrue(any(f"atimes: {run} stamped" in k for k in kept))
-                self.assertTrue(
-                    any(f"atimes: {run}: 3.0 after: systemd-1" in k for k in kept)
-                )
+        for run in ("control 1", "control 2", "control 3", "check 1", "idle for 1 s"):
+            said = f"{MARK}: atimes: {run} stamped"
+            self.assertTrue(any(line.startswith(said) for line in machine.logged), run)
+        self.assertEqual(self._explained(machine), ["control 1"])
+
+    def test_the_log_names_who_read_what_the_control_did_not_stamp(self) -> None:
+        machine = FakeMachine([CONTROL, *[CONTROL | {"/etc/x"}] * atimes.TRIES])
+        self.assertEqual(len(scan(machine)), 1)
+        runs = ["control 1", "check 1", "check 2", "check 3"]
+        self.assertEqual(self._explained(machine), runs)
+        # A path that is missing needs no reader, one of a later control does.
+        machine = FakeMachine([CONTROL])
+        machine.scans = [CONTROL, {atimes.PROBE}, CONTROL | {"/a"}, {atimes.PROBE}]
+        self.assertEqual(scan(machine), [])
+        self.assertEqual(self._explained(machine), ["control 1", "control 3"])
 
     def test_a_trace_that_records_nothing_breaks_off(self) -> None:
         machine = FakeMachine([CONTROL, CONTROL])
@@ -221,7 +237,9 @@ class AtimesTest(unittest.TestCase):
 
             def run(script: str) -> str:
                 script = script.replace(atimes.TRACING, tmp)
+                script = script.replace("/run/kexec-atimes/", f"{tmp}/")
                 script = script.replace(f"-k 5 {atimes.READ_LIMIT} ", "-k 5 1 ")
+                script = script.replace(f"-lt {atimes.READ_WAIT} ", "-lt 5 ")
                 return subprocess.run(
                     ["sh", "-c", script], check=True, capture_output=True, text=True
                 ).stdout
@@ -236,6 +254,44 @@ class AtimesTest(unittest.TestCase):
             trace.unlink()
             os.mkfifo(trace)
             self.assertEqual(run(atimes.READERS), f"{atimes.ENDED} 124\n")
+            self.assertEqual(sorted(os.listdir(tmp)), ["instances"])
+
+    def test_a_read_that_no_signal_ends_holds_nothing_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp, "instances/kexec-atimes")
+            base.mkdir(parents=True)
+            trace, on = base / "trace", base / "tracing_on"
+            trace.write_text("an event\n")
+            # Stands for the read: it ends long after the test gave up on it.
+            stands = f"echo $$ > {tmp}/pid; exec sleep 60"
+
+            def run(script: str) -> tuple[str, float]:
+                script = script.replace(atimes.TRACING, tmp)
+                script = script.replace("/run/kexec-atimes/", f"{tmp}/")
+                script = script.replace(
+                    f"timeout -k 5 {atimes.READ_LIMIT} sed", f"sh -c '{stands}' sed"
+                )
+                script = script.replace(f"-lt {atimes.READ_WAIT} ", "-lt 2 ")
+                began = time.monotonic()
+                # The pipe closes only once nothing holds it, as the driver's.
+                done = subprocess.run(
+                    ["sh", "-c", script], check=True, capture_output=True, text=True
+                )
+                return done.stdout, time.monotonic() - began
+
+            try:
+                for _ in range(2):
+                    said, took = run(atimes.READERS)
+                    self.assertEqual(said, f"{atimes.ENDED} nothing\n")
+                    self.assertLess(took, 30)
+                # The record is left alone from then on.
+                on.write_text("0\n")
+                run(atimes.FORGET)
+                self.assertEqual(
+                    (trace.read_text(), on.read_text()), ("an event\n", "0\n")
+                )
+            finally:
+                os.kill(int(Path(tmp, "pid").read_text()), signal.SIGKILL)
 
     def test_a_reader_is_named_by_its_unit_or_by_who_started_it(self) -> None:
         self.assertEqual(
