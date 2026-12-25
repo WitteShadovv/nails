@@ -24,6 +24,8 @@ of this changelog for that version becomes the release notes word for word, and
 - `check` and `activate` ask logind a second time when it does not answer. A busy computer was
   refused as if a program blocked the shutdown. A logind that stays silent has a refusal of its own
   now (`logind-silent`).
+- A SIGTERM or SIGHUP while `init` asks for a password no longer leaves a terminal that does not show
+  what you type.
 
 ## [0.4.0-rc.1]
 

@@ -10,7 +10,8 @@
 //! Nix has ended, before it is reaped (so its pid still names the group): a
 //! process of the group that ignores SIGTERM ends too. So a signal to
 //! `init`'s pid alone (from systemd or `kill`) also stops Nix and every
-//! process still in its group. Outside a run of Nix the three signals end
+//! process still in its group. While a password is typed they end the prompt
+//! and `init`, once the terminal is set back. At any other time they end
 //! `init` at once, as their default action. Should `init` end without
 //! stopping Nix, as by SIGKILL, the kernel sends Nix SIGTERM
 //! (PR_SET_PDEATHSIG), and Nix stops its builds. A process that left the
@@ -31,11 +32,12 @@ pub const GRACE: Duration = Duration::from_secs(10);
 /// How often the wait looks at Nix and at the flag.
 const TICK: Duration = Duration::from_millis(50);
 
-/// The flag that SIGINT, SIGTERM and SIGHUP set while Nix runs.
+/// The flag that SIGINT, SIGTERM and SIGHUP set while Nix runs or a password
+/// is typed.
 #[derive(Debug, Clone, Default)]
 pub struct Stop {
     set: Arc<AtomicBool>,
-    /// Set outside a run of Nix: a signal then takes its default action.
+    /// Set outside [`Stop::noted`]: a signal then takes its default action.
     outside: Arc<AtomicBool>,
 }
 
@@ -44,8 +46,8 @@ const SIGNALS: [i32; 3] =
     [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP];
 
 impl Stop {
-    /// Read SIGINT, SIGTERM and SIGHUP into a new flag while Nix runs; at any
-    /// other time they end `init` as their default action does.
+    /// Read SIGINT, SIGTERM and SIGHUP into a new flag within [`Stop::noted`];
+    /// at any other time they end `init` as their default action does.
     pub fn install() -> io::Result<Self> {
         let stop = Self::default();
         stop.outside.store(true, Ordering::SeqCst);
@@ -66,9 +68,12 @@ impl Stop {
         self.set.store(true, Ordering::SeqCst);
     }
 
-    /// Whether a signal now takes its default action.
-    fn outside(&self, outside: bool) {
-        self.outside.store(outside, Ordering::SeqCst);
+    /// Do `work`, during which a signal only sets the flag.
+    pub fn noted<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.outside.store(false, Ordering::SeqCst);
+        let done = work();
+        self.outside.store(true, Ordering::SeqCst);
+        done
     }
 }
 
@@ -127,10 +132,7 @@ pub fn run(command: Command, stop: &Stop) -> Ended {
 
 /// [`run`], with SIGKILL `grace` after SIGTERM.
 fn run_with(command: Command, stop: &Stop, grace: Duration) -> Ended {
-    stop.outside(false);
-    let ended = if stop.is_set() { Ended::Stopped } else { started(command, stop, grace) };
-    stop.outside(true);
-    ended
+    stop.noted(|| if stop.is_set() { Ended::Stopped } else { started(command, stop, grace) })
 }
 
 /// [`run_with`] once the signals are read into `stop`.
