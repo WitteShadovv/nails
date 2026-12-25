@@ -180,7 +180,8 @@ pub fn wayland_display(runtime: &Path, named: Option<&OsStr>) -> Option<OsString
 }
 
 /// The session bus: its socket in `runtime` when there is one, or else the
-/// address that was given, if any.
+/// address that was given, if it names nothing but sockets
+/// ([`names_only_sockets`]).
 fn session_bus(runtime: &Path, given: Option<OsString>) -> Option<OsString> {
     let socket = runtime.join("bus");
     let present = std::fs::symlink_metadata(&socket).is_ok_and(|meta| meta.file_type().is_socket());
@@ -189,7 +190,17 @@ fn session_bus(runtime: &Path, given: Option<OsString>) -> Option<OsString> {
         address.push(socket.as_os_str());
         return Some(address);
     }
-    given
+    given.filter(|address| names_only_sockets(address))
+}
+
+/// Whether every address in the list `address` is a Unix socket's. A D-Bus
+/// address can name a program to start instead (`unixexec:`), or a computer
+/// (`tcp:`).
+fn names_only_sockets(address: &OsStr) -> bool {
+    address.to_str().is_some_and(|list| {
+        list.split(';')
+            .all(|one| one.starts_with("unix:path=") || one.starts_with("unix:abstract="))
+    })
 }
 
 /// What is checked of a runtime directory before the window's own directory

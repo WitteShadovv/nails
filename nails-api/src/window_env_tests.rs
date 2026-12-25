@@ -236,6 +236,35 @@ fn without_a_bus_socket_the_given_address_is_kept_and_no_display_is_invented() {
     assert_eq!(value(&vars, "WAYLAND_DISPLAY"), None);
 }
 
+/// An address of the operator's shell can name a program to start or a
+/// computer to connect to. The window takes only sockets.
+#[test]
+fn a_given_bus_address_that_is_not_a_socket_is_left_out() {
+    let runtime = Scratch::new();
+    for (address, taken) in [
+        ("unix:abstract=/tmp/dbus-1,guid=00", true),
+        ("unix:path=/tmp/a;unix:path=/tmp/b", true),
+        ("unixexec:path=/bin/sh,argv1=-c", false),
+        ("unix:path=/tmp/a;unixexec:path=/bin/sh", false),
+        ("tcp:host=192.0.2.1,port=1", false),
+        ("unix:tmpdir=/tmp", false),
+        ("autolaunch:", false),
+        ("", false),
+    ] {
+        let vars = vars_of(
+            &given(&[("DBUS_SESSION_BUS_ADDRESS", address)]),
+            runtime.path(),
+            Path::new("/x"),
+        );
+        let expected = taken.then_some(OsStr::new(address));
+        assert_eq!(
+            value(&vars, "DBUS_SESSION_BUS_ADDRESS"),
+            expected,
+            "{address}"
+        );
+    }
+}
+
 #[test]
 fn only_a_private_runtime_directory_of_the_operator_in_ram_is_used() {
     let good = DirFacts {
