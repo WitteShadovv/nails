@@ -4,6 +4,11 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// The `say` of a copy that gets its marker: nothing is said.
+fn marked(line: &str) {
+    panic!("{line}");
+}
+
 #[test]
 fn the_image_is_the_teal_stripe_at_its_size() {
     let image = svg(1920, 1080);
@@ -117,7 +122,7 @@ fn a_gnome_copy_gets_the_locked_database_and_both_profiles() {
     std::fs::create_dir_all(root.join("usr/share/dconf/profile")).expect("mkdir");
     std::fs::write(root.join("usr/share/dconf/profile/gdm"), "user-db:user\nsystem-db:gdm\n")
         .expect("write");
-    apply(root, &fake_dconf(tools.path(), 0)).expect("marked");
+    apply(root, &fake_dconf(tools.path(), 0), marked).expect("marked");
     assert_eq!(read(root, WALLPAPER), svg(1920, 1080));
     assert_eq!(read(root, LOGO), svg(128, 128));
     assert_eq!(read(root, KEYFILE), KEYFILE_TEXT);
@@ -143,7 +148,7 @@ fn a_copy_without_a_user_profile_gets_one() {
     let root = tempfile::tempdir().expect("a directory");
     let tools = tempfile::tempdir().expect("a directory");
     file(root.path(), HAS_DCONF);
-    apply(root.path(), &fake_dconf(tools.path(), 0)).expect("marked");
+    apply(root.path(), &fake_dconf(tools.path(), 0), marked).expect("marked");
     assert_eq!(read(root.path(), "etc/dconf/profile/user"), "user-db:user\nsystem-db:marker\n");
     assert!(!root.path().join("etc/dconf/profile/gdm").exists(), "no gdm profile, none made");
 }
@@ -153,7 +158,7 @@ fn a_failing_dconf_fails_the_marker() {
     let root = tempfile::tempdir().expect("a directory");
     let tools = tempfile::tempdir().expect("a directory");
     file(root.path(), HAS_DCONF);
-    assert!(apply(root.path(), &fake_dconf(tools.path(), 1)).is_err());
+    assert!(apply(root.path(), &fake_dconf(tools.path(), 1), marked).is_err());
 }
 
 #[test]
@@ -164,7 +169,7 @@ fn a_plasma_copy_keeps_its_settings_and_gets_the_kiosk_groups() {
     std::fs::create_dir_all(root.join("etc/xdg")).expect("mkdir");
     std::fs::write(root.join("etc/xdg/kdeglobals"), "[General]\nColorScheme=Breeze")
         .expect("write");
-    apply(root, "/nonexistent/dconf").expect("marked without dconf");
+    apply(root, "/nonexistent/dconf", marked).expect("marked without dconf");
     let (globals, locker) = (KDE_APPENDS[0], KDE_APPENDS[1]);
     assert_eq!(read(root, globals.0), format!("[General]\nColorScheme=Breeze\n\n{}", globals.1));
     assert_eq!(read(root, locker.0), locker.1);
@@ -172,15 +177,24 @@ fn a_plasma_copy_keeps_its_settings_and_gets_the_kiosk_groups() {
     assert_eq!(mode(root, locker.0), 0o644);
     assert!(read(root, WALLPAPER).contains(TEAL));
     assert!(!root.join(KEYFILE).exists(), "no dconf, no database");
-    apply(root, "/nonexistent/dconf").expect("marked again");
+    apply(root, "/nonexistent/dconf", marked).expect("marked again");
     assert_eq!(read(root, locker.0), locker.1, "appended once");
 }
 
 #[test]
-fn a_copy_without_a_desktop_is_left_as_it_is() {
+fn a_copy_that_gets_no_marker_is_left_as_it_is_and_the_clone_says_so() {
     let root = tempfile::tempdir().expect("a directory");
-    apply(root.path(), "/nonexistent/dconf").expect("nothing to do");
+    let said = std::cell::RefCell::new(Vec::new());
+    let say = |line: &str| said.borrow_mut().push(line.to_string());
+    apply(root.path(), "/nonexistent/dconf", say).expect("nothing to do");
     assert_eq!(std::fs::read_dir(root.path()).expect("list").count(), 0);
+    // GNOME without the program that compiles its settings.
+    file(root.path(), "usr/bin/gnome-shell");
+    apply(root.path(), "/nonexistent/dconf", say).expect("nothing to do");
+    assert!(!root.path().join(WALLPAPER).exists());
+    assert_eq!(*said.borrow(), [NONE, NONE]);
+    let call = "crate::marker::apply(&root, crate::marker::DCONF, say)";
+    assert!(include_str!("clone.rs").contains(call), "the clone prints it");
 }
 
 #[test]
@@ -198,7 +212,7 @@ fn every_marker_write_stays_inside_the_copy() {
     std::fs::create_dir_all(root.path().join("etc")).expect("mkdir");
     symlink(decoy.path(), root.path().join("etc/xdg")).expect("symlink");
     symlink(decoy.path(), root.path().join("etc/dconf")).expect("symlink");
-    let _ = apply(root.path(), &fake_dconf(tools.path(), 0));
+    let _ = apply(root.path(), &fake_dconf(tools.path(), 0), marked);
     let outside: Vec<_> = std::fs::read_dir(decoy.path()).expect("list").collect();
     assert!(outside.is_empty(), "nothing written outside the copy: {outside:?}");
 }

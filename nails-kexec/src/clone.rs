@@ -901,7 +901,7 @@ fn init_by(
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(broken("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(broken("clone-copy"))?;
-    crate::marker::apply(&root, crate::marker::DCONF).map_err(broken("clone-copy"))?;
+    crate::marker::apply(&root, crate::marker::DCONF, say).map_err(broken("clone-copy"))?;
     lock_and_set(&root, &accounts, CHPASSWD, &password).map_err(partial)?;
     drop(password);
     stopped(&cancel, PARTIAL)?;

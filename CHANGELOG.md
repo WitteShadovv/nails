@@ -32,6 +32,8 @@ of this changelog for that version becomes the release notes word for word, and
   information and exited with 0, as for a clean system.
 - `verify --examiner` finds a container in a desktop's recent files when its path has a blank, an
   umlaut or an ampersand.
+- `init --clone` says so when the copy gets no colour marker. Only KDE Plasma and a GNOME with the
+  `dconf` program get one.
 
 ## [0.4.0-rc.1]
 
