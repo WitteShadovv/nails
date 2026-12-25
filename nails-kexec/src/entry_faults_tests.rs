@@ -322,7 +322,7 @@ const FAULTS: &[Row] = &[
         "again::ask(&busctl, systemctl.as_deref())?",
         "busctl for logind",
         "killed, overrun",
-        "shutdown-blockers",
+        "logind-silent",
         Some("a_logind_that_does_not_answer_refuses_before_the_close"),
     ),
     (
@@ -769,7 +769,7 @@ fn a_logind_that_does_not_answer_refuses_before_the_close() {
     let dir = tempfile::tempdir().expect("a directory");
     let systemctl = tool(dir.path(), "systemctl", "echo running");
     let busctl = killed(dir.path(), "busctl");
-    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("killed").id, "shutdown-blockers");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("killed").id, "logind-silent");
     // logind lists no blocker, but its flags overrun.
     let script = format!(
         "case \"$*\" in\n*ListInhibitors*) printf '%s\\n' '{{\"type\":\"a(ssssuu)\",\"data\":[[]]}}';;\n\
@@ -777,7 +777,7 @@ fn a_logind_that_does_not_answer_refuses_before_the_close() {
         tools::TOOL_BUDGET.as_secs() + 7
     );
     let slow = tool(dir.path(), "slow", &script);
-    assert_eq!(ready(&slow, Some(&systemctl)).expect_err("overrun").id, "shutdown-under-way");
+    assert_eq!(ready(&slow, Some(&systemctl)).expect_err("overrun").id, "logind-silent");
 }
 
 #[test]

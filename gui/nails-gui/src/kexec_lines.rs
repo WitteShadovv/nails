@@ -343,6 +343,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Something on this system loads its own kernel at shutdown. Turn it off and try again.",
     ),
     (
+        "logind-silent",
+        "The login service did not answer. Wait a moment and try again. If it stays silent, restart this computer.",
+    ),
+    (
         "memory",
         "The program could not lock its memory. See the text.",
     ),
