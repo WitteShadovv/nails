@@ -593,6 +593,62 @@ class TraceTest(unittest.TestCase):
         }
         self.assertEqual(events(seen), {"/var/l.db-journal": [1.0, 2.0]})
 
+    def test_only_the_change_time_tells_a_close_from_a_write(self) -> None:
+        ref = 1_700_000_000 * 10**9
+        phase = {
+            "ref": ref,
+            "changes": ["/home/u/walked"],
+            "fatrace": "".join(
+                f"1700000004.5 indexer(7): CW {path}\n"
+                for path in (
+                    *("/home/u/idle", "/home/u/written", "/home/u/at the start"),
+                    *("/home/u/gone", "/home/u/walked", "/home/u/replaced"),
+                    *("/home/u/replaced (deleted)", "/home/u/#7 (deleted)"),
+                )
+            ),
+        }
+        told = (
+            "1699999990.123456789 /home/u/idle\n"
+            "1700000004.500000000 /home/u/written\n"
+            "1699999999.990000000 /home/u/at the start\n"
+        )
+        asked: list[str] = []
+
+        def succeed(command: str) -> str:
+            asked.append(command)
+            return told
+
+        with mock.patch.object(self.machine, "succeed", succeed):
+            closed = self.trace._only_closed(phase)
+        self.assertEqual(closed, ["/home/u/idle"])
+        self.assertEqual(len(asked), 1)
+        for path, wanted in (("idle", True), ("gone", True), ("walked", False)):
+            self.assertEqual(f"/home/u/{path}" in asked[0], wanted, path)
+        # What an old name says nothing about: the file it had is gone.
+        self.assertNotIn("/home/u/replaced", asked[0])
+        self.assertNotIn("/home/u/#7", asked[0])
+        events = self.module.fatrace_events
+        self.assertNotIn("/home/u/idle", events({**phase, "closed": closed}))
+        self.assertEqual(
+            set(events(phase)) - set(events({**phase, "closed": closed})),
+            {"/home/u/idle"},
+        )
+
+    def test_a_close_in_the_window_phase_alone_is_no_trace_and_a_write_is(self) -> None:
+        for closed, why in ((["/home/u/db-wal"], None), ([], "writes more or later")):
+            with self.subTest(why):
+                self.trace.login()
+                self.trace.run_phases()
+                window = self.trace.phases["window"]
+                window["fatrace"] += "1700000004.5 indexer(7): CW /home/u/db-wal\n"
+                window["closed"] = closed
+                self.trace.analyse()
+                if why is None:
+                    self.assertEqual(self.trace.report["window_more_writes"], [])
+                    continue
+                with self.assertRaisesRegex(AssertionError, why):
+                    self.trace.verdict()
+
     def test_every_command_the_harness_sends_parses_at_every_depth(self) -> None:
         self.run_all()
         problems = [

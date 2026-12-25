@@ -308,8 +308,10 @@ def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
     created, deleted or moved (``fatrace -t -t``: seconds since the epoch).
     The files without a name in one folder count as one path. One that is
     deleted before fatrace asks for its name, as SQLite's journal may be,
-    counts by the name it had."""
+    counts by the name it had. One of :meth:`Trace._only_closed` does
+    not count."""
     ref = phase["ref"] / 1e9
+    closed = set(phase.get("closed", []))
     events: dict[str, list[float]] = {}
     for line in phase["fatrace"].splitlines():
         m = FATRACE.match(line)
@@ -319,8 +321,24 @@ def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
                 path = NAMELESS.sub("/#N (deleted)", path)
             else:
                 path = path.removesuffix(" (deleted)")
-            events.setdefault(path, []).append(float(m.group(1)) - ref)
+            if path not in closed:
+                events.setdefault(path, []).append(float(m.group(1)) - ref)
     return events
+
+
+#: How much older than the phase a change time has to be: the kernel's clock
+#: for it may be some milliseconds behind.
+CHANGE_SLACK_NS = 10**8
+
+
+def still_named(phase: dict[str, Any]) -> list[str]:
+    """The paths of fanotify's events of which none was on a deleted file,
+    without those the walk found changed."""
+    seen = [m.group(2) for m in map(FATRACE.match, phase["fatrace"].splitlines()) if m]
+    gone = {p.removesuffix(" (deleted)") for p in seen if p.endswith(" (deleted)")}
+    return sorted(
+        set(seen) - gone - {f"{p} (deleted)" for p in gone} - set(phase["changes"])
+    )
 
 
 #: systemd's line on what a login scope used, written when it ends: the window
@@ -1119,7 +1137,30 @@ class Trace:
         )
         assert result["aged"] > 300, f"{label}: only {result['aged']} entries aged"
         self._assert_probes_live(label, result)
+        result["closed"] = self._only_closed(result)
         return result
+
+    def _only_closed(self, phase: dict[str, Any]) -> list[str]:
+        """The paths of fanotify's events that nobody wrote to. The kernel
+        reports the end of a file that was open for writing whether anything
+        was written or not, and fatrace shows both as ``CW``. GNOME's indexer
+        closes its database so, by a timer of its own. Only the change time
+        tells: a write, a new name and a file put in its place each set it to
+        now, and no program can set it back. So a path counts as closed alone
+        when it is still there and changed last before the phase."""
+        named = still_named(phase)
+        if not named:
+            return []
+        told = self.machine.succeed(
+            self.quiet(f"stat -c '%.9Z %n' -- {shlex.join(named)} 2> /dev/null || :")
+        )
+        old = phase["ref"] - CHANGE_SLACK_NS
+        closed = []
+        for line in told.splitlines():
+            changed, _, path = line.partition(" ")
+            if path in named and int(changed.replace(".", "")) < old:
+                closed.append(path)
+        return closed
 
     def _assert_probes_live(self, label: str, result: dict[str, Any]) -> None:
         """Every probe of the phase saw something, or the phase proves
@@ -1683,6 +1724,11 @@ class Trace:
                     }
                 )
         self.report["window_more_writes"] = more
+        closed = {
+            label: phase.get("closed", []) for label, phase in self.phases.items()
+        }
+        self.report["closed_without_a_write"] = closed
+        print(f"FINDING: files closed without a write, passed over: {closed}")
         # What typing into an unfocused start leaves, reported and not judged:
         # it is the desktop's (its search), and the reason the operator must
         # click the window first (docs/gui.md).
