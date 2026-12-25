@@ -132,8 +132,20 @@ KONSOLE_READS = frozenset(
         "/usr/share/kglobalaccel/org.kde.konsole.desktop",
     }
 )
-#: How long what the aging woke (indexers, watchers) gets to settle.
+#: What the decoy's disk service says of a drive it can't check. It looks at
+#: every drive at its start and, by a timer of its own, every ten minutes after
+#: (udiskslinuxprovider.c), in whichever phase that falls. The line is passed
+#: over only if the service said the same before the phases.
+DISK_SERVICE = "udisks2.service"
+DISK_CHECK = "Error performing housekeeping for drive "
+#: The programs of the decoy a phase runs with access times on, beside su and
+#: sudo.
+OWN_PROGRAMS = ("setsid", "pgrep", "pkill")
+#: How long what the aging woke (indexers, watchers) gets to settle, at least.
 SETTLE_SECONDS = 30
+#: How long after a full minute what the desktop does at each one is done.
+#: Plasma's reminders read the machine's id then, for example.
+MINUTE_SECONDS = 5
 #: How often the ordinary window opens and closes before the phases, at least
 #: and at most. The desktop compiles what it draws an opening and a closing
 #: window with at the first of each and keeps it in Mesa's cache on the disk.
@@ -361,6 +373,13 @@ def scan(image: Path, tokens: Iterable[str]) -> set[str]:
         mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,
     ):
         return {token for token in tokens if data.find(token.encode()) != -1}
+
+
+def is_disk_check(entry: dict[str, Any]) -> bool:
+    """Whether the journal entry is the disk service's word on a drive it can't
+    check."""
+    said = str(entry.get("MESSAGE"))
+    return entry.get("_SYSTEMD_UNIT") == DISK_SERVICE and said.startswith(DISK_CHECK)
 
 
 def journal_key(entry: dict[str, Any]) -> str:
@@ -988,12 +1007,19 @@ class Trace:
         m.succeed(
             self.quiet(f"{self.walk} age {AGE_SECONDS} {self.work}/{label}-aged.json")
         )
-        # What the aging woke settles before the reference
-        time.sleep(SETTLE_SECONDS)
+        # What the aging woke settles before the reference. A full minute is in
+        # it: what reads a file at each one has read it by now in every phase.
+        turn = 60 - self.now_ns() / 10**9 % 60
+        time.sleep(max(SETTLE_SECONDS, turn + MINUTE_SECONDS))
         # Only the first read after the aging dates a file. Which phase showed
-        # su's and sudo's libraries, which each one loads, hung on whether
-        # another program had read them by now. Now they have been read in all.
+        # the libraries of the test's own programs, which each one loads, hung
+        # on whether another program had read them by now. Now they have been
+        # read in all.
         m.succeed(self.operator("sudo true; sleep 0"))
+        m.succeed(
+            f"for own in {' '.join(OWN_PROGRAMS)}; do"
+            ' "$own" --version > /dev/null 2>&1 || :; done'
+        )
         cursor = m.succeed(
             self.quiet("journalctl -n 1 -o export | sed -n 's/^__CURSOR=//p'")
         ).strip()
@@ -1398,6 +1424,7 @@ class Trace:
             "control2": self.control_action,
             "unfocused": self.unfocused_action,
         }
+        self.report["disk_checks_before"] = self._disk_checks()
         self.warm_shaders()
         if self.focus == "kde":
             # Twice: what Plasma draws at the first one only, and every time.
@@ -1417,6 +1444,18 @@ class Trace:
             }
             self.keep()
         self.report["window_group_entries"] = sorted(self._group_entries() - grouped)
+
+    def _disk_checks(self) -> list[str]:
+        """What the disk service said since the boot of a drive it can't check,
+        as :func:`journal_key` gives it."""
+        said = f"{self.work}/disk-service-journal.jsonl"
+        self.machine.succeed(
+            self.quiet(
+                f"journalctl -b -q _SYSTEMD_UNIT={DISK_SERVICE} -o json > {said}"
+            )
+        )
+        entries = map(json.loads, filter(str.strip, self.read_guest(said).splitlines()))
+        return sorted({journal_key(e) for e in entries if is_disk_check(e)})
 
     def _konsole_action(self, neutral: str | None) -> dict[str, Any]:
         """A Konsole opens, stays open as long as the window does, and is
@@ -1624,6 +1663,12 @@ class Trace:
             )
         print(f"FINDING: paths the window phase writes more or later: {more}")
         background_journal = {journal_key(e) for c in controls for e in c["journal"]}
+        repeated = {
+            journal_key(e)
+            for e in window["journal"]
+            if is_disk_check(e) and journal_key(e) in self.report["disk_checks_before"]
+        }
+        print(f"FINDING: the disk service's checks passed over: {sorted(repeated)}")
         only_journal = [
             {
                 "key": journal_key(e),
@@ -1633,7 +1678,7 @@ class Trace:
                 "unit": e.get("_SYSTEMD_UNIT") or e.get("_SYSTEMD_USER_UNIT"),
             }
             for e in window["journal"]
-            if journal_key(e) not in background_journal
+            if journal_key(e) not in background_journal | repeated
         ]
         # systemd's line on what the window's login scope used says no more
         # than the line on the controls' ordinary command, in its words (the

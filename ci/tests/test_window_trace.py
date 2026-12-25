@@ -153,6 +153,9 @@ class StubMachine:
         self.held_from: int | None = None
         self.looks = 0
         self.cores = {"control": "/var/lib/systemd/coredump/core.x\n"}
+        #: What a phase's journal holds beside JOURNAL, by the phase, and what
+        #: the disk service's holds, as "disk-service".
+        self.says: dict[str, str] = {}
         self.timers = {"system": ["fwupd-refresh.timer"], "session": ["clean.timer"]}
         #: The access time of what Konsole's name has read once one opened.
         self.konsole_read = 5
@@ -161,7 +164,8 @@ class StubMachine:
         if path.endswith("-listing.json"):
             return json.dumps(LISTING).encode()
         if path.endswith("-journal.jsonl"):
-            return JOURNAL.encode()
+            of = path.rsplit("/", 1)[-1].removesuffix("-journal.jsonl")
+            return (JOURNAL + self.says.get(of, "")).encode()
         if path.endswith("-aged.json"):
             return json.dumps(self.aged).encode()
         if path.endswith("-fatrace.txt"):
@@ -758,9 +762,64 @@ class TraceTest(unittest.TestCase):
         self.trace.phase("control", self.trace.control_action)
         commands = self.machine.commands
         aged = next(n for n, c in enumerate(commands) if " age " in c)
-        read = next(n for n, c in enumerate(commands) if "sudo true; sleep 0" in c)
         cursor = next(n for n, c in enumerate(commands) if "journalctl -n 1" in c)
-        self.assertTrue(aged < read < cursor, (aged, read, cursor))
+        # Under noatime-run the second would date nothing.
+        for own in ("sudo true; sleep 0", "for own in setsid pgrep pkill; do"):
+            with self.subTest(own):
+                read = next(n for n, c in enumerate(commands) if own in c)
+                self.assertTrue(aged < read < cursor, (aged, read, cursor))
+        self.assertTrue(any(c.startswith("for own in ") for c in commands))
+
+    def test_a_full_minute_passes_between_the_aging_and_the_reference(self) -> None:
+        self.trace.login()
+        for second, waited in ((0.0, 65.0), (20.0, 45.0), (36.0, 30), (59.0, 30)):
+            with (
+                self.subTest(second=second),
+                mock.patch.object(
+                    self.trace,
+                    "now_ns",
+                    return_value=(28_333_333 * 60 + int(second)) * 10**9,
+                ),
+                mock.patch.object(self.module.time, "sleep") as slept,
+                mock.patch.object(self.module.time, "monotonic", return_value=0.0),
+            ):
+                self.trace.phase("control", lambda _: {})
+                self.assertEqual(slept.mock_calls[0].args[0], waited)
+
+    def test_only_a_disk_check_said_before_the_phases_is_passed_over(self) -> None:
+        def line(message: str, unit: str = "udisks2.service") -> str:
+            said = {
+                "SYSLOG_IDENTIFIER": "udisksd",
+                "MESSAGE": message,
+                "_SYSTEMD_UNIT": unit,
+            }
+            return json.dumps(said) + "\n"
+
+        check = "Error performing housekeeping for drive /org/x/QM0000"
+        for before, now, clean in (
+            (line(check + "1"), line(check + "2"), True),
+            ("", line(check + "1"), False),
+            (line(check + "1"), line(check + "1: gone"), False),
+            (line(check + "1"), line(check + "1", "other.service"), False),
+            (line("Mounted /dev/sdb1"), line("Mounted /dev/sdb1"), False),
+        ):
+            with self.subTest(before=before, now=now):
+                self.setUp()
+                self.machine.says = {"disk-service": before, "window": now}
+                self.run_all()
+                commands = self.machine.commands
+                asked = next(
+                    n
+                    for n, c in enumerate(commands)
+                    if "_SYSTEMD_UNIT=udisks2.service" in c
+                )
+                aged = next(n for n, c in enumerate(commands) if " age " in c)
+                self.assertLess(asked, aged)
+                if clean:
+                    self.trace.verdict()
+                    continue
+                with self.assertRaisesRegex(AssertionError, "journal entries"):
+                    self.trace.verdict()
 
     def test_what_the_helper_says_on_a_bus_fails_the_verdict(self) -> None:
         said = BUS + (
