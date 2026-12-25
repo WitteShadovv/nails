@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::init_nixos::{TEXTS, WRAPPER};
 
 /// The identifiers a check of the report can refuse with.
 const CHECKED: &[&str] = &[
@@ -98,6 +99,26 @@ fn every_refusal_the_report_can_give_has_a_remedy_of_its_own() {
         assert!(remedy(id) != fallback, "{id} has no remedy");
         assert!(!remedy(id).shown().is_empty(), "{id}");
     }
+}
+
+#[test]
+fn a_volumes_system_that_another_version_built_is_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let warns = || {
+        let mut report = Report::default();
+        version(&mut report, dir.path());
+        report.0.iter().any(|line| line.mark == Mark::Warning && line.id == "module")
+    };
+    assert!(!warns(), "no system that `init` built");
+    let wrapper = dir.path().join(WRAPPER);
+    std::fs::create_dir_all(&wrapper).unwrap();
+    for (name, text) in TEXTS {
+        assert!(warns(), "without {name}");
+        std::fs::write(wrapper.join(name), text).unwrap();
+    }
+    assert!(!warns(), "this version built it");
+    std::fs::write(wrapper.join("module.nix"), "another").unwrap();
+    assert!(warns(), "another version's module");
 }
 
 #[test]

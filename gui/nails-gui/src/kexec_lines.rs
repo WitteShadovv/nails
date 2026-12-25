@@ -443,6 +443,42 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Something the checks need could not be read. See the text: a check that cannot read refuses.",
     ),
     (
+        "update-busy",
+        "Something else is at work on the volume. Wait until it ends, then try again.",
+    ),
+    (
+        "update-download",
+        "The newest version could not be fetched. Bring the archive and its .minisig file another way and use update --from in a terminal of the session.",
+    ),
+    (
+        "update-nothing",
+        "There is nothing to undo, or the next start already goes back to the version before. See the text.",
+    ),
+    (
+        "update-older",
+        "Only a newer version is taken. To go back to the one before, use update --undo in a terminal.",
+    ),
+    (
+        "update-placed",
+        "The volume has a new version of the programs now. Close this window and open it again from the volume.",
+    ),
+    (
+        "update-signature",
+        "The archive is not signed by the project as it is, so it was not used. Fetch it and its .minisig file again.",
+    ),
+    (
+        "update-undo",
+        "The update could not be undone. Do what the text says, or mount the volume so that it can be changed and use update --undo again in a terminal.",
+    ),
+    (
+        "update-unfinished",
+        "A new version waits on the volume and could not be put in place. Mount the volume so that it can be changed and try again. If it stops here again, use update --undo in a terminal, which takes the update back.",
+    ),
+    (
+        "update-write",
+        "The new version could not be laid ready on the volume. Nothing in place has changed. See the text, and free some space there if it is full.",
+    ),
+    (
         "visible-header",
         "The volume has a header that shows it is encrypted. To accept this, add the line accept-visible-header to etc/nails/kexec.conf on the volume, after a system is copied onto it.",
     ),

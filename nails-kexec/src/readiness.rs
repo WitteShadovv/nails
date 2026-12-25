@@ -34,9 +34,11 @@
 use crate::accepts::Accepts;
 use crate::activate::{self, read_opt, unreadable};
 use crate::terminal::{Text, terminal};
+use crate::volume_files::Top;
 use crate::words::MODPROBE_DIRS;
 use crate::{
-    Cancel, Refusal, checks, firmware, iommu, journal, network, platform, settings, volume,
+    Cancel, Refusal, checks, firmware, installed, iommu, journal, network, platform, settings,
+    volume,
 };
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
@@ -474,6 +476,28 @@ fn system_remedy(id: &str) -> Option<Text> {
         "kernel-pci-stub" => Some(terminal!(
             "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that builds pci-stub in"
         )),
+        "update-signature" => Some(terminal!(
+            "fetch the archive and its .minisig file again from the project's release page, and use an archive only when this takes it"
+        )),
+        "update-older" => Some(terminal!("to go back to the version before, run `update --undo`")),
+        "update-download" => Some(terminal!(
+            "fetch the archive and its .minisig file another way, with Tor Browser for example, then run `update --from <file>`"
+        )),
+        "update-write" => Some(terminal!(
+            "see what the text names, free some space on the volume if it is full, and run it again. Nothing in place has changed"
+        )),
+        "update-unfinished" => Some(terminal!(
+            "mount the volume read-write and run this again, which finishes the update. Where it stops here again, run `update --undo`: that takes the update back, and another one needs a session"
+        )),
+        "update-undo" => Some(terminal!(
+            "do what the text says, or mount the volume read-write and run `update --undo` again"
+        )),
+        "update-busy" => {
+            Some(terminal!("wait until the other run on this volume ends, then run this again"))
+        }
+        "update-placed" => {
+            Some(terminal!("close the window if you use it, then start again with the new version"))
+        }
         "disk-driver" | "module-name" => {
             Some(terminal!("build the volume's kernel with the drivers the text names as modules"))
         }
@@ -681,6 +705,15 @@ fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(),
     Ok(())
 }
 
+/// Which version this is, and whether it built the volume's system, which
+/// refuses nothing.
+fn version(report: &mut Report, root: &Path) {
+    report.ready("version", concat!("this is version ", env!("CARGO_PKG_VERSION")));
+    if !Top::open(root).is_ok_and(|top| installed::built_by_this(&top)) {
+        report.warn("module", "the volume's system was built by another version of this program: run `init` again to build it with this one");
+    }
+}
+
 /// The report for the program whose file is `origin`, with the kernel
 /// release `wanted` where `--kernel` names one.
 pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
@@ -713,6 +746,7 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
         }
     };
     report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root));
+    version(&mut report, &volume.root);
     let init =
         volume::init_beside(origin).and_then(|init| initrd::check_init(&init).map(|()| init));
     let init = report.step("init-missing", "the start program beside this one reads", init);

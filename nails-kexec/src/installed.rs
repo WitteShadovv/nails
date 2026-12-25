@@ -6,7 +6,7 @@
 //! what a copied or an interrupted `init` left at the volume's top.
 
 use crate::Refusal;
-use crate::init_nixos::{LINK, LINK_TARGET, OLD_TARGET, PROGRAM, SBIN};
+use crate::init_nixos::{LINK, LINK_TARGET, OLD_TARGET, PROGRAM, SBIN, TEXTS, WRAPPER};
 use crate::volume_files::Top;
 use nails_enter::kernel::{executable, open_in};
 use nails_enter::memfd::same_bytes;
@@ -38,6 +38,15 @@ pub fn check_program(root: BorrowedFd<'_>, running: &Path) -> Result<(), Refusal
         "kernel-hook",
         "the volume's system does not hold an executable copy of this program where its units run it",
     ))
+}
+
+/// Whether the volume's system was built from the modules this version
+/// carries, or is no system that `init` builds.
+pub fn built_by_this(volume: &Top) -> bool {
+    let same = |(name, text): (&str, &str)| {
+        volume.read(&format!("{WRAPPER}/{name}")).is_ok_and(|held| held == text.as_bytes())
+    };
+    matches!(volume.has(WRAPPER), Ok(false)) || TEXTS.into_iter().all(same)
 }
 
 /// Refuse a volume whose set-up did not finish: `init` makes the link at the

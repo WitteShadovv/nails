@@ -462,3 +462,26 @@ fn a_dropped_lock_frees_the_volume_though_a_copy_of_it_is_open() {
     assert!(top.lock().unwrap().is_some());
     drop(copy);
 }
+
+/// With an attribute any user may set in place of the label.
+#[test]
+fn a_folder_and_all_it_holds_get_one_label_and_a_link_leads_nowhere() {
+    let (_dir, root, outside, top) = volume();
+    let name = "user.nails.label";
+    let label = |path: &Path| {
+        let mut read = [0u8; 16];
+        rustix::fs::getxattr(path, name, &mut read).ok().map(|size| read[..size].to_vec())
+    };
+    std::fs::create_dir_all(root.join("gui/bin")).unwrap();
+    std::fs::write(root.join("gui/bin/session"), "x").unwrap();
+    std::fs::write(root.join("beside"), "x").unwrap();
+    top.label_tree("gui", name, b"new").unwrap();
+    for given in ["gui", "gui/bin", "gui/bin/session"] {
+        assert_eq!(label(&root.join(given)).as_deref(), Some(&b"new"[..]), "{given}");
+    }
+    assert_eq!(label(&root.join("beside")), None);
+    // The kernel gives a link itself no attribute of this kind.
+    symlink(&outside, root.join("gui/bin/out")).unwrap();
+    assert!(top.label_tree("gui", name, b"new").is_err());
+    assert_eq!(label(&outside), None);
+}

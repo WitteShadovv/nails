@@ -1,0 +1,4 @@
+# The minisign public keys a release archive may be signed with, one a line:
+# the release key and its spare. `update` takes an archive that either of them
+# signed. Without a line here it takes none, and ci/release.py lets no release
+# out. The secret keys are the maintainer's and never on a build machine.

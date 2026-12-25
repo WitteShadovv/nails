@@ -44,6 +44,22 @@ const FOREIGN: &[(&str, &[&str])] = &[
             "--vacuum-time",
         ],
     ),
+    ("tar", &["--no-same-owner", "--strip-components"]),
+    (
+        "curl",
+        &[
+            "--connect-timeout",
+            "--fail",
+            "--location",
+            "--max-time",
+            "--proto",
+            "--proto-redir",
+            "--show-error",
+            "--silent",
+            "--speed-limit",
+            "--speed-time",
+        ],
+    ),
     (
         "cryptsetup, veracrypt",
         &[
@@ -383,6 +399,7 @@ fn takes(words: &[&str]) -> bool {
         "unfence",
         "refence",
         "init",
+        "update",
     ];
     if words.first().is_some_and(|verb| entry.contains(verb)) {
         return nails_kexec::entry::is_entry_line(&line);

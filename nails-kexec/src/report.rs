@@ -5,7 +5,7 @@
 //! entry journal's last entry and the services that may reach other
 //! machines, all read through the volume's root.
 
-use crate::{Refusal, journal, platform, waiting};
+use crate::{Refusal, journal, platform, update, waiting};
 use rustix::fd::BorrowedFd;
 
 fn unreadable(what: &str) -> impl Fn(std::io::Error) -> Refusal + '_ {
@@ -37,8 +37,8 @@ pub fn notices(
     Ok(lines)
 }
 
-/// The lines `status` says on the decoy: the journal, whether a kernel is
-/// `loaded`, and the services that may reach other machines.
+/// The lines `status` says on the decoy: the version, the journal, whether a
+/// kernel is `loaded`, and the services that may reach other machines.
 pub fn status(root: BorrowedFd<'_>, loaded: bool) -> Result<Vec<String>, Refusal> {
     said(root, |text| journal::status(text, loaded))
 }
@@ -55,7 +55,8 @@ fn said(
     about: impl FnOnce(&str) -> Vec<String>,
 ) -> Result<Vec<String>, Refusal> {
     let (text, skipped) = journal::read(root).map_err(unreadable("the entry journal"))?;
-    let mut lines: Vec<String> = journal::about_skipped(skipped).into_iter().collect();
+    let mut lines = update::status(root)?;
+    lines.extend(journal::about_skipped(skipped));
     lines.extend(about(&text));
     let reaching = platform::reaching(root).map_err(unreadable("the started services"))?;
     lines.extend(platform::about_reaching(&reaching));

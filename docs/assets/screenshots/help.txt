@@ -15,6 +15,7 @@ Commands:
   init         Install the hidden system onto the volume
   media        In a hidden session: list the disks and whether each is open
   unfence      In a hidden session: open the removable disk of this identity
+  update       In a hidden session: check a newer release and put it on the volume
   verify       Check for known NAILS traces (evidence, not proof)
   config       Inspect and check the configuration file (nails.toml)
   completions  Print a shell completion script on stdout (for `source <(...)`)

@@ -108,8 +108,9 @@ the volume's system.
 
 ### What `check` touches
 
-`check` changes no file and leaves nothing mounted. It reads the decoy through a
-copy of its mounts that keeps no access times. It starts the decoy's programs there
+`check` changes no file and leaves nothing mounted. The one exception is an
+[update](kexec-install.md#a-new-release) that waits on the volume, which it puts in place
+there. It reads the decoy through a copy of its mounts that keeps no access times. It starts the decoy's programs there
 too. `activate` does the same up to its question. When no check before it refused, it also makes a trial load of the
 session's kernel. That load holds no key and is undone at once. As with every `sudo` command, the
 journal gets a line.
@@ -265,9 +266,9 @@ does not prove that there are no traces.
 ## Updating NAILS
 
 Follow the [releases feed](https://github.com/WitteShadovv/nails/releases.atom)
-in a session or on another device, never on the decoy. Download and
-[verify](verify-release.md) a release there too. Then follow
-[After an update](kexec-install.md#after-an-update).
+in a session or on another device, never on the decoy. Then run `sudo /nails update` in a
+session. It checks the release's signature, and
+[A new release](kexec-install.md#a-new-release) says what it does and how to go back.
 
 ## Removing NAILS
 

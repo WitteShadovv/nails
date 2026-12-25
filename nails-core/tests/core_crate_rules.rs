@@ -534,6 +534,15 @@ const REFUSAL_IDS: &[&str] = &[
     "tools",
     "unit",
     "unreadable",
+    "update-busy",
+    "update-download",
+    "update-nothing",
+    "update-older",
+    "update-placed",
+    "update-signature",
+    "update-undo",
+    "update-unfinished",
+    "update-write",
     "visible-header",
     "vmd",
     "watch-mark",
@@ -602,6 +611,10 @@ const NOT_PRINTED: &[&str] = &[
     // The device-mapper name of the session's root, compared with the one
     // `/` is mounted from and never named.
     "nails-root",
+    // The folder of a new version on the volume, which no text names.
+    "etc/nails/update",
+    // The release page `update` fetches from, in a session only.
+    "https://github.com/WitteShadovv/nails/releases",
     // The revocation's rule and unit below `/run`, named only in a session.
     "udev/rules.d/90-nails-refence.rules",
     "systemd/system.control/nails-refence@.service",

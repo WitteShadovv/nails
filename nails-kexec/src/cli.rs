@@ -15,6 +15,9 @@
 //! unfence <major>:<minor>:<diskseq>
 //! init <flake directory>#<configuration>
 //! init --clone [--with <directory>]...
+//! update
+//! update --from <file>
+//! update --undo
 //! ```
 //!
 //! `guard` is the guard's own verb, which `activate` starts, `let-go` that of
@@ -59,10 +62,24 @@ pub enum Verb {
     /// Copy the running system onto the volume ([`crate::clone`]), with
     /// the directories `--with` adds.
     Clone { with: Vec<String> },
+    /// In a session: lay a newer release ready on the volume
+    /// ([`crate::update`]).
+    Update(Update),
+}
+
+/// Where `update` takes the version from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Update {
+    /// The release page, after a question.
+    Network,
+    /// An archive, with its signature beside it.
+    File(String),
+    /// `--undo`: the version before, or none where one still waits.
+    Undo,
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check [--kernel <release>] | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check [--kernel <release>] | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]... | update [--from <file> | --undo]";
 
 /// The options of `nails` that take the next argument as their value.
 const VALUE_OPTIONS: [&str; 3] = ["-c", "--config", "--color"];
@@ -88,7 +105,7 @@ fn verb_of(args: &[OsString]) -> Option<&std::ffi::OsStr> {
 }
 
 /// The verbs of the entry, as [`parse`] takes them.
-const VERBS: [&str; 11] = [
+const VERBS: [&str; 12] = [
     "activate",
     "check",
     "deactivate",
@@ -100,6 +117,7 @@ const VERBS: [&str; 11] = [
     "unfence",
     "refence",
     "init",
+    "update",
 ];
 
 /// The commands of the soft-reboot engine, which the switch to design A
@@ -124,6 +142,9 @@ fn unfinished(args: &[OsString]) -> Option<&'static str> {
         }
         ["activate" | "check", "--kernel"] => {
             Some("`--kernel` needs a kernel release of the volume's system, such as 6.18.2")
+        }
+        ["update", "--from"] => {
+            Some("`--from` needs the release archive, with its .minisig file beside it")
         }
         ["unfence"] => {
             Some("`unfence` needs a disk's identity, <major>:<minor>:<diskseq> as `media` lists it")
@@ -201,6 +222,11 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
             Some(Verb::Unfence { identity: (*identity).to_string() })
         }
         ["refence"] => Some(Verb::Refence),
+        ["update"] => Some(Verb::Update(Update::Network)),
+        ["update", "--from", file] if !file.is_empty() && !file.starts_with('-') => {
+            Some(Verb::Update(Update::File((*file).to_string())))
+        }
+        ["update", "--undo"] => Some(Verb::Update(Update::Undo)),
         ["init", source] if !source.starts_with('-') => {
             Some(Verb::Init { source: (*source).to_string() })
         }

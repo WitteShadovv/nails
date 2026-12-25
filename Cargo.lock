@@ -739,6 +739,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
+
+[[package]]
 name = "nails-api"
 version = "0.4.0-rc.1"
 dependencies = [
@@ -870,6 +876,7 @@ name = "nails-kexec"
 version = "0.4.0-rc.1"
 dependencies = [
  "libc",
+ "minisign-verify",
  "nails-api",
  "nails-core",
  "nails-enter",
@@ -880,6 +887,7 @@ dependencies = [
  "nix",
  "rustix",
  "sha-crypt",
+ "sha2",
  "signal-hook",
  "tempfile",
  "yescrypt",

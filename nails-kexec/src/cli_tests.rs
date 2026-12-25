@@ -126,3 +126,18 @@ fn a_line_of_the_soft_reboot_engine_names_the_migration_guide() {
         assert_eq!(said(other), None, "{other:?}");
     }
 }
+
+#[test]
+fn update_takes_a_file_or_undo_and_nothing_else() {
+    let args = |line: &str| line.split(' ').map(OsString::from).collect::<Vec<_>>();
+    let update = |line: &str| parse(&args(line));
+    assert_eq!(update("update"), Some(Verb::Update(Update::Network)));
+    assert_eq!(update("update --undo"), Some(Verb::Update(Update::Undo)));
+    let file = Update::File("a.tar.gz".into());
+    assert_eq!(update("update --from a.tar.gz"), Some(Verb::Update(file)));
+    for bad in ["update a.tar.gz", "update --from", "update --from --undo", "update --undo x"] {
+        assert_eq!(update(bad), None, "{bad}");
+    }
+    let short = retired(&args("update --from")).expect("what is missing");
+    assert!(short.contains(".minisig"), "{short}");
+}

@@ -83,7 +83,7 @@ A code means the same for every command, and each command returns only its own.
 
 | Command | Codes |
 |---|---|
-| `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media`, `unfence` | 0, 1, 2 |
+| `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media`, `unfence`, `update` | 0, 1, 2 |
 | `verify` | 0, 1, 2, 3, 10, 11, 130 |
 | `config path`, `config show`, `config validate` | 0, 1, 2, 3, 130 |
 | `config set`, `config unset` | 0, 1, 2, 3, 4, 130 |

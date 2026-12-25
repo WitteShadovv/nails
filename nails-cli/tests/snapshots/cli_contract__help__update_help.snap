@@ -1,0 +1,70 @@
+---
+source: nails-cli/tests/cli_contract.rs
+info:
+  program: nails
+  args:
+    - update
+    - "--help"
+---
+success: true
+exit_code: 0
+----- stdout -----
+In a hidden session: check a newer release and put it on the volume
+
+Usage: nails update [OPTIONS]
+
+Options:
+      --from <FILE>
+          Take this release archive, with its .minisig file beside it, and make no connection
+
+      --undo
+          Drop an update that waits, or go back to the version before: on the decoy at once, in a session at the next start
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
+  -c, --config <PATH>
+          Path to the configuration file (overrides binary-relative discovery)
+
+  -v, --verbose...
+          More diagnostics on stderr: -v for debug, -vv for trace
+
+  -q, --quiet
+          Print only errors and the final result
+
+      --color <WHEN>
+          When to use colour
+
+          Possible values:
+          - auto:   Colour a stream only when it is a terminal, TERM is not `dumb` and NO_COLOR is unset or empty
+          - always: Always colour, even when piped
+          - never:  Never colour
+
+          [default: auto]
+
+      --ascii
+          Use ASCII markers instead of Unicode symbols and box drawing
+
+      --json
+          Print machine-readable JSON on stdout
+
+      --no-log-file
+          Accepted for the window, which passes it. No command writes a log file
+
+WHAT HAPPENS:
+  update takes a release archive only when a release key signed it and when it
+  is newer than the version you have. It puts the new programs ready on the
+  volume and changes nothing that is in place. The next check or activate on
+  the decoy puts them in place and goes on as the new version.
+  Without an option it asks and then downloads the newest release from GitHub
+  over this computer's connection. In Tor mode it cannot, so use Tor Browser
+  and --from.
+
+EXAMPLES:
+  sudo /nails update                          Download, check and make ready
+  sudo /nails update --from ~/Downloads/<archive>
+                                              Take this archive, no connection
+  sudo /mnt/data/nails update --undo          Go back to the version before
+
+----- stderr -----

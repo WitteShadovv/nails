@@ -13,6 +13,7 @@ This document contains the help content for the `nails` command-line program.
 * [`nails init`↴](#nails-init)
 * [`nails media`↴](#nails-media)
 * [`nails unfence`↴](#nails-unfence)
+* [`nails update`↴](#nails-update)
 * [`nails verify`↴](#nails-verify)
 * [`nails config`↴](#nails-config)
 * [`nails config path`↴](#nails-config-path)
@@ -54,6 +55,7 @@ EXAMPLES:
   sudo /mnt/data/nails activate         Enter the hidden system
   sudo /nails deactivate                End the hidden session and power off
   sudo /nails emergency                 Power off at once
+  sudo /nails update                    Get the newest release, in a session
   source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:
@@ -76,6 +78,7 @@ EXIT STATUS:
 * `init` — Install the hidden system onto the volume
 * `media` — In a hidden session: list the disks and whether each is open
 * `unfence` — In a hidden session: open the removable disk of this identity
+* `update` — In a hidden session: check a newer release and put it on the volume
 * `verify` — Check for known NAILS traces (evidence, not proof)
 * `config` — Inspect and check the configuration file (nails.toml)
 * `completions` — Print a shell completion script on stdout (for `source <(...)`)
@@ -228,6 +231,34 @@ EXAMPLES:
 ###### **Arguments:**
 
 * `<IDENTITY>` — The disk's identity as `media` prints it, `<major>:<minor>:<diskseq>`
+
+
+
+## `nails update`
+
+In a hidden session: check a newer release and put it on the volume
+
+**Usage:** `nails update [OPTIONS]`
+
+WHAT HAPPENS:
+  update takes a release archive only when a release key signed it and when it
+  is newer than the version you have. It puts the new programs ready on the
+  volume and changes nothing that is in place. The next check or activate on
+  the decoy puts them in place and goes on as the new version.
+  Without an option it asks and then downloads the newest release from GitHub
+  over this computer's connection. In Tor mode it cannot, so use Tor Browser
+  and --from.
+
+EXAMPLES:
+  sudo /nails update                          Download, check and make ready
+  sudo /nails update --from ~/Downloads/<archive>
+                                              Take this archive, no connection
+  sudo /mnt/data/nails update --undo          Go back to the version before
+
+###### **Options:**
+
+* `--from <FILE>` — Take this release archive, with its .minisig file beside it, and make no connection
+* `--undo` — Drop an update that waits, or go back to the version before: on the decoy at once, in a session at the next start
 
 
 
@@ -408,7 +439,7 @@ A code means the same for every command, and each command returns only its own.
 
 | Command | Codes |
 |---|---|
-| `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media`, `unfence` | 0, 1, 2 |
+| `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media`, `unfence`, `update` | 0, 1, 2 |
 | `verify` | 0, 1, 2, 3, 10, 11, 130 |
 | `config path`, `config show`, `config validate` | 0, 1, 2, 3, 130 |
 | `config set`, `config unset` | 0, 1, 2, 3, 4, 130 |

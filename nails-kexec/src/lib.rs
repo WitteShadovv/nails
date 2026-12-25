@@ -140,6 +140,7 @@ pub mod selinux;
 pub mod settings;
 pub mod stub;
 pub mod terminal;
+pub mod update;
 pub mod volume;
 pub mod volume_files;
 mod waiting;

@@ -14,11 +14,13 @@
 //! caches below these directories are Nix's, which follows a link it meets
 //! there.
 
+use crate::selinux::LABEL;
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags, XattrFlags};
 use rustix::io::Errno;
 use rustix::process::{Gid, Uid};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -30,6 +32,32 @@ pub struct Attributes {
     pub owner: Option<(u32, u32)>,
     /// Its SELinux label, its directory's rule where `None`.
     pub label: Option<Vec<u8>>,
+}
+
+impl Attributes {
+    /// Those of the open `file`.
+    pub fn of(file: impl AsFd) -> io::Result<Self> {
+        let stat = rustix::fs::fstat(&file)?;
+        let owner = Some((stat.st_uid, stat.st_gid));
+        Ok(Self { mode: stat.st_mode & 0o7777, owner, label: label_of(file)? })
+    }
+
+    /// Give the open `file` these, where it has others.
+    pub fn give(&self, file: impl AsFd) -> io::Result<()> {
+        if Self::of(&file)? == *self {
+            return Ok(());
+        }
+        // The owner first: a change of it can clear mode bits.
+        if let Some((user, group)) = self.owner {
+            let (user, group) = (Uid::from_raw(user), Gid::from_raw(group));
+            rustix::fs::fchown(&file, Some(user), Some(group))?;
+        }
+        rustix::fs::fchmod(&file, Mode::from_raw_mode(self.mode))?;
+        if let Some(label) = &self.label {
+            rustix::fs::fsetxattr(&file, LABEL, label, XattrFlags::empty())?;
+        }
+        Ok(())
+    }
 }
 
 /// The volume's top, held open.
@@ -133,6 +161,50 @@ fn park(dir: BorrowedFd<'_>, new: &str, name: &str) -> String {
     }
 }
 
+/// Set `attribute` of the open directory `dir`, and of all it holds, to
+/// `label`.
+fn label_all(dir: impl AsFd, attribute: &str, label: &[u8]) -> io::Result<()> {
+    let dir = dir.as_fd();
+    rustix::fs::fsetxattr(dir, attribute, label, XattrFlags::empty())?;
+    for entry in rustix::fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        match rustix::fs::openat(dir, name, flags, Mode::empty()) {
+            Ok(below) => label_all(below, attribute, label)?,
+            // A file, or a link, which gets the label itself.
+            Err(Errno::NOTDIR | Errno::LOOP) => {
+                let path = below_fd(dir, std::ffi::OsStr::from_bytes(name.to_bytes()));
+                rustix::fs::lsetxattr(path, attribute, label, XattrFlags::empty())?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// The path of `name` in the open directory `dir`.
+fn below_fd(dir: BorrowedFd<'_>, name: impl AsRef<Path>) -> std::path::PathBuf {
+    let dir = format!("/proc/self/fd/{}", rustix::fd::AsRawFd::as_raw_fd(&dir));
+    Path::new(&dir).join(name)
+}
+
+/// The SELinux label of the open `file`, `None` where it has none.
+pub fn label_of(file: impl AsFd) -> io::Result<Option<Vec<u8>>> {
+    let mut label = vec![0; 1024];
+    match rustix::fs::fgetxattr(file, LABEL, label.as_mut_slice()) {
+        Ok(n) => {
+            label.truncate(n);
+            Ok(Some(label))
+        }
+        Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn refused(what: &str) -> io::Error {
     io::Error::other(what.to_string())
 }
@@ -230,21 +302,8 @@ impl Top {
         let new = spare(name);
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
         let file = beneath(dir.as_fd(), &new, flags)?;
-        // The owner first: a change of it can clear mode bits.
         let written = with
-            .owner
-            .map_or(Ok(()), |(user, group)| {
-                let (user, group) = (Uid::from_raw(user), Gid::from_raw(group));
-                rustix::fs::fchown(&file, Some(user), Some(group))
-            })
-            .and_then(|()| rustix::fs::fchmod(&file, Mode::from_raw_mode(with.mode)))
-            .and_then(|()| {
-                with.label.as_ref().map_or(Ok(()), |label| {
-                    let flags = XattrFlags::empty();
-                    rustix::fs::fsetxattr(&file, "security.selinux", label, flags)
-                })
-            })
-            .map_err(io::Error::from)
+            .give(&file)
             .and_then(|()| {
                 // Flushed before the rename: a password hash must not be
                 // renamed into place empty.
@@ -258,6 +317,67 @@ impl Top {
             unlink_if_there(dir.as_fd(), &new)?;
         }
         written
+    }
+
+    /// Whether `rel` is there, a link that leads nowhere too.
+    pub fn has(&self, rel: &str) -> io::Result<bool> {
+        match beneath(self.fd(), rel, OFlags::PATH) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The directory `rel` as a top of its own, `None` where it is missing.
+    pub fn below(&self, rel: &str) -> io::Result<Option<Self>> {
+        match beneath(self.fd(), rel, OFlags::PATH | OFlags::DIRECTORY) {
+            Ok(dir) => Ok(Some(Self(dir))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The regular file `rel`, open for reading.
+    pub fn file(&self, rel: &str) -> io::Result<std::fs::File> {
+        // Non-blocking: a FIFO opens at once and is then refused.
+        let file = beneath(self.fd(), rel, OFlags::RDONLY | OFlags::NONBLOCK)?;
+        let file = std::fs::File::from(file);
+        if file.metadata()?.is_file() {
+            Ok(file)
+        } else {
+            Err(refused(&format!("{rel} is no regular file")))
+        }
+    }
+
+    /// The bytes of the regular file `rel`.
+    pub fn read(&self, rel: &str) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut self.file(rel)?, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Give `from` the name `to`, which must be free.
+    pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        let split = |path| str::rsplit_once(path, '/').unwrap_or((".", path));
+        let ((from_dir, from), (to_dir, to)) = (split(from), split(to));
+        let open = |dir| beneath(self.fd(), dir, OFlags::PATH | OFlags::DIRECTORY);
+        let (from_dir, to_dir) = (open(from_dir)?, open(to_dir)?);
+        Ok(rustix::fs::renameat_with(from_dir, from, to_dir, to, RenameFlags::NOREPLACE)?)
+    }
+
+    /// Give the directory `name` at the top, and all it holds, the `label` as
+    /// its `attribute` ([`LABEL`]). No link in it is followed.
+    pub fn label_tree(&self, name: &str, attribute: &str, label: &[u8]) -> io::Result<()> {
+        label_all(beneath(self.fd(), name, OFlags::RDONLY | OFlags::DIRECTORY)?, attribute, label)
+    }
+
+    /// Remove the directory `name` at the top with all it holds, when it is
+    /// there. No link in it is followed.
+    pub fn remove_tree(&self, name: &str) -> io::Result<()> {
+        match std::fs::remove_dir_all(below_fd(self.fd(), name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Remove `name` from the directory `rel` when it is there; a directory

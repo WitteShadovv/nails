@@ -92,6 +92,9 @@ In a hidden session: list the disks and whether each is open
 nails\-unfence(1)
 In a hidden session: open the removable disk of this identity
 .TP
+nails\-update(1)
+In a hidden session: check a newer release and put it on the volume
+.TP
 nails\-verify(1)
 Check for known NAILS traces (evidence, not proof)
 .TP
@@ -112,6 +115,7 @@ EXAMPLES:
   sudo /mnt/data/nails activate         Enter the hidden system
   sudo /nails deactivate                End the hidden session and power off
   sudo /nails emergency                 Power off at once
+  sudo /nails update                    Get the newest release, in a session
   source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:

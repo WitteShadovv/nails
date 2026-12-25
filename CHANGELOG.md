@@ -13,6 +13,16 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Added
+
+- `update` brings a newer release onto your volume. Run it in a session. It asks, downloads the
+  newest release from GitHub and takes it only when a release key signed it. With
+  `update --from <file>` it uses an archive you fetched yourself, for example with Tor Browser. The
+  next `check` or `activate` puts the new version in place. `update --undo` goes back to the one
+  before. [A new release](docs/kexec-install.md#a-new-release) has the steps.
+- `status` names the version of the program. `check` warns on NixOS when another version built the
+  volume's system.
+
 ## [0.4.0-rc.1]
 
 This release has a new design. NAILS now enters the hidden system by kexec, and the soft-reboot

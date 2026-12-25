@@ -274,7 +274,7 @@ fn same_domain_with(
 }
 
 /// The extended attribute that holds a file's label.
-const LABEL: &str = "security.selinux";
+pub const LABEL: &str = "security.selinux";
 
 /// Where SELinux runs, give the open `file` the label `like` has: systemd's
 /// domain may not run a memory file with the label it gets from a user's

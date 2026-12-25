@@ -44,6 +44,7 @@ EXAMPLES:
   sudo /mnt/data/nails activate         Enter the hidden system
   sudo /nails deactivate                End the hidden session and power off
   sudo /nails emergency                 Power off at once
+  sudo /nails update                    Get the newest release, in a session
   source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:
@@ -198,6 +199,9 @@ EXAMPLES:
         /// The disk's identity as `media` prints it, `<major>:<minor>:<diskseq>`
         identity: String,
     },
+    /// In a hidden session: check a newer release and put it on the volume
+    #[command(after_long_help = UPDATE_HELP)]
+    Update(UpdateArgs),
     /// Power off on the chord or a lid's close (a unit of the hidden session)
     #[command(hide = true)]
     Listen,
@@ -291,6 +295,35 @@ pub struct InitArgs {
     /// more)
     #[arg(long, value_name = "DIRECTORY", requires = "clone")]
     pub with: Vec<std::path::PathBuf>,
+}
+
+const UPDATE_HELP: &str = "\
+WHAT HAPPENS:
+  update takes a release archive only when a release key signed it and when it
+  is newer than the version you have. It puts the new programs ready on the
+  volume and changes nothing that is in place. The next check or activate on
+  the decoy puts them in place and goes on as the new version.
+  Without an option it asks and then downloads the newest release from GitHub
+  over this computer's connection. In Tor mode it cannot, so use Tor Browser
+  and --from.
+
+EXAMPLES:
+  sudo /nails update                          Download, check and make ready
+  sudo /nails update --from ~/Downloads/<archive>
+                                              Take this archive, no connection
+  sudo /mnt/data/nails update --undo          Go back to the version before";
+
+/// `nails update` arguments (read by the entry, listed here for the help)
+#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateArgs {
+    /// Take this release archive, with its .minisig file beside it, and make no
+    /// connection
+    #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath, conflicts_with = "undo")]
+    pub from: Option<PathBuf>,
+    /// Drop an update that waits, or go back to the version before: on the decoy
+    /// at once, in a session at the next start
+    #[arg(long)]
+    pub undo: bool,
 }
 
 /// `nails helper` arguments.
@@ -518,6 +551,7 @@ mod tests {
             "init",
             "media",
             "unfence",
+            "update",
             "listen",
             "guard",
             "refence",

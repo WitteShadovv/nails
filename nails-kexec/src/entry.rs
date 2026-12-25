@@ -5,11 +5,13 @@
 //! [`crate::cli`] reads, and what each verb does.
 
 use crate::activate::{self, say};
-use crate::cli::{self, Verb};
+use crate::cli::{self, Update, Verb};
 use crate::finish::Ended;
 use crate::media::{self, Places};
 use crate::power::{self, Real};
-use crate::{Refusal, checks, endings, volume};
+use crate::update::{self, Version};
+use crate::volume_files::Top;
+use crate::{Refusal, checks, endings, installed, volume};
 use nails_api::kexec_session;
 use nails_enter::{guard::End, load, memfd};
 use nails_sys::tools;
@@ -51,7 +53,8 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             say("No kernel was loaded: nothing changed, and this computer stays on.");
             Ok(())
         }),
-        Verb::Check { kernel } => return check(kernel.as_deref()),
+        Verb::Check { kernel } => return check(rest, kernel.as_deref()),
+        Verb::Update(from) => update(&from).map(|lines| lines.iter().for_each(|line| say(line))),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Listen => root().and_then(|()| {
@@ -141,7 +144,8 @@ fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
         | Verb::Media
         | Verb::Unfence { .. }
         | Verb::Init { .. }
-        | Verb::Clone { .. } => Some(Refusal::new(
+        | Verb::Clone { .. }
+        | Verb::Update(_) => Some(Refusal::new(
             "core-dump",
             format!("cannot turn core dumps off for this program: {error}"),
         )),
@@ -165,6 +169,7 @@ fn first_refusal(
             | Verb::Media
             | Verb::Init { .. }
             | Verb::Clone { .. }
+            | Verb::Update(_)
     );
     if asks { recorded().err().unwrap_or(dumps) } else { dumps }
 }
@@ -260,6 +265,81 @@ fn on_the_decoy<T>(
     if session { root().map(|()| None) } else { recorded().map(Some) }
 }
 
+/// `update` in a session, and `update --undo` on the decoy too. Anything
+/// else on the decoy refuses: its disk and its network would keep a trace.
+fn update(from: &Update) -> Result<Vec<String>, Refusal> {
+    if in_session() {
+        root()?;
+        let top =
+            mount_alone(Path::new("/")).and_then(|top| Top::of(rustix::fd::AsFd::as_fd(&top)));
+        let top = top.map_err(cannot_open)?;
+        // The copy kept of the version before must be the one that runs.
+        installed::check_program(top.fd(), Path::new(memfd::SELF_EXE))?;
+        return match from {
+            Update::File(file) => update::from_file(&top, Path::new(file)),
+            Update::Network => {
+                let mode = crate::network::running_marker(Path::new("/"))?;
+                update::from_network(&top, mode.as_deref(), confirm_download)
+            }
+            Update::Undo => update::undo_in_session(&top).map(|line| vec![line]),
+        };
+    }
+    let _quiet = unrecorded_root()?;
+    if *from != Update::Undo {
+        let text = "this works only in the session the entry started: here the disk and the network could keep a trace of it";
+        return Err(Refusal::new("not-session", text));
+    }
+    let origin = std::fs::canonicalize(memfd::SELF_EXE)
+        .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
+    let top = Top::open(&volume::of_program(&origin)?.root).map_err(cannot_open)?;
+    installed::check_program(top.fd(), Path::new(memfd::SELF_EXE))?;
+    update::undo_in_place(&top, Version::own()?).map(|line| vec![line])
+}
+
+/// Say what a download shows to others, and go on only after a typed `yes`:
+/// no script and no timer starts one.
+fn confirm_download(lines: &[&str]) -> Result<(), Refusal> {
+    let refused = |text: &str| Refusal::new("not-confirmed", text);
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        return Err(refused("this asks on a terminal only, and nothing was fetched"));
+    }
+    lines.iter().for_each(|line| say(line));
+    match activate::answer() {
+        Ok(answer) if answer.trim() == "yes" => Ok(()),
+        _ => Err(refused("not confirmed, and nothing was fetched")),
+    }
+}
+
+fn cannot_open(e: std::io::Error) -> Refusal {
+    Refusal::new("unreadable", format!("cannot open the volume: {e}"))
+}
+
+/// Put a version that waits on the volume mounted at `top` in place, before
+/// `check` or `activate` looks at anything, and run the line `rest` again
+/// with it: the file `origin`, which held this program, holds the new one now.
+/// A line that no person typed is not run again: the window knows only the
+/// words of its own version.
+fn put_update_in_place(top: &Path, origin: &Path, rest: &[OsString]) -> Result<(), Refusal> {
+    let Some(new) = place_waiting(top, Path::new(memfd::SELF_EXE))? else { return Ok(()) };
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let text = "this was started by the version before, so it stops here";
+        return Err(Refusal::new("update-placed", text));
+    }
+    let error =
+        std::os::unix::process::CommandExt::exec(std::process::Command::new(origin).args(rest));
+    Err(Refusal::new("copy", format!("cannot run version {new}: {error}")))
+}
+
+/// The version that waited and is in place now. A program at `running` that
+/// is not the volume's installed one changes nothing: its own check refuses.
+fn place_waiting(top: &Path, running: &Path) -> Result<Option<Version>, Refusal> {
+    let volume = Top::open(top).map_err(cannot_open)?;
+    let installed = || installed::check_program(volume.fd(), running).is_ok();
+    let Some(placed) = update::place(&volume, installed)? else { return Ok(None) };
+    say(&placed.say());
+    Ok(Some(placed.new))
+}
+
 /// `activate`: run again from a copy in RAM, then enter from there.
 fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCode {
     let ended = match memfd::running_from_memfd() {
@@ -292,6 +372,7 @@ fn before_copy(rest: &[OsString]) -> Ended {
         let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
         let volume = volume::of_program(&origin)?;
+        put_update_in_place(&volume.root, &origin, rest)?;
         let result = checks::before_copy(&volume.root);
         checks::report(&[(checks::BEFORE_COPY.to_string(), result)])
     });
@@ -305,12 +386,17 @@ fn before_copy(rest: &[OsString]) -> Ended {
 }
 
 /// `check`: the readiness report on standard output, and success only when
-/// `activate` would go on, with the kernel release `kernel` where one is named.
-fn check(kernel: Option<&str>) -> ExitCode {
+/// `activate` would go on, with the kernel release `kernel` where one is
+/// named by the line `rest`.
+fn check(rest: &[OsString], kernel: Option<&str>) -> ExitCode {
     let origin = unrecorded_root().and_then(|quiet| {
-        std::fs::canonicalize(memfd::SELF_EXE)
-            .map(|origin| (origin, quiet))
-            .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
+        let origin = std::fs::canonicalize(memfd::SELF_EXE)
+            .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
+        // Without a volume there is no update: the report says what is wrong.
+        if let Ok(volume) = volume::of_program(&origin) {
+            put_update_in_place(&volume.root, &origin, rest)?;
+        }
+        Ok((origin, quiet))
     });
     let report = match origin {
         Ok((origin, _quiet)) => crate::readiness::run(&origin, kernel),

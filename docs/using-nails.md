@@ -141,11 +141,13 @@ There is no way back to the decoy without a power-off.
 | `check` | decoy | Say whether `activate` would go on, entering nothing |
 | `activate [--kernel <release>]` | decoy | Enter the hidden system |
 | `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded and power off at once. It asks for a `yes` on a terminal. |
-| `status` | either | The last entry, and whether a kernel is loaded |
+| `status` | either | The version, the last entry, and whether a kernel is loaded |
 | `deactivate` | session | End the session through an orderly power-off |
 | `emergency` | either | Power off at once |
 | `media` | session | List the disks and whether each is open to the session |
 | `unfence <identity>` | session | Open a USB disk or SD card plugged in during the session ([how](operator-guide.md#removable-media)) |
+| `update [--from <file>]` | session | Check a newer release and lay it ready on the volume ([how](kexec-install.md#a-new-release)) |
+| `update --undo` | either | Drop an update that waits, or go back to the version before |
 | `verify` | anywhere | Look for known traces on the running system, or with `--offline` on a mounted image of the decoy |
 | `config path\|show\|validate\|set\|unset` | either | Look at or change `nails.toml`, which only `verify` and `config` read ([configuration](configuration.md#nailstoml)) |
 | `completions <SHELL>` | either | Print a shell completion script |
@@ -166,8 +168,8 @@ check the decoy, scan its disk
 
 ## Exit codes and JSON output
 
-`activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media` and
-`unfence` exit with 0 on success, with 1 on any failure and with 2 for a line they do
+`activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media`, `unfence` and
+`update` exit with 0 on success, with 1 on any failure and with 2 for a line they do
 not take. They print text for a terminal and have no `--json`. A
 refusal ends with its identifier in parentheses.
 

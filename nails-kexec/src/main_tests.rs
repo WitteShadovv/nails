@@ -39,7 +39,43 @@ fn activate_and_check_fail_without_root() {
     let refused = before_copy(&[]);
     assert!(matches!(&refused, Ended::Refused(r) if r.id == "root"), "not refused for root");
     assert_eq!(code(activate(&arg0, &[], None)), code(ExitCode::FAILURE));
-    assert_eq!(code(check(None)), code(ExitCode::FAILURE));
+    assert_eq!(code(check(&[], None)), code(ExitCode::FAILURE));
+}
+
+/// A start puts a version that waits in place, unless another program than
+/// the volume's own runs, and it stops when no person typed it.
+#[test]
+fn a_waiting_version_is_put_in_place_by_the_installed_program_only() {
+    let dir = tempfile::tempdir().expect("a volume");
+    let put = |name: &str, text: &str| {
+        let file = dir.path().join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        write_executable(&file, text, 0o755);
+    };
+    for name in ["usr/local/sbin/nails", "running"] {
+        put(name, "this version");
+    }
+    put("usr/local/sbin/nails-init", "this start program");
+    put("other", "another build");
+    let place = |running: &str| place_waiting(dir.path(), &dir.path().join(running));
+    assert_eq!(place("running").expect("nothing waits"), None);
+    // Laid ready as `update` does it, the sums of `sha256sum` beside them.
+    let next = "etc/nails/update/ready";
+    put(&format!("{next}/nails"), "the next version");
+    put(&format!("{next}/nails-init"), "the next start program");
+    put(
+        &format!("{next}/version"),
+        "99.0.0\n\
+         595f263851d654bc36b9b5c8c64a492e3c0f686af486f7c04d117bb71e9bb14e  nails\n\
+         c17e0f323bf6cbddf9b5ef851ae02e5e2e7823224cd15792d96291d53ba52be9  nails-init\n",
+    );
+    let installed =
+        || std::fs::read_to_string(dir.path().join("usr/local/sbin/nails")).expect("the program");
+    assert_eq!(place("other").expect("left to the check of it"), None);
+    assert_eq!(installed(), "this version");
+    let new = place("running").expect("put in place").expect("a version");
+    assert_eq!(new.to_string(), "99.0.0");
+    assert_eq!(installed(), "the next version");
 }
 
 #[test]
@@ -72,6 +108,7 @@ fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_sessio
         Verb::Unfence { identity: "8:0:1".into() },
         Verb::Init { source: "/x#y".into() },
         Verb::Clone { with: Vec::new() },
+        Verb::Update(Update::Undo),
     ] {
         assert_eq!(refusal(verb), Some("core-dump"));
     }
@@ -99,6 +136,7 @@ fn a_recorded_terminal_is_refused_before_the_core_dumps() {
         Verb::Media,
         Verb::Init { source: "/x#y".into() },
         Verb::Clone { with: Vec::new() },
+        Verb::Update(Update::Network),
     ] {
         assert_eq!(first_refusal(&verb, dumps(), recorded).id, "terminal-recorded");
         assert_eq!(first_refusal(&verb, dumps(), || Ok(())).id, "core-dump");
@@ -153,8 +191,9 @@ mod kernel_tests {
                     let decoys =
                         || Err(Refusal::new("volume-mount", "looked for the decoy's volume"));
                     let lines = status(Some(top), decoys).expect("a session's status");
-                    assert_eq!(lines[0], "This session's start is not recorded as finished yet.");
-                    assert!(lines[1].ends_with("syncthing.service"), "{lines:?}");
+                    assert!(lines[0].starts_with("This is version "));
+                    assert_eq!(lines[1], "This session's start is not recorded as finished yet.");
+                    assert!(lines[2].ends_with("syncthing.service"), "{lines:?}");
                 });
     }
 }

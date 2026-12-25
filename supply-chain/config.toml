@@ -306,6 +306,10 @@ criteria = "safe-to-deploy"
 version = "0.3.0"
 criteria = "safe-to-run"
 
+[[exemptions.minisign-verify]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.nix]]
 version = "0.32.0"
 criteria = "safe-to-deploy"

@@ -449,6 +449,18 @@ fn install_failed(e: io::Error) -> Refusal {
     Refusal::new("init-install", format!("cannot install the programs: {e}"))
 }
 
+/// The files of [`WRAPPER`] that are the same for every volume of this
+/// version, with their texts.
+pub const TEXTS: [(&str, &str); 7] = [
+    ("module.nix", MODULE),
+    ("check.nix", CHECK),
+    ("tor-module.nix", TOR_MODULE),
+    ("tor-ferm.conf", TOR_FERM),
+    ("tor-polkit.rules", TOR_POLKIT),
+    ("passwords.nix", PASSWORDS),
+    ("jobs.nix", JOBS),
+];
+
 /// Write the wrapper flake, its modules (set to `network` and
 /// `identity`), drop an earlier run's lock, and make Nix's directories, in
 /// `volume`, held open at its mount point `root`.
@@ -461,15 +473,11 @@ pub fn write_wrapper(
 ) -> Result<(), Refusal> {
     let write = write_failed;
     volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "module.nix", MODULE.as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "check.nix", CHECK.as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "tor-module.nix", TOR_MODULE.as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "tor-ferm.conf", TOR_FERM.as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "tor-polkit.rules", TOR_POLKIT.as_bytes(), 0o644).map_err(write)?;
+    for (name, text) in TEXTS {
+        volume.write(WRAPPER, name, text.as_bytes(), 0o644).map_err(write)?;
+    }
     let settings = settings_nix(network, identity);
     volume.write(WRAPPER, "settings.nix", settings.as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "passwords.nix", PASSWORDS.as_bytes(), 0o644).map_err(write)?;
-    volume.write(WRAPPER, "jobs.nix", JOBS.as_bytes(), 0o644).map_err(write)?;
     // No account and no job yet: the first evaluations list them.
     volume.write(WRAPPER, "accounts.nix", b"[ ]\n", 0o644).map_err(write)?;
     let jobs = Jobs::default().nix();

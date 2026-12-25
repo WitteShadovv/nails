@@ -777,31 +777,74 @@ is loaded.
   kernel update on the decoy, the copy has no modules for it and `activate` refuses
   (`kernel-modules`). Install that kernel in the volume's system, or start the decoy on a
   kernel the copy has.
-- **A new release of NAILS.** The new `nails` needs the `nails-init` of the same
-  build beside it (`init-version`), and the volume's system must hold both, or
-  `activate` refuses (`kernel-hook`).
-  - On NixOS unpack both onto the volume again, as in
-    [The programs](#the-programs), and run `init` again. Use `tar` or `install`,
-    not `cp`, which writes through the link `/mnt/data/nails`.
-  - For a clone no command does it yet, because `init --clone` takes only an empty volume.
-    Save the new files on the volume in a session, for example in `/new`. Then put them in
-    place yourself on the decoy with the volume mounted. Do this only for a copy you have
-    entered before. After an `init --clone` that was stopped, by a power loss for example,
-    these lines would make an unfinished copy look finished. It could hold this system's own
-    password hashes. Make a new file system and run `init --clone` again instead.
+- **A new release of NAILS** comes onto the volume with [`update`](#a-new-release).
 
-    ```bash
-    cd /mnt/data
-    sudo install -m0755 new/nails new/nails-init usr/local/sbin/
-    sudo install -m0755 new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
-    sudo ln -sfn usr/local/sbin/nails nails
-    sudo rm -f usr/local/sbin/nails-kexec
-    cd /
-    ```
+### A new release
 
-    `nails-kexec` is the program's name in an earlier preview. The last line leaves the
-    volume, because it can't be closed while a shell is in it. No VM test covers this. Run
-    `check` afterwards.
-  - If you use the window, unpack `gui/` of the same release again too, as
-    [Installing the window](gui.md#installing-the-window) says. `nails` refuses a window
-    of another release.
+Run this in a session:
+
+```bash
+sudo /nails update
+```
+
+It asks first and then downloads the newest release from GitHub over this computer's
+connection. In Tor mode it can't. To make no connection of its own, get the archive
+and its `.minisig` file from the release page with Tor Browser and name the archive:
+
+```bash
+sudo /nails update --from ~/Downloads/nails-<version>-x86_64-unknown-linux-musl.tar.gz
+```
+
+`update` takes an archive only when a release key signed it and when it is newer than
+your version. The key is in the program you already have. The new programs then wait on
+the volume, the window's folder with them. The next `check` or `activate` on the decoy
+puts them in place and goes on as the new version. If the power fails in between, the
+next start finishes it.
+
+`update --undo` drops an update that waits. When none waits it goes back to the version
+before.
+
+- On the decoy `sudo /mnt/data/nails update --undo` does it at once. That also helps when
+  a session of the new version does not start. In a session `sudo /nails update --undo`
+  prepares it and the next start does it.
+- NAILS keeps one version to go back to. After an undo run `update` again to get the
+  newer one.
+
+Also good to know:
+
+- `status` names your version and an update that waits.
+- On NixOS run `init` again when `check` says that another version built the volume's
+  system.
+- If you started `activate` from the window, it stops after it put the update in place.
+  Open the window again.
+
+#### By hand
+
+Two cases need the programs of a release put there by hand: a version without the `update`
+command, such as 0.4.0-rc.1, and a volume whose `nails` does not run or says that no version
+it kept is whole. In the second case first remove what the update left, with
+`sudo rm -r /mnt/data/etc/nails/update`. `nails`, `nails-init` and `gui/` must be of one release
+(`init-version`), and the volume's system must hold both programs (`kernel-hook`).
+
+- On NixOS unpack the archive onto the volume again, as in [The programs](#the-programs),
+  and run `init` again. Use `tar` or `install`, not `cp`, which writes through the link
+  `/mnt/data/nails`.
+- For a clone save the new files on the volume in a session, for example in `/new`. Then
+  put them in place on the decoy with the volume mounted. Do this only for a copy you have
+  entered before. After an `init --clone` that was stopped, by a power loss for example,
+  these lines would make an unfinished copy look finished. It could hold this system's own
+  password hashes. Make a new file system and run `init --clone` again instead.
+
+  ```bash
+  cd /mnt/data
+  sudo install -m0755 new/nails new/nails-init usr/local/sbin/
+  sudo install -m0755 new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
+  sudo ln -sfn usr/local/sbin/nails nails
+  sudo rm -f usr/local/sbin/nails-kexec
+  cd /
+  ```
+
+  `nails-kexec` is the program's name in an earlier preview. The last line leaves the
+  volume, because it can't be closed while a shell is in it. Run `check` afterwards.
+- If you use the window, unpack `gui/` of the same release again too, as
+  [Installing the window](gui.md#installing-the-window) says.

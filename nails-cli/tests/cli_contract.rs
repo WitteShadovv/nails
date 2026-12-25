@@ -52,6 +52,7 @@ const HELP_INVOCATIONS: &[&[&str]] = &[
     &["init", "--help"],
     &["media", "--help"],
     &["unfence", "--help"],
+    &["update", "--help"],
     &["verify", "--help"],
     &["config", "--help"],
     &["config", "path", "--help"],
@@ -270,6 +271,7 @@ const PUBLIC_COMMANDS: &[&str] = &[
     "status",
     "media",
     "unfence",
+    "update",
     "verify",
     "config",
 ];

@@ -41,8 +41,9 @@ fn every_reader_of_standard_input_is_known() {
         // The password the helper writes; and a question asked at a terminal
         // only.
         ("clone.rs", 2),
-        // `--cancel`, which asks at a terminal only.
-        ("entry.rs", 1),
+        // `--cancel` and `update`'s download, which ask at a terminal only,
+        // and the look at who started a run that put an update in place.
+        ("entry.rs", 3),
         // The offer, asked at a terminal only.
         ("offer.rs", 1),
         // `init`'s passwords: the window does not run `init`.

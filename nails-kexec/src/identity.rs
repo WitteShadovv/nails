@@ -215,15 +215,7 @@ fn read(root: BorrowedFd<'_>, path: &str) -> io::Result<Option<File>> {
         return Ok(None);
     }
     let file = open(root, path, OFlags::RDONLY | OFlags::NONBLOCK)?;
-    let mut label = vec![0; 1024];
-    let label = match rustix::fs::fgetxattr(&file, "security.selinux", label.as_mut_slice()) {
-        Ok(n) => {
-            label.truncate(n);
-            Some(label)
-        }
-        Err(rustix::io::Errno::NODATA | rustix::io::Errno::OPNOTSUPP) => None,
-        Err(e) => return Err(e.into()),
-    };
+    let label = crate::volume_files::label_of(&file)?;
     let mut bytes = Vec::new();
     std::fs::File::from(file).take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {

@@ -28,7 +28,7 @@ max-columns = 80
 commands = [
     "activate", "deactivate", "status", "emergency", "rehearse", "gui",
     "init", "discard", "recover", "verify", "check", "config",
-    "completions",
+    "completions", "update",
 ]
 
 # Style words refused in all product text (every surface).

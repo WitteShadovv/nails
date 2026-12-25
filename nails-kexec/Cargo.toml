@@ -27,6 +27,9 @@ path = "src/lib.rs"
 # only to ignore a signal, which neither rustix nor signal-hook offers.
 [dependencies]
 libc = "0.2"
+# The signature of a release archive (`update`). It has no dependency of its
+# own, and nixpkgs' minisign makes what it reads.
+minisign-verify = "0.3.2"
 nails-api = { path = "../nails-api" }
 nails-core = { path = "../nails-core" }
 nails-enter = { path = "../nails-enter" }
@@ -36,6 +39,8 @@ nails-tripwire = { path = "../nails-tripwire" }
 rustix = { workspace = true, features = ["event", "fs", "mount", "process", "stdio", "system", "termios", "time"] }
 # The hidden accounts' password hashes, and the decoy's to compare with.
 sha-crypt = "0.6"
+# The sums of a version's programs on the volume (`update`).
+sha2 = { workspace = true }
 yescrypt = "0.1"
 signal-hook = { workspace = true }
 

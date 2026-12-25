@@ -233,7 +233,7 @@ check the advice.
 | `init-password` | A password was not taken because it opens an account of the decoy, the two differ or none was read. | Choose one that opens no account of this computer and type it twice the same. |
 | `init-source` | The source is not one `init` takes. | Give `<flake directory>#<configuration>`. |
 | `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space or use a larger volume. |
-| `init-unfinished` | `<mount>/nails` is not the link that `init` makes at its end. The set-up was stopped, or the program there was replaced since. | On NixOS run `init` again. If `init --clone` was stopped, make a new file system and run it again. For a copy you entered before, put the programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. Emptying the volume erases its files. |
+| `init-unfinished` | `<mount>/nails` is not the link that `init` makes at its end. The set-up was stopped, or the program there was replaced since. | On NixOS run `init` again. If `init --clone` was stopped, make a new file system and run it again. For a copy you entered before, put the programs in place as [kexec-install.md](kexec-install.md#a-new-release) says. Emptying the volume erases its files. |
 | `init-version` | `nails-init` beside the program is of another version. | Copy both programs from one build. |
 | `init-write` | Set up could not write to the volume, a link on the way leads out of it, or another `init` is at work on it. | Mount the volume read-write. Use a volume you prepared yourself. If another `init` runs, wait until it ends. |
 | `selinux` | The copy's SELinux configuration cannot be read for certain, or labelling failed. | Keep `/etc/selinux/config` in the form Fedora writes. Install `policycoreutils` for `setfiles`. |
@@ -345,7 +345,7 @@ check the advice.
 | `identity` | The volume's system was built with a host name or machine-id of its own. It also stops the entry when this computer's name, machine-id or card address could not be read or put on the volume. | Run `init` again. Or put `identity own` in the volume's settings, and the network sees a second computer. |
 | `kernel-amd-graphics` | The volume's kernel is Linux 7.4 or newer, or its release names no version, on a computer with an AMD IOMMU and AMD graphics. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install a kernel older than 7.4 there. A volume that starts the decoy's running kernel needs the decoy on such a kernel. |
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
-| `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
+| `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#a-new-release) says. |
 | `kernel-init` | The volume's system has no init to start. | If the volume holds no system yet, run `init`. Emptying a volume erases its files. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module. In a finished copy, if the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one there. |
@@ -375,6 +375,20 @@ computer off by hand at once with its power button.
 | `end` | The entry stopped at its end. | Read the text. If it does not say to switch off by hand, the volume is closed. [Open and mount it](kexec-install.md#opening-the-volume-on-the-decoy) to try again. |
 | `ending` | The session's quick power-off did not happen. | Hold the power button until the computer is off. |
 | `guard` | The guard's power-off did not happen. | Switch the computer off by hand. |
+
+### An update
+
+| Identifier | When | What to do |
+|---|---|---|
+| `update-busy` | Another run of `nails` is at work on the volume. | Wait until it ends. Then run the command again. |
+| `update-download` | `update` could not fetch the newest version, or the session's network mode lets no program of root's reach the network. | Fetch the archive and its `.minisig` file another way, with Tor Browser for example. Then run `update --from <file>`. |
+| `update-nothing` | `update --undo` found no update that waits and no earlier version. Or the next start already goes back to the version before, and dropping that one would leave no way back. | Nothing to do. |
+| `update-older` | The archive is not newer than the version you have. | Look for a newer one. `update --undo` goes back to the version before. |
+| `update-placed` | The window started `check` or `activate`, which put a waiting update in place and then stopped. | Close the window and open it again. |
+| `update-signature` | No release key signed the archive as it is, or this build holds no release key. | Fetch the archive and its `.minisig` file again. Use an archive only when `update` takes it. |
+| `update-undo` | `update --undo` could not change the volume, or the copy of the version before is damaged. | Do what the text says. If the volume is mounted read-only, mount it read-write and run it again. If no kept version is whole, copy the programs [by hand](kexec-install.md#by-hand). |
+| `update-unfinished` | A waiting update could not be put in place. | Mount the volume read-write and run the command again, which finishes the update. If it stops here again, run `update --undo` on the decoy. That takes the update back and needs no free space. For another update you need a session. |
+| `update-write` | The update could not be laid ready on the volume. Nothing in place has changed. | Read the text. Free some space on the volume if it is full. |
 
 ### Removable media in a session
 

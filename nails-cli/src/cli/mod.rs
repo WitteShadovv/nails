@@ -115,6 +115,7 @@ pub fn execute_command(
         | Commands::Init(_)
         | Commands::Media
         | Commands::Unfence { .. }
+        | Commands::Update(_)
         | Commands::Listen
         | Commands::Guard
         | Commands::Refence => {

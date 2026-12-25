@@ -91,20 +91,21 @@ pub fn status(marker: Option<&str>, rules: bool, tor: bool) -> Vec<String> {
     rows
 }
 
+/// The marker of the running system, below `top` (`/`).
+pub fn running_marker(top: &Path) -> Result<Option<String>, Refusal> {
+    match std::fs::read_to_string(top.join(MARKER)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => {
+            Err(Refusal::new("unreadable", format!("cannot read the system's settings: {e}")))
+        }
+        Ok(text) => Ok(Some(text)),
+    }
+}
+
 /// [`status`] of the running system: its marker below `top` (`/`), and the
 /// units' states as `active` tells them.
 pub fn running_status(top: &Path, active: impl Fn(&str) -> bool) -> Result<Vec<String>, Refusal> {
-    let path = top.join(MARKER);
-    let marker = match std::fs::read_to_string(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(Refusal::new(
-                "unreadable",
-                format!("cannot read the system's settings: {e}"),
-            ));
-        }
-        Ok(text) => Some(text),
-    };
+    let marker = running_marker(top)?;
     if marker.is_none() {
         return Ok(Vec::new());
     }

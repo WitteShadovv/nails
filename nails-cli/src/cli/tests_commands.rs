@@ -72,6 +72,7 @@ fn test_only_the_commands_that_change_the_system_count_as_mutating() {
         &["init", "--clone"],
         &["media"],
         &["unfence", "8:0:1"],
+        &["update", "--undo"],
         &["listen"],
         &["guard"],
         &["refence"],
