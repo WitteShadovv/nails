@@ -52,7 +52,7 @@ pub enum Why {
     /// loaded.
     Names,
     /// No disk holds the hidden range within the wait, and none of its
-    /// capacity showed a different one.
+    /// capacity differed.
     NoDisk,
     /// More than one disk holds it.
     TwoDisks,
@@ -88,9 +88,8 @@ pub enum Why {
     /// not take its writes, or has a driver after the load, or an NVIDIA
     /// function has a driver other than `pci-stub` after it.
     Storage,
-    /// A disk of the configuration's capacity showed a range that differs
-    /// for good: another layout, or other first bytes. A disk that is
-    /// slow to come is [`Why::NoDisk`].
+    /// No disk holds the hidden range within the wait, and one of its
+    /// capacity differed: another layout, or other first bytes.
     Mismatch,
     /// The hardware clock did not read: a module of its driver did not
     /// load, `/dev/rtc0` did not open or answer, or its time does not count.
