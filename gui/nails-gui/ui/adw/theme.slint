@@ -41,7 +41,9 @@ export global Adw {
     // Surfaces.
     out property <color> window-bg: dark ? #222226 : #fafafb;
     out property <color> window-fg: dark ? #ffffff : #000006cc;
-    out property <color> window-fg-dim: dark ? #ffffff8c : #00000670;
+    // The grey of hints, fixes and second lines. At least 4.5:1 on every
+    // surface it stands on (tests/contrast.rs).
+    out property <color> window-fg-dim: dark ? #ffffffb3 : #00000699;
     out property <color> card-bg: dark ? #ffffff14 : #ffffff;
     out property <color> card-fg: dark ? #ffffff : #000006cc;
     out property <color> card-shade: dark ? #0000065c : #00000612;
@@ -64,6 +66,10 @@ export global Adw {
     // A destructive colour to fill with, and the label over it.
     out property <color> destructive-bg: dark ? #c01c28 : #e01b24;
     out property <color> destructive-fg: #ffffff;
+
+    // A row under the pointer: softer than a button, as grey text stands on it.
+    out property <color> row-hover: dark ? #ffffff12 : #00000612;
+    out property <color> row-active: dark ? #ffffff29 : #00000629;
 
     out property <duration> transition: 200ms;
 }
