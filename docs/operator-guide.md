@@ -21,7 +21,7 @@ The examples use the mapping name `data` and the mount point `/run/data`.
 |---|---|
 | Make the volume, get and verify NAILS | another computer or a live system such as Tails |
 | Prepare the decoy | the decoy, before you unlock the volume |
-| `init` or `init --clone`, once | the decoy, with the volume mounted |
+| `check`, then `init` or `init --clone` once | the decoy, with the volume mounted |
 | `check`, `activate` | the decoy, as root, from the volume |
 | Work, `deactivate`, `emergency` | the session |
 | Update NAILS | another computer or a session, never the decoy |
@@ -53,11 +53,13 @@ another device too.
    onto the volume ([the command](kexec-install.md#the-programs)). For NixOS, write
    the volume's flake there too. Don't write it in an editor on the decoy.
 5. On the decoy, open the volume with `cryptsetup open --disable-keyring` and mount
-   it. On NixOS run `init /run/data/nixos#<name>`, which builds your configuration
+   it. Run `check` and follow its `fix:` lines for the decoy and the computer
+   ([what is left](kexec-install.md#check-before-you-install)).
+6. On NixOS run `init /run/data/nixos#<name>`, which builds your configuration
    from the volume into it. On Debian, Ubuntu, Fedora and Arch run `init --clone`,
    which copies the running decoy. Both ask for new passwords and refuse one that
    opens an account of the decoy.
-6. Write the settings file `etc/nails/kexec.conf` on the volume if you need it
+7. Write the settings file `etc/nails/kexec.conf` on the volume if you need it
    ([configuration.md](configuration.md#the-volumes-settings-file)). Use
    [the command](kexec-install.md#the-settings-file) and no editor on the decoy.
 
@@ -66,12 +68,15 @@ another device too.
 Turn the shell's history off before the first command that names the volume. Use
 `set +o history` in bash, `unset HISTFILE` in zsh or a new shell started with
 `fish --private`. A root shell from `su`, `sudo -i` or `sudo -s` keeps a history of its own, so turn
-it off there too. Every command you run with `sudo` also goes to the journal, so the
-journal has to be in RAM before you start.
+it off there too. If you forgot it in bash or zsh, type `unset HISTFILE` before you close the
+terminal. That does not help in a shell that saves each command as it runs.
+
+Every command you run with `sudo` also goes to the journal, so the journal has to be in RAM
+before you start.
 
 ## The first entry
 
-1. Run the readiness report. It makes the checks `activate` makes and enters
+1. Run the readiness report again. It makes the checks `activate` makes and enters
    nothing:
 
    ```bash

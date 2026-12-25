@@ -103,10 +103,12 @@ history can be recovered.
    [settings file](kexec-install.md#the-settings-file)
    (`accept-visible-header` for a LUKS volume).
 5. Close the volume. On the decoy, with the shell's history off,
-   [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy). Install
-   the system, check, and enter for the first time:
+   [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy).
+   [Check first](kexec-install.md#check-before-you-install), install the system, check
+   again and enter for the first time:
 
    ```bash
+   sudo /run/data/nails check
    sudo /run/data/nails init /run/data/nixos-new#<name>
    sudo /run/data/nails check
    sudo /run/data/nails activate
@@ -134,9 +136,9 @@ always take this path. So does a volume whose shape no longer fits.
 2. Make the new volume on another computer
    ([The volume](kexec-install.md#the-volume)).
 3. There, put `nails` and `nails-init` on it, and for NixOS the flake. Then, on
-   the decoy, [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy)
-   and run `init --clone`, or on NixOS `init /run/data/nixos#<name>`. Then run
-   `check` and `activate`.
+   the decoy, [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy),
+   [run `check`](kexec-install.md#check-before-you-install) and then `init --clone`,
+   or on NixOS `init /run/data/nixos#<name>`. Then run `check` again and `activate`.
 4. A clone is a copy of the decoy. Packages, settings and units you added in old
    sessions are not in it. That includes your [panic key](#panic-keys-and-shortcuts), so
    use the session's own endings.

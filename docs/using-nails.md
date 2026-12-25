@@ -63,7 +63,14 @@ computer and the decoy first.
 
 2. On the decoy, turn the shell's history off (`set +o history` in bash).
    [Open the volume](kexec-install.md#opening-the-volume-on-the-decoy), which mounts it at
-   `/run/data`. Then copy your system onto it once:
+   `/run/data`. Run `check` and fix what it refuses
+   ([what is left before `init`](kexec-install.md#check-before-you-install)):
+
+   ```bash
+   sudo /run/data/nails check
+   ```
+
+3. Copy your system onto the volume once:
 
    ```bash
    sudo /run/data/nails init --clone
@@ -76,19 +83,19 @@ computer and the decoy first.
    sudo /run/data/nails init /run/data/nixos#laptop
    ```
 
-3. Run `check`, fix what it refuses and repeat until it refuses nothing:
+4. Run `check` again and fix what it refuses until nothing is left:
 
    ```bash
    sudo /run/data/nails check
    ```
 
-4. Start the hidden session. The decoy shuts down:
+5. Start the hidden session. The decoy shuts down:
 
    ```bash
    sudo /run/data/nails activate
    ```
 
-5. End the session. The computer powers off:
+6. End the session. The computer powers off:
 
    ```bash
    sudo /nails deactivate

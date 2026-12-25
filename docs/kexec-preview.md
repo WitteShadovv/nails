@@ -26,7 +26,10 @@ NixOS configuration onto the volume. Run it once before the first `activate`:
 2. On the decoy, unlock the volume with `cryptsetup open --disable-keyring`. By default
    a LUKS2 key is kept in the kernel keyring, and `init` refuses that.
 3. Mount it.
-4. Run `<mount>/nails init <mount>/nixos#<name>` as root. The configuration must
+4. Run `<mount>/nails check` as root and follow its `fix:` lines. Without a system on the
+   volume it still looks at the decoy, the computer and the volume's disk. Then it stops
+   with `kernel-none`.
+5. Run `<mount>/nails init <mount>/nixos#<name>` as root. The configuration must
    be a flake's `nixosConfigurations.<name>`, kept on the volume.
 
 A LUKS volume keeps its header at the start of its partition. `activate` refuses
@@ -375,8 +378,8 @@ and boots what it installed.
 
 `nails init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system onto the volume as its hidden system. It is for systems
-that are not NixOS. Prepare the volume as above, with an empty ext4 file system,
-and run `<mount>/nails init --clone` as root.
+that are not NixOS. Prepare the volume as above, with an empty ext4 file system, run `check`
+and then `<mount>/nails init --clone` as root.
 
 Where the copy has GNOME or KDE Plasma, the clone marks it the way the NixOS volume
 system is marked. The desktop and the lock screen get a striped dark teal image.
