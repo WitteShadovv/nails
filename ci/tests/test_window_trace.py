@@ -75,7 +75,8 @@ JOURNAL = (
     '{"SYSLOG_IDENTIFIER": "x", "MESSAGE": "a line 1"}\n'
     '{"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "testuser : COMMAND=/mnt/data/nails"}\n'
 )
-FATRACE = "0.5 sh(77): CW /var/lib/window-trace-canary/written\n"
+CANARY_WRITE = "/var/lib/window-trace-canary/written"
+FATRACE = f"0.5 sh(77): CW {CANARY_WRITE}\n"
 
 
 sys.path.insert(0, str(MODULE.parent))
@@ -182,6 +183,8 @@ class StubMachine:
 
     def _answer(self, command: str) -> tuple[int, str]:
         self.commands.append(command)
+        if "%.9Z %n" in command:
+            return 0, f"9999999999.500000000 {CANARY_WRITE}\n"
         if command.startswith("stat -c %.Y "):
             return 0, "1700000009.25\n"
         if "find /proc/[0-9]*/fd" in command:
@@ -602,6 +605,8 @@ class TraceTest(unittest.TestCase):
                 self.trace.run_phases()
                 self.assertNotIn("rehearsal", self.trace.phases)
                 self.assertNotIn("rehearsal", self.trace.report["phases"])
+                kept = self.trace.report["rehearsal"]
+                self.assertEqual(shader in kept["changes"], why is None)
                 found = [shader] if why is None else []
                 self.assertEqual(self.trace.report["rehearsal_shaders"], found)
                 self.trace.analyse()
@@ -613,20 +618,21 @@ class TraceTest(unittest.TestCase):
 
     def test_only_the_change_time_tells_a_close_from_a_write(self) -> None:
         ref = 1_700_000_000 * 10**9
-        phase = {
-            "ref": ref,
-            "changes": ["/home/u/walked"],
-            "fatrace": "".join(
-                f"1700000004.5 indexer(7): CW {path}\n"
-                for path in (
-                    *("/home/u/idle", "/home/u/written", "/home/u/at the start"),
-                    *("/home/u/gone", "/home/u/walked", "/home/u/replaced"),
-                    *("/home/u/replaced (deleted)", "/home/u/#7 (deleted)"),
-                )
-            ),
-        }
+        said = "".join(
+            f"1700000004.5 indexer(7): {what} /home/u/{name}\n"
+            for what, name in (
+                *(("CW", "idle"), ("RCWO", "read as well"), ("CW", "written")),
+                *(("CW", "at the start"), ("CW", "gone")),
+                # What the kernel itself calls more than an end.
+                *(("W", "stored"), ("CW", "stored"), ("CW", "moved"), (">", "moved")),
+                *(("CW", "replaced"), ("CW", "replaced (deleted)")),
+                *(("CW", "#7 (deleted)"), ("+", "made"), ("CW", "made")),
+            )
+        )
         told = (
+            f"1700000000.500000000 {CANARY_WRITE}\n"
             "1699999990.123456789 /home/u/idle\n"
+            "1699999990.123456789 /home/u/read as well\n"
             "1700000004.500000000 /home/u/written\n"
             "1699999999.990000000 /home/u/at the start\n"
         )
@@ -637,19 +643,42 @@ class TraceTest(unittest.TestCase):
             return told
 
         with mock.patch.object(self.machine, "succeed", succeed):
-            closed = self.trace._only_closed(phase)
-        self.assertEqual(closed, ["/home/u/idle"])
-        self.assertEqual(len(asked), 1)
-        for path, wanted in (("idle", True), ("gone", True), ("walked", False)):
-            self.assertEqual(f"/home/u/{path}" in asked[0], wanted, path)
-        # What an old name says nothing about: the file it had is gone.
-        self.assertNotIn("/home/u/replaced", asked[0])
-        self.assertNotIn("/home/u/#7", asked[0])
+            closed = self.trace._only_closed("window", said, ref)
+        self.assertEqual(closed, ["/home/u/idle", "/home/u/read as well"])
+        (command,) = asked
+        for name, wanted in (
+            *(("idle", True), ("gone", True), ("written", True), ("stored", False)),
+            *(("moved", False), ("replaced", False), ("made", False), ("#7", False)),
+        ):
+            self.assertEqual(f"/home/u/{name}" in command, wanted, name)
         events = self.module.fatrace_events
-        self.assertNotIn("/home/u/idle", events({**phase, "closed": closed}))
+        phase = {"ref": ref, "fatrace": said}
         self.assertEqual(
-            set(events(phase)) - set(events({**phase, "closed": closed})),
-            {"/home/u/idle"},
+            set(events(phase)) - set(events({**phase, "closed": closed})), set(closed)
+        )
+
+    def test_a_change_time_that_can_not_be_judged_ends_the_phase(self) -> None:
+        ref = 1_700_000_000 * 10**9
+        for told, why in (
+            ("", "the write canary counts as closed alone"),
+            (f"1699999990.500000000 {CANARY_WRITE}\n", "counts as closed alone"),
+            (f"1700000004 {CANARY_WRITE}\n", "no nanoseconds"),
+        ):
+            with (
+                self.subTest(told),
+                mock.patch.object(self.machine, "succeed", lambda _, told=told: told),
+                self.assertRaisesRegex(AssertionError, why),
+            ):
+                self.trace._only_closed("window", FATRACE, ref)
+
+    def test_a_close_with_the_window_alone_is_reported(self) -> None:
+        self.trace.login()
+        self.trace.run_phases()
+        self.trace.phases["control2"]["closed"] = ["/home/u/both"]
+        self.trace.phases["window"]["closed"] = ["/home/u/both", "/home/u/one"]
+        self.trace.analyse()
+        self.assertEqual(
+            self.trace.report["closed_with_the_window_alone"], ["/home/u/one"]
         )
 
     def test_a_close_in_the_window_phase_alone_is_no_trace_and_a_write_is(self) -> None:
@@ -795,12 +824,18 @@ class TraceTest(unittest.TestCase):
         """How many ordinary windows open before the shader cache, as each
         leaves it, counts as settled, and how long each is held open."""
         listed = iter(caches)
+        asked: list[str] = []
+
+        def succeed(command: str) -> str:
+            asked.append(command)
+            return "" if " age " in command else next(listed)
+
         with (
             mock.patch.object(self.trace, "_open_neutral", return_value="7") as opened,
             mock.patch.object(self.trace, "_close_neutral") as closed,
             mock.patch.object(self.trace, "_focus") as focused,
             mock.patch.object(self.trace, "now_ns", return_value=1798185073 * 10**9),
-            mock.patch.object(self.machine, "succeed", lambda _command: next(listed)),
+            mock.patch.object(self.machine, "succeed", succeed),
             mock.patch.object(self.module.time, "sleep") as slept,
         ):
             steps = mock.Mock()
@@ -812,6 +847,10 @@ class TraceTest(unittest.TestCase):
             ):
                 steps.attach_mock(of, name)
             self.trace.warm_shaders()
+        # Once, before the cache is looked at first: the aging changes what the
+        # desktop draws.
+        self.assertEqual([" age " in c for c in asked].index(True), 0)
+        self.assertEqual(sum(" age " in c for c in asked), 1)
         self.focused = focused.mock_calls
         # A window that gets the focus only after the minute would show nothing.
         held = [

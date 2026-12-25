@@ -33,7 +33,8 @@ import sys
 import time
 from collections.abc import Iterator
 
-#: Filesystems that keep access times to the nanosecond.
+#: Filesystems on a disk that keep access times: to the nanosecond, but ext2,
+#: ext3 and an ext4 with small inodes to the second.
 DISK_FSTYPES = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs"})
 #: The kernel's calls for a file's attributes (linux/fs.h), and those that keep
 #: anybody from setting its times: chattr's ``i`` and ``a``.
