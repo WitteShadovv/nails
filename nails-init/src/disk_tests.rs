@@ -68,12 +68,47 @@ fn no_disk_of_the_capacity_is_no_disk_after_sixty_seconds() {
 }
 
 #[test]
-fn a_disk_with_other_first_bytes_stops_at_once() {
+fn a_disk_with_other_first_bytes_stops_after_the_wait_with_its_own_reason() {
     let fake = fake();
     let mut other = conf();
     other.first[4095] ^= 1;
     assert_eq!(find(&fake, &other), Err(Why::Mismatch));
-    assert_eq!(sleeps(&fake), 0);
+    assert_eq!(sleeps(&fake), 599);
+}
+
+#[test]
+fn a_disk_of_the_same_size_that_differs_does_not_hide_the_one_that_comes_later() {
+    // An internal disk of the volume's capacity, there from the start: with
+    // other first bytes in a partition of that number, or with a partition
+    // that does not hold the range. The volume's disk, on USB, comes later.
+    for partition in [(3143680, (2, 1050624)), (2048, (2, 2048))] {
+        let fake = Fake::new();
+        std::fs::create_dir_all(at(&fake, NAILS)).unwrap();
+        fake.block("pci0/ata1/block/sda", dev(8, 0), 4194304, true, None);
+        let (len, place) = partition;
+        fake.block("pci0/ata1/block/sda/sda2", dev(8, 2), len, false, Some(place));
+        fake.hold(dev(8, 0), 1050624 * 512, vec![0; MATCH]);
+        fake.on_sleep(|fake, count| {
+            if count == 20 {
+                fake.disks();
+            }
+        });
+        assert_eq!(find(&fake, &conf()).unwrap().disk, dev(253, 0), "{partition:?}");
+        assert_eq!(sleeps(&fake), 20);
+    }
+}
+
+#[test]
+fn a_disk_that_differed_and_went_away_is_still_the_reason() {
+    let fake = fake();
+    let mut other = conf();
+    other.first[4095] ^= 1;
+    fake.on_sleep(|fake, count| {
+        if count == 1 {
+            std::fs::remove_file(at(fake, "/sys/class/block/vda")).unwrap();
+        }
+    });
+    assert_eq!(find(&fake, &other), Err(Why::Mismatch));
 }
 
 #[test]
