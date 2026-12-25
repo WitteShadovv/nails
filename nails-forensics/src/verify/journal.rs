@@ -27,15 +27,25 @@ use std::time::Duration;
 /// or enormous journal from stalling `verify` indefinitely.
 const JOURNAL_GREP_DEADLINE: Duration = Duration::from_secs(30);
 
+/// What one search of the journal found.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct JournalHits {
+    /// The entries whose message contains the token.
+    pub entries: Vec<String>,
+    /// What journalctl said first about entries it could not read, when it
+    /// did: the journal was not searched whole then, whatever it found.
+    pub unread: Option<String>,
+}
+
 /// Searches the systemd journal for a literal token.
 ///
-/// Implementors return the journal lines that contain `needle`. An empty vector
-/// means the journal was searched and nothing matched (a clean result); an
-/// `Err` means the journal could not be searched at all, which the deep scan
-/// reports as an area it could not inspect rather than as "clean".
+/// No entries and nothing unread mean the journal was searched and nothing
+/// matched (a clean result). An `Err` means the search did not run to its end,
+/// which the deep scan reports as an area it could not inspect rather than as
+/// "clean".
 pub trait JournalReader: Send + Sync {
     /// Return every journal entry whose message contains `needle`.
-    fn grep(&self, needle: &str) -> Result<Vec<String>>;
+    fn grep(&self, needle: &str) -> Result<JournalHits>;
 }
 
 /// The production reader: `journalctl --grep` against the live system journal.
@@ -43,12 +53,13 @@ pub trait JournalReader: Send + Sync {
 pub struct JournalctlReader;
 
 impl JournalReader for JournalctlReader {
-    fn grep(&self, needle: &str) -> Result<Vec<String>> {
+    fn grep(&self, needle: &str) -> Result<JournalHits> {
         let command = ProcessCommand::tool("journalctl")
             .args(grep_args(needle))
             .deadline(JOURNAL_GREP_DEADLINE);
-        let (success, stdout, stderr) = RealProcessRunner.run_text(&command)?;
-        matches_of(success, &stdout, &stderr)
+        // It exits non-zero when nothing matched, so its exit says nothing.
+        let (_, stdout, stderr) = RealProcessRunner.run_text(&command)?;
+        Ok(hits_of(&stdout, &stderr))
     }
 }
 
@@ -62,7 +73,7 @@ impl JournalReader for JournalctlReader {
 /// otherwise match a lowercase needle case-insensitively, and every boot's
 /// systemd banner lists `+LIBCRYPTSETUP`, a feature flag, not a session trace.
 /// There is no `-q`: it also hides the hint that the system journal may not be
-/// read, which [`matches_of`] needs.
+/// read, which [`hits_of`] needs.
 fn grep_args(needle: &str) -> [String; 4] {
     [
         "--no-pager".to_string(),
@@ -72,28 +83,26 @@ fn grep_args(needle: &str) -> [String; 4] {
     ]
 }
 
-/// The entries a `journalctl --grep` run found, from its exit and its output.
+/// What a `journalctl --grep` run found, from its output.
 ///
-/// It exits non-zero when nothing matched, so a non-zero status with no
-/// stdout is a clean result, not a failure. Only a diagnostic on stderr makes
-/// it an error: no journal access, journald absent, or the hint that the
-/// caller sees no messages of other users and the system, as an account
-/// without access to the system journal gets when it has a journal of its
-/// own. An honest "not searched" is then reported instead of a false "clean".
-fn matches_of(success: bool, stdout: &str, stderr: &str) -> Result<Vec<String>> {
-    let matches: Vec<String> = stdout
+/// Its exit says nothing: it is non-zero when nothing matched. A diagnostic on
+/// stderr is what tells a clean journal from one that was not read: no journal
+/// access, journald absent, a damaged file, or the hint that the caller sees
+/// no messages of other users and the system. An account without access to the
+/// system journal gets that hint when it has a journal of its own, also beside
+/// the entries found there.
+fn hits_of(stdout: &str, stderr: &str) -> JournalHits {
+    let entries = stdout
         .lines()
         .map(str::trim_end)
         .filter(|line| !line.is_empty() && !line.starts_with("-- "))
         .map(str::to_string)
         .collect();
-    if matches.is_empty() && !success && !stderr.trim().is_empty() {
-        return Err(crate::NailsError::InvalidState(format!(
-            "journalctl could not search the journal: {}",
-            stderr.trim()
-        )));
+    let mut said = stderr.lines().map(str::trim);
+    JournalHits {
+        entries,
+        unread: said.find(|line| !line.is_empty()).map(str::to_string),
     }
-    Ok(matches)
 }
 
 /// Escape the PCRE metacharacters in `needle` so `journalctl --grep` matches it
@@ -124,6 +133,8 @@ pub(crate) struct FakeJournalReader {
     /// When set, every `grep` fails with this message, modelling a journal that
     /// could not be read.
     unreadable: Option<String>,
+    /// What journalctl says about the entries it could not read.
+    unread: Option<String>,
 }
 
 #[cfg(test)]
@@ -136,31 +147,37 @@ impl FakeJournalReader {
     {
         Self {
             entries: entries.into_iter().map(Into::into).collect(),
-            unreadable: None,
+            ..Self::default()
         }
+    }
+
+    /// This reader for an account that may not read the whole journal, with
+    /// what journalctl says of it.
+    pub(crate) fn in_part(mut self, unread: &str) -> Self {
+        self.unread = Some(unread.to_string());
+        self
     }
 
     /// A reader whose every search fails, modelling an unreadable journal.
     pub(crate) fn unreadable(message: impl Into<String>) -> Self {
         Self {
-            entries: Vec::new(),
             unreadable: Some(message.into()),
+            ..Self::default()
         }
     }
 }
 
 #[cfg(test)]
 impl JournalReader for FakeJournalReader {
-    fn grep(&self, needle: &str) -> Result<Vec<String>> {
+    fn grep(&self, needle: &str) -> Result<JournalHits> {
         if let Some(message) = &self.unreadable {
             return Err(crate::NailsError::InvalidState(message.clone()));
         }
-        Ok(self
-            .entries
-            .iter()
-            .filter(|line| line.contains(needle))
-            .cloned()
-            .collect())
+        let found = self.entries.iter().filter(|line| line.contains(needle));
+        Ok(JournalHits {
+            entries: found.cloned().collect(),
+            unread: self.unread.clone(),
+        })
     }
 }
 
@@ -189,16 +206,17 @@ mod tests {
         let hint = "Hint: You are currently not seeing messages from other users and the \
                     system.\n      Users in groups 'adm', 'systemd-journal' can see all \
                     messages.\n      Pass -q to turn off this notice.\n";
-        assert!(matches_of(false, "-- No entries --\n", hint).is_err());
-        assert!(
-            matches_of(false, "-- No entries --\n", "")
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            matches_of(true, "nails activate\n", hint).unwrap(),
-            ["nails activate"]
-        );
+        let unread = "Hint: You are currently not seeing messages from other users and the system.";
+        let hits = |entries: &[&str], unread: Option<&str>| JournalHits {
+            entries: entries.iter().map(ToString::to_string).collect(),
+            unread: unread.map(str::to_string),
+        };
+        let nothing = "-- No entries --\n";
+        assert_eq!(hits_of(nothing, hint), hits(&[], Some(unread)));
+        assert_eq!(hits_of(nothing, "\n"), hits(&[], None));
+        // An entry of its own does not make the search whole.
+        let found = hits(&["nails activate"], Some(unread));
+        assert_eq!(hits_of("nails activate\n", hint), found);
     }
 
     #[test]
@@ -208,10 +226,10 @@ mod tests {
             "nails activate completed",
         ]);
         assert_eq!(
-            reader.grep("nails").unwrap(),
+            reader.grep("nails").unwrap().entries,
             vec!["nails activate completed"]
         );
-        assert!(reader.grep("veracrypt").unwrap().is_empty());
+        assert!(reader.grep("veracrypt").unwrap().entries.is_empty());
     }
 
     #[test]

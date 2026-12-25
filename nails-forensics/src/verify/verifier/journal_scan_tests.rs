@@ -248,3 +248,43 @@ fn the_volumes_own_path_is_searched_or_listed_as_not_checked() {
         "a configured root is searched"
     );
 }
+
+/// An account that may not read the system journal finds the entries of its
+/// own. They are reported, and the rest of the journal stays unsearched.
+#[test]
+fn entries_of_the_own_journal_do_not_make_the_search_whole() {
+    let hint = "Hint: You are currently not seeing messages from other users and the system.";
+    let own =
+        |entries: &[&str]| FakeJournalReader::with_entries(entries.iter().copied()).in_part(hint);
+    let scan = |reader: FakeJournalReader| {
+        Verifier::new(MockFilesystem::new())
+            .with_journal_reader(Box::new(reader))
+            .run(true)
+            .unwrap()
+    };
+    let areas = |result: &VerifyResult| -> Vec<String> {
+        let of_journal = |area: &&String| area.starts_with("the systemd journal");
+        let areas = result.areas_not_checked.iter();
+        areas.filter(of_journal).cloned().collect()
+    };
+    // The first token has no entry here, and the next ones are looked for.
+    let result = scan(own(&["cryptsetup: opened data"]));
+    assert_eq!(journal(&result).len(), 1, "{:#?}", result.findings);
+    assert_eq!(
+        areas(&result),
+        [format!(
+            "the systemd journal (searched only in part: {hint})"
+        )]
+    );
+    let whole = scan(FakeJournalReader::default());
+    assert_eq!(result.checks_run + 1, whole.checks_run);
+
+    // Without an entry nothing was found and nothing is clean.
+    let result = scan(own(&[]));
+    assert!(journal(&result).is_empty());
+    assert_eq!(
+        areas(&result),
+        ["the systemd journal (not searched by verify)"]
+    );
+    assert_eq!(result.checks_run + 1, whole.checks_run);
+}
