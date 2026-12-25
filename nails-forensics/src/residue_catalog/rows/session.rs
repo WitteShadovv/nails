@@ -342,7 +342,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         title: "Konsole's name on the window",
         kind: ResidueKind::Session,
         channel: Channel::Mechanism(
-            "the access times of Konsole's entries in Plasma's lists of programs and shortcuts and of its icon, on a root mounted relatime or strictatime",
+            "the access times of Konsole's entries in Plasma's lists of programs and shortcuts, and of its icon where Plasma has not cached it, on a root mounted relatime or strictatime",
         ),
         platforms: Platforms::ALL,
         risk: "On Plasma the window on the decoy goes by Konsole's name, and Plasma reads Konsole's entries when the window opens. Their access times can show that a Konsole window was opened. A real Konsole would have dated many more files, such as its shell's settings, so a comparison can show that no shell started.",

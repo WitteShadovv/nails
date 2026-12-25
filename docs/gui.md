@@ -23,9 +23,10 @@ sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz
 ```
 
 `nails gui` looks for the window at `<root>/gui/bin/session`, beside `nails`.
-Root must own every file of `gui/` and every folder above it, and nobody else
-may be able to write one. The launcher checks each file before it starts the
-window and refuses with `untrusted_file` otherwise.
+Root must own every file the window runs and every folder above it, and nobody
+else may be able to write one. The launcher checks `gui/bin/session`,
+`gui/libexec/session` and everything in `gui/lib/` before it starts the window.
+It refuses with `untrusted_file` otherwise.
 
 Your account may run the window's two programs, `gui/bin/session` and
 `gui/libexec/session`, but not read them. They have mode 0711 in the archive.
@@ -37,10 +38,11 @@ the window ends too, when kernels without the fix for CVE-2026-46333 forget the
 first rule. The launcher refuses programs you can read and names the `chmod` to
 run. It also refuses where `fs.suid_dumpable` is 1, which undoes this.
 
-`nails` and the window come from one release. `nix build .#nails-release` makes
-the same archive from source, modes included. `nix build .#nails-gui-bundle`
-makes the folder alone. A Nix store keeps every file readable, so take the read
-bits off a copy of that folder:
+`nails` and the window must come from one release. They compare versions at the
+start, and a window of another release is refused. If you build from source,
+`nix build .#nails-release` makes the same archive, modes included.
+`nix build .#nails-gui-bundle` makes the folder alone. A Nix store keeps every
+file readable, so take the read bits off a copy of that folder:
 
 ```bash
 sudo chmod go-r /mnt/data/gui/bin/session /mnt/data/gui/libexec/session
@@ -48,11 +50,6 @@ sudo chmod go-r /mnt/data/gui/bin/session /mnt/data/gui/libexec/session
 
 `nails init` and `nails init --clone` do not copy or change the folder. It stays
 on the volume where you unpacked it, and a hidden session runs it from there.
-
-`nails` and the window must come from one release. They compare versions at the start, and
-a window of another release is refused. If you build from source,
-`nix build .#nails-release` makes the same archive and `nix build .#nails-gui-bundle` makes
-the folder alone.
 
 The window carries its own glibc loader and every library it loads for fonts, keyboard,
 Wayland and X11. The same files run on every distribution, NixOS included, and no library of
@@ -85,12 +82,16 @@ Type `sudo <root>/nails gui` in a terminal. `<root>` is the folder that holds
 off](operator-guide.md#history-off-on-the-decoy) first because the line names
 the volume. The launcher then does four things:
 
-1. It finds your own account (`PKEXEC_UID`, then `SUDO_UID`). It does not run
-   the window as root or for an account whose main group is the window's
-   (65534).
+1. It finds your own account. The first of `NAILS_TARGET_UID`, `PKEXEC_UID`,
+   `SUDO_UID` and `DOAS_UID` that is set names it. Without them
+   `NAILS_TARGET_USER`, `SUDO_USER` or `DOAS_USER` does, then the session at the
+   screen. The window never runs as root. An account in the window's group
+   (65534) is refused.
 2. It checks that the window may open here.
 3. It makes a folder for the window in your runtime folder in RAM. The window's
-   home and every XDG folder are in there.
+   home and every XDG folder are in there. The window deletes it when it closes.
+   A window that crashed or was killed leaves it there, in RAM only, until you
+   log out or switch the computer off.
 4. It starts the helper as root and the window (`<root>/gui/bin/session`) as
    you, on the two ends of one socket pair. On the decoy both run from copies in
    RAM, so Enter by Restart can close the volume while they run.
@@ -98,9 +99,6 @@ the volume. The launcher then does four things:
 The prompt comes back at once. Close the terminal then, because an open terminal
 can keep what you typed. NAILS does not close terminals for you. The window stays
 open without it.
-
-At the start the window and the helper compare versions. A window of another
-release is refused.
 
 Enter by Restart refuses with `unit` where systemd could stop it halfway. This
 happens in a terminal that the desktop runs as a service. A terminal in a scope
@@ -167,7 +165,8 @@ in the taskbar too. If no Konsole was open, the next login opens one.
 Plasma looks that name up when the window opens. This reads Konsole's entry in
 the list of programs and its entry in the list of shortcuts. On Fedora these are
 `/usr/share/applications/org.kde.konsole.desktop` and
-`/usr/share/kglobalaccel/org.kde.konsole.desktop`. Their access times on the
+`/usr/share/kglobalaccel/org.kde.konsole.desktop`. Plasma also reads Konsole's
+icon where its cache does not hold it. The access times of these files on the
 decoy can then show that a Konsole window was opened. A real Konsole would have
 dated many more files, about 800 on Fedora 44, because it also starts a shell. It
 would have added a line to `/var/log/wtmp` there too. Someone who looks closely
@@ -191,9 +190,9 @@ These things are outside the test:
 - **Programs you installed yourself.** A clipboard manager, a shell extension, an
   indexer or a program that records windows may keep a trace of the window.
 - **Programs that record what runs**, such as process accounting, `atop` or a
-  monitoring agent. They record the window as `session` and its helper with the
-  path of `nails`, as they would any `nails` command. Turn them off before you
-  open the window.
+  monitoring agent. They record the window as `session` and its helper as
+  `nails`, some with its path, as they would any `nails` command. Turn them off
+  before you open the window.
 - **Timers and cron jobs.** They are off while the test runs. On your desktop one
   can run while the window is open.
 - **The other pages.** The test stays on the page the window opens with. What an
@@ -369,9 +368,9 @@ Save your work on the volume first.
 
 - **Power Off…** asks **Power Off Now?** first. Work not saved on the volume is
   lost.
-- When the shutdown has begun, the page shows **Powering Off**. If the screen is
-  not dark within a minute, the computer powers off at once. If it still is
-  not, hold the power button.
+- When the shutdown has begun, the page shows **Powering Off**. A shutdown that
+  takes longer than 30 seconds is cut short and the computer powers off at once.
+  If the screen is not dark after a minute, hold the power button.
 - If the shutdown cannot start, or ends with any code but 0, the helper runs
   `nails emergency` and then powers off itself. The window also fires its
   own Emergency, and the page shows **Switch This Computer Off Now**.

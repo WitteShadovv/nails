@@ -214,9 +214,10 @@ is, these limits remain:
   can keep more. Plasma saves the names of the programs with an open window at a
   logout, and the window goes by Konsole's name there.
 - **Plasma's access times.** Plasma reads two files of Konsole's when the window
-  opens. The decoy's access times can then show that a Konsole window was opened.
-  A real Konsole would have dated many more files. A decoy mounted `noatime`
-  records none of it. [More on this](gui.md#on-the-decoy).
+  opens, and Konsole's icon where its cache does not hold it. The decoy's access
+  times can then show that a Konsole window was opened. A real Konsole would
+  have dated many more files. A decoy mounted `noatime` records none of it.
+  [More on this](gui.md#on-the-decoy).
 - **Other programs of your account can operate the window**, and its helper is
   root. The kernel keeps them from attaching to a window that `sudo` started,
   unless one gets into the window's group and the kernel lacks the fix for
