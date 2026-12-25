@@ -34,6 +34,7 @@
 # colour names nothing, so the marker holds no words.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -366,8 +367,15 @@ in
     # read-only, and a stop writes no block.
     services = {
       # Avahi announces the running system's host name, not one of the
-      # configuration's.
-      avahi.hostName = lib.mkIf shared (lib.mkForce "");
+      # configuration's. NixOS 26.11 renamed the option.
+      avahi =
+        let
+          name = lib.mkIf shared (lib.mkForce "");
+        in
+        if options.services.avahi ? settings then
+          { settings.server.host-name = name; }
+        else
+          { hostName = name; };
 
       udev.extraRules = ''
         ACTION=="add", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTR{manage_shutdown}="1"

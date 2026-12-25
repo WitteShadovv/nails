@@ -29,7 +29,14 @@ let
       t = tried (value.enable == true);
     in
     !t.success || t.value;
-  loaders = lib.filterAttrs isLoader config.boot.loader;
+  # gummiboot is systemd-boot's old name, and reading it prints a warning.
+  loaders = lib.filterAttrs isLoader (removeAttrs config.boot.loader [ "gummiboot" ]);
+  # Avahi's host name, which NixOS 26.11 renamed.
+  avahiName =
+    if options.services.avahi ? settings then
+      "services.avahi.settings.server.host-name"
+    else
+      "services.avahi.hostName";
   root = config.fileSystems."/";
   users = config.users.users;
   passwordSet =
@@ -137,7 +144,12 @@ let
         config.environment.etc ? machine-id && config.environment.etc.machine-id.enable;
       "boot.kernel.sysctl.kernel.hostname" =
         (config.boot.kernel.sysctl."kernel.hostname" or null) != null;
-      "services.avahi.hostName" = config.services.avahi.enable && config.services.avahi.hostName != "";
+      ${avahiName} =
+        config.services.avahi.enable
+        && !(builtins.elem (lib.getAttrFromPath (lib.splitString "." avahiName) config) [
+          null
+          ""
+        ]);
     }
     // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true)
     // lib.genAttrs rawTimers (_: true)
@@ -211,7 +223,8 @@ let
     ) config.systemd.network.netdevs
     || anyOf (
       n:
-      lib.any (k: (n.networkConfig or { }) ? ${k}) [
+      # NixOS 26.11 renamed networkConfig too.
+      lib.any (k: (if n ? settings then n.settings.Network or { } else n.networkConfig) ? ${k}) [
         "MACVLAN"
         "IPVLAN"
         "Bridge"

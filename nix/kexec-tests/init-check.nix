@@ -120,14 +120,14 @@ let
         boot.kernel.sysctl."kernel.hostname" = "volume";
         services.avahi = {
           enable = true;
-          hostName = lib.mkOverride 0 "volume";
+          settings.server.host-name = lib.mkOverride 0 "volume";
         };
       };
       expected = lib.concatMapStrings (row: row + "\n") [
         "boot.kernel.sysctl.kernel.hostname"
         "environment.etc.hostname"
         "environment.etc.machine-id"
-        "services.avahi.hostName"
+        "services.avahi.settings.server.host-name"
         "end"
       ];
     };
@@ -512,7 +512,7 @@ let
     tor-nspawn = {
       network = "tor";
       config = {
-        systemd.nspawn.c.networkConfig.MACVLAN = "eth0";
+        systemd.nspawn.c.settings.Network.MACVLAN = "eth0";
       };
       expected = "networking.interfaces.beside\nend\n";
     };
@@ -699,6 +699,8 @@ let
   listed = (check (eval "none" "shared" { }) off).accounts;
   # The jobs the operator's own configuration runs, as init names them.
   inherit (check operator off) jobs;
+  # init's modules set no option by a name this NixOS has replaced.
+  inherit ((eval "none" "shared" { services.avahi.enable = true; }).config) warnings;
   jobsNamed =
     lib.hasInfix "timer restic-backups-remote\n" jobs
     && lib.hasInfix "user-timer sync\n" jobs
@@ -714,6 +716,10 @@ pkgs.runCommandLocal "kexec-init-check" { } ''
   fi
   if [ '${lib.boolToString jobsNamed}' != true ]; then
     echo "init's check names the jobs wrongly" >&2
+    exit 1
+  fi
+  if [ '${lib.boolToString (warnings == [ ])}' != true ]; then
+    printf 'the configuration warns: %s\n' ${lib.escapeShellArg (lib.concatStringsSep "; " warnings)} >&2
     exit 1
   fi
   if [ -n "$wrong" ]; then
