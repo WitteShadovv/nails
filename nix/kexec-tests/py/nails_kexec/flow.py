@@ -105,7 +105,7 @@ from . import (
 )
 from .console import LAST_WAIT, after_power_off, unspliced
 from .layout import load as load_layout
-from .limit import BOOT, Limit, LimitPassed
+from .limit import BOOT, Limit, LimitPassed, whole
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
 HOLD = "kexec-flow hold"
@@ -516,7 +516,7 @@ def _boot(
         sata_decoy=sata_decoy,
         dump=dump,
     )
-    machine = create_machine(command, name=name)
+    machine = whole(create_machine(command, name=name))
     qmp = bitmaps.DriverQmp(machine)
     ends = Limit(name, machine, qmp, limit)
     machine.start()
@@ -2317,7 +2317,7 @@ def _cold_boot(
     command = start_command(
         inputs, entry.disk, entry.variables, None, None, paused=False
     )
-    machine = create_machine(command, name="cold")
+    machine = whole(create_machine(command, name="cold"))
     ends = Limit("cold", machine, bitmaps.DriverQmp(machine))
     machine.start()
     try:

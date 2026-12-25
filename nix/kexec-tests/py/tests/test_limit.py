@@ -191,6 +191,27 @@ class RowsTest(unittest.TestCase):
             flow._quit(boot)
 
 
+class WholeTest(unittest.TestCase):
+    def test_an_answer_the_console_may_have_cut_raises(self) -> None:
+        class Answers:
+            """The driver's machine, whose other calls go through execute."""
+
+            def execute(self, command: str, timeout: int = 900) -> tuple[int, str]:
+                return timeout, command
+
+            def succeed(self, command: str) -> str:
+                return self.execute(command, timeout=0)[1]
+
+        machine = limit.whole(Answers())
+        most = "x" * limit.ANSWER_BYTES
+        self.assertEqual(machine.succeed(most), most)
+        self.assertEqual(machine.execute("a", timeout=7), (7, "a"))
+        # Bytes count, not characters.
+        for longer in (most + "x", most[:-1] + "\u00e9"):
+            with self.assertRaisesRegex(limit.AnswerTooLong, "49153 bytes"):
+                machine.succeed(longer)
+
+
 class QuitTest(unittest.TestCase):
     def test_the_console_is_read_to_its_end(self) -> None:
         class Late(Machine):

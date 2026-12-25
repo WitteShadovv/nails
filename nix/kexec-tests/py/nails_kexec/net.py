@@ -37,6 +37,7 @@ from typing import Any
 
 from . import attacks, bitmaps, bridge, cells, fence, wire
 from .layout import load as load_layout
+from .limit import whole
 
 #: How each user runs the probe.
 RUN_AS = {
@@ -249,7 +250,7 @@ def run(
         {i: str(p) for i, p in images.items()},
     )
     machine = create_machine(f"{command} {shlex.join(net_args(dump))}", name="hidden")
-    machine.start()
+    whole(machine).start()
     log(WINDOW_OPENED)
     qmp = bitmaps.DriverQmp(machine)
     rounds = Rounds(machine)
