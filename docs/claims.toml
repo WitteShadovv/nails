@@ -936,6 +936,14 @@ proof = ["nails-kexec/src/activate_tests.rs::another_nvme_controller_behind_vmd_
 note = "The test asserts nvme-other for another controller behind VMD (domain of five digits); the reason clause about nails-init's ordering is rationale, not tested."
 
 [[claim]]
+id = "kx-nvme-multipath-controllers"
+doc = "docs/kexec-preview.md"
+anchor = "A drive with more than one controller or path is refused, and the text says so."
+kind = "rust-test"
+proof = ["nails-enter/src/drive_tests.rs::a_namespace_on_two_controllers_is_an_error", "nails-enter/src/drive_tests.rs::a_multipath_volume_is_judged_from_its_controller_up"]
+note = "kexec-flow-n3 enters from a drive with one controller."
+
+[[claim]]
 id = "kx3-fedora-clone-cells-selinux"
 doc = "docs/kexec-preview.md"
 anchor = "`kexec-clone-f44` and `kexec-clone-f45` do the same as the Debian one with Fedora's cloud images, SELinux enforcing"

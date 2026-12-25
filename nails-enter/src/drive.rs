@@ -45,17 +45,18 @@ pub fn parse_identify(page: &[u8]) -> Option<Drive> {
     Some(Drive { model, serial, event_log })
 }
 
-/// The NVMe controller of the whole disk `disk`, as `/dev/<name>` and its
-/// device number, or `None` for a disk that is no NVMe namespace. A
-/// namespace shared by more than one controller refuses.
-pub fn controller(sys: &Sysfs, disk: DevNum) -> io::Result<Option<(PathBuf, DevNum)>> {
+/// The sysfs directory of the NVMe controller of the whole disk `disk`, or
+/// `None` for a disk that is no NVMe namespace. A disk of native multipath
+/// hangs below its subsystem, a virtual device, which links its controllers.
+/// A namespace shared by more than one controller refuses.
+pub fn controller_dir(sys: &Sysfs, disk: DevNum) -> io::Result<Option<PathBuf>> {
     let device = match std::fs::canonicalize(sys.dir(disk)?.join("device")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         device => device?,
     };
     let class = device.parent().and_then(Path::file_name).and_then(|name| name.to_str());
-    let controller = match class {
-        Some("nvme") => device,
+    match class {
+        Some("nvme") => Ok(Some(device)),
         Some("nvme-subsystem") => {
             let mut found = Vec::new();
             for entry in std::fs::read_dir(&device)? {
@@ -68,12 +69,27 @@ pub fn controller(sys: &Sysfs, disk: DevNum) -> io::Result<Option<(PathBuf, DevN
                 }
             }
             let [one] = found.as_slice() else {
-                return Err(io::Error::other("an NVMe namespace on more than one controller"));
+                let text = "the NVMe disk has more than one controller or path, which this \
+                            version does not support";
+                return Err(io::Error::other(text));
             };
-            std::fs::canonicalize(one)?
+            std::fs::canonicalize(one).map(Some)
         }
-        _ => return Ok(None),
-    };
+        _ => Ok(None),
+    }
+}
+
+/// Where a walk up to the hardware of the whole disk `disk` starts: at its
+/// NVMe controller ([`controller_dir`]), else at the disk itself. A disk of
+/// native multipath has no driver and no PCI function above it.
+pub fn hardware_dir(sys: &Sysfs, disk: DevNum) -> io::Result<PathBuf> {
+    controller_dir(sys, disk)?.map_or_else(|| sys.dir(disk), Ok)
+}
+
+/// The NVMe controller of the whole disk `disk`, as `/dev/<name>` and its
+/// device number, by [`controller_dir`].
+pub fn controller(sys: &Sysfs, disk: DevNum) -> io::Result<Option<(PathBuf, DevNum)>> {
+    let Some(controller) = controller_dir(sys, disk)? else { return Ok(None) };
     let name = controller
         .file_name()
         .and_then(|name| name.to_str())

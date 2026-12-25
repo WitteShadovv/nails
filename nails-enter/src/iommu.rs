@@ -100,11 +100,11 @@ fn translated(sys: &Path, what: &str, function: &Path) -> Result<(), Refusal> {
     }
 }
 
-/// The PCI function that drives the disk at `disk` (its device directory,
-/// canonical): the nearest PCI function above it. A disk behind a VMD
-/// controller hangs on a function that the kernel puts in the VMD's group,
-/// so no shape needs a look past the first function: one in no group
-/// refuses in [`translated`].
+/// The PCI function that drives the disk at `disk` (canonical, from
+/// [`crate::drive::hardware_dir`]): the nearest PCI function above it. A
+/// disk behind a VMD controller hangs on a function that the kernel puts in
+/// the VMD's group, so no shape needs a look past the first function: one in
+/// no group refuses in [`translated`].
 fn controller(disk: &Path) -> Result<PathBuf, Refusal> {
     let mut at = disk.to_path_buf();
     while at.pop() {
@@ -142,8 +142,8 @@ fn kind_of(class: &str) -> &'static str {
 
 /// Refuse the entry unless the decoy runs with an IOMMU that translates
 /// every bus master's and the disk's controller's accesses. `sys` is
-/// the sysfs root (`/sys`) and `disk` the canonical device directory of the
-/// hidden volume's disk.
+/// the sysfs root (`/sys`) and `disk` the directory
+/// [`crate::drive::hardware_dir`] gives for the hidden volume's disk.
 pub fn check(sys: &Path, disk: &Path) -> Result<(), Refusal> {
     let units = match std::fs::read_dir(sys.join("class/iommu")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
