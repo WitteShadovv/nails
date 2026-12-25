@@ -309,7 +309,7 @@ fn root_help_lists_public_commands_and_no_internal_one() {
     let long_help = public_help_text(&["--help"]);
     for section in [
         "full path from the mounted volume",
-        "The workflow has four steps",
+        "The workflow has five steps",
         "EXIT STATUS:",
     ] {
         assert!(
