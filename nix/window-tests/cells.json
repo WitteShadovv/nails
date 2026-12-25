@@ -57,6 +57,16 @@
     "part": "konsole",
     "of": "window-trace-nixos-26-11-plasma"
   },
+  "window-trace-ubuntu-26-04-gnome": {
+    "desktop": "ubuntu:GNOME",
+    "distribution": "ubuntu",
+    "release": "26.04",
+    "admitted": false
+  },
+  "window-trace-ubuntu-26-04-gnome-attach": {
+    "part": "attach",
+    "of": "window-trace-ubuntu-26-04-gnome"
+  },
   "window-trace-nixos-26-11-gnome-restart": {
     "restart": "window-trace-nixos-26-11-gnome"
   },

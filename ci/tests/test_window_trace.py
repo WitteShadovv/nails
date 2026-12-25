@@ -140,6 +140,7 @@ class StubMachine:
 
     def __init__(self, out_dir: str) -> None:
         self.out_dir = out_dir
+        self.desktop = "KDE"
         self.commands: list[str] = []
         self.files: dict[str, bytes] = {}
         self.aged: dict[str, Any] = {"aged": 1000, "failed": []}
@@ -205,7 +206,8 @@ class StubMachine:
         if "kreadconfig6" in command:
             return 0, f"{self.login_mode}\n"
         if "show-environment" in command:
-            return 0, "XDG_CURRENT_DESKTOP=KDE\nWAYLAND_DISPLAY=wayland-0\nLANG=C\n"
+            said = f"XDG_CURRENT_DESKTOP={self.desktop}\nWAYLAND_DISPLAY=wayland-0"
+            return 0, f"{said}\nLANG=C\n"
         if "sudo env" in command:
             return 0, "XDG_CURRENT_DESKTOP=KDE\nPATH=/bin\n"
         if "--json gui" in command:
@@ -383,6 +385,13 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(self.trace.crash(), [])
         self.assertEqual(self.trace.kept_at_logout(), [])
         self.assertEqual(self.trace.files_holding_the_clip_canary(), [])
+
+    def test_the_session_names_the_desktop_whole_as_the_gate_reads_it(self) -> None:
+        self.machine.desktop = "ubuntu:KDE"
+        with self.assertRaisesRegex(AssertionError, "ubuntu:KDE"):
+            self.trace.login()
+        self.trace.desktop = "ubuntu:KDE"
+        self.trace.login()
 
     def test_a_crash_reports_what_the_window_or_its_helper_left(self) -> None:
         self.trace.login()
