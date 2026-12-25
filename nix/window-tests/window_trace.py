@@ -914,6 +914,10 @@ class Trace:
             ),
             "changes": sorted(e["path"] for e in listing["entries"] if e["changed"]),
             "read_any": sorted(e["path"] for e in listing["entries"] if e["read"]),
+            # Seconds into the phase, to tell what a read goes with
+            "read_at": {
+                e["path"]: e["read_at"] for e in listing["entries"] if e["read"]
+            },
             "journal": journal,
             "session_bus": self.read_guest(files["session_bus"]),
             "system_bus": self.read_guest(files["system_bus"]),
@@ -1324,11 +1328,15 @@ class Trace:
         (docs/gui.md states the difference). Returns what the window dates and
         no Konsole does, which must be nothing. Each starts with a new task
         bar and no icon cache, so that neither finds in memory what an earlier
-        one read. After :meth:`run_phases` with both controls."""
+        one read. The new task bar's clock reads three shaders from Mesa's
+        cache as it turns a minute, and that moment can fall before a phase
+        begins: so one Konsole opens before the window and one after it. After
+        :meth:`run_phases` with both controls."""
         found: dict[str, dict[str, Any]] = {}
         self.report["against_konsole"] = found
         background = [self.phases["control"], self.phases["control2"]]
         for label, action in (
+            ("konsole_before", self._konsole_action),
             ("window_without_konsole", self.window_action),
             ("konsole", self._konsole_action),
         ):
@@ -1348,8 +1356,16 @@ class Trace:
                 )
                 for kind in ("reads", "changes")
             }
+            found[label]["read_at"] = {
+                path: phase["read_at"].get(path) for path in found[label]["reads"]
+            }
             self.keep()
-        ours, theirs = found["window_without_konsole"], found["konsole"]
+        ours = found["window_without_konsole"]
+        konsoles = (found["konsole_before"], found["konsole"])
+        theirs = {
+            kind: sorted({path for one in konsoles for path in one[kind]})
+            for kind in ("reads", "changes")
+        }
         found["compared"] = {
             kind: {
                 "both": sorted(set(ours[kind]) & set(theirs[kind])),
@@ -1360,7 +1376,11 @@ class Trace:
         }
         self.keep()
         print(f"FINDING: against a Konsole: {json.dumps(found['compared'])}")
-        assert theirs["reads"], "the Konsole read nothing, so the comparison is empty"
+        for label in ("konsole_before", "window_without_konsole", "konsole"):
+            print(f"FINDING: seconds into {label}: {found[label]['read_at']}")
+        assert all(one["reads"] for one in konsoles), (
+            "a Konsole read nothing, so the comparison is empty"
+        )
         return {
             "reads no Konsole has": found["compared"]["reads"]["window only"],
             "changes no Konsole has": found["compared"]["changes"]["window only"],

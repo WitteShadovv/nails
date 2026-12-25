@@ -40,6 +40,7 @@ LISTING = {
             "path": "/var/lib/window-trace-canary/read",
             "kind": "f",
             "read": True,
+            "read_at": 1.0,
             "changed": False,
             "modified": False,
         },
@@ -356,13 +357,19 @@ class TraceTest(unittest.TestCase):
         self.trace.login()
         self.trace.run_phases(("control", "control2"))
         self.assertEqual(set(self.trace.report["phases"]), {"control", "control2"})
-        for mine, his, why in (
-            (["/x"], ["/x"], None),
-            ([], ["/x"], None),
-            (["/x"], [], "read nothing"),
-            (["/x"], ["/y"], "reads no Konsole has"),
+        for mine, first, second, why in (
+            (["/x"], ["/x"], ["/x"], None),
+            (["/x"], ["/x", "/y"], ["/y"], None),
+            ([], ["/x"], ["/x"], None),
+            (["/x"], [], ["/x"], "read nothing"),
+            (["/x"], ["/x"], [], "read nothing"),
+            (["/x"], ["/y"], ["/y"], "reads no Konsole has"),
         ):
-            reads = {"window_without_konsole": mine, "konsole": his}
+            reads = {
+                "konsole_before": first,
+                "window_without_konsole": mine,
+                "konsole": second,
+            }
             with (
                 self.subTest(why),
                 mock.patch.object(
@@ -370,6 +377,7 @@ class TraceTest(unittest.TestCase):
                     "phase",
                     lambda label, _, reads=reads: {
                         "reads": reads[label],
+                        "read_at": dict.fromkeys(reads[label], 1.0),
                         "changes": [],
                     },
                 ),

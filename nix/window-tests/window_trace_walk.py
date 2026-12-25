@@ -188,6 +188,7 @@ def listing(ref: int, tops: list[str]) -> dict[str, object]:
                     "path": path,
                     "kind": kind(info.st_mode),
                     "read": read,
+                    "read_at": round((info.st_atime_ns - ref) / 1e9, 1),
                     "changed": changed,
                     "modified": info.st_mtime_ns > ref,
                 }
