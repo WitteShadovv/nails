@@ -80,6 +80,13 @@ let
       packages = false;
       # snapd reads its state every five minutes, counted from its start.
       beforePhase = "systemctl restart snapd.service";
+      # docs/kexec-install.md has a user turn apport off, which the phases go
+      # by. The window's crashes meet it as Ubuntu ships it.
+      turnOff.trace = ''
+        systemctl disable --now apport.service
+        systemctl mask apport-coredump-hook@.service
+      '';
+      crashHandler = "apport";
       writers = "${pkgs.fatrace}/bin/fatrace -t -t -f '+WD<>' -o";
       background = [
         "[d]ing.js"
@@ -176,7 +183,7 @@ let
         print(vm.succeed("cat /etc/os-release; uname -r; findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS"))
 
         with subtest("what a default installation has and the image lacks"):
-            vm.succeed("""${defaults.${name}}""", timeout=900)
+            vm.succeed("""${defaults.${name}}${desktop.turnOff.${part} or ""}""", timeout=900)
 
         with subtest("prepare the decoy, then boot it once more"):
             vm.succeed("""${hiddenRoot.makeDecoyAmnesic}""")
@@ -241,6 +248,7 @@ let
             focus="${desktop.focus}",
             background=${builtins.toJSON desktop.background},
             before_phase="${desktop.beforePhase or ""}",
+            crash_handler="${desktop.crashHandler or ""}",
             shot="window-on-${name}",
             dbus_monitor="${pkgs.dbus}/bin/dbus-monitor",
             fatrace="${desktop.writers}",

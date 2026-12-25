@@ -405,6 +405,21 @@ class TraceTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "left nothing"):
             self.trace.crash()
 
+    def test_the_crashes_meet_the_crash_handler_of_the_distribution(self) -> None:
+        self.trace.login()
+        self.trace.gate()
+        self.trace.crash_handler = "coredump"
+        self.assertEqual(self.trace.crash(), [])
+        looked = [c for c in self.machine.commands if "apport.log" in c]
+        self.assertEqual([p for c in looked for p in shell_problems(c)], [])
+        self.assertTrue(looked)
+        self.machine.cores = {"control": "/home/testuser/core\n"}
+        with self.assertRaisesRegex(AssertionError, "coredump left nothing"):
+            self.trace.crash()
+        self.trace.crash_handler = "apport"
+        with self.assertRaisesRegex(AssertionError, "not to apport"):
+            self.trace.crash()
+
     def test_the_window_against_a_konsole_dates_nothing_more(self) -> None:
         self.trace.focus = "kde"
         self.trace.login()

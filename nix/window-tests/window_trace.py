@@ -506,6 +506,9 @@ class Trace:
     #: A command that starts the clock of the desktop's periodic work again
     #: before each phase, so that none of it falls due within one.
     before_phase: str = ""
+    #: The distribution's own crash handler, which the crashes must meet: a
+    #: word of the kernel's core_pattern and of what the handler leaves.
+    crash_handler: str = ""
     dbus_monitor: str = "dbus-monitor"
     #: What records who wrote what, up to the file it writes to.
     fatrace: str = "fatrace -t -t -f '+WD<>' -o"
@@ -1956,9 +1959,14 @@ class Trace:
 
     def _crash_left(self, since: str, cursor: str) -> dict[str, list[str]]:
         """What a crash left since the file ``since``: core files and the crash
-        handlers' reports, and the journal's lines of them."""
+        handlers' reports, and the lines of them in the journal and in the log
+        apport keeps, which has one for every crash it is called for."""
         m = self.machine
-        dirs = "/var/lib/systemd/coredump /var/spool/abrt /var/crash /var/lib/apport"
+        log = "/var/log/apport.log"
+        dirs = (
+            "/var/lib/systemd/coredump /var/spool/abrt /var/crash /var/lib/apport"
+            f" {log}"
+        )
         files = m.succeed(
             self.quiet(
                 f"find {dirs} {CRASH_DIR} -type f -newer {since} 2>/dev/null; "
@@ -1971,7 +1979,8 @@ class Trace:
             self.quiet(
                 f"journalctl --after-cursor={shlex.quote(cursor)} -o short-monotonic"
                 " | grep -iE 'core.?dump|dumped core|terminated abnormally|segfault"
-                "|drkonqi|abrt|apport' || true"
+                "|drkonqi|abrt|apport' || true; "
+                f"if test {log} -nt {since}; then cat {log}; fi"
             )
         )
         return {
@@ -1986,6 +1995,9 @@ class Trace:
         m = self.machine
         pattern = m.succeed("cat /proc/sys/kernel/core_pattern").strip()
         self.report["crash"] = {"core_pattern": pattern}
+        assert self.crash_handler in pattern, (
+            f"a crash goes to {pattern!r}, not to {self.crash_handler}"
+        )
         m.succeed(f"install -d -o {self.user} {CRASH_DIR}")
         for who in ("window", "helper", "control"):
             cursor = m.succeed(
@@ -2037,6 +2049,9 @@ class Trace:
         crashed = self.report["crash"]
         assert crashed["control"]["files"] or crashed["control"]["journal"], (
             f"the control's crash left nothing, so the test shows nothing: {crashed}"
+        )
+        assert self.crash_handler in str(crashed["control"]), (
+            f"{self.crash_handler} left nothing of the control's crash: {crashed}"
         )
         return [
             f"{who}: {line}"
