@@ -32,7 +32,9 @@
 #                                  clicked in its window until the hidden system
 #                                  runs (window_restart.py).
 #   <a cell>-session               that, with the same desktop in the hidden
-#                                  system, whose window then ends the session.
+#                                  system, whose window then ends the session;
+#   <a cell>-emergency             the same, ended by Emergency while the
+#                                  window's helper is stopped.
 #
 # cells.json names each cell's desktop as XDG_CURRENT_DESKTOP does, its
 # os-release ID and whole VERSION_ID, which the test checks in the guest, and

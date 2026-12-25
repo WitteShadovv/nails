@@ -909,8 +909,8 @@ class AdmissionTest(unittest.TestCase):
         restarts = {name: c for name, c in cells.items() if "restart" in c}
         self.assertTrue(restarts)
         for name, cell in restarts.items():
-            kind = "session" if "end" in cell else "restart"
-            self.assertEqual(name, f"{cell['restart']}-{kind}")
+            kinds = {None: "restart", "end": "session", "stopped": "emergency"}
+            self.assertEqual(name, f"{cell['restart']}-{kinds[cell.get('end')]}")
             self.assertIn("desktop", cells[cell["restart"]])
 
 

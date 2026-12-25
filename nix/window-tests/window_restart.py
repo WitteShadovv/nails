@@ -10,7 +10,8 @@ that keeps the volume busy, so the close fails after the question: the window
 must still be there and say that the volume is open. The second one arrives.
 In the hidden system a stick can then be unmounted while the window is open.
 With a desktop in the hidden system the window then opens there, shows its
-status with no error, and ends the session: by End Session or by Emergency. The
+status with no error, and ends the session: by End Session, by Emergency, or by
+Emergency while its helper is stopped, where the window powers off itself. The
 computer must power off as the page says, with nothing written to the decoy's
 disk since the arrival.
 
@@ -68,7 +69,7 @@ KEPT_ENTRY = "/session.kept"
 WRITES = "window-restart"
 #: How long each end may take: End Session up to its own forced power-off after
 #: a minute, Emergency three seconds by its page, and the screen's reading.
-END_SECONDS = {"end": 120, "emergency": 30}
+END_SECONDS = {"end": 120, "emergency": 30, "stopped": 120}
 
 
 def holds(device: str, maps: str, mountinfo: str) -> list[str]:
@@ -473,6 +474,9 @@ class Restart:
             m.screenshot(f"{self.shot}-end-question")
             self.click("Power Off")
         else:
+            if end == "stopped":
+                # A helper that does not answer: the window powers off itself.
+                m.succeed(f"kill -STOP {opened['data']['helper_pid']}")
             self.click("Emergency")
             self.wait_for("Power Off at Once", fail=ERRORS)
             m.screenshot(f"{self.shot}-emergency")
@@ -492,7 +496,7 @@ class Restart:
         assert reason == "guest-shutdown", f"the computer ended by {reason!r}"
         assert written["volume"] > 0, "the record of writes saw none to the volume"
         assert written["decoy"] == 0, f"the session wrote to the decoy: {written}"
-        assert orderly == (end == "end"), f"not the end the page names:\n{console}"
+        assert orderly == (end != "emergency"), f"not the end expected:\n{console}"
 
     def text(self) -> str:
         """What the screen reads."""

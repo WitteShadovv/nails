@@ -53,5 +53,9 @@
   "window-trace-nixos-26-11-gnome-session": {
     "restart": "window-trace-nixos-26-11-gnome",
     "end": "end"
+  },
+  "window-trace-nixos-26-11-gnome-emergency": {
+    "restart": "window-trace-nixos-26-11-gnome",
+    "end": "stopped"
   }
 }

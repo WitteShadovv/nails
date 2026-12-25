@@ -156,7 +156,8 @@ let
   # with the entry harness's hidden system on a second disk.
   restart =
     # `end`: how the window ends the session of a hidden system with a
-    # desktop ("end" or "emergency"), or null for one without.
+    # desktop ("end", "emergency" or "stopped", see window_restart.py), or
+    # null for one without.
     name: desktop: end:
     pkgs.testers.runNixOSTest {
       name = "window-restart-${name}";
@@ -386,5 +387,8 @@ dealt desktops (
   );
   nixos-26-11-gnome-session = hostDriver (
     restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome "end"
+  );
+  nixos-26-11-gnome-emergency = hostDriver (
+    restart "nixos-26-11-gnome" desktops.nixos-26-11-gnome "stopped"
   );
 }
