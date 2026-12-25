@@ -10,8 +10,9 @@
 //!
 //! Not listed are the words that only select output or are carried (a
 //! storage driver's parameter or how the network cards are named,
-//! `nails_fence::cmdline::CARRIED`), those the constant holds itself, and
-//! those that only this system's own start has a use for ([`OWN`]).
+//! `nails_fence::cmdline::CARRIED`), those the constant holds itself, those
+//! that only this system's own start has a use for ([`OWN`]), and the
+//! security modules every NixOS kernel starts anyway ([`NIXOS_LSM`]).
 
 use nails_sys::decoy;
 use std::io;
@@ -70,6 +71,13 @@ pub const OWN: [&str; 21] = [
 /// that dracut and systemd open or assemble for this system's root.
 pub const OWN_FAMILIES: [&str; 5] = ["rd.luks", "rd.lvm", "rd.md", "rd.dm", "luks"];
 
+/// The security modules NixOS names on every install. The next kernel gets no
+/// `lsm=` and starts the ones of its own list (`CONFIG_LSM`). The kernel's
+/// default for that list holds these three, and NixOS builds them and leaves
+/// the list alone, in 26.05 and in the unstable branch. Which others a kernel
+/// starts is not known here, so any other value is listed.
+pub const NIXOS_LSM: &str = "lsm=landlock,yama,bpf";
+
 /// Whether `word` is one of [`OWN`] or of [`OWN_FAMILIES`].
 fn is_own(word: &str) -> bool {
     let name = word.split_once('=').map_or(word, |(name, _)| name);
@@ -83,7 +91,7 @@ fn is_own(word: &str) -> bool {
 /// its session could miss.
 pub fn dropped_words(cmdline: &str) -> Vec<String> {
     use nails_fence::cmdline::{HIDDEN, is_carried, is_output};
-    let set = |word: &str| HIDDEN.split(' ').any(|own| own == word);
+    let set = |word: &str| word == NIXOS_LSM || HIDDEN.split(' ').any(|own| own == word);
     let dropped = cmdline
         .split_ascii_whitespace()
         .filter(|word| !is_carried(word) && !set(word) && !is_own(word));
