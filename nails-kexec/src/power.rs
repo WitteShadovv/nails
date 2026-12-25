@@ -12,6 +12,8 @@
 //!
 //! A power-off that hangs in the kernel, in a driver for example, restarts
 //! the computer after [`limit::LIMIT`] instead of leaving the session on.
+//! While that limit runs the file [`POWER_OFF_BEGUN`] is there, so the
+//! window does not ask systemd for a second power-off beside it.
 //!
 //! The clear is nails-init's power-off hook's: in a session, where
 //! nails-init keeps the RTC wake alarm the entry found in
@@ -32,6 +34,7 @@
 //! that takes the keys with it: the kernel frees a loaded image's memory as
 //! it is, so an unload wipes nothing.
 
+use nails_api::kexec_session::POWER_OFF_BEGUN;
 use nails_fence::limit::{self, Job, Limited};
 use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
@@ -77,7 +80,10 @@ impl Power for Real {
     }
 
     fn power_off(&self) -> io::Error {
-        match rustix::system::reboot(rustix::system::RebootCommand::PowerOff) {
+        let returned = rustix::system::reboot(rustix::system::RebootCommand::PowerOff);
+        // It returned, so it did not begin.
+        drop(std::fs::remove_file(POWER_OFF_BEGUN));
+        match returned {
             Ok(()) => io::Error::other("the power-off returned"),
             Err(e) => e.into(),
         }
@@ -88,7 +94,10 @@ impl Power for Real {
     }
 
     fn limit(&self) -> Limited {
-        limit::start()
+        let limited = limit::start();
+        // In the tmpfs `/run`. A window that does not see it asks systemd.
+        drop(std::fs::File::create(POWER_OFF_BEGUN));
+        limited
     }
 }
 

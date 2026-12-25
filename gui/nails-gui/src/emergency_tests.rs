@@ -49,6 +49,8 @@ impl FakePowerOff {
             args: vec!["poweroff".into(), "--no-ask-password".into()],
             grace: GRACE,
             limit: Duration::from_secs(5),
+            begun: self.dir.join("begun"),
+            begun_limit: Duration::from_secs(2),
         }
     }
 
@@ -158,6 +160,26 @@ fn the_helper_gets_the_request_and_a_window_still_here_after_the_grace_powers_of
     assert_eq!(next(&heard), Outcome::HelperAsked);
     // The engine's emergency would have ended this window by now.
     assert_eq!(next(&heard), Outcome::PowerOffAsked);
+    assert_eq!(fake.calls(), ["poweroff --no-ask-password"]);
+}
+
+/// The helper's power-off hangs in the kernel: systemd is asked for one only
+/// once the restart it should have ended in is overdue.
+#[test]
+fn a_power_off_that_has_begun_is_left_alone_until_its_limit_is_over() {
+    let fake = FakePowerOff::new("exit 0");
+    let fallback = fake.fallback();
+    let (begun, begun_limit) = (fallback.begun.clone(), fallback.begun_limit);
+    let (emergency, heard) = started(fallback);
+    let (line, helper) = pipe();
+    emergency.open(line);
+    emergency.fire();
+    assert_eq!(read_request(&helper).id, EMERGENCY_ID);
+    std::fs::write(begun, "").unwrap();
+    let start = Instant::now();
+    assert_eq!(next(&heard), Outcome::HelperAsked);
+    assert_eq!(next(&heard), Outcome::PowerOffAsked);
+    assert!(start.elapsed() >= begun_limit, "{:?}", start.elapsed());
     assert_eq!(fake.calls(), ["poweroff --no-ask-password"]);
 }
 
@@ -309,7 +331,9 @@ fn the_systems_power_off_asks_logind_without_a_password_prompt() {
     // runs as the operator.
     assert_eq!(SYSTEMCTL[0], "/run/current-system/sw/bin/systemctl");
     assert_eq!(fallback.grace, HELPER_GRACE);
-    assert_eq!(fallback.limit, POWER_OFF_LIMIT);
+    assert_eq!(fallback.limit, SYSTEMCTL_LIMIT);
+    assert_eq!(fallback.begun, Path::new(POWER_OFF_BEGUN));
+    assert_eq!(fallback.begun_limit, kexec_session::POWER_OFF_BEGUN_WAIT);
     if let Some(program) = &fallback.program {
         assert!(program.ends_with("systemctl") && program.is_absolute());
     }
@@ -367,6 +391,8 @@ fn its_thread_keeps_the_name_of_the_thread_that_starts_it() {
             args: Vec::new(),
             grace: GRACE,
             limit: Duration::from_secs(1),
+            begun: PathBuf::new(),
+            begun_limit: GRACE,
         });
         (before, count())
     })
