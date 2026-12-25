@@ -79,6 +79,7 @@ const CHECKED: &[&str] = &[
     "tools",
     "shutdown-blockers",
     "shutdown-under-way",
+    "logind-silent",
     "fapolicyd",
     "kernel-lockdown-lsm",
     "signals",

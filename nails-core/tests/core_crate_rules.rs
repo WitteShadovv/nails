@@ -492,6 +492,7 @@ const REFUSAL_IDS: &[&str] = &[
     "log-audit",
     "log-journal",
     "log-syslog",
+    "logind-silent",
     "management-log",
     "media-changed",
     "media-empty",

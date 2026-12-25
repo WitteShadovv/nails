@@ -333,42 +333,45 @@ pub(crate) fn judged() -> Result<Vec<Refusal>, Refusal> {
 }
 
 /// What stands in the way of logind's power-off that can be known before it
-/// is asked: a program that blocks a shutdown (`blockers`, `None` when
-/// logind did not answer), a shutdown already under way (`seen`, one look
-/// as the guard looks), or a sleep logind began (`sleep`). logind refuses
-/// the power-off for each, and that refusal would come after the load.
+/// is asked: a program that blocks a shutdown (`blockers`), a shutdown already
+/// under way (`seen`, one look as the guard looks), or a sleep logind began
+/// (`sleep`). logind refuses the power-off for each, and that refusal would
+/// come after the load. A question it did not answer refuses too, with advice
+/// of its own (`logind-silent`).
 pub fn ready_from(
     blockers: Option<Vec<String>>,
     seen: Seen,
     sleep: Option<bool>,
 ) -> Result<(), Refusal> {
-    match blockers {
-        Some(names) if names.is_empty() => {}
+    let silent = || Refusal::new("logind-silent", checks::SILENT);
+    if !blockers.ok_or_else(silent)?.is_empty() {
+        return Err(Refusal::new("shutdown-blockers", "a program blocks a shutdown now"));
+    }
+    match (seen, sleep) {
+        (Seen::Preparing(false), Some(false)) => Ok(()),
+        (Seen::NoAnswer, _) | (Seen::Preparing(false), None) => Err(silent()),
         _ => {
-            return Err(Refusal::new(
-                "shutdown-blockers",
-                "a program blocks a shutdown now, or logind does not answer",
-            ));
+            let text = "a shutdown or a sleep is under way already";
+            Err(Refusal::new("shutdown-under-way", text))
         }
     }
-    if seen != Seen::Preparing(false) || sleep != Some(false) {
-        return Err(Refusal::new(
-            "shutdown-under-way",
-            "a shutdown or a sleep is under way already, or logind does not answer",
-        ));
-    }
-    Ok(())
 }
 
 /// [`ready_from`], asked of logind (`busctl`) and systemd (`systemctl`) now,
-/// with systemd's own state first, as the guard looks.
+/// with systemd's own state first, as the guard looks. A question to logind
+/// is asked [`checks::twice`].
 pub(crate) fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
+    use checks::twice;
     let state = || {
         let args = ["is-system-running"];
         tools::run_output_any_status(systemctl?, &args, tools::TOOL_BUDGET)
     };
-    let seen = guard::look(|| false, state, || logind::preparing_for_shutdown(busctl));
-    ready_from(logind::blockers(busctl), seen, logind::preparing_for_sleep(busctl))
+    let blockers = twice(|| logind::blockers(busctl));
+    if blockers.is_none() {
+        return ready_from(None, Seen::NoAnswer, None);
+    }
+    let seen = guard::look(|| false, state, || twice(|| logind::preparing_for_shutdown(busctl)));
+    ready_from(blockers, seen, twice(|| logind::preparing_for_sleep(busctl)))
 }
 
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
