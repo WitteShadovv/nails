@@ -123,7 +123,8 @@ fn a_refusal_names_the_exact_lines_that_fix_it() {
     .unwrap_err();
     assert!(
         error.ends_with(
-            "sudo install -o root -g root -m 0755 '/mnt/v/nails' '/mnt/v/nails.new' && \
+            "sudo cp --remove-destination '/mnt/v/nails' '/mnt/v/nails.new' && \
+             sudo chown root:root '/mnt/v/nails.new' && sudo chmod 0755 '/mnt/v/nails.new' && \
              sudo mv -f '/mnt/v/nails.new' '/mnt/v/nails'"
         ),
         "{error}"
