@@ -30,21 +30,15 @@
 //! its own, which names the older kernels.
 
 use crate::Refusal;
+use nails_sys::boot_words::iommu_on;
 use std::io;
 use std::path::{Path, PathBuf};
-
-/// What turns the IOMMU on, for the operator.
-const FIX: &str = "add intel_iommu=on to this system's kernel command line (on AMD: \
-                   amd_iommu=force_isolation), because without it a kernel that is off by \
-                   default leaves devices in passthrough even when the firmware turned VT-d \
-                   on; turn on VT-d (on AMD: the IOMMU) in the firmware's settings, and do \
-                   not use iommu=pt or iommu.passthrough=1";
 
 /// The group types that translate every access.
 const TRANSLATED: [&str; 2] = ["DMA", "DMA-FQ"];
 
 fn refused(what: String) -> Refusal {
-    Refusal::new("iommu-off", format!("{what}; {FIX}"))
+    Refusal::new("iommu-off", format!("{what}; {}", iommu_on()))
 }
 
 fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {

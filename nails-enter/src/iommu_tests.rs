@@ -61,8 +61,13 @@ fn no_iommu_unit_refuses_and_says_how_to_turn_it_on() {
     let refusal = check(dir.path(), &disk).expect_err("a refusal");
     assert_eq!(refusal.id, "iommu-off");
     let text = refusal.to_string();
-    for words in ["VT-d", "intel_iommu=on", "iommu=pt", "amd_iommu=force_isolation", "passthrough"]
-    {
+    for words in [
+        "VT-d",
+        "add intel_iommu=on amd_iommu=force_isolation to the kernel command line",
+        "with /etc/kernel/cmdline",
+        "do not use iommu=pt",
+        "passthrough",
+    ] {
         assert!(text.contains(words), "{text}");
     }
     // A kernel without the class at all is the same.
