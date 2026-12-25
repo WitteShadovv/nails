@@ -335,7 +335,8 @@ pub fn take_back(volume: &Volume, refusal: Refusal) -> Refusal {
 
 /// Append `attempted` with `key` to the journal under `root`, and sync it.
 /// A last line a crash cut short is ended first, so the attempt stands on a
-/// line of its own.
+/// line of its own. Only the journal's own directory is closed to others:
+/// the ones above it hold the state of every service of the volume's system.
 pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
     let (dirs, _) = PATH.rsplit_once('/').ok_or_else(|| io::Error::other("no directory"))?;
     let mut made = String::new();
@@ -343,7 +344,8 @@ pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
         made = if made.is_empty() { dir.to_string() } else { format!("{made}/{dir}") };
         let (parent, name) = made.rsplit_once('/').unwrap_or((".", &made));
         let parent = open(root, parent, OFlags::PATH | OFlags::DIRECTORY)?;
-        match rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(0o700)) {
+        let mode = if made == dirs { 0o700 } else { 0o755 };
+        match crate::volume_files::make_dir(parent.as_fd(), name, mode) {
             Ok(()) | Err(rustix::io::Errno::EXIST) => {}
             Err(errno) => return Err(errno.into()),
         }

@@ -43,7 +43,8 @@ impl InRoot {
     /// The directory `rel`, made with mode 0755 (and its parents) where
     /// missing, open for reading.
     pub fn dir(&self, rel: &str) -> io::Result<rustix::fd::OwnedFd> {
-        use rustix::fs::{Mode, OFlags};
+        use rustix::fd::AsFd;
+        use rustix::fs::OFlags;
         let mut done = String::new();
         for part in rel.split('/').filter(|part| !part.is_empty()) {
             let next = if done.is_empty() { part.to_string() } else { format!("{done}/{part}") };
@@ -51,7 +52,7 @@ impl InRoot {
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let parent = self.at(&done, OFlags::PATH | OFlags::DIRECTORY)?;
-                    match rustix::fs::mkdirat(&parent, part, Mode::from_raw_mode(0o755)) {
+                    match crate::volume_files::make_dir(parent.as_fd(), part, 0o755) {
                         Ok(()) => {}
                         // A name there that does not resolve inside the copy:
                         // a link that leads out of it, which is refused.

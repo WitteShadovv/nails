@@ -563,9 +563,12 @@ def session(
         seen = identity(machine.succeed(IDENTITY))
         log(f"{bitmaps.MARK}: init: the session on the network: {seen}")
         failures += identity_wrong(decoy, seen)
+        # The volume's first session: a service that cannot reach its state
+        # folder fails in this one only, before tmpfiles opens the folders.
+        failed = machine.succeed("systemctl --failed --no-legend --plain")
+        failures += failed_units(failed)
         # Unjudged, for whoever reads a failure.
-        state = machine.succeed(
-            "systemctl --failed --no-legend --plain; "
+        state = failed + machine.succeed(
             "stat -c '%a %U %z %n' / /var /var/lib{,/*,/systemd/*} 2>&1 || true; "
             # timesyncd and networkctl were refused these two.
             "namei -l /var/lib/systemd/timesync/clock /var/lib/systemd/network 2>&1 "
@@ -599,6 +602,12 @@ def session(
     canaries = flow._scan(inputs, boot, (token,), work)
     expect = verdict.Expect(flow.DISK, layout.data_area(flow.DISK, inputs.stack))
     return failures, verdict.judge(strict_only(reads), expect, canaries=canaries)
+
+
+def failed_units(listed: str) -> list[str]:
+    """The units ``systemctl --failed`` lists, each a failure."""
+    units = [line.split()[0] for line in listed.splitlines() if line.strip()]
+    return [f"the first session's {unit} failed" for unit in units]
 
 
 def rows(machine: Any, init: Init) -> list[str]:

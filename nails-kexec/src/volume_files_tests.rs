@@ -50,6 +50,26 @@ fn directories_are_made_below_the_top_and_a_link_on_the_way_refuses() {
 }
 
 #[test]
+fn a_directory_has_its_mode_whatever_the_umask_and_an_old_one_keeps_its_own() {
+    let name = nails_core::test_path!(
+        a_directory_has_its_mode_whatever_the_umask_and_an_old_one_keeps_its_own
+    );
+    // In a process of its own: the umask is the whole process's.
+    let _ = nails_core::test_support::Rerun::new(name).run(|| {
+        rustix::process::umask(Mode::from_raw_mode(0o077));
+        let (_dir, root, _, top) = volume();
+        let mode = |path: &str| root.join(path).metadata().unwrap().mode() & 0o7777;
+        std::fs::create_dir(root.join("etc")).unwrap();
+        std::fs::set_permissions(root.join("etc"), std::fs::Permissions::from_mode(0o711)).unwrap();
+        top.dir_with_mode("etc/nails/passwords", 0o700).unwrap();
+        assert_eq!(["etc", "etc/nails", "etc/nails/passwords"].map(mode), [0o711, 0o755, 0o700]);
+        // The clone's copy makes its own the same way.
+        crate::clone::InRoot::open(&root).unwrap().dir("usr/local/sbin").unwrap();
+        assert_eq!(["usr", "usr/local", "usr/local/sbin"].map(mode), [0o755; 3]);
+    });
+}
+
+#[test]
 fn a_file_is_written_whole_with_its_mode_and_replaces_only_its_own_name() {
     let (_dir, root, outside, top) = volume();
     top.write("usr/local/sbin", "p", b"one", 0o755).unwrap();

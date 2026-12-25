@@ -128,6 +128,43 @@ fn a_torn_last_line_does_not_swallow_the_next_attempt() {
     assert!(text.ends_with(&format!("wi\n{}", attempted("6.19.0"))), "{text}");
 }
 
+/// The mode of `path` below `dir`.
+fn mode(dir: &tempfile::TempDir, path: &str) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(dir.path().join(path)).unwrap().permissions().mode() & 0o7777
+}
+
+#[test]
+fn only_the_journals_own_directory_is_closed_to_others() {
+    let name = nails_core::test_path!(only_the_journals_own_directory_is_closed_to_others);
+    // In a process of its own: the umask is the whole process's.
+    let _ = nails_core::test_support::Rerun::new(name).run(|| {
+        for umask in [0o022, 0o077, 0] {
+            rustix::process::umask(Mode::from_raw_mode(umask));
+            // A fresh volume, where a service that is not root's must reach its
+            // state below /var/lib in the very first session.
+            let dir = tempfile::tempdir().unwrap();
+            attempt(root(&dir).as_fd(), &key("6.18.2")).unwrap();
+            let modes = ["var", "var/lib", "var/lib/entry"].map(|path| mode(&dir, path));
+            assert_eq!(modes, [0o755, 0o755, 0o700], "umask {umask:03o}");
+        }
+    });
+}
+
+#[test]
+fn a_directory_that_was_there_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("var/lib/entry")).unwrap();
+    for (path, own) in [("var", 0o711), ("var/lib", 0o750), ("var/lib/entry", 0o711)] {
+        let own = std::fs::Permissions::from_mode(own);
+        std::fs::set_permissions(dir.path().join(path), own).unwrap();
+    }
+    attempt(root(&dir).as_fd(), &key("6.18.2")).unwrap();
+    let modes = ["var", "var/lib", "var/lib/entry"].map(|path| mode(&dir, path));
+    assert_eq!(modes, [0o711, 0o750, 0o711]);
+}
+
 #[test]
 fn links_on_the_volume_never_lead_out_of_it() {
     let outside = tempfile::tempdir().unwrap();
