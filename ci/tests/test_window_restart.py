@@ -194,6 +194,35 @@ class SessionEndTest(unittest.TestCase):
         )
         self.assertEqual(set(moved), {(640, 400)})
 
+    def test_a_refusal_fails_with_the_id_and_text_of_every_row(self) -> None:
+        said = {
+            "activate": "Reads the volume.\nrefused: a program uses it (volume-busy)\n",
+            "--scope --quiet /mnt": "ready    unit: a scope\n",
+            "check": "ready    unit: ok\nrefused  volume-busy: a program uses it\n",
+        }
+        machine = mock.Mock()
+        machine.execute = lambda command, timeout=0: (
+            0,
+            next((text for part, text in said.items() if part in command), ""),
+        )
+        trace = mock.Mock(machine=machine)
+        trace.operator = lambda command: f"operator: {command}"
+        restart = window_restart.Restart(trace, "gui", "hold", "/dev/volume", "shot")
+        page = [[("Refused", 416, 255, 80, 20)]]
+        with (
+            mock.patch.object(restart, "screen", return_value=page),
+            mock.patch.object(restart, "scroll"),
+            self.assertRaises(AssertionError) as failed,
+        ):
+            restart.wait_for("Shut Down and Enter", fail=window_restart.REFUSED)
+        text = str(failed.exception)
+        for row in (
+            "activate: refused: a program uses it (volume-busy)",
+            "check: refused  volume-busy: a program uses it",
+            "check outside the desktop: refuses nothing",
+        ):
+            self.assertIn(row, text)
+
     def test_the_check_asks_as_the_operator_and_fails_at_a_refusal(self) -> None:
         asked: list[str] = []
         said = "ready    unit: a scope\n"

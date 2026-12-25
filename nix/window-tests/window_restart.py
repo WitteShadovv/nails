@@ -43,6 +43,11 @@ HOLDER = "window-restart-holder"
 SCROLLS = 6
 #: What a page says when something failed.
 ERRORS = r"(?i)could not|\berror\b|\bfailed\b|\brefused\b"
+#: What the page says when the entry refuses before its question.
+REFUSED = r"(?i)\brefused\b"
+#: A row of the engine that refuses: `check`'s begins with the word, and
+#: `activate`'s ends with the refusal's id.
+REFUSAL = re.compile(r"^refused\b|\([a-z][a-z-]*\)$")
 #: Where the window's entry waits while hold.c stands in for it.
 KEPT_ENTRY = "/session.kept"
 #: The name of the record of writes on each drive.
@@ -148,9 +153,10 @@ class Restart:
             failed = bool(fail) and re.search(fail, text) is not None
             if failed or time.monotonic() > deadline:
                 self.machine.screenshot(f"{self.shot}-lost")
+                why = f"\n{self.refusals()}\n" if failed and fail == REFUSED else ""
                 self.state()
                 raise AssertionError(
-                    f"the screen never read {label!r}; it reads:\n{text}"
+                    f"the screen never read {label!r}; {why}it reads:\n{text}"
                 )
             self.scroll()
 
@@ -185,6 +191,30 @@ class Restart:
         line = f"systemd-run --user --scope --quiet --collect {command}"
         return str(self.trace.operator(line))
 
+    def refusals(self) -> str:
+        """Every row that refuses the entry now, by its id and text. The page
+        shows them further down than the window is high, so the engine is asked:
+        as the window's helper runs it, in the operator's scope under sudo, and
+        as root outside the desktop. What only the first names comes from the
+        desktop's session."""
+        found: list[str] = []
+        for who, command in (
+            (
+                "activate",
+                self.in_a_terminal(f"sudo {ENGINE} activate < /dev/null 2>&1"),
+            ),
+            ("check", self.in_a_terminal(f"sudo {ENGINE} check 2>&1")),
+            (
+                "check outside the desktop",
+                f"systemd-run --scope --quiet {ENGINE} check 2>&1",
+            ),
+        ):
+            _, said = self.machine.execute(command, timeout=300)
+            print(f"{who}, with the window open:\n{said}")
+            rows = [line for line in said.splitlines() if REFUSAL.search(line.strip())]
+            found += [f"{who}: {row}" for row in rows or ["refuses nothing"]]
+        return "\n".join(found)
+
     def check(self, when: str) -> None:
         """The readiness report, which refuses nothing. It is asked where the
         window's entry runs: in the operator's scope, under sudo."""
@@ -197,16 +227,13 @@ class Restart:
         assert not re.search(r"(?m)^refused\b", said), f"the decoy is refused, {when}"
 
     def state(self) -> None:
-        """What a failure needs to be explained: the whole page, and what
-        ``activate`` says to a terminal that gives no answer."""
+        """What a failure needs to be explained, with the whole page."""
         for _ in range(SCROLLS):
             self.scroll()
             print(f"further on the page:\n{self.text()}")
-        entry = self.in_a_terminal(f"sudo {ENGINE} activate < /dev/null 2>&1")
         _, said = self.machine.execute(
-            f"{entry}; findmnt {MNT}; dmsetup ls; ps -eo pid,ppid,user,comm,cgroup; "
-            "journalctl -b --no-pager -n 40",
-            timeout=300,
+            f"findmnt {MNT}; dmsetup ls; ps -eo pid,ppid,user,comm,cgroup; "
+            "journalctl -b --no-pager -n 40"
         )
         print(said)
 
@@ -276,7 +303,7 @@ class Restart:
     def answer(self) -> None:
         """Enter by Restart, up to the question."""
         self.click("Enter", beside="Check", seconds=180)
-        self.wait_for("Shut Down and Enter", seconds=300, fail=r"(?i)\brefused\b")
+        self.wait_for("Shut Down and Enter", seconds=300, fail=REFUSED)
         self.machine.screenshot(f"{self.shot}-question")
 
     def refused_late(self) -> None:
