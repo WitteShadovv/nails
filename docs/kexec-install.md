@@ -65,13 +65,13 @@ These are the firmware settings and the hardware `activate` needs. The identifie
 parentheses is what it prints when one is missing.
 
 - **IOMMU on** (`iommu-off`). Turn on VT-d (Intel) or the IOMMU (AMD) in the
-  firmware, and add `intel_iommu=on` (Intel) or `amd_iommu=force_isolation`
-  (AMD) to the decoy's kernel command line. Do not use `iommu=pt` or
-  `iommu.passthrough=1`. Each distribution's section shows where the word
-  goes. A computer with AMD graphics also needs a kernel older than Linux 7.4 in the
-  decoy and in the volume, such as the long-term 6.18 or 6.12. From 7.4 on the kernel
-  leaves those graphics out of the IOMMU whatever the word says
-  ([why](kexec-preview.md#how-the-entry-ends)).
+  firmware, and add `intel_iommu=on` and `amd_iommu=force_isolation` to the decoy's
+  kernel command line. Each word acts only on its own vendor's processors, so both can
+  stand there. Do not use `iommu=pt` or `iommu.passthrough=1`. Each distribution's
+  section shows where the words go. A computer with AMD graphics also needs a kernel
+  older than Linux 7.4 in the decoy and in the volume, such as the long-term 6.18 or
+  6.12. From 7.4 on the kernel leaves those graphics out of the IOMMU whatever the word
+  says ([why](kexec-preview.md#how-the-entry-ends)).
 - **ACPI ERST off** (`crash-collector`). Servers and some desktops have this table, and
   `ls /sys/firmware/acpi/tables/ERST` finds it. The kernel writes the record of a fatal
   machine check into it, so add `erst_disable` to the decoy's kernel command line. Each
@@ -287,14 +287,13 @@ unlock the volume. Change them, restart and unlock only after that.
 
 ### The decoy
 
-Add this to the decoy's configuration, rebuild and restart (use
-`amd_iommu=force_isolation` on AMD):
+Add this to the decoy's configuration, rebuild and restart:
 
 ```nix
 { lib, ... }:
 {
   # erst_disable: only needed with an ERST table, harmless without one
-  boot.kernelParams = [ "intel_iommu=on" "erst_disable" ];
+  boot.kernelParams = [ "intel_iommu=on" "amd_iommu=force_isolation" "erst_disable" ];
   services.journald.storage = "volatile";
   systemd.coredump.settings.Coredump = { Storage = "none"; ProcessSizeMax = 0; };
   swapDevices = lib.mkForce [ ];
@@ -415,13 +414,12 @@ Volume's System" runs the same `init`.
 
 ## Debian 13
 
-This is for a default install from Debian's installer. You can paste it as one block. On
-an AMD processor write `amd_iommu=force_isolation` in place of `intel_iommu=on` first.
+This is for a default install from Debian's installer. You can paste it as one block.
 
 ```bash
 sudo apt install -y cryptsetup python3-gi
 sudo mkdir -p /etc/default/grub.d
-echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX intel_iommu=on"' |
+echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX intel_iommu=on amd_iommu=force_isolation"' |
   sudo tee /etc/default/grub.d/50-iommu.cfg
 echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX erst_disable"' |
   sudo tee /etc/default/grub.d/50-erst.cfg
@@ -564,10 +562,9 @@ SELinux configuration it cannot read for certain (`selinux`).
 
 ```bash
 sudo pacman -S --needed cryptsetup
-# IOMMU with GRUB (AMD: amd_iommu=force_isolation). With another boot loader,
-# add the word to its kernel options (systemd-boot: the options line of the
-# entry in loader/entries).
-sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on /' /etc/default/grub
+# IOMMU with GRUB. With another boot loader, add both words to its kernel
+# options (systemd-boot: the options line of the entry in loader/entries).
+sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on amd_iommu=force_isolation /' /etc/default/grub
 # ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
 sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&erst_disable /' /etc/default/grub
 sudo grub-mkconfig -o /boot/grub/grub.cfg
