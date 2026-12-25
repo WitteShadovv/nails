@@ -398,37 +398,44 @@ Volume's System" runs the same `init`.
 
 ## Debian 13
 
+This is for a default install from Debian's installer. You can paste it as one block. On
+an AMD processor write `amd_iommu=force_isolation` in place of `intel_iommu=on` first.
+
 ```bash
-sudo apt install cryptsetup python3-gi
-# IOMMU (AMD: amd_iommu=force_isolation)
+sudo apt install -y cryptsetup python3-gi
 sudo mkdir -p /etc/default/grub.d
 echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX intel_iommu=on"' |
   sudo tee /etc/default/grub.d/50-iommu.cfg
-# ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
 echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX erst_disable"' |
   sudo tee /etc/default/grub.d/50-erst.cfg
 sudo update-grub
-# journal in RAM
 sudo mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nStorage=volatile\n' |
   sudo tee /etc/systemd/journald.conf.d/50-volatile.conf
 sudo systemctl restart systemd-journald
-# core dumps, where systemd-coredump is installed
+sudo rm -rf /var/log/journal
 sudo mkdir -p /etc/systemd/coredump.conf.d
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
   sudo tee /etc/systemd/coredump.conf.d/50-discard.conf
-# no swap on a disk: also remove its line from /etc/fstab
 sudo swapoff -a
-# no resume device, where /etc/initramfs-tools exists
+sudo systemctl mask swap.target
 echo RESUME=none | sudo tee /etc/initramfs-tools/conf.d/resume
 sudo update-initramfs -u -k all
 ```
 
+What it does:
+
+- It turns the IOMMU on and the ACPI ERST crash store off. A computer without ERST
+  ignores that word.
+- It moves the journal into RAM, deletes the old one and turns core dumps off.
+- It turns off the swap and the resume device for hibernation that the installer sets up.
+  The swap partition or volume stays where it is.
+
 python3-gi keeps unattended-upgrades' shutdown helper from writing two lines to its log
 each time it starts.
 
-Then turn off what your install has. The table in
-[kexec-refusals.md](kexec-refusals.md#debian-13) lists each case. Use the distribution's
+If you added a syslog daemon, auditd, plocate or a crash reporter, turn those off too. The
+table in [kexec-refusals.md](kexec-refusals.md#debian-13) lists each case. Use the distribution's
 generic kernel, because cloud kernels build the NVMe driver in (`kernel-storage`).
 Restart and [open the volume](#opening-the-volume-on-the-decoy). Then run:
 
@@ -451,8 +458,10 @@ sudo systemctl disable --now apport.service          # crash reporter
 sudo systemctl mask apport-coredump-hook@.service    # where systemd-coredump is installed
 sudo systemctl disable --now kdump-tools             # where installed; armed by default from 24.10
 sudo apt purge plocate                               # where installed
-sudo swapoff -a                                      # and remove /swap.img from /etc/fstab
 ```
+
+The Debian block turns off Ubuntu's swap file `/swap.img` too. Leave out its last two lines
+if there is no `/etc/initramfs-tools`.
 
 Ubuntu 24.04 with its 6.8 kernel keeps `pci_stub` in `linux-modules-extra`, and the entry
 needs it. Install the package for the running kernel before the clone, so the copy has it
@@ -551,7 +560,7 @@ printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' |
 sudo systemctl restart systemd-journald
 ```
 
-Turn off any swap on a disk with `sudo swapoff -a` and remove its line from `/etc/fstab`.
+Turn off any swap on a disk with `sudo swapoff -a` and `sudo systemctl mask swap.target`.
 Turn off any syslog daemon, auditd or plocate you added
 ([kexec-refusals.md](kexec-refusals.md#arch)). Restart and
 [open the volume](#opening-the-volume-on-the-decoy). Do not upgrade the kernel between the
