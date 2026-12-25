@@ -57,7 +57,7 @@ pub(crate) struct Engine<'a> {
     config: Option<PathBuf>,
     pending: Option<Pending>,
     /// The helper's end of the window's pipe, watched for a hangup while an
-    /// activation runs. `None` where no pipe is watched (the unit tests).
+    /// activation or a scan runs. `None` where no pipe is watched (the unit tests).
     pub(super) pipe: Option<OwnedFd>,
     /// What a hidden session that `nails` entered needs of the system.
     pub(super) session: std::sync::Arc<dyn kexec_session::Seam>,
@@ -77,7 +77,7 @@ impl<'a> Engine<'a> {
     }
 
     /// The engine, watching `pipe` (the helper's end of the window's pipe) for
-    /// a hangup while an activation runs.
+    /// a hangup while an activation or a scan runs.
     pub(crate) fn watching(mut self, pipe: OwnedFd) -> Self {
         self.pipe = Some(pipe);
         self
@@ -91,6 +91,20 @@ impl<'a> Engine<'a> {
 
     pub(super) fn config(&self) -> Option<&Path> {
         self.config.as_deref()
+    }
+
+    /// End the helper as soon as the window is gone, for as long as the
+    /// returned watch lives. A scan holds a copy of every mount, so the volume
+    /// and a stick stay in use until it ends, and it changes nothing. In a
+    /// hidden session there is no such watch: the helper still has to run an
+    /// Emergency the window sent before it went.
+    fn end_with_the_window(&self) -> Option<super::hangup::HangupWatch> {
+        if self.session.in_session() {
+            return None;
+        }
+        super::hangup::HangupWatch::start_with(self.pipe.as_ref()?, || {
+            crate::cli::chokepoint::exit_process(ExitStatus::Ok.code())
+        })
     }
 
     /// Keep `planned` behind a fresh token and answer the plan of `command`
@@ -138,7 +152,10 @@ impl Dispatch for Engine<'_> {
             // helper's power-off after it. Refused anywhere else: no other
             // hidden session exists.
             Op::Emergency(_) => kexec_session::emergency(self.session.as_ref(), &mut events),
-            Op::Verify(args) => maintain::verify(self.env, &args, self.config()),
+            Op::Verify(args) => {
+                let _watch = self.end_with_the_window();
+                maintain::verify(self.env, &args, self.config())
+            }
             Op::ConfigEditPlan(args) => self.config_edit_plan(&args),
             Op::ConfigEditApply(_) => match planned {
                 Some(Planned::ConfigEdit(plan)) => config_edit_apply(&plan),
