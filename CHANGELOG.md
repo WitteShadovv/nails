@@ -34,6 +34,8 @@ of this changelog for that version becomes the release notes word for word, and
   umlaut or an ampersand.
 - `init --clone` says so when the copy gets no colour marker. Only KDE Plasma and a GNOME with the
   `dconf` program get one.
+- `init` refuses a volume that is mounted read-only before it asks for a password or copies anything
+  and names the command that makes it writable.
 
 ## [0.4.0-rc.1]
 

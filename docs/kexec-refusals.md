@@ -248,7 +248,7 @@ or `update`. Those never stop an entry.
 | `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space or use a larger volume. |
 | `init-unfinished` | `<mount>/nails` is not the link that `init` makes at its end. The set-up was stopped, or the program there was replaced since. | On NixOS run `init` again. If `init --clone` was stopped, make a new file system and run it again. For a copy you entered before, put the programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. Emptying the volume erases its files. |
 | `init-version` | `nails-init` beside the program is of another version. | Copy both programs from one build. |
-| `init-write` | Set up could not write to the volume, a link on the way leads out of it, or another `init` is at work on it. | Mount the volume read-write. Use a volume you prepared yourself. If another `init` runs, wait until it ends. |
+| `init-write` | The volume is mounted read-only, set up could not write to it, a link on the way leads out of it, or another `init` is at work on it. | Mount the volume read-write. Use a volume you prepared yourself. If another `init` runs, wait until it ends. |
 | `selinux` | The SELinux configuration cannot be read for certain, `setfiles` is missing, or labelling the copy failed. | Keep `/etc/selinux/config` in the form Fedora writes. Install `policycoreutils` for `setfiles`. |
 
 ### How the program runs
