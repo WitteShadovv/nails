@@ -67,9 +67,11 @@ fn a_desktop_without_a_trace_test_does_not_open_on_the_decoy() {
     assert_eq!(
         refused.body.message,
         "The window does not open on this desktop yet (GNOME in a wayland session on debian \
-         12). On the decoy it opens on GNOME in a wayland session on debian 13, KDE in a \
-         wayland session on fedora 44, GNOME in a wayland session on nixos 26.11, KDE in a \
-         wayland session on nixos 26.11. You can do everything in the terminal instead.\n\
+         12). On the decoy it opens on GNOME in a wayland session on debian 13, GNOME in a \
+         wayland session on fedora 44, KDE in a wayland session on fedora 44, GNOME in a \
+         wayland session on nixos 26.11, KDE in a wayland session on nixos 26.11, \
+         ubuntu:GNOME in a wayland session on ubuntu 26.04. You can do everything in the \
+         terminal instead.\n\
          Use: sudo /mnt/nails activate"
     );
 }

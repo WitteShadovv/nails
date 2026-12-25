@@ -2,7 +2,7 @@
 
 NAILS has a window for people who don't want to type every command. It is in the `gui/`
 folder of the 0.4.0 archive, and `nails gui` opens it. It opens in a hidden
-session and on [four tested desktops](#on-the-decoy) of the decoy. Automated tests click
+session and on [six tested desktops](#on-the-decoy) of the decoy. Automated tests click
 Enter by Restart on a NixOS desktop with GNOME, arrive in the hidden system and open the
 window there. One ends the session from it and one presses Emergency.
 
@@ -130,7 +130,9 @@ The window opens on the decoy only when all of these hold:
   | Desktop | Distribution |
   | --- | --- |
   | GNOME | Debian 13 |
+  | GNOME | Fedora 44 |
   | GNOME | NixOS 26.11 |
+  | GNOME, Ubuntu's own session | Ubuntu 26.04 |
   | KDE Plasma | Fedora 44 |
   | KDE Plasma | NixOS 26.11 |
 
@@ -185,15 +187,23 @@ The task bar can also change Plasma's own cache when the window opens
 
 ### The trace test
 
-The trace test looks for what the window leaves on the decoy. It runs on a
-default installation of each desktop: Debian's GNOME task, Fedora's KDE edition,
-and NixOS with the desktop's module and what the installer adds. It opens the
-window, types into it and closes it. Before and after, it does the same with an
-ordinary command and an ordinary window. Every file read or changed, every
-journal line and every bus call that only the window causes has to be explained.
-At the end the test logs out with the window open. On Plasma it also compares the
-window with a real Konsole. The window may date no file that Konsole leaves
-alone.
+The trace test looks for what the window leaves on the decoy. It runs on what
+each of these installs by default:
+
+- Debian's GNOME task
+- Fedora's Workstation and KDE editions
+- Ubuntu Desktop with the installer's default selection and its snaps
+- NixOS with the desktop's module and what the installer adds
+
+The test opens the window, types into it and closes it. Before and after, it does
+the same with an ordinary command and an ordinary window. Every file read or
+changed, every journal line and every bus call that only the window causes has to
+be explained. At the end the test logs out with the window open. On Plasma it also
+compares the window with a real Konsole. The window may date no file that Konsole
+leaves alone.
+
+The test also crashes the window. On Ubuntu it does so with the crash reporter
+apport on, as Ubuntu ships it.
 
 These things are outside the test:
 
@@ -203,8 +213,12 @@ These things are outside the test:
   monitoring agent. They record the window as `session` and its helper as
   `nails`, some with its path, as they would any `nails` command. Turn them off
   before you open the window.
-- **Timers and cron jobs.** They are off while the test runs. On your desktop one
-  can run while the window is open.
+- **Programs that run only when you open them**, such as LibreOffice on Debian
+  and Fedora. The test leaves them out.
+- **Later updates.** The test uses fixed versions of all packages. On Fedora they
+  are those of the release day. On Debian and Ubuntu they are from December 2026.
+- **Timers, cron jobs and snap updates.** They are off while the test runs. On your
+  desktop one can run while the window is open.
 - **The other pages.** The test stays on the page the window opens with. What an
   action leaves is what its command leaves, and the entry has tests of its own.
 - **The clipboard.** That the window has none on the decoy is held by unit tests.

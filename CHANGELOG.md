@@ -93,8 +93,9 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
 - In Tor mode (NixOS), the desktop user may reach the network past the packet filter through
   NetworkManager.
 - `init --clone` refuses when something else is at `<volume>/nails` (`init-link-taken`).
-- On the decoy the window opens only with GNOME on Debian 13 and NixOS 26.11 and with KDE
-  Plasma on Fedora 44 and NixOS 26.11. Everywhere else `activate` in a terminal does the same.
+- On the decoy the window opens only with GNOME on Debian 13, Fedora 44, NixOS 26.11 and
+  Ubuntu 26.04 and with KDE Plasma on Fedora 44 and NixOS 26.11. Everywhere else `activate` in a
+  terminal does the same.
 - The other open findings of the last review are listed in the
   [threat model](docs/threat-model.md#open-findings).
 
@@ -141,7 +142,7 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
   that `init`, `check` and `activate` need.
 - The release carries the window, in the archive's `gui/` folder, with every library it loads
   ([docs/gui.md](docs/gui.md#installing-the-window)). Root must own it and every folder above it.
-- `sudo nails gui` opens the window on the decoy too, on four desktops. A test compares what it
+- `sudo nails gui` opens the window on the decoy too, on six desktops. A test compares what it
   leaves there with an ordinary window. [docs/gui.md](docs/gui.md#on-the-decoy) says what stays on
   Plasma.
 - `config set` and `config unset` change `nails.toml` without an editor, keeping its comments.
