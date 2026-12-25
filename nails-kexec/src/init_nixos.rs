@@ -495,6 +495,13 @@ pub fn write_wrapper(
 /// The link at the volume's top that runs this program: `<volume>/nails`.
 pub const LINK: &str = "nails";
 
+/// The line that runs `check` from the volume mounted at `root`: what comes
+/// after a set-up.
+pub(crate) fn check_line(root: &Path) -> String {
+    use nails_core::next_step::{NextStep, sudo_line_with};
+    sudo_line_with(&root.join(LINK), NextStep::Check)
+}
+
 /// This program's file name in [`SBIN`].
 pub const PROGRAM: &str = "nails";
 
@@ -1046,7 +1053,7 @@ fn init_on(
     }
     install(&volume, origin, &init, &top)?;
     say("Done.");
-    say("Next: run `check` from the volume.");
+    say(&format!("Next: run {}", check_line(root)));
     Ok(())
 }
 

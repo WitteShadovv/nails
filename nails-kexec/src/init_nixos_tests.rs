@@ -779,6 +779,24 @@ fn init_hardens_first_and_refuses_when_it_cannot() {
     assert!(System::real().path == std::env::var_os("PATH"));
 }
 
+/// Nothing on the decoy knows where the program is, so the last line of a
+/// set-up names all of the command.
+#[test]
+fn a_set_up_ends_with_the_whole_check_command() {
+    assert_eq!(check_line(Path::new("/mnt/data")), "sudo /mnt/data/nails check");
+    let labelled = check_line(Path::new("/run/media/a/My Disk"));
+    assert_eq!(labelled, "sudo '/run/media/a/My Disk/nails' check");
+    for (source, last) in [
+        (include_str!("init_nixos.rs"), "say(&format!(\"Next: run {}\", check_line(root)));"),
+        (
+            include_str!("clone.rs"),
+            "say(&format!(\"next: run {}\", crate::init_nixos::check_line(&root)));",
+        ),
+    ] {
+        assert!(source.contains(last), "{last}");
+    }
+}
+
 #[test]
 fn the_real_system_reads_the_running_one() {
     let real = System::real();
