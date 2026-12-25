@@ -104,6 +104,8 @@ HIDDEN_KEXEC = "sudo /nails"
 CHORD = "qmp: send-key ctrl-alt-backspace, twice"
 #: The end row whose power-off is the tripwire's.
 TRIPWIRE_END = "end-tripwire"
+#: The end row of a lid that logind powers off for too.
+LID_LOGIND_END = "end-lid-logind"
 #: The guest's lid switch (hidden-system.nix): SIGUSR1 closes it, SIGUSR2
 #: opens it; it starts closed and writes its process id here.
 LID_SWITCH = "kexec-lid"
@@ -661,6 +663,11 @@ ATTACKS: tuple[Attack, ...] = (
         f"kill -USR1 $(cat {LID_PID})",
         "a lid's close powers off at once, with the desktop's lid lock held",
     ),
+    _end(
+        LID_LOGIND_END,
+        f"kill -USR1 $(cat {LID_PID})",
+        "a lid's close with no lid lock held: logind powers off beside the listener",
+    ),
     # The listener's own end: a plain kill and a stop are no failure for
     # systemd, and must power off all the same (SuccessAction).
     _end(
@@ -684,8 +691,12 @@ ATTACKS: tuple[Attack, ...] = (
 
 
 #: The end rows whose program powers off by itself, with no systemd-shutdown
-#: before it. The listener's own end is no such row: systemd answers it.
-DIRECT = frozenset({"end-emergency", "end-chord", "end-lid", TRIPWIRE_END})
+#: before it. The listener's own end is no such row: systemd answers it. With
+#: :data:`LID_LOGIND_END` one runs beside it, and a power-off that hangs may hold
+#: it up before its first line.
+DIRECT = frozenset(
+    {"end-emergency", "end-chord", "end-lid", LID_LOGIND_END, TRIPWIRE_END}
+)
 
 
 def by_name(name: str) -> Attack:

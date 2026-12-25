@@ -28,6 +28,8 @@ TWO = (
     "op 23\n"
     "[    2.035958] reboot: Power down"
 )
+#: systemd-shutdown's line once every process has had its SIGTERM.
+KILLED = "[   50.0] shutdown[1]: Sending SIGKILL to remaining processes...\n"
 
 
 class Machine:
@@ -274,12 +276,13 @@ class StopTest(NoSleep):
         self.assertEqual(wrong("e24", reset, took=29.0), 1)
         self.assertEqual([wrong("e26", alarm + reset), wrong("e26", reset)], [0, 1])
         self.assertEqual(wrong("e26", alarm.replace("2", "5") + reset), 1)
+        logind = "[   29.0] systemd-logind[483]: System is powering down.\n"
+        self.assertEqual([wrong("e27", logind + reset), wrong("e27", reset)], [0, 1])
         # A passing cell keeps its time and the lines of the end.
-        killed = "[   29.0] systemd-shutdown[1]: Sending SIGKILL to processes\n"
         with mock.patch.object(Machine, "log") as log:
-            wrong("e24", "[   20.0] another line\n" + killed + reset)
+            wrong("e24", "[   20.0] another line\n" + KILLED + reset)
         start = "kexec oracle: kexec-fence-e24: "
-        said = ["the restart came 31.0 s after the end", killed.strip(), reset.strip()]
+        said = ["the restart came 31.0 s after the end", KILLED.strip(), reset.strip()]
         self.assertEqual([c.args[0] for c in log.mock_calls], [start + s for s in said])
 
     def test_every_end_of_a_session_looks_for_an_alarm(self) -> None:
@@ -290,15 +293,14 @@ class StopTest(NoSleep):
 
         ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}
         self.assertLess(attacks.DIRECT, ends)
-        ended = "[   50.0] shutdown[1]: Sending SIGKILL to remaining processes...\n"
         # A driver that hangs ends otherwise (the test above).
         rows = {c.end_row for c in LANE.cells.values() if not c.stuck_driver}
         for row in sorted(ends & rows):
             with self.subTest(row=row):
-                self.assertEqual(end(row, ended + OFF), [])
+                self.assertEqual(end(row, KILLED + OFF), [])
                 self.assertEqual(len(end(row, OFF)), row not in attacks.DIRECT)
                 self.assertEqual(
-                    end(row, "nails-init: tripwire 5\n" + ended + OFF),
+                    end(row, "nails-init: tripwire 5\n" + KILLED + OFF),
                     ["tripwire: alarms ['5'] in a session with no breach"],
                 )
 
