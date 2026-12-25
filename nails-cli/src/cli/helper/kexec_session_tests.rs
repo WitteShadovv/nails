@@ -7,7 +7,7 @@ use crate::cli::helper::session::FrameWriter;
 use std::sync::Mutex;
 
 /// A system that records what the session's operations ask of it.
-struct Fake {
+pub(crate) struct Fake {
     session: bool,
     /// The code each verb ends with, by its first argument; a verb not
     /// named cannot be started.
@@ -17,7 +17,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new(session: bool, codes: &[(&'static str, Option<i32>)]) -> Arc<Self> {
+    pub(crate) fn new(session: bool, codes: &[(&'static str, Option<i32>)]) -> Arc<Self> {
         Arc::new(Self {
             session,
             codes: codes.to_vec(),

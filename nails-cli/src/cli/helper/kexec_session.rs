@@ -251,4 +251,4 @@ pub(crate) fn emergency(seam: &dyn Seam, events: &mut EventOut) -> Answer {
 
 #[cfg(test)]
 #[path = "kexec_session_tests.rs"]
-mod tests;
+pub(crate) mod tests;

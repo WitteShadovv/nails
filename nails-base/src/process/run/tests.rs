@@ -507,6 +507,46 @@ fn deadline_kills_the_whole_process_group() {
     );
 }
 
+/// A nails that is killed in the middle of a command cannot end the child
+/// itself, so the kernel does.
+#[test]
+fn a_child_that_ends_with_nails_does_not_outlive_it() {
+    const CHILD: &str = "NAILS_BASE_ENDS_WITH_NAILS_CHILD";
+    const NAME: &str = "process::run::tests::a_child_that_ends_with_nails_does_not_outlive_it";
+    if let Some(pid_file) = std::env::var_os(CHILD) {
+        let script = "echo $$ > \"$0.new\"; mv \"$0.new\" \"$0\"; exec sleep 60";
+        let command = ProcessCommand::tool("sh")
+            .args(["-c", script])
+            .arg(pid_file)
+            .deadline(Duration::from_secs(60))
+            .end_with_nails()
+            .allow_in_test_runtime();
+        let _ = RealProcessRunner.run(&command);
+        return;
+    }
+    let temp_dir = tempfile::tempdir().unwrap();
+    let pid_file = temp_dir.path().join("sleep.pid");
+    let mut nails = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME, "--test-threads=1"])
+        .env(CHILD, &pid_file)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut pid = None;
+    while pid.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        pid = fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .filter(|pid| sleep_pid_state(*pid).is_some());
+    }
+    nails.kill().unwrap();
+    nails.wait().unwrap();
+    let pid = pid.expect("the child did not start");
+    assert!(sleep_pid_is_gone(pid), "{pid} outlived nails");
+}
+
 #[test]
 fn deadline_returns_output_when_the_command_finishes_in_time() {
     let command = ProcessCommand::tool("sh")
