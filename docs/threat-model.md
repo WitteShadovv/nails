@@ -18,6 +18,7 @@ Known problems are under [Open findings](#open-findings), and
 [The write fence](#the-write-fence) ·
 [How a session ends](#how-a-session-ends) ·
 [Residual channels](#residual-channels) · [Open findings](#open-findings) ·
+[What is proven](#what-is-proven) ·
 [Where the evidence ends](#where-the-evidence-ends)
 
 ## How a session runs
@@ -394,6 +395,32 @@ means that a fix is a pull request, not that it is in the code.
 | Severity | Finding | State |
 |---|---|---|
 | Low | On x86 the entry disarms a wake alarm the decoy had set (found by reading the code). | open |
+
+## What is proven
+
+Nobody can prove that a whole computer leaves no trace. Some decisions of NAILS are small
+enough to prove, and [Kani](https://model-checking.github.io/kani/) does that once a week:
+
+- **The rules of the write fence.** They open the volume's mapping, loop devices, zram and
+  what you opened with `nails unfence`. They deny every other block device and the character
+  devices of their list, whatever numbers the kernel gave them. This is proven for up to
+  three opened devices and for every driver of the list.
+- **The program made from these rules.** The kernel runs it at every open. For three typical
+  sessions it is proven to answer as the rules do. For other sessions, tests compare the two
+  with random rules and with the device lists of real kernels.
+- **The tripwire's count.** While the volume is idle, a single sector that its disk counts as
+  written past the mapping is an alarm at the next reading.
+- **The place of the volume.** The range that NAILS maps lies inside the volume's partition,
+  or inside the disk if the disk has no partitions.
+
+The start-up is tested with one fault at a time. Each call to the kernel fails once. Each file
+it finds is missing, empty and broken once. Each file it makes finds its place taken once. The
+computer then powers off, or the session starts with the same protection as without the
+fault. This test starts one kind of volume, a partition with one layer of encryption.
+
+The proofs take Linux at its word. They assume that it asks the device program at every open
+and that its counters count. The VM tests check that on real kernels. Drives and firmware
+keep records that no proof about NAILS reaches ([Residual channels](#residual-channels)).
 
 ## Where the evidence ends
 

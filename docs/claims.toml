@@ -258,6 +258,53 @@ kind = "rust-test"
 proof = ["nails-kexec/src/firmware_tests.rs::a_management_controller_refuses_unless_this_computers_is_accepted", "nails-kexec/src/settings_tests.rs::a_controllers_line_names_its_computer_in_any_case"]
 
 [[claim]]
+id = "tm-fence-rules-proven"
+doc = "docs/threat-model.md"
+anchor = "They deny every other block device and the character devices of their list, whatever numbers the kernel gave them"
+kind = "rust-test"
+proof = ["nails-fence/src/program_proofs.rs::the_session_s_rules_allow_no_block_device_but_its_own", "nails-fence/src/program_proofs.rs::the_session_s_rules_deny_every_character_device_of_the_table"]
+note = "Kani proofs, run weekly by the kani job of scheduled.yml."
+
+[[claim]]
+id = "tm-fence-program-proven"
+doc = "docs/threat-model.md"
+anchor = "For three typical sessions it is proven to answer as the rules do"
+kind = "rust-test"
+proof = ["nails-fence/src/program_proofs.rs::the_program_opens_only_the_root_at_the_start", "nails-fence/src/program_proofs.rs::the_program_opens_only_the_root_and_the_opened_device", "nails-fence/src/program_proofs.rs::the_program_denies_every_character_device_of_the_table", "nails-fence/src/program_proofs.rs::an_immediate_is_the_number_or_refused", "nails-fence/src/program_tests.rs::a_rule_whose_number_cannot_be_an_immediate_is_refused"]
+note = "Kani proofs, run weekly by the kani job of scheduled.yml, and one unit test."
+
+[[claim]]
+id = "tm-fence-program-tested"
+doc = "docs/threat-model.md"
+anchor = "tests compare the two with random rules and with the device lists of real kernels"
+kind = "rust-test"
+proof = ["nails-fence/src/program_tests.rs::the_program_answers_as_the_policy_does", "nails-fence/src/program_tests.rs::the_sweep_denies_exactly_the_table_on_every_family_s_kernel"]
+
+[[claim]]
+id = "tm-tripwire-count-proven"
+doc = "docs/threat-model.md"
+anchor = "While the volume is idle, a single sector that its disk counts as written past the mapping is an alarm at the next reading"
+kind = "rust-test"
+proof = ["nails-tripwire/src/judge_proofs.rs::a_quiet_sample_passes_only_without_a_single_foreign_sector", "nails-tripwire/src/judge_proofs.rs::a_busy_sample_passes_only_what_writes_under_way_can_explain"]
+note = "Kani proofs, run weekly by the kani job of scheduled.yml."
+
+[[claim]]
+id = "tm-range-proven"
+doc = "docs/threat-model.md"
+anchor = "The range that NAILS maps lies inside the volume's partition, or inside the disk if the disk has no partitions"
+kind = "rust-test"
+proof = ["nails-fence/src/range_proofs.rs::an_accepted_range_lies_inside_its_partition_and_disk"]
+note = "A Kani proof, run weekly by the kani job of scheduled.yml. That the entry and nails-init map no range the check did not accept is held by the type and by tests."
+
+[[claim]]
+id = "tm-each-fault-of-the-start-up"
+doc = "docs/threat-model.md"
+anchor = "The computer then powers off, or the session starts with the same protection as without the fault"
+kind = "rust-test"
+proof = ["nails-init/src/faults_tests.rs::whichever_call_fails_the_run_stops_or_is_protected", "nails-init/src/faults_tests.rs::whichever_file_is_missing_empty_or_garbage_the_run_stops_or_is_protected", "nails-init/src/faults_tests.rs::whichever_place_is_taken_the_run_stops"]
+note = "On the tests' simulated kernel, one configuration."
+
+[[claim]]
 id = "tm-amd-graphics-kernel-refused"
 doc = "docs/threat-model.md"
 anchor = "so `activate` refuses such a kernel there, on the decoy and on the volume"
