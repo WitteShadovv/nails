@@ -116,6 +116,20 @@ fn a_home_that_is_not_mounted_is_not_checked() {
     assert!(places(&result.areas_not_checked).is_empty());
 }
 
+/// The scans read the home of every account of uid 0, so one that is not
+/// mounted is listed too. An empty /root is not: nobody used it.
+#[test]
+fn a_home_of_uid_0_that_is_not_mounted_is_not_checked() {
+    let root = decoy(&["root", "home"], &[]);
+    let passwd = "root:x:0:0::/root:/bin/bash\nbackup:x:0:0::/var/backup:/bin/sh\n";
+    std::fs::write(root.path().join("etc/passwd"), passwd).unwrap();
+    let result = scan(root.path(), true, false).unwrap();
+    assert_eq!(
+        unmounted(&result.areas_not_checked),
+        [home_of("backup", "/var/backup")]
+    );
+}
+
 #[test]
 fn a_mount_point_of_the_decoys_fstab_that_holds_nothing_is_not_checked() {
     // @home, @log and @.snapshots are not mounted under the root, /boot is,

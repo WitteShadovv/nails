@@ -28,7 +28,7 @@ const PASSWD_FILE: &str = "/etc/passwd";
 /// Smallest uid treated as a real (non-system) login account on the hosts NAILS
 /// targets. Combined with a login shell, this selects the humans whose homes the
 /// deep scan and the examiner cover.
-pub(super) const FIRST_LOGIN_UID: u32 = 1000;
+const FIRST_LOGIN_UID: u32 = 1000;
 
 /// Most bytes read from a file in a home or from the account database. The
 /// owner of a home decides what lies there, and a file without end would fill
@@ -601,7 +601,7 @@ mod crypt_open_tests;
 mod deep_scan;
 #[cfg(test)]
 mod deep_scan_tests;
-pub(super) use deep_scan::is_login_shell;
+pub(super) use deep_scan::login_account;
 mod journal_scan;
 #[cfg(test)]
 mod journal_scan_tests;
