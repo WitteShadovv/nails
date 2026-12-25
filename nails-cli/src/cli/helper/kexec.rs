@@ -29,16 +29,17 @@
 //! It stops at its next step, or at the read it waits on, with the volume
 //! open.
 //!
-//! The same runner serves `activate --cancel` and `init <source>`, whose
-//! source the window names: the helper takes only the shape `init` itself
-//! takes (`nails_api::protocol::validate`).
+//! The same runner serves the verbs that ask nothing (`activate --cancel`,
+//! `status`, a hidden session's), with their input closed from the start, and
+//! `init --clone`, with the password on its input. `init <source>` asks for
+//! passwords the window cannot give, so the helper does not run it.
 //! The apply gives no such stop: from the final load on, a cancel is a
 //! power-off.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -73,7 +74,7 @@ fn own_file() -> Result<PathBuf, String> {
     let first = match FIRST_PATH.get() {
         Some(first) => first,
         None => {
-            let now = std::fs::canonicalize("/proc/self/exe").map_err(unread)?;
+            let now = std::fs::canonicalize(nails_core::own_program::link()).map_err(unread)?;
             FIRST_PATH.get_or_init(|| now)
         }
     };
@@ -223,16 +224,16 @@ impl Drop for Wiped {
     }
 }
 
-/// Run `command` to its end with `input` written to its input first, which
+/// Run `launch` to its end with `input` written to its input first, which
 /// then closes: a verb that asks nothing but reads `input`, so a question
 /// is not its own. The copy of `input` is wiped once written.
 pub(crate) fn run_with_input(
-    command: Command,
+    launch: impl Into<Launch>,
     input: Wiped,
     events: &mut impl EventSink,
     cancel: Option<&CancelToken>,
 ) -> Result<Planned, String> {
-    let mut run = Run::start(command)?;
+    let mut run = Run::start(launch.into())?;
     if let Some(stdin) = run.stdin.as_mut() {
         drop(stdin.write_all(&input.0).and_then(|()| stdin.flush()));
     }
@@ -248,9 +249,14 @@ pub(crate) fn run_with_input(
     Ok(Planned::Ended(run.finish(events, seen)))
 }
 
-/// The arguments of `init` for `source`.
-pub(crate) fn init_args(source: &str) -> Vec<String> {
-    vec!["init".to_string(), source.to_string()]
+/// Run `launch` to its end with its input closed from the start: a verb that
+/// asks nothing. One that asks all the same reads the end of its input and
+/// refuses, instead of waiting for an answer nobody can give.
+pub(crate) fn run_unasked(
+    launch: impl Into<Launch>,
+    events: &mut impl EventSink,
+) -> Result<Planned, String> {
+    run_with_input(launch, Wiped(Vec::new()), events, None)
 }
 
 /// The command that runs `program` with `args`, from `/`; it holds the
@@ -280,7 +286,10 @@ pub(crate) struct Run {
 impl Run {
     /// Start `command` with its input a pipe of its own and both its outputs
     /// one pipe, read line by line on a thread.
-    pub(crate) fn start(mut command: Command) -> Result<Self, String> {
+    ///
+    /// The file it runs from is closed again as soon as it runs: `activate`
+    /// refuses while any program has a file of the volume open.
+    pub(crate) fn start(mut launch: Launch) -> Result<Self, String> {
         let (reader, writer) =
             std::io::pipe().map_err(|e| format!("no pipe for {PROGRAM}: {e}"))?;
         let second = writer
@@ -289,17 +298,20 @@ impl Run {
         // A group of its own: a stop reaches the program and every child it
         // started (Nix's builds), as a terminal's Ctrl+C reaches its whole
         // foreground group.
-        command
+        launch
+            .command
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::from(writer))
             .stderr(Stdio::from(second));
-        let mut child = command
+        let mut child = launch
+            .command
             .spawn()
             .map_err(|e| format!("{PROGRAM} could not be started: {e}"))?;
         // The command still holds the pipe's write ends: dropped here, so the
-        // reader sees the end once the program's own ends close.
-        drop(command);
+        // reader sees the end once the program's own ends close. `spawn`
+        // returned after the exec, so the program needs its file no more.
+        drop(launch);
         let stdin = child.stdin.take();
         let (send, lines) = channel();
         std::thread::Builder::new()
@@ -421,6 +433,19 @@ const TAIL_LINES: usize = 5_000;
 /// they carry a refusal identifier.
 const MIDDLE_REFUSALS: usize = 1_000;
 
+/// The most bytes the head, the tail and the refusals between them may take
+/// in the answer, 6 MiB together: the window ends its session at a frame
+/// longer than 8 MiB.
+const HEAD_BYTES: usize = 2 << 20;
+const TAIL_BYTES: usize = 3 << 20;
+const MIDDLE_BYTES: usize = 1 << 20;
+
+/// The bytes `line` takes in the answer: as JSON, whose escapes make a
+/// control character six bytes long, and the comma after it.
+fn sent_bytes(line: &str) -> usize {
+    serde_json::to_string(line).map_or(6 * line.len() + 3, |json| json.len() + 1)
+}
+
 /// Whether `line` ends like a refusal of `nails-kexec`, `<text> (<id>)`.
 pub(crate) fn has_refusal_id(line: &str) -> bool {
     line.strip_suffix(')')
@@ -435,29 +460,45 @@ pub(crate) fn has_refusal_id(line: &str) -> bool {
 
 /// The lines a run keeps for its answer: the first [`HEAD_LINES`], the last
 /// [`TAIL_LINES`], and from between them every line that carries a refusal
-/// identifier, up to [`MIDDLE_REFUSALS`]; a marker says how many were left
-/// out. However much a build prints, the answer stays far below the
+/// identifier, up to [`MIDDLE_REFUSALS`], each part no longer than its share
+/// of bytes ([`HEAD_BYTES`]); a marker says how many were left
+/// out. However much a build prints, the answer stays below the
 /// window's frame limit, and its end, where a refusal stands, is kept.
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
     head: Vec<String>,
+    head_bytes: usize,
+    /// A line did not fit the head any more: every later one goes to the tail.
+    head_full: bool,
     tail: std::collections::VecDeque<String>,
+    tail_bytes: usize,
     middle: Vec<String>,
+    middle_bytes: usize,
     left_out: usize,
 }
 
 impl Kept {
     /// Keep `line`.
     pub(crate) fn push(&mut self, line: String) {
-        if self.head.len() < HEAD_LINES {
+        let bytes = sent_bytes(&line);
+        self.head_full |= self.head.len() >= HEAD_LINES || self.head_bytes + bytes > HEAD_BYTES;
+        if !self.head_full {
+            self.head_bytes += bytes;
             self.head.push(line);
             return;
         }
+        self.tail_bytes += bytes;
         self.tail.push_back(line);
-        if self.tail.len() > TAIL_LINES
+        while (self.tail.len() > TAIL_LINES || self.tail_bytes > TAIL_BYTES)
             && let Some(out) = self.tail.pop_front()
         {
-            if has_refusal_id(&out) && self.middle.len() < MIDDLE_REFUSALS {
+            let bytes = sent_bytes(&out);
+            self.tail_bytes -= bytes;
+            if has_refusal_id(&out)
+                && self.middle.len() < MIDDLE_REFUSALS
+                && self.middle_bytes + bytes <= MIDDLE_BYTES
+            {
+                self.middle_bytes += bytes;
                 self.middle.push(out);
             } else {
                 self.left_out += 1;
@@ -519,13 +560,13 @@ impl Asked {
     }
 }
 
-/// The plan: start `command` and run it to its question.
+/// The plan: start `launch` and run it to its question.
 pub(crate) fn plan(
-    command: Command,
+    launch: impl Into<Launch>,
     events: &mut impl EventSink,
     cancel: Option<&CancelToken>,
 ) -> Result<Planned, String> {
-    let mut run = Run::start(command)?;
+    let mut run = Run::start(launch.into())?;
     let mut seen = Kept::default();
     if run.until_question(events, &mut seen, cancel) {
         return Ok(Planned::Asked(Box::new(Asked {

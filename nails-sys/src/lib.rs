@@ -31,6 +31,7 @@ pub mod mountinfo;
 pub mod noatime;
 pub mod nomount;
 pub mod proc;
+pub mod ram_tree;
 pub mod shells;
 pub mod tools;
 pub mod unit_file;

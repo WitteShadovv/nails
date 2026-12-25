@@ -255,6 +255,104 @@ fn an_image_scans_result_shows_the_examiners_view_and_names_the_image() {
     assert_eq!(page.action, Some(text::SCAN_IMAGE_ACTION));
 }
 
+/// The envelope of `name` with `count` findings of each weight, the lightest
+/// first.
+fn many_findings(name: &str, count: usize) -> Value {
+    let mut envelope = fixture(name);
+    envelope["data"]["findings"] = ["info", "warn", "critical"]
+        .iter()
+        .flat_map(|severity| {
+            (1..=count).map(move |n| {
+                json!({"severity": severity, "category": "file",
+                    "message": format!("a {severity} finding, number {n}"),
+                    "fix_guidance": "Delete the file"})
+            })
+        })
+        .collect();
+    envelope
+}
+
+/// What the page says of the rows it leaves out, group by group.
+fn left_out(model: &Model) -> Vec<(String, String)> {
+    let page = model.page();
+    let rows = page.groups.iter().filter_map(|group| group.rows.last());
+    rows.filter(|row| row.message.ends_with("not shown."))
+        .map(|row| (row.message.clone(), row.fix.clone()))
+        .collect()
+}
+
+#[test]
+fn more_findings_than_fit_are_counted_with_the_command_that_lists_them() {
+    let line = |command: &str| {
+        format!("To list them all, open a terminal and run: sudo /mnt/data/nails {command}")
+    };
+    let mut model = decoy();
+    open(&mut model, ToolKind::Verify);
+    model.action();
+    model.apply(answered(
+        Kind::Verify,
+        11,
+        many_findings("verify-findings", 400),
+    ));
+    let page = model.page();
+    assert_eq!(
+        page.description,
+        text::traces_found(800),
+        "the count is whole"
+    );
+    let found = &page.groups[0].rows;
+    assert_eq!(found[0].message, "A critical finding, number 1.");
+    let shown = found.len() - 1;
+    assert!((20..400).contains(&shown), "{shown}");
+    assert!(
+        found[..shown]
+            .iter()
+            .all(|row| row.outcome == CheckOutcome::Fail),
+        "nothing lighter in place of a trace"
+    );
+    assert_eq!(
+        left_out(&model),
+        [
+            (
+                format!("{} more are not shown.", 1_200 - shown),
+                line("verify")
+            ),
+            ("20 more are not shown.".to_string(), line("verify"))
+        ]
+    );
+
+    // A deep scan's are listed by a deep scan.
+    model.secondary();
+    model.apply(answered(
+        Kind::Verify,
+        11,
+        many_findings("verify-findings", 400),
+    ));
+    assert_eq!(left_out(&model)[0].1, line("verify --deep"));
+
+    // An image's by the scan of that image, quoted for the shell.
+    let mut model = decoy();
+    open(&mut model, ToolKind::Verify);
+    model.choose(0);
+    model.edited("/mnt/my decoy");
+    model.toggled(true);
+    model.edited_more(0, "/dev/sdb");
+    model.action();
+    let mut envelope = many_findings("verify-image-examiner", 400);
+    envelope["data"]["examiner"]["not_checked"] = vec!["an area"; 400].into();
+    model.apply(answered(Kind::Verify, 11, envelope));
+    let command = line("verify --offline --root '/mnt/my decoy' --examiner --disk /dev/sdb");
+    let left_out = left_out(&model);
+    assert!(
+        left_out.contains(&("400 more are not shown.".to_string(), command.clone())),
+        "what the examiner's view did not check: {left_out:?}"
+    );
+    assert!(
+        left_out.iter().all(|(_, fix)| *fix == command),
+        "{left_out:?}"
+    );
+}
+
 /// A result holds only for what it scanned: typing the same again keeps
 /// it, and any change of the image, the disk behind it or the examiner's
 /// view drops it, so no result reads as another image's.

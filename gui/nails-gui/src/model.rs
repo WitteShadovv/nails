@@ -28,10 +28,10 @@ use nails_api::CheckOutcome;
 use nails_api::Event;
 
 use crate::client::PlanData;
-use crate::emergency::Finish;
 use crate::text;
 use crate::worker::{Ask, Failure, Kind, Update};
 
+mod fit;
 mod kexec_session;
 mod pages;
 pub mod tools;
@@ -97,6 +97,21 @@ pub struct Group {
     pub title: String,
     /// Its rows.
     pub rows: Vec<CheckView>,
+    /// What tells of the rows a page has no room for.
+    pub rest: Rest,
+}
+
+/// How a group tells of the rows a page has no room for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Rest {
+    /// How many more there are.
+    #[default]
+    More,
+    /// The rows are a run's lines: the newest stay, after how many came
+    /// before them.
+    Earlier,
+    /// How many more there are, and this command of the engine lists all.
+    Listed(String),
 }
 
 /// A text field of a tool.
@@ -181,7 +196,7 @@ pub enum Effect {
     /// Hang up on the helper.
     HangUp,
     /// The Emergency: end the session now, so.
-    Emergency(Finish),
+    Emergency,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,7 +213,6 @@ enum Asking {
     /// The entry's own question, whose yes applies its plan.
     Plan,
     KexecCancel,
-    KexecInit(nails_api::protocol::KexecInitArgs),
     KexecClone(nails_api::protocol::KexecCloneArgs),
     SessionEnd,
     Unfence(String),
@@ -219,8 +233,10 @@ pub struct Model {
     shown_token: Option<String>,
     pub(crate) kexec_in_flight: bool,
     pub(crate) kexec_offered: bool,
-    emergency_fired: Option<Finish>,
+    emergency_fired: bool,
     helper_gone: bool,
+    /// What ran when the helper went.
+    cut_off: Option<Kind>,
     in_kexec_session: bool,
     session_status: Option<tools::session::Ran>,
     fail_closed: bool,
@@ -247,8 +263,9 @@ impl Model {
             shown_token: None,
             kexec_in_flight: false,
             kexec_offered: false,
-            emergency_fired: None,
+            emergency_fired: false,
             helper_gone: false,
+            cut_off: None,
             in_kexec_session: false,
             session_status: None,
             fail_closed: false,
@@ -268,18 +285,18 @@ impl Model {
         if !self.shows_emergency() {
             return None;
         }
-        self.emergency_fired = Some(Finish::PowerOff);
+        self.emergency_fired = true;
         self.close_question();
-        Some(Effect::Emergency(Finish::PowerOff))
+        Some(Effect::Emergency)
     }
 
     fn shows_emergency(&self) -> bool {
-        self.emergency_fired.is_none() && self.in_kexec_session
+        !self.emergency_fired && self.in_kexec_session
     }
 
     /// Take `update`, and return what to ask next.
     pub fn apply(&mut self, update: Update) -> Vec<Ask> {
-        if self.emergency_fired.is_some() {
+        if self.emergency_fired {
             return Vec::new();
         }
         match update {
@@ -303,7 +320,6 @@ impl Model {
                     Kind::Plan
                         | Kind::Apply
                         | Kind::KexecCancel
-                        | Kind::KexecInit
                         | Kind::KexecClone
                         | Kind::SessionStatus
                         | Kind::SessionEnd
@@ -336,7 +352,7 @@ impl Model {
                 if self.running == Some(Kind::SessionEnd) {
                     self.fail_closed = true;
                 }
-                self.running = None;
+                self.cut_off = self.running.take();
                 self.kexec_in_flight = false;
                 self.helper_gone = true;
                 self.close_question();
@@ -348,7 +364,7 @@ impl Model {
 
     /// The answer to the question shown: yes when `confirmed`.
     pub fn answer(&mut self, confirmed: bool) -> Option<Ask> {
-        if self.emergency_fired.is_some() {
+        if self.emergency_fired {
             return None;
         }
         let ask = self.answer_asked(confirmed);
@@ -361,11 +377,7 @@ impl Model {
         if let Some(ask) = &ask
             && (matches!(
                 ask,
-                Ask::Plan(_)
-                    | Ask::KexecCancel
-                    | Ask::KexecInit(_)
-                    | Ask::KexecClone(_)
-                    | Ask::Session(_)
+                Ask::Plan(_) | Ask::KexecCancel | Ask::KexecClone(_) | Ask::Session(_)
             ) || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
         {
             self.kexec_in_flight = true;
@@ -385,12 +397,6 @@ impl Model {
             }
             Some(Asking::SessionEnd) => self.session_end(confirmed),
             Some(Asking::Unfence(identity)) => self.session_unfence(confirmed, identity),
-            Some(Asking::KexecInit(args)) => {
-                if !confirmed {
-                    return None;
-                }
-                self.kexec_init_start(args)
-            }
             Some(Asking::Plan) => self.answer_plan(confirmed),
             None => None,
         }
@@ -469,7 +475,6 @@ impl Model {
             }
             Kind::Verify
             | Kind::KexecCancel
-            | Kind::KexecInit
             | Kind::KexecStatus
             | Kind::KexecClone
             | Kind::KexecSwapCheck
@@ -482,15 +487,17 @@ impl Model {
     /// What to draw.
     #[must_use]
     pub fn page(&self) -> Page {
-        if let Some(finish) = self.emergency_fired {
-            return pages::ending_now_page(finish);
+        if self.emergency_fired {
+            return pages::ending_now_page();
         }
         let mut page = match &self.stage {
             Stage::Starting => busy_page(text::STARTING, ""),
             Stage::WaitingForPassword => {
                 busy_page(text::WAITING_FOR_PASSWORD, text::WAITING_FOR_PASSWORD_WHY)
             }
-            Stage::Ended(failure) => self.failure_page(failure),
+            Stage::Ended(failure) => self
+                .going_down_page(failure)
+                .unwrap_or_else(|| self.failure_page(failure)),
             Stage::Connected => self.tool_page().unwrap_or_else(|| self.session_page()),
         };
         if let Some(notice) = &self.notice {
@@ -506,8 +513,9 @@ impl Model {
         page.question.clone_from(&self.question);
         page.emergency = self.shows_emergency();
         if page.emergency {
-            page.emergency_how = text::emergency_how(Finish::PowerOff).to_string();
+            page.emergency_how = text::EMERGENCY_HOW.to_string();
         }
+        fit::fit(&mut page, self.engine.as_deref());
         page
     }
 }

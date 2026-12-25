@@ -334,13 +334,10 @@ Whoever can write the flake directory decides what runs as root in the
 volume's system. They can also have `init` read any file root can read into the
 volume's store (a `path:` input). Keep the flake where only root writes.
 
-The window's page "Install the Volume's System" runs the same `init` through
-its helper, for a source of the shape `init` takes. Like `init` itself
-(`init-link-taken`), it refuses when `<volume>/nails` is anything but the link
-`init` makes or the window's own engine, and it does so before the build starts.
-Closing the window stops the install and every build it started. A stopped
-install leaves a partly filled store and maybe a new profile generation. Run it
-again to repair that, as every step of `init` can run again.
+`init` runs in a terminal only, since it asks for the accounts' passwords. The window's
+page "Install the Volume's System" names the command. A stopped `init` leaves a partly
+filled store and maybe a new profile generation. Run it again to repair that, as every
+step of `init` can run again.
 
 Before `init` writes anything and before `init --clone` copies, both warn of
 what `activate` will refuse until the volume's settings file
@@ -1392,7 +1389,9 @@ service, root, and a domain user with a UID below 1000.
 When the kernel's newest entry did not arrive, `activate` says so. Without `--kernel` and
 outside lockdown it then offers once the newest other kernel that arrived (`[Y/n]`,
 Enter takes it), but only when that kernel can boot from the volume. A Nix profile boots
-its one kernel, and a removed kernel cannot boot, so there is no offer then. An
+its one kernel, and a removed kernel cannot boot, so there is no offer then. Without a
+terminal, as in the window, it asks nothing. It names that kernel and how to start it,
+and goes on with the one it would boot. An
 `activate` that stopped after it had unmounted the volume leaves such an entry too, though
 nothing is wrong with its kernel. Answer `n` then. Otherwise
 `activate` says when the last entry did not arrive.

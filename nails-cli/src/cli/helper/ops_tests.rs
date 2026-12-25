@@ -93,7 +93,7 @@ fn a_configuration_change_off_the_engines_volume_is_refused_and_holds_no_plan() 
     let env = RuntimeEnv::default();
     let mut engine = Engine::new(&env, Some(config.clone()));
     let op = change(
-        &[("window.emergency", SettingValue::Text("reboot".into()))],
+        &[("window.emergency", SettingValue::Text("poweroff".into()))],
         &["log_path"],
     );
     let (exit, envelope) = result(engine.run(op, events()));
@@ -114,7 +114,7 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     let mut engine = Engine::new(&env, Some(config));
     for op in [
         change(
-            &[("window.emergancy", SettingValue::Text("reboot".into()))],
+            &[("window.emergancy", SettingValue::Text("poweroff".into()))],
             &[],
         ),
         change(
@@ -129,7 +129,7 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
             &[],
         ),
         change(
-            &[("window.emergency", SettingValue::Text("halt".into()))],
+            &[("window.emergency", SettingValue::Text("reboot".into()))],
             &[],
         ),
         change(&[], &["bogus"]),
@@ -145,7 +145,8 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     let (_, envelope) = result(engine.run(op, events()));
     assert_eq!(
         envelope["error"]["message"],
-        "`window.emergency` takes one of `poweroff` or `reboot`"
+        "`window.emergency` takes only `poweroff`, because a restart can leave the volume's keys \
+         in memory"
     );
 }
 
@@ -250,9 +251,6 @@ fn a_helper_pkexec_started_refuses_every_kexec_operation() {
     for op in [
         Op::KexecPlan(nails_api::protocol::KexecArgs::default()),
         Op::KexecCancel,
-        Op::KexecInit(nails_api::protocol::KexecInitArgs {
-            source: "/etc/nixos#hidden".to_string(),
-        }),
         Op::KexecStatus,
         Op::KexecClone(nails_api::protocol::KexecCloneArgs {
             with: Vec::new(),
@@ -343,4 +341,23 @@ fn the_kexec_apply_answers_yes_only_with_its_plans_token() {
             "a wrong token answered"
         );
     });
+}
+
+/// A verb the window has no answer for finds its input closed: it refuses in
+/// its own words instead of waiting for ever.
+#[test]
+fn a_verb_that_asks_all_the_same_reads_no_answer_and_ends() {
+    let answer = kexec::tests::within(|| {
+        let shell = crate::cli::trust::Trusted::unjudged(Path::new("/bin/sh"));
+        let script = "printf 'Go on? [Y/n] '; read a || { echo 'no answer (asked)'; exit 1; }";
+        let args = ["-c".to_string(), script.to_string()];
+        kexec_run(KEXEC_STATUS, shell, &args, events())
+    });
+    let (exit, envelope) = result(answer);
+    assert_eq!(exit, ExitStatus::Failed);
+    assert_eq!(envelope["data"]["code"], 1);
+    assert_eq!(
+        envelope["data"]["lines"][0],
+        "Go on? [Y/n] no answer (asked)"
+    );
 }

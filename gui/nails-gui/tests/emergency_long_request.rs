@@ -23,8 +23,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::AccessibleRole;
-use nails_api::protocol::{Op, Request};
-use nails_gui::emergency::{EMERGENCY_ID, Emergency, Finish, HELPER_GRACE, Outcome};
+use nails_api::protocol::{EmergencyArgs, Op, Request};
+use nails_gui::emergency::{EMERGENCY_ID, Emergency, HELPER_GRACE, Outcome};
 use nails_gui::model::Model;
 use nails_gui::text;
 use nails_gui::worker::{Connect, Kind, Update, Worker, spawn};
@@ -96,8 +96,8 @@ impl Window {
             Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_kexec_session(true);
         let screen = Screen::with_emergency(
             model,
-            Box::new(move |firing| {
-                emergency.fire(firing);
+            Box::new(move || {
+                emergency.fire();
             }),
         );
         screen.tall();
@@ -168,11 +168,11 @@ fn fire_while_busy(window: &Window, seen: &Seen, what: &str) {
         .find_with(text::EMERGENCY, AccessibleRole::Button);
     assert_eq!(
         control.accessible_description().as_deref(),
-        Some(text::emergency_how(Finish::PowerOff))
+        Some(text::EMERGENCY_HOW)
     );
     let fired = Instant::now();
     hold(&window.screen);
-    assert_eq!(window.screen.finishes(), [Finish::PowerOff]);
+    assert_eq!(window.screen.emergencies(), 1);
     assert!(window.screen.shows(text::EMERGENCY_NOW));
     let (outcome, written) = window.outcome();
     assert_eq!(outcome, Outcome::HelperAsked, "the request is on the pipe");
@@ -181,7 +181,10 @@ fn fire_while_busy(window: &Window, seen: &Seen, what: &str) {
     let (op, read) = next(seen);
     assert_eq!(
         op,
-        Op::Emergency(Finish::PowerOff.args()),
+        Op::Emergency(EmergencyArgs {
+            poweroff: true,
+            reboot: false,
+        }),
         "the power-off the page said"
     );
     let to_written = written.duration_since(fired);

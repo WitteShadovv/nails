@@ -4,6 +4,7 @@
 use super::*;
 use nails_api::events::Event;
 use std::path::Path;
+use std::process::Command;
 
 /// The test password named `name` in `tests/fixtures/passwords.txt`, read at
 /// run time, so no password is a literal in the code.
@@ -150,6 +151,66 @@ fn the_plan_holds_at_the_question_and_only_the_apply_answers_yes() {
     });
 }
 
+/// A sink that notes, at each line of the program, where the link `fd` of
+/// `/proc/self/fd` leads.
+struct Looks(PathBuf, Vec<Option<PathBuf>>);
+
+impl EventSink for Looks {
+    fn emit(&mut self, _: Event) {
+        self.1.push(std::fs::read_link(&self.0).ok());
+    }
+}
+
+/// `activate` checks what has a file of the volume open between its start and
+/// its question. The helper must not have its program open then.
+#[test]
+fn the_helper_does_not_keep_the_program_open_while_it_runs() {
+    within(|| {
+        // A shell of this test's own: another test may have the common one
+        // open under the same number. `cp` writes it, so that no process
+        // another test starts here keeps it open for writing.
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().canonicalize().unwrap().join("sh");
+        let copied = Command::new("cp").arg("/bin/sh").arg(&program).status();
+        assert!(copied.unwrap().success());
+        let script = format!("echo checking; echo '{QUESTION}'; read a");
+        let args = ["-c".to_string(), script];
+        let launch = command(Trusted::unjudged(&program), &args);
+        // The command runs the program by this very link.
+        let mut looks = Looks(PathBuf::from(launch.command.get_program()), Vec::new());
+        // The control: the same look finds the program while it is open.
+        assert_eq!(std::fs::read_link(&looks.0).unwrap(), program);
+        let Ok(Planned::Asked(asked)) = plan(launch, &mut looks, None) else {
+            panic!("no question");
+        };
+        assert!(!looks.1.is_empty(), "no line was seen");
+        looks.1.push(std::fs::read_link(&looks.0).ok());
+        assert!(
+            !looks.1.contains(&Some(program)),
+            "still open: {:?}",
+            looks.1
+        );
+        drop(asked);
+    });
+}
+
+#[test]
+fn a_program_that_cannot_start_still_says_why() {
+    let planned = within(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("nails");
+        std::fs::write(&program, "not a program").unwrap();
+        plan(
+            command(Trusted::unjudged(&program), &[]),
+            &mut Kept::default(),
+            None,
+        )
+        .map(|_| ())
+    });
+    let said = planned.unwrap_err();
+    assert!(said.contains("could not be started: "), "{said}");
+}
+
 #[test]
 fn a_withdrawn_plan_answers_nothing_and_waits_for_the_refusal() {
     within(|| {
@@ -285,14 +346,6 @@ fn init_is_refused_where_it_would_meet_anything_but_the_engine_or_a_link() {
     );
 }
 
-#[test]
-fn init_takes_the_source_as_its_one_argument() {
-    assert_eq!(
-        init_args("/etc/nixos#hidden"),
-        ["init", "/etc/nixos#hidden"]
-    );
-}
-
 /// A hang-up stops the program and every child it started: a child that
 /// ignores SIGINT and SIGTERM and holds the output is ended by SIGKILL to
 /// the group, and never gets to its later write.
@@ -360,6 +413,30 @@ fn a_run_keeps_its_head_its_tail_and_every_refusal() {
         "no marker"
     );
     assert!(lines.len() <= HEAD_LINES + TAIL_LINES + MIDDLE_REFUSALS + 1);
+}
+
+/// Lines as long as they come, of characters that JSON makes six bytes long,
+/// still leave an answer that fits a frame of the window.
+#[test]
+fn the_kept_lines_never_take_more_than_their_bytes() {
+    let mut kept = super::Kept::default();
+    let long = "\u{1}".repeat(MAX_LINE);
+    kept.push("the first".into());
+    for _ in 0..400 {
+        kept.push(long.clone());
+        kept.push(format!("{} (init-build)", "x".repeat(MAX_LINE)));
+    }
+    kept.push("the last (init-install)".into());
+    let lines = kept.into_lines();
+    let sent = serde_json::to_string(&lines).unwrap().len();
+    assert!(sent > HEAD_BYTES + TAIL_BYTES, "{sent}");
+    assert!(
+        sent < HEAD_BYTES + TAIL_BYTES + MIDDLE_BYTES + 100,
+        "{sent}"
+    );
+    assert_eq!(lines[0], "the first");
+    assert_eq!(lines.last().unwrap(), "the last (init-install)");
+    assert!(lines.iter().any(|line| line.ends_with("lines left out")));
 }
 
 /// A sink that counts lines.

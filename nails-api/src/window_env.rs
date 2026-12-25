@@ -11,7 +11,8 @@
 //!
 //! - what it needs to reach the operator's desktop: `XDG_RUNTIME_DIR`, the
 //!   Wayland display (found in the runtime directory, since sudo drops
-//!   `WAYLAND_DISPLAY`), `DISPLAY` and `XAUTHORITY` for X11, the session bus
+//!   `WAYLAND_DISPLAY`), `DISPLAY` and `XAUTHORITY` for X11 (which the launcher
+//!   leaves out on the decoy), the session bus
 //!   (its socket in the runtime directory), `XDG_CURRENT_DESKTOP` and
 //!   `XDG_SESSION_TYPE`, and the locale (`LANG`, `LC_*`);
 //! - its home and every XDG base directory in its own directory in RAM, so a
@@ -150,8 +151,10 @@ fn is_locale_category(key: &OsStr) -> bool {
 }
 
 /// The Wayland display: `named`, when it is a socket in `runtime`, or else
-/// the first `wayland-*` socket there.
-fn wayland_display(runtime: &Path, named: Option<&OsStr>) -> Option<OsString> {
+/// the first `wayland-*` socket there. The launcher's gate asks it too, so that
+/// it judges the socket the window gets.
+#[must_use]
+pub fn wayland_display(runtime: &Path, named: Option<&OsStr>) -> Option<OsString> {
     let is_socket = |path: &Path| {
         std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
     };
@@ -177,7 +180,8 @@ fn wayland_display(runtime: &Path, named: Option<&OsStr>) -> Option<OsString> {
 }
 
 /// The session bus: its socket in `runtime` when there is one, or else the
-/// address that was given, if any.
+/// address that was given, if it names nothing but sockets
+/// ([`names_only_sockets`]).
 fn session_bus(runtime: &Path, given: Option<OsString>) -> Option<OsString> {
     let socket = runtime.join("bus");
     let present = std::fs::symlink_metadata(&socket).is_ok_and(|meta| meta.file_type().is_socket());
@@ -186,7 +190,17 @@ fn session_bus(runtime: &Path, given: Option<OsString>) -> Option<OsString> {
         address.push(socket.as_os_str());
         return Some(address);
     }
-    given
+    given.filter(|address| names_only_sockets(address))
+}
+
+/// Whether every address in the list `address` is a Unix socket's. A D-Bus
+/// address can name a program to start instead (`unixexec:`), or a computer
+/// (`tcp:`).
+fn names_only_sockets(address: &OsStr) -> bool {
+    address.to_str().is_some_and(|list| {
+        list.split(';')
+            .all(|one| one.starts_with("unix:path=") || one.starts_with("unix:abstract="))
+    })
 }
 
 /// What is checked of a runtime directory before the window's own directory
@@ -234,6 +248,18 @@ pub fn judge(facts: &DirFacts, uid: u32) -> Result<(), String> {
 #[must_use]
 pub fn own_dir_name(random: &[u8; OWN_DIR_BYTES]) -> String {
     random.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether `dir` is named as the window's own directory in `runtime` is
+/// ([`own_dir_name`]).
+#[must_use]
+pub fn is_own_dir(dir: &Path, runtime: &Path) -> bool {
+    dir.parent() == Some(runtime)
+        && dir.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            name.len() == 2 * OWN_DIR_BYTES
+                && name.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
 }
 
 #[cfg(test)]

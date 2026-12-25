@@ -280,6 +280,10 @@ in
             exit 1
           }
         done
+        for file in bin/session libexec/session; do
+          mode=$(tar -tvzf ${nails-release}/nails-*.tar.gz "$dir/gui/$file" | cut -c1-10)
+          [ "$mode" = -rwx--x--x ] || { echo "gui/$file is $mode in the archive, not -rwx--x--x" >&2; exit 1; }
+        done
         [ -x "$dir/gui/bin/session" ] || { echo "the archive has no gui/bin/session" >&2; exit 1; }
 
         forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
@@ -306,7 +310,7 @@ in
           < /dev/null > gui.json 2> /dev/null || status=$?
         code=$(jq -r '.error.code // empty' gui.json)
         case "$code" in
-          needs_root | desktop_untested | decoy_persistent | no_operator) ;;
+          needs_root | desktop_unsupported | decoy_persistent | no_operator) ;;
           *)
             echo "the release binary's gui on an untested desktop: exit $status, code '$code'" >&2
             cat gui.json >&2
@@ -384,6 +388,8 @@ in
       ../.github/workflows
       ./distro-tests
       ./kexec-tests/cells.json
+      ./window-tests
+      ../nails-cli/src/cli/gui/gate.rs
     ];
     tools = [
       python
@@ -402,8 +408,10 @@ in
       # only writable tree in the build sandbox.
       export HOME="$PWD"
       python3 -m unittest discover -s ci/tests -t .
-      ruff check ci
+      ruff check ci nix/window-tests
       mypy ci
+      mypy nix/window-tests/window_trace.py
+      mypy nix/window-tests/window_trace_walk.py
     '';
   };
 

@@ -9,7 +9,7 @@ Work for 0.4.0, the first release that enters a session by kexec.
 - Close the [open findings](docs/threat-model.md#open-findings) of the threat model.
 - Run sessions on more kinds of laptops and desktops. Graphics, lids, Wi-Fi, docks and firmware logs differ from one computer to the next.
 - Scan a decoy's disk image with forensic tools after a session, every night.
-- Let the window open on the decoy. It opens only in a hidden session until each desktop has passed a test of what the window leaves on the decoy.
+- Let the window open on more decoy desktops. Each one first has to pass a test of what the window leaves behind.
 - Put every program the entry needs into the release bundle.
 
 ## Next

@@ -12,6 +12,7 @@
 //! logind makes it), so nothing the window's libraries write (a font cache, say) can
 //! reach a disk.
 
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -24,10 +25,15 @@ use crate::cli::output::ExitStatus;
 
 /// The operator's runtime directory, checked.
 pub(super) fn find(env: &RuntimeEnv, operator: &TargetUser) -> Result<PathBuf, Refusal> {
-    let dir = base(env).join(operator.uid.to_string());
+    let dir = path(env, operator.uid);
     let facts = facts_of(&dir).map_err(|error| no_session(operator, &dir, &error.to_string()))?;
     judge(&facts, operator.uid).map_err(|why| no_session(operator, &dir, &why))?;
     Ok(dir)
+}
+
+/// Where the runtime directory of `uid` is, not checked.
+pub(super) fn path(env: &RuntimeEnv, uid: u32) -> PathBuf {
+    base(env).join(uid.to_string())
 }
 
 #[cfg(feature = "test-hooks")]
@@ -69,20 +75,49 @@ fn no_session(operator: &TargetUser, dir: &Path, why: &str) -> Refusal {
     )
 }
 
+/// The window's own directory. The window takes it away when it closes; the
+/// launcher does where the window did not start.
+#[derive(Debug)]
+pub(super) struct OwnDir {
+    /// Where it was made.
+    pub(super) path: PathBuf,
+    /// The directory itself.
+    dir: OwnedFd,
+}
+
+impl OwnDir {
+    /// Take the directory away, if the one at its path is still the one made
+    /// here, and empty. Root deletes nothing in it: the operator's other
+    /// programs can change what is there. One that stays is in RAM.
+    pub(super) fn remove(&self) {
+        use nix::fcntl::AT_FDCWD;
+        use nix::sys::stat::{fstat, fstatat};
+        use nix::unistd::{UnlinkatFlags, unlinkat};
+        let there = fstatat(AT_FDCWD, &self.path, crate::cli::trust::LOOK);
+        if let (Ok(made), Ok(there)) = (fstat(&self.dir), there)
+            && (made.st_dev, made.st_ino) == (there.st_dev, there.st_ino)
+        {
+            let _ = unlinkat(AT_FDCWD, &self.path, UnlinkatFlags::RemoveDir);
+        }
+    }
+}
+
 /// Make the window's own directory in `runtime`: a fresh name, mode 0700,
 /// owned by the operator.
-pub(super) fn make_own_dir(runtime: &Path, operator: &TargetUser) -> Result<PathBuf, Refusal> {
+pub(super) fn make_own_dir(runtime: &Path, operator: &TargetUser) -> Result<OwnDir, Refusal> {
     let made = random_name().and_then(|name| {
         let dir = runtime.join(name);
         // A fresh name: an entry already there (one the operator made) fails
         // the creation instead of being reused.
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        if let Err(error) = hand_over(&dir, operator) {
-            // Not left behind for the launcher's account.
-            let _ = std::fs::remove_dir(&dir);
-            return Err(error);
+        match hand_over(&dir, operator) {
+            Ok(fd) => Ok(OwnDir { path: dir, dir: fd }),
+            Err(error) => {
+                // Not left behind for the launcher's account.
+                let _ = std::fs::remove_dir(&dir);
+                Err(error)
+            }
         }
-        Ok(dir)
     });
     made.map_err(|error| {
         Refusal::new(
@@ -97,8 +132,9 @@ pub(super) fn make_own_dir(runtime: &Path, operator: &TargetUser) -> Result<Path
 }
 
 /// Give the directory just made to the operator, through a handle that did
-/// not follow a symlink, so a swapped entry is never followed by root.
-pub(super) fn hand_over(dir: &Path, operator: &TargetUser) -> std::io::Result<()> {
+/// not follow a symlink, so a swapped entry is never followed by root. The
+/// handle.
+pub(super) fn hand_over(dir: &Path, operator: &TargetUser) -> std::io::Result<OwnedFd> {
     use nix::fcntl::{OFlag, open};
     use nix::sys::stat::Mode;
     use nix::unistd::{Gid, Uid, fchown};
@@ -112,7 +148,7 @@ pub(super) fn hand_over(dir: &Path, operator: &TargetUser) -> std::io::Result<()
         Some(Uid::from_raw(operator.uid)),
         Some(Gid::from_raw(operator.gid)),
     )?;
-    Ok(())
+    Ok(fd)
 }
 
 /// A neutral, fresh directory name from the kernel's random source.

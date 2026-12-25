@@ -37,7 +37,7 @@ test-hooks = ["nails-core/test-hooks"]
 # interface for one. The release carries the window, so its build enables
 # it (flake.nix); nix/checks.nix asserts that the shipped binary knows both
 # commands and that the launcher's gate refuses an untested decoy desktop.
-gui = []
+gui = ["dep:nails-sys"]
 
 [dependencies]
 # Workspace dependencies
@@ -49,7 +49,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-nix = { workspace = true, features = ["fs", "user", "poll", "signal", "reboot"] }
+nix = { workspace = true, features = ["fs", "user", "poll", "process", "signal", "reboot"] }
 
 # The stable machine-readable contract types: the `--json` envelope, the error
 # body, the exit-code table and the result/DTO payloads.
@@ -57,6 +57,8 @@ nails-api = { path = "../nails-api" }
 # Core library
 nails-core = { path = "../nails-core" }
 nails-kexec = { path = "../nails-kexec" }
+# The mount namespace with every mount noatime the window starts in.
+nails-sys = { path = "../nails-sys", optional = true }
 
 [dev-dependencies]
 # Workspace testing dependencies

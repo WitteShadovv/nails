@@ -57,6 +57,7 @@ fn a_volume_that_does_not_unmount_refuses_before_any_layer_is_removed() {
     let ctl = Recording(std::cell::RefCell::new(Vec::new()));
     let refused = close(&ctl, dir.path(), &["top".to_string()]).expect_err("refused");
     assert_eq!(refused.id, "close");
+    assert!(refused.text.ends_with("; the volume is still mounted"), "{}", refused.text);
     assert!(ctl.0.borrow().is_empty(), "no layer was removed");
 }
 

@@ -1,0 +1,61 @@
+{
+  "window-trace-debian-13-gnome": {
+    "desktop": "GNOME",
+    "distribution": "debian",
+    "release": "13",
+    "admitted": true
+  },
+  "window-trace-debian-13-gnome-attach": {
+    "part": "attach",
+    "of": "window-trace-debian-13-gnome"
+  },
+  "window-trace-fedora-44-kde": {
+    "desktop": "KDE",
+    "distribution": "fedora",
+    "release": "44",
+    "admitted": true
+  },
+  "window-trace-fedora-44-kde-attach": {
+    "part": "attach",
+    "of": "window-trace-fedora-44-kde"
+  },
+  "window-trace-fedora-44-kde-konsole": {
+    "part": "konsole",
+    "of": "window-trace-fedora-44-kde"
+  },
+  "window-trace-nixos-26-11-gnome": {
+    "desktop": "GNOME",
+    "distribution": "nixos",
+    "release": "26.11",
+    "admitted": true
+  },
+  "window-trace-nixos-26-11-gnome-attach": {
+    "part": "attach",
+    "of": "window-trace-nixos-26-11-gnome"
+  },
+  "window-trace-nixos-26-11-plasma": {
+    "desktop": "KDE",
+    "distribution": "nixos",
+    "release": "26.11",
+    "admitted": true
+  },
+  "window-trace-nixos-26-11-plasma-attach": {
+    "part": "attach",
+    "of": "window-trace-nixos-26-11-plasma"
+  },
+  "window-trace-nixos-26-11-plasma-konsole": {
+    "part": "konsole",
+    "of": "window-trace-nixos-26-11-plasma"
+  },
+  "window-trace-nixos-26-11-gnome-restart": {
+    "restart": "window-trace-nixos-26-11-gnome"
+  },
+  "window-trace-nixos-26-11-gnome-session": {
+    "restart": "window-trace-nixos-26-11-gnome",
+    "end": "end"
+  },
+  "window-trace-nixos-26-11-gnome-emergency": {
+    "restart": "window-trace-nixos-26-11-gnome",
+    "end": "stopped"
+  }
+}

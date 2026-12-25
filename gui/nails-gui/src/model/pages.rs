@@ -4,8 +4,8 @@
 //! The pages of the model's states: the main page, on the decoy and in a
 //! hidden session, and each way the window's session can end.
 
+use super::tools::Tool;
 use super::{Model, Page};
-use crate::emergency::Finish;
 use crate::text;
 use crate::worker::Failure;
 
@@ -31,6 +31,29 @@ impl Model {
             fix: text::MISMATCH_FIX.to_string(),
             ..Page::default()
         }
+    }
+
+    /// The page once the helper went while this computer goes down, or may:
+    /// a shutdown takes the helper with it, which is no failure. `None` where
+    /// `failure` is one.
+    pub(super) fn going_down_page(&self, failure: &Failure) -> Option<Page> {
+        // A helper killed inside a line leaves half of it, which does not
+        // read.
+        if !matches!(failure, Failure::Lost { .. } | Failure::Unreadable(_)) {
+            return None;
+        }
+        let page = match &self.tool {
+            Some(Tool::Kexec(entry)) => entry.cut_off_page(self.cut_off, &self.context())?,
+            Some(Tool::SessionEnd(end)) if end.passed() => end.page(None),
+            _ => return None,
+        };
+        Some(Page {
+            action: None,
+            secondary: None,
+            field: None,
+            back: false,
+            ..page
+        })
     }
 
     pub(super) fn failure_page(&self, failure: &Failure) -> Page {
@@ -87,19 +110,12 @@ impl Model {
     }
 }
 
-pub(super) fn ending_now_page(finish: Finish) -> Page {
-    let (description, fix) = match finish {
-        Finish::PowerOff => (text::EMERGENCY_NOW, text::POWER_BUTTON_IF_STILL_ON),
-        Finish::Reboot => (
-            text::EMERGENCY_RESTARTING_NOW,
-            text::POWER_OFF_IF_STILL_HERE,
-        ),
-    };
+pub(super) fn ending_now_page() -> Page {
     Page {
         heading: text::ENDING.to_string(),
-        description: description.to_string(),
+        description: text::EMERGENCY_NOW.to_string(),
         urgent: true,
-        fix: fix.to_string(),
+        fix: text::POWER_BUTTON_IF_STILL_ON.to_string(),
         no_input: true,
         ..Page::default()
     }

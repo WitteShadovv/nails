@@ -323,7 +323,7 @@ fn engine_root() -> Result<PathBuf, Failure> {
             "cannot tell which volume nails runs from ({error})"
         ))
     };
-    let exe = std::env::current_exe()
+    let exe = crate::own_program::path()
         .and_then(|exe| exe.canonicalize())
         .map_err(unplaced)?;
     engine_root_of(&exe)

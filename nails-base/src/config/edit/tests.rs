@@ -124,7 +124,7 @@ fn each_kind_fits_the_default_of_its_key() {
 #[test]
 fn every_choice_is_a_spelling_the_loader_takes_and_no_other_is() {
     use crate::config::WindowEmergency;
-    let window: Vec<String> = [WindowEmergency::Poweroff, WindowEmergency::Reboot]
+    let window: Vec<String> = [WindowEmergency::Poweroff]
         .iter()
         .map(|v| {
             serde_json::to_value(v)

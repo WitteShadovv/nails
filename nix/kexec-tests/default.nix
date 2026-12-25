@@ -18,10 +18,16 @@
   # The release archive (`archive`, a path) and the name of the directory it
   # holds (`name`): the init cells set their volume up from it.
   release ? null,
+  # A desktop for the hidden system (hidden-system.nix), and how many sectors
+  # the disk "whole" then has: a desktop does not fit into the layout's 4 GiB.
+  desktop ? null,
+  wholeSectors ? null,
 }:
 let
   inherit (pkgs) lib;
-  layout = lib.importJSON ./layout.json;
+  layout = lib.recursiveUpdate (lib.importJSON ./layout.json) (
+    lib.optionalAttrs (wholeSectors != null) { disks.whole.sectors = wholeSectors; }
+  );
   lane = lib.importJSON ./cells.json;
   programs = import ./programs.nix { inherit pkgs; };
   initPackage = if init == null then programs.stub else init;
@@ -41,6 +47,7 @@ let
         network
         networkmanager
         update
+        desktop
         ;
       init = initPackage;
       inherit (programs) probe;

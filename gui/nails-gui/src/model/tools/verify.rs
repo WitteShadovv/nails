@@ -22,9 +22,10 @@
 use nails_api::CheckOutcome;
 use nails_api::protocol::{Op, VerifyArgs};
 
-use super::{Context, ToolKind, error_of, fits, group, row, tool_page};
+use super::{Context, ToolKind, error_of, fits, listed_by, row, tool_page};
 use crate::client::Answer;
 use crate::envelope::{self, ExaminerView, Severity, VerifyData, VerifyStatus};
+use crate::launch::shell_word;
 use crate::model::{ActionKind, Choice, Field, Page, Switch};
 use crate::text;
 use crate::worker::{Ask, Kind};
@@ -72,6 +73,21 @@ impl ImageScan {
             ..VerifyArgs::default()
         };
         fits(&Op::Verify(args.clone())).then_some(args)
+    }
+
+    /// The engine's command for the scan whose result the page holds: a
+    /// change of what it reads takes the result with it.
+    fn command(&self) -> String {
+        let mut command = format!("{CLI_IMAGE_SCAN} --root {}", shell_word(&self.scanned));
+        if self.examiner {
+            command.push_str(" --examiner");
+            let disk = self.disk.trim();
+            if !disk.is_empty() {
+                command.push_str(" --disk ");
+                command.push_str(&shell_word(disk));
+            }
+        }
+        command
     }
 }
 
@@ -207,7 +223,9 @@ impl Verify {
                 note: text::DEEP_SCAN_WHAT.to_string(),
                 ..tool_page(ToolKind::Verify, text::VERIFY_WHAT)
             },
-            Some(Outcome::Done(data)) => result_page(data),
+            Some(Outcome::Done(data)) => {
+                result_page(data, if self.deep { "verify --deep" } else { "verify" })
+            }
             Some(Outcome::Failed { why, fix }) => Page {
                 heading: text::VERIFY_FAILED.to_string(),
                 note: why.clone(),
@@ -252,7 +270,7 @@ fn image_page_of(image: &ImageScan, cx: &Context) -> Page {
             heading: text::SCAN_IMAGE.to_string(),
             ..tool_page(ToolKind::Verify, text::SCAN_IMAGE_WHAT)
         },
-        Some(Outcome::Done(data)) => result_page(data),
+        Some(Outcome::Done(data)) => result_page(data, &image.command()),
         Some(Outcome::Failed { why, fix }) => Page {
             heading: text::VERIFY_FAILED.to_string(),
             note: why.clone(),
@@ -334,8 +352,9 @@ fn refused(envelope: &serde_json::Value) -> Outcome {
     }
 }
 
-/// The page of a verify that answered with `data`.
-fn result_page(data: &VerifyData) -> Page {
+/// The page of a verify that answered with `data`. `command` runs the same
+/// scan from a terminal, which lists what the page has no room for.
+fn result_page(data: &VerifyData, command: &str) -> Page {
     let weighs = |severity: &Severity| *severity != Severity::Info;
     let attention = data
         .findings
@@ -406,21 +425,22 @@ fn result_page(data: &VerifyData) -> Page {
     let mut groups: Vec<_> = [
         // Notes alone are no find: a page that found no known trace calls
         // them what they are.
-        group(
+        listed_by(
             if attention == 0 {
                 text::GROUP_NOTED
             } else {
                 text::GROUP_FOUND
             },
             found,
+            command,
         ),
-        group(text::GROUP_NOT_CHECKED_RUN, not_checked),
+        listed_by(text::GROUP_NOT_CHECKED_RUN, not_checked, command),
     ]
     .into_iter()
     .flatten()
     .collect();
     if let Some(examiner) = &data.examiner {
-        groups.extend(examiner_groups(examiner));
+        groups.extend(examiner_groups(examiner, command));
     }
     Page {
         heading: heading.to_string(),
@@ -431,17 +451,19 @@ fn result_page(data: &VerifyData) -> Page {
 }
 
 /// The examiner's view of an image: a group for each conclusion with its
-/// traces, where each lies first, then what the view did not look at.
-fn examiner_groups(examiner: &ExaminerView) -> Vec<crate::model::Group> {
+/// traces, the heaviest first and where each lies before what it is, then
+/// what the view did not look at.
+fn examiner_groups(examiner: &ExaminerView, command: &str) -> Vec<crate::model::Group> {
     let mut groups: Vec<_> = examiner
         .groups
         .iter()
         .filter_map(|conclusion| {
-            group(
+            let mut findings: Vec<_> = conclusion.findings.iter().collect();
+            findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));
+            listed_by(
                 &text::examiner_group(&conclusion.conclusion),
-                conclusion
-                    .findings
-                    .iter()
+                findings
+                    .into_iter()
                     .map(|finding| {
                         let (outcome, word) = match finding.severity {
                             Severity::Critical => (CheckOutcome::Fail, text::SEVERITY_CRITICAL),
@@ -460,10 +482,11 @@ fn examiner_groups(examiner: &ExaminerView) -> Vec<crate::model::Group> {
                         )
                     })
                     .collect(),
+                command,
             )
         })
         .collect();
-    groups.extend(group(
+    groups.extend(listed_by(
         text::GROUP_EXAMINER_NOT_CHECKED,
         examiner
             .not_checked
@@ -477,6 +500,7 @@ fn examiner_groups(examiner: &ExaminerView) -> Vec<crate::model::Group> {
                 )
             })
             .collect(),
+        command,
     ));
     groups
 }

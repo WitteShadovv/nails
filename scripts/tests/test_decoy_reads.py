@@ -29,6 +29,9 @@ CRATES = (
     "nails-platform",
     "nails-sys",
 )
+#: The window's launcher, which reads the decoy too; the rest of nails-cli
+#: hands on to the crates above.
+SOURCES = (*(f"{crate}/src" for crate in CRATES), "nails-cli/src/cli/gui")
 #: What reads a file or a directory, or follows a link, by its path.
 READS = re.compile(
     r"""
@@ -66,6 +69,10 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-base/src/filesystem/udev.rs": (5, KERNEL),
     "nails-base/src/state/file.rs": (3, OFFLINE),
     "nails-base/src/state/mod.rs": (3, OFFLINE),
+    "nails-cli/src/cli/gui/gate.rs": (4, KERNEL),
+    "nails-cli/src/cli/gui/invoker.rs": (5, KERNEL),
+    "nails-cli/src/cli/gui/mod.rs": (4, "/proc, and the volume's own files"),
+    "nails-cli/src/cli/gui/runtime_dir.rs": (2, KERNEL),
     "nails-core/src/app/config_edit.rs": (1, OFFLINE),
     "nails-core/src/preflight/checks/incremental_history_flush.rs": (1, KERNEL),
     "nails-enter/src/attached.rs": (5, KERNEL),
@@ -140,6 +147,10 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-sys/src/mountinfo.rs": (1, KERNEL),
     "nails-sys/src/noatime.rs": (2, KERNEL),
     "nails-sys/src/proc.rs": (7, KERNEL),
+    "nails-sys/src/ram_tree.rs": (
+        2,
+        "one open with O_NOATIME, of the volume's file by its own descriptor",
+    ),
 }
 
 
@@ -160,8 +171,8 @@ def is_test(path: Path) -> bool:
 
 def plain_reads() -> dict[str, int]:
     found = {}
-    for crate in CRATES:
-        for path in sorted((REPO_ROOT / crate / "src").rglob("*.rs")):
+    for source in SOURCES:
+        for path in sorted((REPO_ROOT / source).rglob("*.rs")):
             name = path.relative_to(REPO_ROOT)
             if not is_test(name):
                 count = len(READS.findall(production(path.read_text("utf-8"))))

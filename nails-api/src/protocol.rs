@@ -45,8 +45,8 @@ mod args;
 
 pub use args::{
     ConfigChange, ConfigEditArgs, ConfigEditPlanData, ConfigShowArgs, EmergencyArgs, KexecArgs,
-    KexecCloneArgs, KexecInitArgs, KexecPlanData, KexecRunData, SettingArg, SettingValue, Token,
-    UnfenceArgs, VerifyArgs,
+    KexecCloneArgs, KexecPlanData, KexecRunData, SettingArg, SettingValue, Token, UnfenceArgs,
+    VerifyArgs,
 };
 
 /// The version of this protocol. A window and a helper talk only when theirs
@@ -144,9 +144,6 @@ pub enum Op {
     KexecApply(Token),
     /// `nails-kexec activate --cancel`.
     KexecCancel,
-    /// `nails-kexec init <flake directory>#<configuration>`, with each line
-    /// streamed.
-    KexecInit(KexecInitArgs),
     /// `nails-kexec status`: the last entry, from the volume's entry
     /// journal, and whether a kernel is loaded.
     KexecStatus,
@@ -183,7 +180,6 @@ impl Op {
             Op::KexecPlan(_) => "kexec_plan",
             Op::KexecApply(_) => "kexec_apply",
             Op::KexecCancel => "kexec_cancel",
-            Op::KexecInit(_) => "kexec_init",
             Op::KexecStatus => "kexec_status",
             Op::KexecClone(_) => "kexec_clone",
             Op::KexecSwapCheck => "kexec_swap_check",
@@ -348,7 +344,6 @@ pub fn validate(op: &Op) -> Result<(), String> {
         Op::Verify(args) => valid_verify(args),
         Op::ConfigEditPlan(args) => valid_config_edit(args),
         Op::KexecPlan(args) => args.kernel.as_deref().map_or(Ok(()), valid_release),
-        Op::KexecInit(args) => valid_init_source(&args.source),
         Op::KexecClone(args) => valid_clone(args),
         Op::SessionUnfence(args) => valid_identity(&args.identity),
         Op::ConfigEditApply(token) | Op::KexecApply(token) => valid_token(&token.token),
@@ -482,42 +477,6 @@ fn valid_engine(engine: &str) -> Result<(), String> {
 
 /// The longest kernel release `--kernel` takes.
 const MAX_RELEASE_BYTES: usize = 255;
-
-/// The longest flake reference `init` takes from a window.
-const MAX_SOURCE_BYTES: usize = 1024;
-
-/// A source as `nails-kexec init` takes it (`Source::parse` there, the same
-/// rule): `<absolute flake directory>#<configuration>`, the directory of
-/// plain parts of letters, digits and `/._+-` (one trailing `/` aside), the
-/// name of letters, digits and `._-` not starting with `-`.
-fn valid_init_source(source: &str) -> Result<(), String> {
-    let refused = || {
-        Err(format!(
-            "a configuration is <absolute flake directory>#<name>, at most {MAX_SOURCE_BYTES} bytes"
-        ))
-    };
-    let Some((dir, name)) = source.split_once('#') else {
-        return refused();
-    };
-    let dir = dir
-        .strip_suffix('/')
-        .filter(|d| !d.is_empty())
-        .unwrap_or(dir);
-    let dir_ok = dir.strip_prefix('/').is_some_and(|rest| {
-        dir.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
-            && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
-    });
-    let name_ok = !name.is_empty()
-        && !name.starts_with('-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-    if source.len() > MAX_SOURCE_BYTES || !dir_ok || !name_ok {
-        return refused();
-    }
-    Ok(())
-}
 
 /// A clone's arguments as `nails-kexec init --clone` takes them: each
 /// folder one of [`args::CLONE_WITH`], once, and a password that is not

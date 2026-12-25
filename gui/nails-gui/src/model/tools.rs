@@ -5,22 +5,22 @@
 //!
 //! On the decoy: Verify ([`verify`]), a request of its own as its CLI
 //! command asks nothing first, and, where the entry lies beside the engine,
-//! the entry ([`kexec`]) and setting up its volume from a NixOS
-//! configuration ([`kexec_init`]) or a copy of this system ([`kexec_clone`]).
+//! the entry ([`kexec`]) and setting up its volume with a copy of this system
+//! ([`kexec_clone`]). A NixOS configuration is installed from a terminal, and
+//! its page names the command.
 //! In a hidden session that `nails` entered: ending it, powering off at once
 //! and its disks ([`session`]). Back (or Escape) leaves a tool for the main
 //! page, whose status it asks for again in a hidden session.
 
 use nails_api::protocol::{MAX_LINE_BYTES, Op, PROTOCOL_VERSION, Request, validate};
 
-use super::{CheckView, Effect, Group, Model, Page, View};
+use super::{CheckView, Effect, Group, Model, Page, Rest, Stage, View};
 use crate::client::Answer;
 use crate::text;
 use crate::worker::{Ask, Kind};
 
 mod kexec;
 mod kexec_clone;
-mod kexec_init;
 pub(crate) mod session;
 mod verify;
 
@@ -104,7 +104,7 @@ pub struct Link {
 pub(super) enum Tool {
     Verify(verify::Verify),
     Kexec(kexec::KexecEntry),
-    KexecInit(kexec_init::KexecInit),
+    KexecInit,
     KexecClone(kexec_clone::KexecClone),
     SessionEnd(session::End),
     SessionEmergency,
@@ -116,7 +116,7 @@ impl Tool {
         match self {
             Tool::Verify(_) => ToolKind::Verify,
             Tool::Kexec(_) => ToolKind::Kexec,
-            Tool::KexecInit(_) => ToolKind::KexecInit,
+            Tool::KexecInit => ToolKind::KexecInit,
             Tool::KexecClone(_) => ToolKind::KexecClone,
             Tool::SessionEnd(_) => ToolKind::SessionEnd,
             Tool::SessionEmergency => ToolKind::SessionEmergency,
@@ -154,6 +154,23 @@ pub(super) fn group(title: &str, rows: Vec<CheckView>) -> Option<Group> {
     (!rows.is_empty()).then(|| Group {
         title: title.to_string(),
         rows,
+        rest: Rest::More,
+    })
+}
+
+/// [`group`], whose rows `command` of the engine lists.
+pub(super) fn listed_by(title: &str, rows: Vec<CheckView>, command: &str) -> Option<Group> {
+    group(title, rows).map(|group| Group {
+        rest: Rest::Listed(command.to_string()),
+        ..group
+    })
+}
+
+/// [`group`] of a run's lines, whose newest stay.
+pub(super) fn said(rows: Vec<CheckView>) -> Option<Group> {
+    group(text::GROUP_KEXEC_LINES, rows).map(|group| Group {
+        rest: Rest::Earlier,
+        ..group
     })
 }
 
@@ -232,7 +249,7 @@ impl Model {
                 Tool::Kexec(kexec::KexecEntry::default()),
                 Some(Ask::KexecStatus),
             ),
-            ToolKind::KexecInit => (Tool::KexecInit(kexec_init::KexecInit::default()), None),
+            ToolKind::KexecInit => (Tool::KexecInit, None),
             ToolKind::KexecClone => (
                 Tool::KexecClone(kexec_clone::KexecClone::default()),
                 Some(Ask::KexecSwapCheck),
@@ -256,7 +273,11 @@ impl Model {
     /// Back from a tool to the main page, whose status a hidden session asks
     /// for again.
     pub fn back(&mut self) -> Option<Ask> {
-        if self.question.is_some() || self.running.is_some() || self.kexec_in_flight {
+        if matches!(self.stage, Stage::Ended(_))
+            || self.question.is_some()
+            || self.running.is_some()
+            || self.kexec_in_flight
+        {
             return None;
         }
         if let Some(Tool::Verify(verify)) = &mut self.tool
@@ -264,7 +285,13 @@ impl Model {
         {
             return None;
         }
-        if matches!(&self.tool, Some(Tool::SessionEnd(end)) if !end.offers()) {
+        // This computer goes down: no other page has anything to ask.
+        let goes_down = match &self.tool {
+            Some(Tool::SessionEnd(end)) => !end.offers(),
+            Some(Tool::Kexec(entry)) => entry.handed(),
+            _ => false,
+        };
+        if goes_down {
             return None;
         }
         self.tool.take()?;
@@ -275,7 +302,6 @@ impl Model {
     pub fn edited(&mut self, typed: &str) {
         match &mut self.tool {
             Some(Tool::Verify(verify)) => verify.edited(typed),
-            Some(Tool::KexecInit(init)) => init.edited(typed),
             Some(Tool::Kexec(entry)) => entry.edited(typed),
             Some(Tool::KexecClone(clone)) => clone.edited(typed),
             _ => {}
@@ -330,7 +356,7 @@ impl Model {
         self.tool_action(label)
     }
 
-    fn context(&self) -> Context {
+    pub(super) fn context(&self) -> Context {
         Context {
             hidden: self.in_kexec_session,
             running: self.running,
@@ -343,11 +369,20 @@ impl Model {
             Tool::Verify(verify) => verify.page(&cx),
             Tool::Kexec(entry) => entry.page(&cx),
             Tool::KexecClone(clone) => clone.page(&cx),
-            Tool::KexecInit(init) => init.page(&cx),
+            Tool::KexecInit => self.install_page(),
             Tool::SessionEnd(end) => end.page(cx.running),
             Tool::SessionEmergency => session::emergency_page(),
             Tool::Media(media) => media.page(cx.running),
         })
+    }
+
+    /// Install the Volume's System: the command, and nothing to press. `init`
+    /// asks for a password for each account of the new system, which only the
+    /// configuration names, so it runs where it can ask.
+    fn install_page(&self) -> Page {
+        let mut page = tool_page(ToolKind::KexecInit, text::KEXEC_INIT_WHAT);
+        page.fix = text::install_from_terminal(self.engine.as_deref());
+        page
     }
 
     pub(super) fn tool_action(&mut self, label: &str) -> Option<Effect> {
@@ -367,17 +402,6 @@ impl Model {
         if label == text::SESSION_EMERGENCY_NOW {
             if matches!(self.tool, Some(Tool::SessionEmergency)) {
                 return self.emergency();
-            }
-            return None;
-        }
-        if label == text::KEXEC_INIT_ACTION {
-            if let Some(Tool::KexecInit(init)) = &self.tool
-                && !hidden
-                && !init.pending()
-                && let Some(args) = init.args()
-            {
-                self.question = Some(kexec_init::question(&args));
-                self.asking = Some(super::Asking::KexecInit(args));
             }
             return None;
         }
@@ -404,7 +428,7 @@ impl Model {
             Tool::Kexec(entry) if !hidden => entry.action(label),
             Tool::Media(_) if self.in_kexec_session => session::Media::action(label),
             Tool::Kexec(_)
-            | Tool::KexecInit(_)
+            | Tool::KexecInit
             | Tool::KexecClone(_)
             | Tool::SessionEnd(_)
             | Tool::SessionEmergency
@@ -420,7 +444,6 @@ impl Model {
         match kind {
             Kind::Verify => self.tool.is_some(),
             Kind::KexecCancel | Kind::KexecStatus => matches!(self.tool, Some(Tool::Kexec(_))),
-            Kind::KexecInit => matches!(self.tool, Some(Tool::KexecInit(_))),
             Kind::KexecClone | Kind::KexecSwapCheck => {
                 matches!(self.tool, Some(Tool::KexecClone(_)))
             }
@@ -448,7 +471,6 @@ impl Model {
                     return vec![Ask::KexecStatus];
                 }
             }
-            Some(Tool::KexecInit(init)) => init.answered(answer),
             Some(Tool::KexecClone(clone)) => {
                 if kind == Kind::KexecSwapCheck {
                     return clone.swap_answered(answer).into_iter().collect();
@@ -457,7 +479,7 @@ impl Model {
             }
             Some(Tool::SessionEnd(end)) => end.answered(answer),
             Some(Tool::Media(media)) => return media.answered(kind, answer),
-            Some(Tool::SessionEmergency) | None => {}
+            Some(Tool::KexecInit | Tool::SessionEmergency) | None => {}
         }
         Vec::new()
     }
@@ -484,7 +506,6 @@ impl Model {
         }
         match &mut self.tool {
             Some(Tool::Kexec(entry)) => entry.line(line),
-            Some(Tool::KexecInit(init)) => init.line(line),
             Some(Tool::KexecClone(clone)) => clone.line(line),
             _ => {}
         }
@@ -499,19 +520,6 @@ impl Model {
         }
         match &mut self.tool {
             Some(Tool::KexecClone(clone)) => clone.start(args),
-            _ => None,
-        }
-    }
-
-    pub(super) fn kexec_init_start(
-        &mut self,
-        args: nails_api::protocol::KexecInitArgs,
-    ) -> Option<Ask> {
-        if self.context().hidden {
-            return None;
-        }
-        match &mut self.tool {
-            Some(Tool::KexecInit(init)) => init.start(args),
             _ => None,
         }
     }

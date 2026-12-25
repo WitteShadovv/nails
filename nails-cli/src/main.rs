@@ -36,7 +36,15 @@ fn main() -> std::process::ExitCode {
 
     // A panic exits 1, a code of the exit table, with the one error envelope
     // under --json, instead of the runtime's 101 with nothing on stdout.
-    nails::cli::exit_code_catching_panics(|| run(core_dump_error))
+    nails::cli::exit_code_catching_panics(|| {
+        // The window's helper on the decoy runs from a copy in RAM.
+        #[cfg(feature = "gui")]
+        if let Err(why) = nails::cli::find_own_file(&arg0) {
+            eprintln!("nails does not run: {why}");
+            return std::process::ExitCode::FAILURE;
+        }
+        run(core_dump_error)
+    })
 }
 
 /// Everything after the core-dump guard: parsing, the root gate, logging and

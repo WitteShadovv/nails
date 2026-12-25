@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use super::session::{DiskState, disk};
 use super::*;
 use crate::client::Answer;
-use crate::emergency::Finish;
 use crate::model::View;
 use crate::worker::{Ask, Failure, Kind, SessionAsk, Update};
 
@@ -82,7 +81,7 @@ fn the_session_page_is_its_status_with_the_sessions_pages_and_the_control() {
     let mut fired = model.clone();
     assert_eq!(
         fired.emergency(),
-        Some(crate::model::Effect::Emergency(Finish::PowerOff)),
+        Some(crate::model::Effect::Emergency),
         "it powers off"
     );
     assert_eq!(
@@ -143,7 +142,7 @@ fn end_asks_first_and_powers_off_only_on_yes() {
     let page = model.page();
     assert_eq!(page.heading, text::SESSION_ENDED);
     assert!(page.no_input && !page.back && page.action.is_none());
-    assert_eq!(model.take_fail_closed(), None);
+    assert!(!model.take_fail_closed());
     assert_eq!(model.back(), None, "a power-off that began never goes back");
 }
 
@@ -168,8 +167,8 @@ fn an_end_that_fails_in_any_way_fires_the_emergency() {
         assert_eq!(model.answer(true), Some(Ask::Session(SessionAsk::End)));
         model.apply(Update::Running(Kind::SessionEnd));
         model.apply(answered(Kind::SessionEnd, answer.clone()));
-        assert_eq!(model.take_fail_closed(), Some(Finish::PowerOff), "{answer}");
-        assert_eq!(model.take_fail_closed(), None, "once");
+        assert!(model.take_fail_closed(), "{answer}");
+        assert!(!model.take_fail_closed(), "once");
         assert_eq!(model.page().heading, text::ENDING, "{answer}");
     }
 }
@@ -182,7 +181,26 @@ fn a_helper_that_goes_during_the_end_fires_the_emergency() {
     model.answer(true);
     model.apply(Update::Running(Kind::SessionEnd));
     model.apply(Update::Ended(Failure::Lost { in_flight: true }));
-    assert_eq!(model.take_fail_closed(), Some(Finish::PowerOff));
+    assert!(model.take_fail_closed());
+}
+
+#[test]
+fn a_helper_that_goes_once_the_end_began_is_the_power_off() {
+    let mut model = session();
+    open(&mut model, ToolKind::SessionEnd);
+    model.action();
+    model.answer(true);
+    model.apply(Update::Running(Kind::SessionEnd));
+    model.apply(answered(
+        Kind::SessionEnd,
+        ended("session_end", Some(0), &[]),
+    ));
+    model.apply(Update::Ended(Failure::Lost { in_flight: false }));
+    let page = model.page();
+    assert_eq!(page.heading, text::SESSION_ENDED);
+    assert_eq!(page.note, text::SESSION_ENDED_WHAT);
+    assert!(page.emergency && !page.back && page.action.is_none());
+    assert!(!model.take_fail_closed());
 }
 
 #[test]
@@ -190,7 +208,7 @@ fn the_emergency_page_powers_off_at_once_without_a_question() {
     let mut model = session();
     open(&mut model, ToolKind::SessionEmergency);
     assert_eq!(model.page().action, Some(text::SESSION_EMERGENCY_NOW));
-    assert_eq!(model.action(), Some(Effect::Emergency(Finish::PowerOff)));
+    assert_eq!(model.action(), Some(Effect::Emergency));
     assert_eq!(model.page().heading, text::ENDING);
 }
 

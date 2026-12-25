@@ -37,8 +37,7 @@ pub const SESSION_ENDING: &str = "Powering off";
 pub const SESSION_ENDED: &str = "Powering Off";
 /// What that means.
 pub const SESSION_ENDED_WHAT: &str = "The system is shutting down. If the screen is not dark \
-     within a minute, the computer powers off at once; if it still is not, hold the power \
-     button.";
+     after a minute, hold the power button.";
 
 /// The row that opens Emergency, and its page's title.
 pub const SESSION_EMERGENCY: &str = "Emergency";

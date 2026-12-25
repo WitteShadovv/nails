@@ -2565,6 +2565,7 @@ version = "0.1.0"
 dependencies = [
  "fontique",
  "i-slint-backend-testing",
+ "i-slint-backend-winit",
  "nails-api",
  "png",
  "rustix 1.1.6",

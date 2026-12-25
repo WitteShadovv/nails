@@ -219,6 +219,15 @@ pub fn offer_question(picked: &str, release: &str) -> String {
     )
 }
 
+/// The same offer where nobody can answer it: how to take it.
+pub fn offer_told(picked: &str, release: &str) -> String {
+    let release = release.escape_debug();
+    format!(
+        "{} Kernel {release} worked before. To start it instead, name it as the kernel release (--kernel {release}).",
+        about_picked(picked)
+    )
+}
+
 /// Whether `answer` takes the offer: empty, `y` or `yes`, in any case.
 pub fn accepts(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")

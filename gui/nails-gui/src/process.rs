@@ -18,8 +18,11 @@
 //!   soft and hard), not dumpable, which also keeps the operator's other
 //!   programs from attaching to it, and `no_new_privs`, so nothing it starts
 //!   afterwards gains privileges. The launcher sets the first and the last
-//!   before it starts the window, but `exec` makes every process dumpable
-//!   again, so the window sets all three itself. On a menu entry's start it
+//!   before it starts the window, and refuses a window whose programs the
+//!   operator can read: the kernel makes a process whose program its account
+//!   cannot read not dumpable at the `exec` itself, so there is no moment at
+//!   which another program can attach. The window sets all three itself all
+//!   the same. On a menu entry's start it
 //!   sets them only once it has started pkexec, which has to become root:
 //!   under `no_new_privs`, `execve` ignores a set-user-ID bit.
 //! - **Its environment**, on a menu entry's start
@@ -43,6 +46,7 @@
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::CommandExt;
@@ -50,6 +54,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use nails_api::window_env::{self, DirFacts};
+use rustix::fs::{AtFlags, CWD, Dir, Mode, OFlags, fstat, openat, statat, unlinkat};
+use rustix::io::Errno;
 
 use crate::text;
 
@@ -82,8 +88,9 @@ pub fn name_neutrally() -> std::io::Result<()> {
 
 /// Close the ways into the window's memory: no core dump (limit 0, soft and
 /// hard, which every child inherits), not dumpable, and `no_new_privs`.
-/// Called on the main thread before the toolkit starts a thread of its own,
-/// and after pkexec started, if the window starts it.
+/// Called on the main thread first thing where the launcher started the
+/// window, and after pkexec started where the window starts it. Always before
+/// the toolkit starts a thread of its own.
 ///
 /// # Errors
 ///
@@ -181,7 +188,11 @@ pub fn restart_on_allowlist(
     // starts pkexec first.
     no_core_dumps()
         .map_err(|error| format!("the window could not turn off its core dumps: {error}"))?;
+    let made = OwnDir::hold(&own, runtime);
     let error = restart_command(restart.program, restart.args, &vars, input).exec();
+    if let Some(made) = made {
+        made.remove();
+    }
     Err(format!("the window could not start itself again: {error}"))
 }
 
@@ -332,6 +343,80 @@ fn make_own_dir(runtime: &Path) -> std::io::Result<PathBuf> {
     // being reused.
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     Ok(dir)
+}
+
+/// The window's own directory, its home, made for this start alone.
+#[derive(Debug)]
+pub struct OwnDir {
+    path: PathBuf,
+    dir: OwnedFd,
+}
+
+impl OwnDir {
+    /// The directory this window has as its home. `None` where its home is
+    /// another one: a menu entry's first start still has the account's.
+    #[must_use]
+    pub fn of_this_window() -> Option<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let uid = rustix::process::getuid().as_raw();
+        Self::hold(&home, &window_env::runtime_dir_of(uid))
+    }
+
+    /// Hold `path`, if it is a window's own directory in `runtime`.
+    #[must_use]
+    pub fn hold(path: &Path, runtime: &Path) -> Option<Self> {
+        if !window_env::is_own_dir(path, runtime) {
+            return None;
+        }
+        let dir = open_dir(CWD, path).ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            dir,
+        })
+    }
+
+    /// Take away the directory and what this window's libraries wrote there.
+    /// It works from the directory it holds and follows no link. Another
+    /// directory put at its path stays. What cannot be deleted stays too: it
+    /// is in RAM.
+    pub fn remove(self) {
+        let _ = empty(&self.dir, OWN_DIR_DEPTH);
+        let there = statat(CWD, &self.path, AtFlags::SYMLINK_NOFOLLOW);
+        if let (Ok(held), Ok(there)) = (fstat(&self.dir), there)
+            && (held.st_dev, held.st_ino) == (there.st_dev, there.st_ino)
+        {
+            let _ = unlinkat(CWD, &self.path, AtFlags::REMOVEDIR);
+        }
+    }
+}
+
+/// How deep [`OwnDir::remove`] goes: far deeper than a font cache.
+const OWN_DIR_DEPTH: usize = 16;
+
+fn open_dir(at: impl AsFd, path: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    openat(at, path, flags, Mode::empty())
+}
+
+/// Delete everything in `dir`, `depth` directories down at most.
+fn empty(dir: &OwnedFd, depth: usize) -> rustix::io::Result<()> {
+    // Read to the end first: a list may skip names while they are deleted.
+    let names: Vec<_> = Dir::read_from(dir)?
+        .map(|entry| entry.map(|entry| entry.file_name().to_owned()))
+        .collect::<Result<_, _>>()?;
+    for name in names {
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        match unlinkat(dir, &name, AtFlags::empty()) {
+            Err(Errno::ISDIR) if depth > 0 => {
+                empty(&open_dir(dir, &name)?, depth - 1)?;
+                unlinkat(dir, &name, AtFlags::REMOVEDIR)?;
+            }
+            deleted => deleted?,
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

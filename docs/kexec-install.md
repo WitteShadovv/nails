@@ -411,7 +411,7 @@ has booted once changes no password.
 
 `init` builds the system into the volume's own Nix store, which needs room on the volume
 (`init-space`). If it stopped halfway, run it again. The window's page "Install the
-Volume's System" runs the same `init`.
+Volume's System" names this command and does not run it.
 
 ## Debian 13
 

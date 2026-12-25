@@ -317,6 +317,24 @@ then refuses (`hidden-volume`) until you unmount that copy. The refusal names
 it. Turn off automatic mounting in the desktop's settings. Unlock with
 `cryptsetup` in a terminal and not from the file manager.
 
+### The window
+
+You can enter without the window, with `activate` in a terminal. The desktop
+sees the window, so [the window](gui.md#on-the-decoy) asks more of the decoy:
+
+- GNOME on Debian 13 or NixOS 26.11, or KDE Plasma on Fedora 44 or NixOS 26.11.
+  These passed the [trace test](gui.md#the-trace-test).
+- A Wayland session, no swap on a disk, and no journal, syslog or audit log on a
+  disk. See the [whole list](gui.md#on-the-decoy).
+- No program you added that records windows, commands or the clipboard. The
+  launcher does not look for such programs.
+- No program of your account that you do not trust, because
+  [it could operate the window](threat-model.md#the-window-on-the-decoy).
+
+Close the window before you log out, and before you unplug a stick that was
+mounted when it started. Close open terminals yourself before you enter, because
+a terminal can keep what you typed in it.
+
 ### Session-time records
 
 Some records only say that the computer was on or off and not what happened. An

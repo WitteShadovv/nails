@@ -75,6 +75,22 @@ proof = []
 note = "systemd-shutdown's first call is reboot(RB_ENABLE_CAD) from systemd 257 on. Read in its source, not run."
 
 [[claim]]
+id = "tm-window-refuses-untested-desktops"
+doc = "docs/threat-model.md"
+anchor = "So the launcher opens the window there only on a desktop that passed the [trace test](gui.md#the-trace-test)"
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/mod_tests.rs::a_desktop_without_a_trace_test_does_not_open_on_the_decoy", "nails-cli/src/cli/gui/mod_tests.rs::only_exactly_what_was_tested_opens", "nails-cli/src/cli/gui/mod_tests.rs::every_admitted_desktop_names_the_run_its_trace_test_passed_in"]
+note = "That a named run was clean is review: the tests hold the list to a run id and the match to the whole desktop, distribution and release."
+
+[[claim]]
+id = "tm-window-no-attach"
+doc = "docs/threat-model.md"
+anchor = "The kernel keeps them from attaching to a window that `sudo` started"
+kind = "unproven"
+proof = []
+note = "The window cells try it against a control that attaches (window_trace.py attach, exit_race); no run has passed on the code as it is. Unit tests hold the launcher to the modes, the group and fs.suid_dumpable it rests on."
+
+[[claim]]
 id = "tm-device-program"
 doc = "docs/threat-model.md"
 anchor = "A device program on the root control group denies every process of the session every block device but the volume's mapping"
@@ -987,14 +1003,6 @@ doc = "docs/kexec-preview.md"
 anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link or the running program itself"
 kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
-
-[[claim]]
-id = "kx-window-install-link-taken"
-doc = "docs/kexec-preview.md"
-anchor = "it refuses when `<volume>/nails` is anything but the link `init` makes or the window's own engine, and it does so before the build starts"
-kind = "rust-test"
-proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link"]
-note = "The window's page runs the same nails-kexec init, so init's refusal is the proof; no GUI test feeds it init-link-taken."
 
 [[claim]]
 id = "kx-installed-program-same-build"

@@ -10,6 +10,10 @@
 //! engine reports: a verify that found nothing is no proof, and a scan whose
 //! disks can hide the test words is no clean result.
 
+use std::path::Path;
+
+use crate::launch;
+
 /// Back to the main page, from a tool's.
 pub const BACK: &str = "Back";
 
@@ -240,6 +244,43 @@ pub const KEXEC_HANDED_WHAT: &str = "This system shuts down now and the volume's
 pub const GROUP_REFUSALS: &str = "Refusals";
 /// The group of the program's other lines.
 pub const GROUP_KEXEC_LINES: &str = "What it said";
+/// The line in place of the `count` lines before the ones shown.
+#[must_use]
+pub fn earlier_lines(count: usize) -> String {
+    if count == 1 {
+        "1 earlier line is not shown.".to_string()
+    } else {
+        format!("{count} earlier lines are not shown.")
+    }
+}
+/// The row in place of `count` rows a page has no room for.
+#[must_use]
+pub fn more_rows(count: usize) -> String {
+    if count == 1 {
+        "1 more is not shown.".to_string()
+    } else {
+        format!("{count} more are not shown.")
+    }
+}
+/// How to see every row: with `command` of the engine.
+#[must_use]
+pub fn list_all(engine: Option<&Path>, command: &str) -> String {
+    format!(
+        "To list them all, open a terminal and run: {}",
+        launch::sudo_line(engine, command)
+    )
+}
+/// The helper went after a yes, and nobody can say how far that came.
+pub const KEXEC_CUT_OFF: &str = "Wait a Moment";
+/// The yes was to the entry.
+pub const KEXEC_CUT_OFF_ENTERING: &str = "The window lost its connection to NAILS after your \
+     yes, so this system is shutting down now or the entry stopped and it stays on.";
+/// What to do about it, and when.
+pub const KEXEC_CUT_OFF_STILL_HERE: &str = "If this page is still here after five minutes, \
+     hold the power button until the computer is off.";
+/// The yes was to the unload.
+pub const KEXEC_CUT_OFF_CANCELLING: &str = "The window lost its connection to NAILS after your \
+     yes, so this computer is powering off now or the unload stopped and it stays on.";
 /// The word of a refusal the window does not know.
 pub const UNKNOWN_REFUSAL: &str = "Unknown refusal";
 /// The word of a refusal.
@@ -293,42 +334,23 @@ pub const KEXEC_SWITCH_OFF_WHAT: &str = "Hold the power button until this comput
 pub const SWITCH_OFF_WORD: &str = "Switch off";
 /// An answer that carried neither a result nor a reason.
 pub const NO_RESULT: &str = "The helper gave no result.";
-/// The row that opens the kexec preview's setup, and its page's title.
+/// The row that opens the page of the volume's setup, and that page's title.
 pub const KEXEC_INIT: &str = "Install the Volume's System";
 /// What it does, under its row.
 pub const KEXEC_INIT_ROW: &str = "Install a NixOS configuration's system onto the volume, once, \
-     before the first Enter by Restart (preview).";
+     before the first Enter by Restart (preview). This runs in a terminal.";
 /// What its page says.
-pub const KEXEC_INIT_WHAT: &str = "Runs nails init from the volume: it builds the \
-     configuration's system into the volume's own Nix store. It can take a long while.";
-/// The action that asks first.
-pub const KEXEC_INIT_ACTION: &str = "Install\u{2026}";
-/// Its question.
-pub const KEXEC_INIT_QUESTION: &str = "Install This System onto the Volume?";
-/// Its button.
-pub const KEXEC_INIT_CONFIRM: &str = "Install";
-/// While it runs.
-pub const KEXEC_INSTALLING: &str = "Building and installing the system";
-/// It ended with code 0.
-pub const KEXEC_INIT_DONE: &str = "The system is installed";
-/// It did not.
-pub const KEXEC_INIT_FAILED: &str = "Not installed";
-/// The field of the configuration.
-pub const FIELD_KEXEC_CONFIGURATION: &str = "NixOS configuration";
-/// The line under it.
-pub const KEXEC_CONFIGURATION_HINT: &str = "The flake's absolute folder on the \
-     volume, #, and the configuration's name, as /mnt/data/nixos#laptop";
-/// The line under it when the window would not send it.
-pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one nails takes: an absolute folder of \
-     letters, digits and / . _ + -, then #, then a name of letters, digits and . _ -";
+pub const KEXEC_INIT_WHAT: &str = "This step runs in a terminal because it asks for a password \
+     for each account of the new system. It builds the configuration's system into the volume's \
+     own Nix store, which can take a long while. The configuration is the flake's absolute folder \
+     on the volume, #, and its name, such as /mnt/data/nixos#laptop.";
 
-/// What the install of `source` does.
+/// The line that installs a configuration from a terminal with `engine`.
 #[must_use]
-pub fn kexec_init_consequence(source: &str) -> String {
+pub fn install_from_terminal(engine: Option<&Path>) -> String {
     format!(
-        "nails builds the system of {source} into the volume and installs itself there. \
-         Each run adds a generation. What it cannot keep off this computer is listed in the \
-         kexec preview's guide: read it first."
+        "Open a terminal and run: {}",
+        launch::sudo_line(engine, "init <flake folder>#<configuration>")
     )
 }
 

@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::client::{Answer, Plan, PlanData};
+use crate::kexec_lines;
 use crate::model::View;
-use crate::worker::{Ask, Kind, Update};
+use crate::worker::{Ask, Failure, Kind, Update};
 
 const QUESTION: &str = "This system shuts down now and the volume closes. Save your work first: what is not saved is lost. Type yes to go on:";
 
@@ -241,6 +242,159 @@ fn lines_show_as_they_come() {
             String::new()
         )]
     );
+}
+
+/// The renderer panics on a page of more than 32767 pixels, and with the
+/// window went the run it showed.
+#[test]
+fn a_long_run_shows_its_newest_lines_and_every_warning() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(Update::Running(Kind::Plan));
+    let mut said = vec![
+        "First start with this kernel and firmware. Wait for the screen".to_string(),
+        "no IOMMU (iommu-off)".to_string(),
+    ];
+    said.extend((1..=500).map(|line| format!("line {line}")));
+    for text in said {
+        model.apply(Update::Event(Event::KexecLine { text }));
+    }
+    let shown: Vec<String> = rows(&model, text::GROUP_KEXEC_LINES)
+        .into_iter()
+        .map(|row| row.1)
+        .collect();
+    let lines = shown.len() - 2;
+    assert!((50..=100).contains(&lines), "{lines}");
+    assert_eq!(
+        shown[0],
+        format!("{} earlier lines are not shown.", 500 - lines)
+    );
+    assert!(shown[1].starts_with("First start"), "{shown:?}");
+    assert_eq!(shown[2], format!("line {}", 501 - lines));
+    assert_eq!(shown.last().unwrap(), "line 500");
+    assert_eq!(rows(&model, text::GROUP_REFUSALS).len(), 1);
+}
+
+/// Both ways the window sees its helper go: the pipe closed, or closed inside
+/// a line, which leaves half of one.
+fn gone() -> [Update; 2] {
+    [
+        Update::Ended(Failure::Lost { in_flight: true }),
+        Update::Ended(Failure::Unreadable("half a line".to_string())),
+    ]
+}
+
+/// The page asks for nothing and leads nowhere: the person waits.
+fn only_waits(model: &mut Model) {
+    let page = model.page();
+    assert_eq!((page.action, page.secondary), (None, None));
+    assert!(!page.back && page.field.is_none() && page.busy.is_none());
+    assert_eq!(model.escape(), None);
+    assert_eq!(model.page(), page, "Escape changed the page");
+}
+
+#[test]
+fn a_connection_that_goes_after_the_entry_handed_over_is_the_shutdown() {
+    for gone in gone() {
+        let mut model = opened();
+        plan_asked(model.action());
+        model.apply(holds(&[]));
+        model.answer(true);
+        model.apply(Update::Running(Kind::Apply));
+        model.apply(answered(Kind::Apply, ended("kexec_apply", Some(0), &[])));
+        only_waits(&mut model);
+        model.apply(gone);
+        let page = model.page();
+        assert_eq!(page.heading, text::KEXEC_HANDED);
+        assert_eq!(page.note, text::KEXEC_HANDED_WHAT);
+        assert!(!page.urgent && page.fix.is_empty(), "{page:?}");
+        only_waits(&mut model);
+    }
+}
+
+#[test]
+fn a_connection_that_goes_after_the_yes_says_both_ways_it_can_have_gone() {
+    for gone in gone() {
+        let mut model = opened();
+        model.apply(status(Some(0), &["No kernel is loaded."]));
+        plan_asked(model.action());
+        model.apply(holds(&["a note"]));
+        model.answer(true);
+        model.apply(Update::Running(Kind::Apply));
+        model.apply(gone);
+        let page = model.page();
+        assert_eq!(page.heading, text::KEXEC_CUT_OFF);
+        assert_eq!(page.description, text::KEXEC_CUT_OFF_ENTERING);
+        assert_eq!(page.fix, text::KEXEC_CUT_OFF_STILL_HERE);
+        assert!(!page.urgent, "a shutdown is no failure");
+        assert_eq!(rows(&model, text::GROUP_KEXEC_LINES).len(), 1);
+        assert!(rows(&model, text::GROUP_KEXEC_STATUS).is_empty());
+        only_waits(&mut model);
+    }
+}
+
+#[test]
+fn a_connection_that_goes_during_the_unload_says_both_ways_too() {
+    for gone in gone() {
+        let mut model = left_loaded();
+        model.action();
+        assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+        model.apply(Update::Running(Kind::KexecCancel));
+        model.apply(gone);
+        let page = model.page();
+        assert_eq!(page.heading, text::KEXEC_CUT_OFF);
+        assert_eq!(page.description, text::KEXEC_CUT_OFF_CANCELLING);
+        assert_eq!(page.fix, text::POWER_BUTTON_IF_STILL_ON);
+        assert!(page.groups.is_empty(), "the lines are of the run before");
+        only_waits(&mut model);
+    }
+}
+
+/// Waiting would be wrong once the program said that nothing shuts down.
+#[test]
+fn a_connection_that_goes_after_a_failed_power_off_still_says_to_switch_off() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    model.answer(true);
+    model.apply(Update::Running(Kind::Apply));
+    model.apply(Update::Event(Event::KexecLine {
+        text: format!("{}: busy", kexec_lines::POWER_OFF_FAILED),
+    }));
+    model.apply(Update::Ended(Failure::Lost { in_flight: true }));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_SWITCH_OFF);
+    assert!(page.urgent);
+}
+
+#[test]
+fn a_connection_that_goes_before_the_yes_is_lost() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(Update::Running(Kind::Plan));
+    model.apply(Update::Ended(Failure::Lost { in_flight: true }));
+    assert_eq!(model.page().heading, text::LOST);
+
+    // At the question, with nothing answered.
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    model.apply(Update::Ended(Failure::Lost { in_flight: false }));
+    assert_eq!(model.page().heading, text::LOST);
+
+    // A helper that refused is there, and said so.
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    model.answer(true);
+    model.apply(Update::Running(Kind::Apply));
+    model.apply(Update::Ended(Failure::Refused(
+        nails_api::protocol::ProtocolError {
+            code: nails_api::protocol::ErrorCode::Malformed,
+            message: "not a request".to_string(),
+        },
+    )));
+    assert_eq!(model.page().heading, text::REFUSED);
 }
 
 #[test]

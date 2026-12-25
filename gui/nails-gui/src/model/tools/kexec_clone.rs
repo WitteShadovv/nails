@@ -17,7 +17,7 @@
 use nails_api::protocol::{KexecCloneArgs, KexecRunData, Op};
 
 use super::kexec::rows;
-use super::{Context, ToolKind, error_of, fits, group, tool_page};
+use super::{Context, ToolKind, error_of, fits, group, said, tool_page};
 use crate::client::Answer;
 use crate::envelope;
 use crate::kexec_lines;
@@ -205,13 +205,10 @@ impl KexecClone {
             }
             None => {}
         }
-        page.groups = [
-            group(text::GROUP_REFUSALS, refusals),
-            group(text::GROUP_KEXEC_LINES, others),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        page.groups = [group(text::GROUP_REFUSALS, refusals), said(others)]
+            .into_iter()
+            .flatten()
+            .collect();
         page.busy = (cx.running == Some(Kind::KexecClone)).then(|| text::KEXEC_COPYING.to_string());
         match &self.swap {
             None => page.note = text::KEXEC_SWAP_CHECKING.to_string(),

@@ -12,7 +12,6 @@
 
 use std::path::Path;
 
-use crate::emergency::Finish;
 use crate::launch;
 
 mod session;
@@ -30,6 +29,28 @@ pub const WINDOW_TITLE: &str = "Session";
 /// the window's program and process too (`<root>/gui/bin/session`), which a
 /// process list shows and an accessibility tool names the application by.
 pub const APP_ID: &str = "session";
+
+/// The window's app id beside a decoy's Plasma: Konsole's, the terminal the
+/// launcher was typed in.
+///
+/// At a logout, restart or power-off Plasma before 6.8 writes the app id of
+/// every open window to the operator's home once, to start those programs
+/// again at the next login (`plasma-fallback-session-save`). An open Konsole
+/// is in that list anyway, so the window adds nothing to it. `session` would
+/// be a program this computer does not have.
+pub const PLASMA_TERMINAL: &str = "org.kde.konsole";
+
+/// The window's app id: [`APP_ID`], but [`PLASMA_TERMINAL`] outside a hidden
+/// session (`kexec_session`) on a desktop whose `XDG_CURRENT_DESKTOP` names
+/// KDE.
+#[must_use]
+pub fn app_id(kexec_session: bool, desktop: &str) -> &'static str {
+    if !kexec_session && desktop.split(':').any(|name| name == "KDE") {
+        PLASMA_TERMINAL
+    } else {
+        APP_ID
+    }
+}
 
 /// While the handshake runs.
 pub const STARTING: &str = "Starting";
@@ -62,13 +83,7 @@ pub const EMERGENCY: &str = "Emergency";
 
 /// What the Emergency control's description says: how to use it, and how it
 /// ends the session.
-#[must_use]
-pub fn emergency_how(finish: Finish) -> &'static str {
-    match finish {
-        Finish::PowerOff => "Press and hold to end the hidden session now and power off",
-        Finish::Reboot => "Press and hold to end the hidden session now and restart the computer",
-    }
-}
+pub const EMERGENCY_HOW: &str = "Press and hold to end the hidden session now and power off";
 
 /// The fact that says what the Emergency control does, on a hidden session's
 /// page and on any page where it powers off instead of what its setting
@@ -84,16 +99,9 @@ pub const EMERGENCY_HOLD_HINT: &str = "Hold to End the Session";
 pub const EMERGENCY_AGAIN: &str = "Press Enter Again to End Now";
 /// Once the emergency fired to power off.
 pub const EMERGENCY_NOW: &str = "The computer powers off now.";
-/// Once the emergency fired to restart.
-pub const EMERGENCY_RESTARTING_NOW: &str = "The computer restarts now.";
 /// The way out that needs nothing of the window or of NAILS.
 pub const POWER_BUTTON_IF_STILL_ON: &str =
     "If the computer does not turn off, hold the power button until it is off.";
-/// What follows a restart that does not come: the window's own power-off,
-/// then the power button.
-pub const POWER_OFF_IF_STILL_HERE: &str = "If the hidden session does not end, the computer \
-     powers off instead. If it stays on, hold the power button until it is off.";
-
 /// A refusal changed nothing.
 pub const NOTHING_CHANGED: &str = "Nothing was changed.";
 

@@ -458,8 +458,9 @@ jobs:
       - name: Audit the gui/ dependency graph
         run: nix shell --inputs-from . nixpkgs#cargo-vet nixpkgs#just --command just vet gui
 
-  # Real mounts as real root in a private mount namespace, for the two
-  # #[ignore]'d privileged_mounts tests a user namespace cannot run (the loop
+  # Real mounts as real root in a private mount namespace, for the three
+  # #[ignore]'d privileged_mounts tests a user namespace cannot run (a program
+  # started in place of its volume, the loop
   # driver's record of the file behind a loop device, on a tmpfs and on btrfs,
   # and the reads that change no access time on btrfs mounted relatime; they run
   # the runner's mkfs.btrfs, and the access-time test mounts FUSE filesystems

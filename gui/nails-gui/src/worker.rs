@@ -31,9 +31,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nails_api::Event;
-use nails_api::protocol::{
-    Hello, KexecCloneArgs, KexecInitArgs, Op, ProtocolError, UnfenceArgs, VerifyArgs,
-};
+use nails_api::protocol::{Hello, KexecCloneArgs, Op, ProtocolError, UnfenceArgs, VerifyArgs};
 
 use crate::client::{Answer, Client, ClientError, Plan, PlanAnswer, PlanData, Planned};
 use crate::emergency::Emergency;
@@ -54,9 +52,6 @@ pub enum Ask {
     /// `nails activate --cancel`: unload a kernel an entry left
     /// loaded, and power off.
     KexecCancel,
-    /// `nails init`: install a NixOS configuration's system onto the
-    /// volume.
-    KexecInit(KexecInitArgs),
     /// `nails status` on the decoy: the last entry and whether a kernel is
     /// loaded.
     KexecStatus,
@@ -103,8 +98,6 @@ impl SessionAsk {
 pub enum Kind {
     /// [`Ask::KexecCancel`].
     KexecCancel,
-    /// [`Ask::KexecInit`].
-    KexecInit,
     /// [`Ask::KexecStatus`].
     KexecStatus,
     /// [`Ask::KexecClone`].
@@ -427,13 +420,6 @@ fn serve(
             client,
             Kind::KexecClone,
             Op::KexecClone(args),
-            planned,
-            report,
-        ),
-        Ask::KexecInit(args) => call(
-            client,
-            Kind::KexecInit,
-            Op::KexecInit(args),
             planned,
             report,
         ),

@@ -52,7 +52,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "window.emergency",
-        kind: Kind::Choice(&["poweroff", "reboot"]),
+        kind: Kind::Choice(&["poweroff"]),
     },
 ];
 

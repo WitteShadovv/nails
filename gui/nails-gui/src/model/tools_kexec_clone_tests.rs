@@ -118,6 +118,24 @@ fn the_password_fields_show_dots_and_must_match() {
     assert!(!model.page().action_locked);
 }
 
+/// While the question is up, neither the page's action nor Escape goes
+/// behind it: the question stays as it was asked.
+#[test]
+fn an_open_question_takes_neither_the_action_nor_escape() {
+    let mut model = opened();
+    let secret = fixture_password("copy");
+    typed(&mut model, "/opt", &secret, &secret);
+    assert_eq!(model.action(), None);
+    let asked = model.page().question;
+    assert!(asked.is_some(), "the copy asked nothing");
+    model.edited("/srv");
+    assert_eq!(model.action(), None);
+    assert_eq!(model.page().question, asked);
+    assert_eq!(model.escape(), None);
+    assert_eq!(model.page().question, asked);
+    assert_eq!(model.page().view, View::Tool(ToolKind::KexecClone));
+}
+
 #[test]
 fn the_copy_asks_first_and_sends_what_its_question_showed_once() {
     let mut model = opened();

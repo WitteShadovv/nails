@@ -151,7 +151,6 @@ impl Dispatch for Engine<'_> {
                 _ => bad_token(),
             },
             Op::KexecCancel => self.kexec_cancel(events),
-            Op::KexecInit(args) => self.kexec_init(&args, events),
             Op::KexecStatus => self.kexec_status(events),
             Op::KexecClone(args) => self.kexec_clone(args, events),
             Op::KexecSwapCheck => self.kexec_swap_check(),
@@ -173,7 +172,6 @@ impl Dispatch for Engine<'_> {
 const KEXEC_PLAN: &str = "kexec_plan";
 const KEXEC_APPLY: &str = "kexec_apply";
 const KEXEC_CANCEL: &str = "kexec_cancel";
-const KEXEC_INIT: &str = "kexec_init";
 const KEXEC_STATUS: &str = "kexec_status";
 const KEXEC_CLONE: &str = "kexec_clone";
 const KEXEC_SWAP_CHECK: &str = "kexec_swap_check";
@@ -211,10 +209,8 @@ impl Engine<'_> {
             .pipe
             .as_ref()
             .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        // The descriptor the command runs from stays open until it started.
-        let (command, _running_from) =
-            kexec::command(program, &kexec::activate_args(args)).into_parts();
-        match kexec::plan(command, &mut events, Some(&token)) {
+        let launch = kexec::command(program, &kexec::activate_args(args));
+        match kexec::plan(launch, &mut events, Some(&token)) {
             Err(text) => {
                 let body = ErrorBody::new(KEXEC_PLAN, text);
                 Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_PLAN, body))
@@ -235,7 +231,7 @@ impl Engine<'_> {
             Ok(program) => program,
             Err(answer) => return answer,
         };
-        kexec_run(KEXEC_CANCEL, program, &kexec::cancel_args(), events, None)
+        kexec_run(KEXEC_CANCEL, program, &kexec::cancel_args(), events)
     }
 
     /// `nails status`.
@@ -244,33 +240,7 @@ impl Engine<'_> {
             Ok(program) => program,
             Err(answer) => return answer,
         };
-        kexec_run(KEXEC_STATUS, program, &kexec::status_args(), events, None)
-    }
-
-    /// `nails init <source>`. A hang-up of the window stops it and
-    /// everything it started, as Ctrl+C would. Refused where something other than the engine lies at
-    /// `<volume>/nails`, which init makes its link.
-    fn kexec_init(&self, args: &nails_api::protocol::KexecInitArgs, events: EventOut) -> Answer {
-        let program = match self.kexec_program(KEXEC_INIT) {
-            Ok(program) => program,
-            Err(answer) => return answer,
-        };
-        if let Err(text) = kexec::link_name_free() {
-            let body = ErrorBody::new(KEXEC_INIT, text);
-            return Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_INIT, body));
-        }
-        let token = CancelToken::new();
-        let _watch = self
-            .pipe
-            .as_ref()
-            .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        kexec_run(
-            KEXEC_INIT,
-            program,
-            &kexec::init_args(&args.source),
-            events,
-            Some(&token),
-        )
+        kexec_run(KEXEC_STATUS, program, &kexec::status_args(), events)
     }
 }
 
@@ -335,8 +305,8 @@ impl Engine<'_> {
             .pipe
             .as_ref()
             .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        let (line, _running_from) = kexec::command(program, &kexec::clone_args(&with)).into_parts();
-        let text = match kexec::run_with_input(line, input, &mut events, Some(&token)) {
+        let launch = kexec::command(program, &kexec::clone_args(&with));
+        let text = match kexec::run_with_input(launch, input, &mut events, Some(&token)) {
             Ok(kexec::Planned::Ended(data)) => return kexec_answer(KEXEC_CLONE, data),
             Ok(kexec::Planned::Asked(_)) => {
                 "the program asked a question it never asks".to_string()
@@ -355,10 +325,9 @@ fn kexec_run(
     program: crate::cli::trust::Trusted,
     args: &[String],
     mut events: EventOut,
-    cancel: Option<&CancelToken>,
 ) -> Answer {
-    let (line, _running_from) = kexec::command(program, args).into_parts();
-    let text = match kexec::plan(line, &mut events, cancel) {
+    let launch = kexec::command(program, args);
+    let text = match kexec::run_unasked(launch, &mut events) {
         Ok(kexec::Planned::Ended(data)) => return kexec_answer(command, data),
         Ok(kexec::Planned::Asked(_)) => "the program asked a question it never asks".to_string(),
         Err(text) => text,

@@ -22,6 +22,9 @@ pub struct TestHooks {
     /// `NAILS_TEST_ADMIT_WINDOW` — let `nails gui` open the window on a decoy
     /// without its posture and desktop gate, which no test host passes.
     pub admit_window: Option<OsString>,
+    /// `NAILS_TEST_UNJUDGED_FILES` — let `nails gui` start an engine and a
+    /// window that no root owns, as a test's files are, without judging them.
+    pub unjudged_files: Option<OsString>,
     /// `NAILS_TEST_USER_RUNTIME_BASE` — the directory `nails gui` looks for the
     /// operator's runtime directory in, instead of `/run/user`.
     pub user_runtime_base: Option<OsString>,
@@ -36,6 +39,7 @@ impl TestHooks {
             test_runtime: os("NAILS_TEST_RUNTIME"),
             enforce_root: os("NAILS_TEST_ENFORCE_ROOT"),
             admit_window: os("NAILS_TEST_ADMIT_WINDOW"),
+            unjudged_files: os("NAILS_TEST_UNJUDGED_FILES"),
             user_runtime_base: os("NAILS_TEST_USER_RUNTIME_BASE"),
         }
     }

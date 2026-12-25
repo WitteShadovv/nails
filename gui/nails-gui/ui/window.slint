@@ -234,13 +234,19 @@ export component AppWindow inherits Window {
                     y: 0px;
                     width: page.width;
                     height: page.height - action-bar.height;
-                    content-height: column.preferred-height;
+                    // Where the page ends, not the column's preferred height:
+                    // that counts each text in a group's rows as one line,
+                    // however often it wraps, and the end was out of reach.
+                    content-height: end.y;
 
                     column := VerticalLayout {
                         x: max(0px, (flick.width - 600px) / 2);
                         width: min(600px, flick.width);
+                        // A height of its own, so that the end does not depend
+                        // on itself, and with it a position.
+                        y: 0px;
+                        height: self.preferred-height;
                         padding-top: 18px;
-                        padding-bottom: 18px;
                         padding-left: 16px;
                         padding-right: 16px;
                         spacing: 18px;
@@ -425,6 +431,12 @@ export component AppWindow inherits Window {
                                     root.link-activated(i);
                                 }
                             }
+                        }
+
+                        // One spacing below the last element, as its padding
+                        // would be.
+                        end := Rectangle {
+                            height: 0px;
                         }
                     }
                 }

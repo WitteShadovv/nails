@@ -302,6 +302,36 @@ fn a_menu_entrys_start_runs_again_on_the_allowlist_without_core_dumps() {
     }
 }
 
+#[test]
+fn the_windows_own_directory_goes_with_the_window() {
+    let runtime = Runtime::new();
+    let outside = runtime.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("kept"), "").unwrap();
+    let own = make_own_dir(runtime.path()).unwrap();
+    std::fs::create_dir_all(own.join("cache/fontconfig")).unwrap();
+    std::fs::write(own.join("cache/fontconfig/fonts"), "").unwrap();
+    std::os::unix::fs::symlink(&outside, own.join("link")).unwrap();
+    OwnDir::hold(&own, runtime.path()).unwrap().remove();
+    assert!(!own.exists());
+    assert!(outside.join("kept").exists(), "a link was followed");
+
+    // Another directory at its name stays, and so does what it holds.
+    let own = make_own_dir(runtime.path()).unwrap();
+    let held = OwnDir::hold(&own, runtime.path()).unwrap();
+    std::fs::rename(&own, runtime.path().join("moved")).unwrap();
+    std::fs::create_dir(&own).unwrap();
+    std::fs::write(own.join("kept"), "").unwrap();
+    held.remove();
+    assert!(own.join("kept").exists());
+
+    // The account's home and a link are never the window's own directory.
+    assert!(OwnDir::hold(&outside, runtime.path()).is_none());
+    let link = runtime.path().join("0123456789abcdef");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert!(OwnDir::hold(&link, runtime.path()).is_none());
+}
+
 /// A directory of its own for a stand-in program; removed when dropped.
 struct Scratch(PathBuf);
 

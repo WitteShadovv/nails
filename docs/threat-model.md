@@ -13,7 +13,9 @@ Known problems are under [Open findings](#open-findings), and
 [Adversary](#adversary) · [Assumptions](#assumptions) ·
 [Out of scope](#out-of-scope) ·
 [Compelled disclosure](#compelled-disclosure-of-the-decoy) ·
-[Before the entry](#before-the-entry) · [The write fence](#the-write-fence) ·
+[Before the entry](#before-the-entry) ·
+[The window on the decoy](#the-window-on-the-decoy) ·
+[The write fence](#the-write-fence) ·
 [How a session ends](#how-a-session-ends) ·
 [Residual channels](#residual-channels) · [Open findings](#open-findings) ·
 [Where the evidence ends](#where-the-evidence-ends)
@@ -197,6 +199,37 @@ restart, which would leave the session's keys in RAM. One gap stays with systemd
 257 or newer. In the last seconds of the shutdown it gives the keys back to the
 kernel, and one press then restarts the computer into the decoy without a power
 cut.
+
+## The window on the decoy
+
+`nails gui` opens a [window](gui.md). On the decoy the desktop, its shell
+extensions and its logout can write down that a program ran. So the launcher
+opens the window there only on a desktop that passed the
+[trace test](gui.md#the-trace-test). It takes the desktop's name from
+[your session](gui.md#on-the-decoy). On those desktops these limits remain:
+
+- **What it may leave.** The trace test covers a default installation of one
+  release. A program you added that records windows, commands or the clipboard
+  can keep more. Plasma saves the names of the programs with an open window at a
+  logout, and the window goes by Konsole's name there. Fedora ships with this
+  turned off.
+- **Plasma's access times.** Plasma reads two files of Konsole's when the window
+  opens, and Konsole's icon where its cache does not hold it. The decoy's access
+  times can then show that a Konsole window was opened. A real Konsole would
+  have dated many more files. A decoy mounted `noatime` records none of it. The
+  task bar can also change Plasma's own cache, as it does for a real Konsole.
+  [More on this](gui.md#on-the-decoy).
+- **Other programs of your account can operate the window**, and its helper is
+  root. The kernel keeps them from attaching to a window that `sudo` started,
+  unless one gets into the window's group and the kernel lacks the fix for
+  CVE-2026-46333. They can still press its buttons through the accessibility
+  bus. They can put files into the window's folder before it reads them. They can
+  also put a Wayland socket of their own where the window looks for the
+  desktop's, and so see and operate it. Such a program could trick you out of
+  your `sudo` password as well. Do not open the window on a decoy whose programs
+  you do not trust.
+- **A stick or another disk that was mounted when the window started** stays in
+  use until the window closes. Close the window before you unplug the stick.
 
 ## The write fence
 

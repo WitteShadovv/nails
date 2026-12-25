@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn show_renders_annotated_toml() {
-        let file = write_config("[window]\nemergency = \"reboot\"\n");
+        let file = write_config("[window]\nemergency = \"poweroff\"\n");
         let outcome = run(Some(file.path()), &show_command(), false);
 
         assert_eq!(outcome.code, 0, "{outcome:?}");
@@ -314,13 +314,13 @@ mod tests {
 
     #[test]
     fn show_json_is_one_line_with_the_sources() {
-        let file = write_config("[window]\nemergency = \"reboot\"\n");
+        let file = write_config("[window]\nemergency = \"poweroff\"\n");
         let outcome = run(Some(file.path()), &show_command(), true);
         let data = envelope_data(&outcome.stdout);
 
         // The config view is the envelope's data; one line, not pretty-printed.
         assert_eq!(outcome.stdout.trim().lines().count(), 1, "{outcome:?}");
-        assert_eq!(data["config"]["window"]["emergency"], "reboot");
+        assert_eq!(data["config"]["window"]["emergency"], "poweroff");
         assert_eq!(data["sources"]["window.emergency"], "file");
         assert_eq!(data["sources"]["session_mounts"], "default");
         assert_eq!(data["exists"], true);

@@ -21,7 +21,16 @@
 //! signal. The window is besides dropped to the operator's account, with no
 //! supplementary groups, `no_new_privs`, no inherited descriptor above the
 //! standard three, and the zero core-dump limit the launcher set for itself
-//! at start (`main`). Its command line is its name alone, `session`: every
+//! at start (`main`). On the decoy it starts in a mount namespace of its own
+//! whose every mount is `noatime`
+//! ([`nails_sys::noatime::spawn_without_access_times`]), as every program the
+//! engine starts does: its fonts and every link on the way to them are read
+//! without moving an access time on the decoy disk. In that namespace a copy
+//! of its files in RAM stands where the volume was
+//! ([`nails_sys::ram_tree`]), and the helper runs from a copy in RAM too: the
+//! entry closes the volume while both run, and the window stays to show a
+//! refusal that comes only then. In a hidden session both run from the
+//! volume and see the system's own mounts. The window's command line is its name alone, `session`: every
 //! log that quotes it (dbus-daemon's line for a service the window's bus
 //! traffic starts, say) names no place.
 
@@ -34,8 +43,20 @@ use std::process::{Command, Stdio};
 
 use nails_core::process::run::{Account, drop_before_exec, leave_session_before_exec};
 
+/// The mounts the window sees.
+#[derive(Debug)]
+pub(super) enum Home {
+    /// The system's own, as every program of a hidden session sees them: a
+    /// stick or a card can be unmounted while the window is open.
+    Shared,
+    /// A copy of them, each `noatime`.
+    Quiet,
+    /// That, with a copy of the window's files in RAM where the volume was.
+    InRam(nails_sys::ram_tree::Held, nails_sys::ram_tree::RamTree),
+}
+
 /// The window to start.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) struct Window {
     /// Its program.
     pub(super) program: PathBuf,
@@ -43,6 +64,8 @@ pub(super) struct Window {
     pub(super) account: Account,
     /// Its whole environment.
     pub(super) vars: Vec<(OsString, OsString)>,
+    /// The mounts it sees.
+    pub(super) home: Home,
 }
 
 /// The helper's command: `engine` with `helper_args`, in `/`, naming the
@@ -59,10 +82,7 @@ fn spawn_helper(
     streams: (Stdio, Stdio),
 ) -> std::io::Result<std::process::Child> {
     let (engine, _running_from) = match engine {
-        super::Helper::Judged(launch) => {
-            let (command, fd) = launch.into_parts();
-            (command, Some(fd))
-        }
+        super::Helper::Judged(launch) => launch.into_parts(),
         super::Helper::Path(command) => (command, None),
     };
     let mut command = helper_command(engine, helper_args, operator_uid);
@@ -113,13 +133,50 @@ pub(super) fn start(
         .stdin(Stdio::from(OwnedFd::from(window_end)))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Before the drop: making the namespace needs root. On the decoy nothing
+    // the window reads moves an access time.
+    let volume = match window.home {
+        Home::Shared => None,
+        Home::Quiet => {
+            nails_sys::noatime::spawn_without_access_times(&mut child);
+            None
+        }
+        Home::InRam(held, tree) => {
+            nails_sys::ram_tree::spawn_in_place_of(&mut child, &held, tree)?;
+            Some(held)
+        }
+    };
     drop_before_exec(&mut child, window.account);
     // The command holds the window's end until it is dropped here, whether
     // the start succeeded or not.
     let started = child.spawn();
     drop(child);
-    let window = started?;
+    let mut window = started?;
+    if let Some(why) = volume.and_then(|volume| keeps(&mut window, &volume)) {
+        let _ = window.kill();
+        let _ = window.wait();
+        return Err(std::io::Error::other(why));
+    }
     Ok((helper.id(), window))
+}
+
+/// Why `window` may not run: it still sees a mount of `volume`, which could
+/// then not be closed while the window is open. One that has ended already
+/// sees none, and the launcher tells how it ended.
+fn keeps(window: &mut std::process::Child, volume: &nails_sys::ram_tree::Held) -> Option<String> {
+    let why = match volume.stays_in(window.id()) {
+        Ok(false) => return None,
+        Ok(true) => format!(
+            "another file system is mounted over the volume at {}, so the window would keep \
+             the volume in use. Unmount that one first (findmnt lists it)",
+            volume.at.display()
+        ),
+        Err(error) => format!("its mounts cannot be read: {error}"),
+    };
+    match window.try_wait() {
+        Ok(Some(_)) => None,
+        _ => Some(why),
+    }
 }
 
 #[cfg(test)]
@@ -128,8 +185,27 @@ mod tests {
 
     use std::path::Path;
 
-    /// The launcher's helper starts from the judged engine's open file, which
-    /// stays open until it started: here a shell stands in for the engine.
+    /// The decoy's helper starts from a copy of the judged engine in RAM,
+    /// which stays open until it started: here a shell stands in for the
+    /// engine and names the file it runs from.
+    #[test]
+    fn the_decoys_helper_starts_from_a_copy_in_ram() {
+        let launch = crate::cli::trust::Trusted::unjudged(Path::new("/bin/sh"))
+            .into_ram_command()
+            .expect("the copy was made");
+        let script = "case $(readlink /proc/$$/exe) in /memfd:*) exit 7 ;; esac; exit 1";
+        let args = ["-c", script].map(OsString::from);
+        let mut helper = spawn_helper(
+            crate::cli::gui::Helper::Judged(launch),
+            &args,
+            1000,
+            (Stdio::null(), Stdio::null()),
+        )
+        .expect("the helper started");
+        assert_eq!(helper.wait().expect("it ended").code(), Some(7));
+    }
+
+    /// In a hidden session it starts from the judged engine's open file.
     #[test]
     fn the_helper_starts_from_the_judged_engines_open_file() {
         let launch = crate::cli::trust::Trusted::unjudged(Path::new("/bin/sh")).into_command();

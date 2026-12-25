@@ -69,7 +69,7 @@ const PERSONA_MODES: &[&str] = &["shared-home", "fresh-home"];
 const SLEEP_MODES: &[&str] = &["warn", "block", "teardown"];
 
 /// The spellings `window.emergency` takes.
-const WINDOW_EMERGENCIES: &[&str] = &["poweroff", "reboot"];
+const WINDOW_EMERGENCIES: &[&str] = &["poweroff"];
 
 /// Every key a value can be set for, in the order of the reference's key
 /// table. A unit test keeps it in step with the fields of
@@ -248,6 +248,10 @@ impl Setting {
             Kind::Integer => format!("a whole number from 0 to {MAX_INTEGER}"),
             Kind::Path => "one absolute path".to_string(),
             Kind::Text => "one string that is not empty".to_string(),
+            Kind::Choice(_) if self.key == "window.emergency" => {
+                "only `poweroff`, because a restart can leave the volume's keys in memory"
+                    .to_string()
+            }
             Kind::Choice(choices) => format!("one of {}", quoted_list(choices)),
             Kind::Names => "one or more entry names, or `*` for all".to_string(),
         }
@@ -318,6 +322,9 @@ impl Setting {
     }
 
     fn not(&self, word: &str) -> String {
+        if self.key == "window.emergency" {
+            return self.takes();
+        }
         format!("`{}` takes {}, not {word:?}", self.key, self.expects())
     }
 }

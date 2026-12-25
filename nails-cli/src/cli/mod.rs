@@ -20,6 +20,8 @@ pub use args::{Cli, Commands, ConfigCommand, GlobalArgs};
 pub use chokepoint::{exit_code_catching_panics, install_panic_hook};
 pub use logging::init_subscriber;
 pub use output::{ExitStatus, OutputSettings};
+#[cfg(feature = "gui")]
+pub use trust::find_own_file;
 
 /// Whether a command mutates the system and so must survive interrupting signals
 /// and OOM pressure: `config set` and `config unset`, which must either remove

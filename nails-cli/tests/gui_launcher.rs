@@ -302,7 +302,12 @@ impl Drop for Started {
 #[test]
 fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     let bundle = Bundle::new(Some(&greeting_window()));
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("DISPLAY", ":0"),
+        ("XAUTHORITY", "/nowhere"),
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 0, "{envelope}");
     assert_eq!(envelope["command"], "gui");
     let started = Started::from(&bundle, &envelope);
@@ -345,7 +350,15 @@ fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     );
     assert_eq!(status_field(window, "NoNewPrivs"), "1");
     let names = environment_names(window);
-    for left_out in ["SESSION_MANAGER", "SOME_SECRET", "PKEXEC_UID", "SUDO_UID"] {
+    for left_out in [
+        "SESSION_MANAGER",
+        "SOME_SECRET",
+        "PKEXEC_UID",
+        "SUDO_UID",
+        // No way to an X11 display beside the decoy's desktop.
+        "DISPLAY",
+        "XAUTHORITY",
+    ] {
         assert!(
             !names.iter().any(|n| n == left_out),
             "{left_out} reached the window: {names:?}"
@@ -397,6 +410,38 @@ fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     wait_until_ended(helper);
 }
 
+/// Fedora's sudo drops the desktop's name. The gate reads it from the shell the
+/// line was typed in, and the window gets it too.
+#[test]
+fn the_window_gets_the_desktop_that_sudo_dropped() {
+    let bundle = Bundle::new(Some(
+        "printf %s \"$XDG_CURRENT_DESKTOP\" > \"$out/desktop\"\n: > \"$out/done\"\n",
+    ));
+    let output = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "env -u XDG_CURRENT_DESKTOP \"$0\" --no-log-file --config \"$1\" --json gui; exit $?",
+        ])
+        .arg(bundle.engine())
+        .arg(bundle.dir.path().join("nails.toml"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PKEXEC_UID", uid().to_string())
+        .env("NAILS_TEST_USER_RUNTIME_BASE", bundle.runtime_base.path())
+        .env("NAILS_TEST_ADMIT_WINDOW", "1")
+        .env("NAILS_TEST_UNJUDGED_FILES", "1")
+        .env("XDG_CURRENT_DESKTOP", "KDE")
+        .output()
+        .expect("run the launcher from a shell");
+    let envelope: Value = serde_json::from_slice(&output.stdout).expect("an envelope");
+    let _started = Started::from(&bundle, &envelope);
+    bundle.wait_for("done");
+    assert_eq!(
+        std::fs::read_to_string(bundle.out("desktop")).unwrap(),
+        "KDE"
+    );
+}
+
 #[test]
 fn a_window_of_another_release_is_refused_and_its_helper_ends() {
     let script = format!(
@@ -408,7 +453,10 @@ fn a_window_of_another_release_is_refused_and_its_helper_ends() {
         hello = hello_line("0.0.0-another"),
     );
     let bundle = Bundle::new(Some(&script));
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 0, "{envelope}");
     let started = Started::from(&bundle, &envelope);
     let helper = started.helper;
@@ -430,7 +478,10 @@ fn a_window_of_another_release_is_refused_and_its_helper_ends() {
 #[test]
 fn a_window_that_ends_as_it_starts_is_a_failed_launch() {
     let bundle = Bundle::new(Some("exit 127\n"));
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_ne!(exit, 0, "{envelope}");
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["error"]["code"], "launch_failed", "{envelope}");
@@ -462,7 +513,10 @@ fn a_relative_configuration_is_the_helpers_too() {
     let (exit, envelope) = bundle.launch_with(
         Path::new("nails.toml"),
         Some(bundle.dir.path()),
-        &[("NAILS_TEST_ADMIT_WINDOW", "1")],
+        &[
+            ("NAILS_TEST_ADMIT_WINDOW", "1"),
+            ("NAILS_TEST_UNJUDGED_FILES", "1"),
+        ],
     );
     assert_eq!(exit, 0, "{envelope}");
     let _started = Started::from(&bundle, &envelope);
@@ -485,17 +539,24 @@ fn a_relative_configuration_is_the_helpers_too() {
 fn the_decoy_gate_refuses_before_any_window_starts_and_says_why() {
     let bundle = Bundle::new(Some("echo started > \"$out/started\"\n"));
     let (exit, envelope) = bundle.launch(&[]);
-    // No test host passes the decoy gate: no desktop is admitted yet, and
-    // the host's journal may persist besides.
+    // No test host passes the decoy gate: the bundle's desktop, TEST, is not
+    // on the list, and the host's journal may persist besides.
     assert!(exit == 8 || exit == 4, "exit {exit}: {envelope}");
     let code = envelope["error"]["code"].as_str().unwrap();
     assert!(
-        ["desktop_untested", "decoy_persistent"].contains(&code),
+        [
+            "desktop_unsupported",
+            "decoy_persistent",
+            "decoy_swap",
+            "no_noatime",
+            "no_wayland"
+        ]
+        .contains(&code),
         "{envelope}"
     );
     let message = envelope["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("The window does not open on this desktop (TEST) yet"),
+        message.contains("The window does not open on this desktop yet (TEST in a"),
         "{message}"
     );
     let activate = format!("Use: sudo {} activate", bundle.engine().display());
@@ -509,11 +570,18 @@ fn the_decoy_gate_refuses_before_any_window_starts_and_says_why() {
 #[test]
 fn the_window_never_runs_as_root_and_needs_its_program() {
     let bundle = Bundle::new(None);
-    let (exit, envelope) = bundle.launch(&[("PKEXEC_UID", "0"), ("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("PKEXEC_UID", "0"),
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 3, "{envelope}");
     assert_eq!(envelope["error"]["code"], "operator_is_root");
 
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 1, "{envelope}");
     assert_eq!(envelope["error"]["code"], "window_missing");
 }
@@ -521,7 +589,10 @@ fn the_window_never_runs_as_root_and_needs_its_program() {
 #[test]
 fn the_window_starts_by_its_name_alone() {
     let bundle = Bundle::with_shell_window();
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 0, "{envelope}");
     let started = Started::from(&bundle, &envelope);
     let (helper, window) = (started.helper, started.window);
@@ -540,4 +611,41 @@ fn the_window_starts_by_its_name_alone() {
     assert_eq!(cmdline.unwrap(), b"session\0", "the window's command line");
     // Its end closed with it: the helper ends too.
     wait_until_ended(helper);
+}
+
+/// The engine copied to memory as the decoy's helper is, run under the name
+/// `named`: whether it passed, and what it printed.
+fn from_ram(engine: &Path, named: &Path) -> (bool, String) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let copy = nails_kexec::memfd::copy(&mut std::fs::File::open(engine).unwrap()).unwrap();
+    let output = Command::new(format!("/proc/self/fd/{}", copy.as_raw_fd()))
+        .arg0(named)
+        .args(["config", "path"])
+        .env_clear()
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    (output.status.success(), said)
+}
+
+/// A copy in RAM lies nowhere, so it finds its configuration beside the file
+/// it is a copy of, and believes a name only where the file holds its bytes.
+#[test]
+fn a_copy_in_ram_takes_the_place_of_its_own_file_alone() {
+    let bundle = Bundle::new(None);
+    let engine = bundle.dir.path().join("nails");
+    let (passed, said) = from_ram(&engine, &engine);
+    let config = bundle.dir.path().join("config/nails.toml");
+    assert!(passed, "{said}");
+    assert!(said.contains(&*config.to_string_lossy()), "{said}");
+
+    let other = bundle.dir.path().join("other");
+    std::fs::write(&other, b"another program").unwrap();
+    for named in [other.as_path(), Path::new("nails"), Path::new("/absent")] {
+        let (passed, said) = from_ram(&engine, named);
+        assert!(!passed, "{} was believed: {said}", named.display());
+        assert!(said.contains("nails does not run"), "{said}");
+    }
 }

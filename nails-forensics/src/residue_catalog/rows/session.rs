@@ -338,6 +338,26 @@ pub(super) const ROWS: &[ResidueClass] = &[
         conclusion: None,
     },
     ResidueClass {
+        id: "window-konsole-access-times",
+        title: "Konsole's name on the window",
+        kind: ResidueKind::Session,
+        channel: Channel::Mechanism(
+            "the access times of Konsole's entries in Plasma's lists of programs and shortcuts, and of its icon where Plasma has not cached it, on a root mounted relatime or strictatime",
+        ),
+        platforms: Platforms::ALL,
+        risk: "On Plasma the window on the decoy goes by Konsole's name, and Plasma reads Konsole's entries when the window opens. Their access times can show that a Konsole window was opened. A real Konsole would have dated many more files, such as its shell's settings, so a comparison can show that no shell started.",
+        preflight: Probe::None("Plasma makes these reads once the window is open"),
+        preflight_blocks: false,
+        verify: Probe::None("it looks like the access time of any other read"),
+        mitigation: "Mount the decoy's root noatime, or use the commands in a terminal instead of the window.",
+        doc_anchor: "gui.md#on-the-decoy",
+        e2e: E2e::None(
+            "the window's own trace test (nix/window-tests) compares it with a real Konsole on Plasma",
+        ),
+        residual: true,
+        conclusion: None,
+    },
+    ResidueClass {
         id: "login-boot-records",
         title: "The decoy's records of its shutdown and its next boot",
         kind: ResidueKind::Session,

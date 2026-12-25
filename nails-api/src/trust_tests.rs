@@ -128,6 +128,7 @@ fn a_refusal_names_the_exact_lines_that_fix_it() {
         ),
         "{error}"
     );
+    assert!(!error.contains("1000"), "it names a user: {error}");
     let error = judge(
         "p",
         FILE,

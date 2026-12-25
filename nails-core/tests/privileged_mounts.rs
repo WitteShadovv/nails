@@ -9,8 +9,8 @@
 //! and vanishes with it, even after a panic. `just kernel-tests` turns a host
 //! without user namespaces from a skip into a failure.
 //!
-//! Two tests stay `#[ignore]`d and run as real root in the privileged-mounts
-//! CI job: the test of the loop driver's record of the file behind a loop
+//! Three tests stay `#[ignore]`d and run as real root in the privileged-mounts
+//! CI job: the test of a program started in place of its volume; the test of the loop driver's record of the file behind a loop
 //! device, on a tmpfs and on a btrfs filesystem it makes with `mkfs.btrfs`, which must be on `PATH`
 //! (btrfs-progs), since only root of the initial namespace may bind a loop
 //! device; and the test of the reads that change no access time, on such a
@@ -39,6 +39,54 @@ use tempfile::TempDir;
 /// without user namespaces skips unless `NAILS_REQUIRE_USERNS=1`.
 fn rootless(test: &str, body: impl FnOnce()) {
     let _ = Rerun::new(test).in_user_mount_ns().run(body);
+}
+
+/// A program started in place of a volume holds no mount of it, so the volume
+/// can close. Where another mount hides the volume's, one stays, and the
+/// launcher is told.
+#[test]
+#[ignore = "root only: a child's mount namespace needs CAP_SYS_ADMIN in the initial namespace"]
+fn a_program_in_place_of_a_volume_keeps_it_only_where_another_mount_hides_it() {
+    use nails_sys::ram_tree::{RamTree, held, spawn_in_place_of};
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let dir = TempDir::new().unwrap();
+    let above = dir.path().canonicalize().unwrap().join("above");
+    let volume = above.join("volume");
+    let file = volume.join("file");
+    Mounts.mount_tmpfs(&above, "1m").unwrap();
+    Mounts.mount_tmpfs(&volume, "1m").unwrap();
+    write(&file, "volume\n");
+    let copy = dir.path().join("copy");
+    write(&copy, "copy\n");
+    let held = held(&read_mountinfo().unwrap(), &file).unwrap();
+    for hidden in [false, true] {
+        if hidden {
+            Mounts.mount_tmpfs(&above, "1m").unwrap();
+            mkdir(&volume);
+        }
+        let mut tree = RamTree::new().unwrap();
+        let from = std::fs::File::open(&copy).unwrap();
+        tree.add(Path::new("file"), from, 0o644).unwrap();
+        let mut program = Command::new("/bin/sh");
+        program
+            .args(["-c", "cat \"$1\"; read -r _", "sh"])
+            .arg(&file);
+        program.stdin(Stdio::piped()).stdout(Stdio::piped());
+        spawn_in_place_of(&mut program, &held, tree).unwrap();
+        let mut program = program.spawn().unwrap();
+        let mut line = String::new();
+        let mut out = BufReader::new(program.stdout.take().unwrap());
+        out.read_line(&mut line).unwrap();
+        let stays = held.stays_in(program.id());
+        drop(program.stdin.take());
+        program.wait().unwrap();
+        assert_eq!(line, "copy\n", "hidden: {hidden}");
+        assert_eq!(stays.unwrap(), hidden);
+    }
+    for point in [&above, &volume, &above] {
+        Mounts.unmount(point, true).unwrap();
+    }
 }
 
 /// The mount operations the tests drive, straight on the kernel.

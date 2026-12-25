@@ -47,14 +47,14 @@ pub fn aligned(buf: &mut [u8]) -> Option<&mut [u8]> {
 /// Flush, unmount the volume at `root`, and remove the device-mapper
 /// devices `names`, top first.
 pub fn close(ctl: &impl Control, root: &Path, names: &[String]) -> Result<(), Refusal> {
-    let refused = |what: &str, e: &dyn std::fmt::Display| {
-        Refusal::new("close", format!("could not {what}: {e}; the volume may still be open"))
+    let refused = |what: &str, e: &dyn std::fmt::Display, left: &str| {
+        Refusal::new("close", format!("could not {what}: {e}; the volume is {left}"))
     };
     rustix::fs::sync();
     rustix::mount::unmount(root, UnmountFlags::empty())
-        .map_err(|e| refused("unmount the volume", &e))?;
+        .map_err(|e| refused("unmount the volume", &e, "still mounted"))?;
     for name in names {
-        dm::remove(ctl, name).map_err(|e| refused("close a crypt layer", &e))?;
+        dm::remove(ctl, name).map_err(|e| refused("close a crypt layer", &e, "still unlocked"))?;
     }
     Ok(())
 }

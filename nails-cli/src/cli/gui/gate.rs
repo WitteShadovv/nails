@@ -7,14 +7,13 @@
 //! volume, so it always opens there: a hidden session that `nails` entered,
 //! whose root is the volume itself ([`nails_api::kexec_session`]). On the decoy it would run a toolkit
 //! beside the decoy's own desktop, a larger trace surface than the CLI, so it
-//! opens only where two conditions hold:
-//!
-//! - the decoy keeps no persistent record (a volatile journal, no syslog or
-//!   audit daemon): the findings of the activation pre-flight's
-//!   decoy-persistence check, read without writing anything, where one NAILS
-//!   cannot tell about counts as a record the decoy may keep;
-//! - the desktop is one whose disk, journal and D-Bus trace test has passed
-//!   ([`ADMITTED_DESKTOPS`]), named by `XDG_CURRENT_DESKTOP`.
+//! opens only where the decoy keeps no persistent record, no swap on a disk
+//! is on, the window can start with every mount `noatime`, a Wayland socket of
+//! the operator's is there, the system is no image-based one, and the desktop
+//! runs exactly as its trace test saw it ([`ADMITTED_DESKTOPS`]): see
+//! [`super::admission`]. The desktop and session type come from the
+//! privilege tool's environment or the operator's own shell
+//! ([`super::invoker`]).
 //!
 //! A refusal names every reason, the desktop included, and the command that
 //! works instead. It comes before the window's program starts, so nothing
@@ -26,11 +25,31 @@ use nails_core::preflight::{DecoyPersistenceCheck, PersistenceFinding};
 use nails_core::{RealFilesystem, RuntimeEnv};
 
 use super::Refusal;
-use crate::cli::output::ExitStatus;
 
-/// The desktops whose trace test has passed on the decoy, as
-/// `XDG_CURRENT_DESKTOP` names them. None has yet: until one does, the window
-/// opens only in the hidden session.
+/// A desktop whose trace test has passed, and exactly where: the whole
+/// `XDG_CURRENT_DESKTOP` value the test saw, in a Wayland session, on one
+/// release of one distribution. Nothing else counts as tested: a session of
+/// another desktop that names this one too (`GNOME-Classic:GNOME`), an X11
+/// session, another distribution or another release of it, whose libraries,
+/// fonts and services around the same desktop differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Admitted {
+    /// The whole `XDG_CURRENT_DESKTOP` value (`GNOME`, `KDE`).
+    pub(super) desktop: &'static str,
+    /// The os-release `ID` (`nixos`, `debian`, `fedora`).
+    pub(super) distribution: &'static str,
+    /// The whole os-release `VERSION_ID` (`13`, `44`, `26.11`).
+    pub(super) release: &'static str,
+    /// The GitHub Actions runs in which all of its trace test's cells passed,
+    /// all of one commit.
+    pub(super) runs: &'static [&'static str],
+}
+
+/// The run that admitted the desktops below: every window test on one commit.
+const TESTED_IN: &[&str] = &["51762713717"];
+
+/// The desktops whose trace test has passed on the decoy, each where it
+/// passed.
 ///
 /// That test has to clear what the window does at every start that its
 /// environment cannot turn off, which is all on the session bus: its toolkit
@@ -49,7 +68,32 @@ use crate::cli::output::ExitStatus;
 ///   colour, the font and the cursor blink, and a `SettingChanged`
 ///   subscription). Its reads carry `NO_AUTO_START`: where
 ///   xdg-desktop-portal does not run they are refused, and nothing starts.
-pub(super) const ADMITTED_DESKTOPS: &[&str] = &[];
+pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[
+    Admitted {
+        desktop: "GNOME",
+        distribution: "debian",
+        release: "13",
+        runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "KDE",
+        distribution: "fedora",
+        release: "44",
+        runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "GNOME",
+        distribution: "nixos",
+        release: "26.11",
+        runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "KDE",
+        distribution: "nixos",
+        release: "26.11",
+        runs: TESTED_IN,
+    },
+];
 
 /// What the gate knows about a decoy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,16 +103,80 @@ pub(super) struct DecoyFacts {
     pub(super) persistence: Vec<PersistenceFinding>,
     /// `XDG_CURRENT_DESKTOP`, when set.
     pub(super) desktop: Option<String>,
+    /// The name logind has of the session at the seat, where it is another
+    /// desktop's than `desktop`: the shell is older than the session.
+    pub(super) other_desktop: Option<String>,
+    /// `XDG_SESSION_TYPE`, when set.
+    pub(super) session_type: Option<String>,
+    /// The os-release `ID`, when the host names one.
+    pub(super) distribution: Option<String>,
+    /// The os-release `VERSION_ID`, when the host names one.
+    pub(super) release: Option<String>,
+    /// Why this system is of a kind no trace test ran on, whatever its
+    /// release: NAILS does not support it, an image-based one above all.
+    pub(super) unsupported: Option<String>,
+    /// Whether the operator's runtime directory holds a Wayland socket of the
+    /// operator's, the one the window would connect to.
+    pub(super) wayland_socket: bool,
+    /// Each active swap that is no zram in RAM alone: the window's memory could be
+    /// written to a disk there.
+    pub(super) disk_swaps: Vec<String>,
+    /// Whether the launcher can start the window with every mount `noatime`
+    /// ([`nails_sys::noatime::may_spawn_without_access_times`]).
+    pub(super) noatime: bool,
 }
 
-/// Let the window open, or refuse with every reason it does not: open in a
-/// hidden session, and on the decoy as [`decide_on_decoy`] decides on the
-/// facts, which are read only there.
-pub(super) fn admit(env: &RuntimeEnv, engine: &Path) -> Result<(), Refusal> {
-    if decoy_gate_waived(env) || in_kexec_session() {
-        return Ok(());
+/// Where the window opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    /// In a hidden session.
+    HiddenSession,
+    /// Beside the decoy's desktop.
+    Decoy,
+}
+
+/// Let the window open and say where, with the desktop it judged on the
+/// decoy, or refuse with every reason it does not: open in a hidden session, and on the decoy as [`decide_on_decoy`]
+/// decides on the facts, which are read only there. `runtime` is the
+/// operator's runtime directory, not judged yet.
+pub(super) fn admit(
+    env: &RuntimeEnv,
+    engine: &Path,
+    operator_uid: u32,
+    runtime: &Path,
+) -> Result<(Place, Option<String>), Refusal> {
+    if in_kexec_session() {
+        return Ok((Place::HiddenSession, None));
     }
-    decide_on_decoy(&decoy_facts(env), ADMITTED_DESKTOPS, engine)
+    // A test's waiver skips the decision alone: the gate still reads what it
+    // reads, so a trace test sees those reads too.
+    let facts = decoy_facts(env, operator_uid, runtime);
+    if !decoy_gate_waived(env) {
+        decide_on_decoy(&facts, ADMITTED_DESKTOPS, engine)?;
+    }
+    Ok((Place::Decoy, facts.desktop))
+}
+
+/// Whether the window that opens in `place` gets the variable `name` of the
+/// launcher's environment, of those its allowlist takes
+/// ([`nails_api::window_env`]). On the decoy it gets no way to an X11 display:
+/// the trace tests ran on Wayland.
+pub(super) fn passes(place: Place, name: &std::ffi::OsStr) -> bool {
+    place == Place::HiddenSession || !(name == "DISPLAY" || name == "XAUTHORITY")
+}
+
+/// Whether the Wayland socket the window would connect to is there and
+/// `uid`'s.
+fn wayland_socket(env: &RuntimeEnv, runtime: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let named = env
+        .inherited
+        .iter()
+        .find(|(key, _)| *key == "WAYLAND_DISPLAY")
+        .map(|(_, value)| value);
+    nails_api::window_env::wayland_display(runtime, named).is_some_and(|name| {
+        std::fs::symlink_metadata(runtime.join(name)).is_ok_and(|meta| meta.uid() == uid)
+    })
 }
 
 /// Whether `/` is the root of a hidden session that `nails-kexec` entered,
@@ -82,20 +190,65 @@ fn in_kexec_session() -> bool {
     })
 }
 
-/// What the gate reads of the decoy: its persistent records, without writing
-/// anything, and the desktop `XDG_CURRENT_DESKTOP` names.
-fn decoy_facts(env: &RuntimeEnv) -> DecoyFacts {
+/// What the gate reads of the decoy, without writing anything: its
+/// persistent records, its os-release and image marks, its active swaps, the
+/// Wayland socket, and the desktop and
+/// session type, from the launcher's own environment or, where the privilege
+/// tool dropped either, from the environment of the operator's process that
+/// started the tool ([`super::invoker`]).
+fn decoy_facts(env: &RuntimeEnv, operator_uid: u32, runtime: &Path) -> DecoyFacts {
+    let own = |name: &str| {
+        env.inherited
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string_lossy().into_owned())
+    };
+    let (mut desktop, mut session_type) = (own("XDG_CURRENT_DESKTOP"), own("XDG_SESSION_TYPE"));
+    if desktop.is_none() || session_type.is_none() {
+        let shell = super::invoker::session_vars(
+            Path::new("/proc"),
+            std::os::unix::process::parent_id(),
+            operator_uid,
+        );
+        desktop = desktop.or(shell.desktop);
+        session_type = session_type.or(shell.session_type);
+    }
+    let live = super::invoker::live(Path::new(super::invoker::SESSIONS), operator_uid);
+    let session_type = live.session_type.or(session_type);
+    let other_desktop = live.desktop.filter(|live| {
+        desktop
+            .as_deref()
+            .is_some_and(|desktop| super::invoker::contradicts(desktop, live))
+    });
+    let profile = nails_core::platform::detect(&RealFilesystem).ok();
     DecoyFacts {
         persistence: DecoyPersistenceCheck::persistence(&RealFilesystem),
-        desktop: env
-            .inherited
-            .iter()
-            .find(|(key, _)| *key == "XDG_CURRENT_DESKTOP")
-            .map(|(_, value)| value.to_string_lossy().into_owned()),
+        desktop,
+        other_desktop,
+        session_type,
+        distribution: profile.as_ref().and_then(|p| p.id.clone()),
+        release: profile
+            .as_ref()
+            .and_then(|p| p.version_id.as_deref())
+            .map(|version| version.trim().to_string()),
+        unsupported: profile.as_ref().and_then(super::admission::unsupported),
+        wayland_socket: wayland_socket(env, runtime, operator_uid),
+        disk_swaps: std::fs::read_to_string("/proc/swaps")
+            .map(|swaps| {
+                super::admission::disk_swaps(&swaps, &|zram| {
+                    super::admission::no_backing_device(&std::fs::read_to_string(format!(
+                        "/sys/block/{zram}/backing_dev"
+                    )))
+                })
+            })
+            // A table that cannot be read may hide a swap on disk.
+            .unwrap_or_else(|_| vec!["/proc/swaps cannot be read".to_string()]),
+        noatime: nails_sys::noatime::may_spawn_without_access_times(),
     }
 }
 
-/// A test build may waive the decoy gate, which no test host passes.
+/// A test build may waive the decoy gate's decision, which no test host
+/// passes.
 #[cfg(feature = "test-hooks")]
 fn decoy_gate_waived(env: &RuntimeEnv) -> bool {
     env.test_hooks.admit_window.is_some()
@@ -111,75 +264,8 @@ fn decoy_gate_waived(_env: &RuntimeEnv) -> bool {
 /// their trace test. `engine` names the command that works instead.
 pub(super) fn decide_on_decoy(
     facts: &DecoyFacts,
-    admitted: &[&str],
+    admitted: &[Admitted],
     engine: &Path,
 ) -> Result<(), Refusal> {
-    let desktop_admitted = facts
-        .desktop
-        .as_deref()
-        .is_some_and(|desktop| desktop_is_admitted(desktop, admitted));
-    if facts.persistence.is_empty() && desktop_admitted {
-        return Ok(());
-    }
-    let binary = nails_core::next_step::shell_word(engine.as_os_str());
-    let mut lines = Vec::new();
-    if !facts.persistence.is_empty() {
-        // A record NAILS cannot tell about counts, and the decoy may keep it.
-        let keeps = if facts
-            .persistence
-            .iter()
-            .any(|finding| finding.untold.is_some())
-        {
-            "keeps, or may keep,"
-        } else {
-            "keeps"
-        };
-        lines.push(format!(
-            "This decoy {keeps} a record on its disk, so the window does not open here:"
-        ));
-        lines.extend(
-            facts
-                .persistence
-                .iter()
-                .map(|finding| format!("- {}", finding.sentence)),
-        );
-    }
-    if !desktop_admitted {
-        lines.push(format!(
-            "The window does not open on this desktop ({}) yet. \
-             On the decoy it opens only on a desktop whose disk, journal and D-Bus trace test \
-             has passed.",
-            desktop_name(facts.desktop.as_deref())
-        ));
-    }
-    let (status, code) = if facts.persistence.is_empty() {
-        (ExitStatus::Unsupported, "desktop_untested")
-    } else {
-        lines.push(format!(
-            "Fix this first: sudo {binary} check lists every finding."
-        ));
-        (ExitStatus::PreflightRefused, "decoy_persistent")
-    };
-    lines.push(format!("Use: sudo {binary} activate"));
-    Err(Refusal::new(status, code, lines.join("\n")))
-}
-
-/// Whether `desktop`, a colon-separated `XDG_CURRENT_DESKTOP` list
-/// (`ubuntu:GNOME`), names an admitted desktop.
-fn desktop_is_admitted(desktop: &str, admitted: &[&str]) -> bool {
-    desktop
-        .split(':')
-        .any(|name| admitted.iter().any(|ok| ok.eq_ignore_ascii_case(name)))
-}
-
-/// The desktop as the refusal names it: its printable characters only.
-fn desktop_name(desktop: Option<&str>) -> String {
-    match desktop {
-        Some(desktop) if !desktop.trim().is_empty() => desktop
-            .chars()
-            .map(|c| if c.is_ascii_graphic() { c } else { '?' })
-            .take(64)
-            .collect(),
-        _ => "XDG_CURRENT_DESKTOP is not set".to_string(),
-    }
+    super::admission::decide(facts, admitted, engine)
 }

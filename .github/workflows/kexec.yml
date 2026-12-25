@@ -1,7 +1,7 @@
 name: Kexec lane
 
 # The kexec harness (nix/kexec-tests), the VM tests of the entry. Its cells
-# come in three groups (ci/kexec.py):
+# come in four groups (ci/kexec.py):
 #
 #   fence   kexec-fence-*: each boots the hidden kernel into nails-init with
 #           the cell's drives (one stop first runs a program that makes a
@@ -18,6 +18,11 @@ name: Kexec lane
 #   clone   kexec-clone-*: a distribution's cloud image as the decoy, `nails
 #           init --clone` and an entry (ci/kexec_distro.py); distro-e2e.yml
 #           calls this workflow for them (distro-result).
+#   window  window-trace-*: what opening the window (`nails gui`) leaves on a
+#           decoy, per desktop and distribution (nix/window-tests); the
+#           launcher admits a desktop by the run its cell passed in.
+#           next-nightly.yml dispatches them on next and release.yml calls
+#           this workflow for them; no pull request runs them.
 #
 #   push to next         four cells of the group in turn, when the push
 #                        changes a file of the group's paths, unless a
@@ -91,7 +96,7 @@ on:
         default: all
       group:
         description: >-
-          fence, flow or clone: only that group's cells; empty takes every
+          fence, flow, clone or window: only that group's cells; empty takes every
           group
         type: string
         default: ''
@@ -194,6 +199,9 @@ jobs:
             # The nails binary is the entry: every crate it links, nails-init
             # the cells boot, cargo's manifests, and whatever builds or runs
             # the cells. nails-oracle is a CI tool: only its manifest.
+            # A dispatch or the release, which name their cells, take the
+            # window group; no change to a pull request does.
+            window) relevant='^$' ;;
             flow | clone | '')
               relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-sys/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
             *) echo "::error::No such group: $group"; exit 1 ;;
@@ -387,8 +395,29 @@ jobs:
               --work "$RUNNER_TEMP/kexec-logs/$cell"
           done
 
+      # A window cell is a host driver (nix/window-tests), run outside the
+      # sandbox so that its report is kept when it fails. Its VM state goes to
+      # the root disk: XDG_RUNTIME_DIR is a small tmpfs on a hosted runner.
+      # It never runs twice: a finding is not retried away.
+      - name: Run the window's trace test
+        if: ${{ startsWith(matrix.cells, 'window-trace-') }}
+        env:
+          CELL: ${{ matrix.cells }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/kexec-logs/$CELL"
+          scratch="$RUNNER_TEMP/vm"
+          mkdir -p "$out" "$scratch"
+          # The pictures of the screen, of a red run too.
+          trap 'cp "$scratch"/*.png "$out"/ 2>/dev/null || true' EXIT
+          nix build --print-build-logs --out-link "$RUNNER_TEMP/driver" \
+            ".#legacyPackages.x86_64-linux.window-trace.$CELL"
+          cd "$scratch"
+          TMPDIR="$scratch" XDG_RUNTIME_DIR="$scratch" NAILS_GATE_OUT="$out" \
+            timeout 3600 "$RUNNER_TEMP/driver/bin/test-driver" < /dev/null 2>&1 | tee "$out/log.txt"
+
       - name: Run the cells
-        if: ${{ !startsWith(matrix.cells, 'kexec-clone-') }}
+        if: ${{ !startsWith(matrix.cells, 'kexec-clone-') && !startsWith(matrix.cells, 'window-trace-') }}
         env:
           CELLS: ${{ matrix.cells }}
           SHARD: ${{ matrix.shard }}
@@ -458,11 +487,12 @@ jobs:
   # The weekly Secure Boot run (secure-boot-weekly.yml) is one nobody
   # watches: a red one opens or comments on the 'CI red: Secure Boot cells
   # (<branch>)' issue, and a green one closes it. Other runs report nothing
-  # here.
+  # here, but for the nightly run of the window's trace cells on next, with an
+  # issue of its own.
   report-status:
     name: Report status
     needs: [plan, archive, cell, kexec-result]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.cells == 'secure-boot' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.cells == 'secure-boot' || (inputs.group == 'window' && github.ref == 'refs/heads/next')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -480,4 +510,4 @@ jobs:
         uses: ./.github/actions/report-status
         with:
           needs: ${{ toJSON(needs) }}
-          title: "CI red: Secure Boot cells"
+          title: "${{ inputs.group == 'window' && 'CI red: Window trace' || 'CI red: Secure Boot cells' }}"

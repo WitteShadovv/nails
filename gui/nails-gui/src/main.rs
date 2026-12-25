@@ -14,9 +14,10 @@
 //!
 //! Anywhere else it prints the launcher's line and exits with 2, before
 //! anything connects to a display or a session bus. Whichever way it starts,
-//! the process takes its neutral name first, and before the window opens it
-//! limits itself; a menu entry's start first runs again on the launcher's
-//! environment and starts pkexec before that ([`nails_gui::process`]).
+//! the process takes its neutral name first. On the launcher's socket it
+//! limits itself next; a menu entry's start first runs again on the launcher's
+//! environment and starts pkexec before that ([`nails_gui::process`]). At the
+//! end it takes away its own directory.
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -77,6 +78,24 @@ fn main() -> ExitCode {
         eprintln!("The window could not name its process: {error}");
         return ExitCode::FAILURE;
     }
+    let own = process::OwnDir::of_this_window();
+    let code = run();
+    // However the window ended, unless it was killed.
+    if let Some(own) = own {
+        own.remove();
+    }
+    code
+}
+
+/// Set the window's limits, or say why it cannot open.
+fn limited() -> Result<(), ExitCode> {
+    process::limit().map_err(|error| {
+        eprintln!("The window could not open: it could not limit itself: {error}");
+        ExitCode::FAILURE
+    })
+}
+
+fn run() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let engine = match parse(&args) {
         Some(Args::Version) => {
@@ -100,6 +119,13 @@ fn main() -> ExitCode {
         }
     };
 
+    // Without an engine no pkexec starts, so nothing has to come before the
+    // limits.
+    if engine.is_none()
+        && let Err(code) = limited()
+    {
+        return code;
+    }
     let program = std::env::current_exe().unwrap_or_default();
     // Byte for byte: a mount whose path is not valid UTF-8 is a mount too.
     let mountinfo = std::fs::read("/proc/self/mountinfo").map_err(|e| e.to_string());
@@ -147,9 +173,14 @@ fn main() -> ExitCode {
     };
     // Whichever way it started, before the toolkit starts a thread, and
     // after pkexec started.
-    if let Err(error) = process::limit() {
-        eprintln!("The window could not open: it could not limit itself: {error}");
-        return ExitCode::FAILURE;
+    if let Err(code) = limited() {
+        return code;
+    }
+    // Before the toolkit's backend starts: beside the decoy's desktop it
+    // makes no clipboard connection at all, so nothing is ever copied,
+    // selected for the PRIMARY selection or pasted.
+    if !launch::keeps_clipboard(kexec_session) {
+        i_slint_backend_winit::without_clipboard();
     }
     // The window's own reading, which needs no helper: in a hidden session,
     // and where the mount table could not be read, it takes itself for one
@@ -173,8 +204,10 @@ fn open(
 ) -> Result<(), slint::PlatformError> {
     let window = AppWindow::new()?;
     // The menu entry of a hidden session has this name, so the desktop puts
-    // the window with it; it names nothing about NAILS.
-    slint::set_xdg_app_id(text::APP_ID)?;
+    // the window with it; it names nothing about NAILS. Beside a decoy's
+    // Plasma, which saves it at a logout, it is one the desktop saves anyway.
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    slint::set_xdg_app_id(text::app_id(kexec_session, &desktop))?;
     let waits_for_password = matches!(connect, Connect::Pkexec { .. });
     // Its thread starts before the worker's and waits for nothing but the
     // control's gesture.
@@ -193,6 +226,7 @@ fn open(
         mailbox.put(update);
     });
     let line = worker.hang_up();
+    let fired = emergency.clone();
     let weak = window.as_weak();
     let hooks = Hooks {
         // The worker is gone only when the session is over, which the page
@@ -209,8 +243,8 @@ fn open(
             }
             let _ = slint::quit_event_loop();
         }),
-        emergency: Box::new(move |finish| {
-            emergency.fire(finish);
+        emergency: Box::new(move || {
+            emergency.fire();
         }),
     };
     let kexec = engine.is_some();
@@ -222,9 +256,12 @@ fn open(
     window.show()?;
     // The loop ends with the window, whether its own Close or the window
     // manager's closed it.
-    slint::run_event_loop()?;
+    let ended = slint::run_event_loop();
+    // An Emergency pressed before the window closed still powers off, however
+    // the loop ended. The worker and its line to the helper stay until then.
+    fired.finish();
     CONTROLLER.with(|slot| slot.borrow_mut().take());
-    Ok(())
+    ended
 }
 
 #[cfg(test)]

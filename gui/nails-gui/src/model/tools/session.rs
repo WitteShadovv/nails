@@ -21,7 +21,7 @@ use nails_api::CheckOutcome;
 use nails_api::protocol::KexecRunData;
 
 use super::kexec::rows;
-use super::{ToolKind, error_of, group, row, tool_page};
+use super::{ToolKind, error_of, group, listed_by, row, said, tool_page};
 use crate::client::Answer;
 use crate::envelope;
 use crate::kexec_lines;
@@ -93,12 +93,9 @@ impl Ran {
             Ran::Ended { .. } => {}
         }
         page.groups.extend(
-            [
-                group(text::GROUP_REFUSALS, refusals),
-                group(text::GROUP_KEXEC_LINES, others),
-            ]
-            .into_iter()
-            .flatten(),
+            [group(text::GROUP_REFUSALS, refusals), said(others)]
+                .into_iter()
+                .flatten(),
         );
     }
 }
@@ -116,6 +113,11 @@ impl End {
     /// Whether the page offers its action now.
     pub(crate) fn offers(&self) -> bool {
         !self.asked && self.ran.is_none()
+    }
+
+    /// Whether the power-off began.
+    pub(crate) fn passed(&self) -> bool {
+        self.ran.as_ref().is_some_and(Ran::passed)
     }
 
     /// The question before the power-off.
@@ -344,21 +346,24 @@ impl Media {
                 };
                 page.groups.extend(
                     [
-                        group(
+                        listed_by(
                             text::GROUP_MEDIA_OPEN,
                             rows_of(
                                 DiskState::Unfenced,
                                 CheckOutcome::Warn,
                                 text::MEDIA_OPEN_WORD,
                             ),
+                            "media",
                         ),
-                        group(
+                        listed_by(
                             text::GROUP_MEDIA_ENTRY,
                             rows_of(DiskState::Entry, CheckOutcome::Pass, text::MEDIA_ENTRY_WORD),
+                            "media",
                         ),
-                        group(
+                        listed_by(
                             text::GROUP_MEDIA_FIXED,
                             rows_of(DiskState::Fixed, CheckOutcome::Pass, text::MEDIA_ENTRY_WORD),
+                            "media",
                         ),
                     ]
                     .into_iter()

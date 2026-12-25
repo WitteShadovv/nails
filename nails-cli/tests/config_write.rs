@@ -59,8 +59,8 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     std::fs::write(&config, "session_mounts.read_only = false\n").unwrap();
     let config = config.to_str().unwrap();
     for args in [
-        vec!["config", "set", "window.emergancy", "reboot"],
-        vec!["config", "set", "window.emergency", "halt"],
+        vec!["config", "set", "window.emergancy", "poweroff"],
+        vec!["config", "set", "window.emergency", "reboot"],
         vec!["config", "set", "persona.mode", "fresh-home"],
         vec!["config", "set", "session_mounts.read_only", "yes"],
         vec!["config", "set", "log_path", "/a", "/c"],
@@ -136,7 +136,7 @@ fn a_binary_that_runs_from_no_volume_of_its_own_writes_nothing() {
         .unwrap()
         .join("config/nails.toml");
     assert!(!beside.exists(), "the test needs no file beside the binary");
-    let output = nails(&built(), &["config", "set", "window.emergency", "reboot"]);
+    let output = nails(&built(), &["config", "set", "window.emergency", "poweroff"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Nothing was written."), "{stderr}");
@@ -243,18 +243,18 @@ mod kernel_tests {
                 };
                 let before = mode();
 
-                let output = volume.run(&["config", "set", "window.emergency", "reboot"]);
+                let output = volume.run(&["config", "set", "window.emergency", "poweroff"]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
                 assert_eq!(
                     String::from_utf8_lossy(&output.stdout),
                     format!(
-                        "window.emergency = \"reboot\" (was not set)\nWrote {}.\n",
+                        "window.emergency = \"poweroff\" (was not set)\nWrote {}.\n",
                         volume.config().display()
                     )
                 );
                 assert_eq!(
                     volume.text(),
-                    format!("{template}\n[window]\nemergency = \"reboot\"\n")
+                    format!("{template}\n[window]\nemergency = \"poweroff\"\n")
                 );
                 assert_eq!(mode(), before, "the file's own mode is kept");
 
@@ -280,7 +280,8 @@ mod kernel_tests {
                 );
 
                 // Nothing to change: nothing is written.
-                let output = volume.run(&["--json", "config", "set", "window.emergency", "reboot"]);
+                let output =
+                    volume.run(&["--json", "config", "set", "window.emergency", "poweroff"]);
                 let value = envelope(&output);
                 assert_eq!(value["data"]["written"], false, "{value}");
 
@@ -297,10 +298,10 @@ mod kernel_tests {
                 );
 
                 // What config show reports is what was written.
-                volume.run(&["config", "set", "window.emergency", "reboot"]);
+                volume.run(&["config", "set", "window.emergency", "poweroff"]);
                 let output = volume.run(&["--json", "config", "show"]);
                 let value = envelope(&output);
-                assert_eq!(value["data"]["config"]["window"]["emergency"], "reboot");
+                assert_eq!(value["data"]["config"]["window"]["emergency"], "poweroff");
                 assert_eq!(value["data"]["sources"]["window.emergency"], "file");
 
                 // A key of an older release is taken out, not set.
@@ -376,12 +377,12 @@ mod kernel_tests {
                         .output()
                         .expect("run nails")
                 };
-                let output = run(&["--json", "config", "set", "window.emergency", "reboot"]);
+                let output = run(&["--json", "config", "set", "window.emergency", "poweroff"]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
                 let value = envelope(&output);
                 assert_eq!(value["data"]["written"], true, "{value}");
                 assert_eq!(value["data"]["path"], volume.config().display().to_string());
-                assert!(volume.text().contains("\nemergency = \"reboot\"\n"));
+                assert!(volume.text().contains("\nemergency = \"poweroff\"\n"));
 
                 let output = run(&["config", "unset", "window.emergency"]);
                 assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -390,7 +391,7 @@ mod kernel_tests {
                         .ends_with(&format!("Wrote {}.\n", volume.config().display())),
                     "{output:?}"
                 );
-                assert!(!volume.text().contains("\nemergency = \"reboot\"\n"));
+                assert!(!volume.text().contains("\nemergency = \"poweroff\"\n"));
             },
         );
     }
@@ -473,7 +474,7 @@ mod kernel_tests {
                     ("state_file_path", state.as_str()),
                     ("log_path", logs.as_str()),
                     ("session_mounts.read_only", "true"),
-                    ("window.emergency", "reboot"),
+                    ("window.emergency", "poweroff"),
                 ];
                 let children: Vec<_> = edits
                     .iter()
@@ -496,7 +497,7 @@ mod kernel_tests {
                 assert_eq!(config["state_file_path"], state);
                 assert_eq!(config["log_path"], logs);
                 assert_eq!(config["session_mounts"]["read_only"], true);
-                assert_eq!(config["window"]["emergency"], "reboot");
+                assert_eq!(config["window"]["emergency"], "poweroff");
                 let left: Vec<String> = std::fs::read_dir(volume.root.join("config"))
                     .unwrap()
                     .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
