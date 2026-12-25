@@ -25,7 +25,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         preflight_blocks: false,
         verify: Probe::Check("examiner-lvm"),
-        mitigation: "Never run LVM tools on the hidden backend from the decoy, or disable archive and backup in the decoy's lvm.conf first.",
+        mitigation: "Look up which volume group each file names. The group the decoy itself runs on is no trace of the volume. Never run LVM tools on the volume from the decoy.",
         doc_anchor: "decoy-requirements.md#lvm-metadata-archives",
         e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,

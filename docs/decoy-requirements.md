@@ -156,6 +156,10 @@ This covers Debian 13. The volume's system is a copy of the running decoy
 (`nails init --clone`). Use the distribution's generic kernel because cloud
 kernels build the NVMe driver in (`kernel-storage`).
 
+A default install keeps its journal on disk and has a swap with a resume device
+for hibernation. All of them have to go.
+[The block in the guide](kexec-install.md#debian-13) does that.
+
 Tested by `kexec-clone-d13` and `kexec-clone-d13-posture`.
 
 ### Ubuntu
@@ -366,6 +370,9 @@ on an image of the decoy
 LVM keeps copies of volume group metadata in `/etc/lvm/archive` and
 `/etc/lvm/backup`, with command lines and times. Never run LVM tools on the
 volume from the decoy.
+
+A decoy installed on LVM has a backup of its own group. That is no trace of the
+volume, and `check` does not warn about it.
 
 ### udisks2 state
 
