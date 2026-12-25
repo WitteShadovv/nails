@@ -643,6 +643,43 @@ fn verify_offline_lists_what_the_decoy_mounts_but_the_root_does_not_hold() {
     );
 }
 
+#[test]
+fn verify_tells_a_person_what_the_examiners_view_did_not_check() {
+    // The window sends a person to this report for every area it has no room
+    // to show, so it holds each one --json holds, in the same words.
+    let harness = Harness::new();
+    let decoy = tempfile::tempdir().unwrap();
+    std::fs::create_dir(decoy.path().join("etc")).unwrap();
+    std::fs::write(
+        decoy.path().join("etc/fstab"),
+        "UUID=1 / ext4 defaults 0 0\nUUID=2 /home ext4 defaults 0 0\n",
+    )
+    .unwrap();
+    let root = decoy.path().to_str().unwrap();
+    let args = ["verify", "--offline", "--root", root, "--examiner"];
+    let (_, value) = run_json(&harness.config, &args);
+    let areas = value["data"]["examiner"]["not_checked"].as_array().unwrap();
+    assert!(
+        areas
+            .iter()
+            .any(|area| area.as_str().unwrap().starts_with("/home, ")),
+        "{areas:#?}"
+    );
+
+    let output = run(&harness.config, &[], &args);
+    let said = String::from_utf8(output.stdout).unwrap();
+    let (_, list) = said
+        .split_once("Not checked by this run:\n")
+        .unwrap_or_else(|| panic!("no list in {said}"));
+    for area in areas {
+        let area = area.as_str().unwrap();
+        assert!(
+            list.lines().any(|line| line.ends_with(area)),
+            "{area} is missing in {said}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // activate: the schema refuses the version-1 shapes
 //
