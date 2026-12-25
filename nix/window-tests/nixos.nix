@@ -262,7 +262,7 @@ let
     name: desktop: part:
     pkgs.testers.runNixOSTest {
       name = "window-${part}-${name}";
-      # The longest part takes half of it: a desktop's start, four phases of
+      # The longest part takes half of it: a desktop's start, five phases of
       # three minutes, two logouts, a shutdown and the scan of the decoy image.
       globalTimeout = 2400;
       enableOCR = true;

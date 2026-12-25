@@ -297,7 +297,9 @@ def bus_errors(text: str, names: set[str]) -> list[list[str]]:
 #: controls write too.
 TIME_SLACK = 20.0
 
-FATRACE = re.compile(r"^(\d+(?:\.\d+)?) \S.*?\(\d+\): \S+ +(/.*)$")
+FATRACE = re.compile(
+    r"^(?P<at>\d+(?:\.\d+)?) \S.*?\(\d+\): (?P<what>\S+) +(?P<path>/.*)$"
+)
 #: A file without a name, as the kernel names it: by its inode, a new number
 #: each time a program makes one.
 NAMELESS = re.compile(r"/#\d+ \(deleted\)$")
@@ -316,13 +318,13 @@ def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
     for line in phase["fatrace"].splitlines():
         m = FATRACE.match(line)
         if m:
-            path = m.group(2)
+            path = m["path"]
             if NAMELESS.search(path):
                 path = NAMELESS.sub("/#N (deleted)", path)
             else:
                 path = path.removesuffix(" (deleted)")
             if path not in closed:
-                events.setdefault(path, []).append(float(m.group(1)) - ref)
+                events.setdefault(path, []).append(float(m["at"]) - ref)
     return events
 
 
@@ -331,13 +333,21 @@ def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
 CHANGE_SLACK_NS = 10**8
 
 
-def still_named(phase: dict[str, Any]) -> list[str]:
-    """The paths of fanotify's events of which none was on a deleted file,
-    without those the walk found changed."""
-    seen = [m.group(2) for m in map(FATRACE.match, phase["fatrace"].splitlines()) if m]
-    gone = {p.removesuffix(" (deleted)") for p in seen if p.endswith(" (deleted)")}
+def only_ended(said: str) -> list[str]:
+    """The paths of which fanotify's events ``said`` tell nothing but the end
+    of a file that was open for writing (``CW``). A write that shows before
+    the end is a ``W`` alone. One event on a deleted file of the same name
+    says nothing about the file that has the name now."""
+    events = [
+        m.group("what", "path") for m in map(FATRACE.match, said.splitlines()) if m
+    ]
+    more = {
+        path.removesuffix(" (deleted)")
+        for what, path in events
+        if not set("CW") <= set(what) <= set("RCWO") or path.endswith(" (deleted)")
+    }
     return sorted(
-        set(seen) - gone - {f"{p} (deleted)" for p in gone} - set(phase["changes"])
+        {path for _, path in events if path.removesuffix(" (deleted)") not in more}
     )
 
 
@@ -979,9 +989,15 @@ class Trace:
         """Open and close the ordinary window until the desktop's shader cache
         stays as it is, first over full minutes, without the focus and with it,
         then quickly. What NAILS' window alone makes the desktop compile still
-        shows in its phase."""
+        shows in its phase. The files are aged before, as they are in each
+        phase: that touches the wallpaper's file too, and GNOME Shell loads the
+        wallpaper again and draws it in another way."""
         if not self.neutral:
             return
+        self.machine.succeed(
+            self.quiet(f"{self.walk} age {AGE_SECONDS} {self.work}/warm-aged.json")
+        )
+        time.sleep(SETTLE_SECONDS)
         cache = self.quiet(
             f"find /home/{self.user}/.cache -path '*{SHADERS}*' -type f"
             " -printf '%p %s %T@\\n' 2>/dev/null | sort"
@@ -1091,6 +1107,9 @@ class Trace:
         after = self._acquired()
         held = self._held() - held
         self._stop_monitors()
+        # At once: a write from now on is none of the phase's.
+        fatrace = self.read_guest(files["fatrace"])
+        closed = self._only_closed(label, fatrace, ref)
         m.succeed(
             self.quiet(f"{self.walk} list {ref} {self.work}/{label}-listing.json")
         )
@@ -1127,7 +1146,8 @@ class Trace:
             "journal": journal,
             "session_bus": self.read_guest(files["session_bus"]),
             "system_bus": self.read_guest(files["system_bus"]),
-            "fatrace": self.read_guest(files["fatrace"]),
+            "fatrace": fatrace,
+            "closed": closed,
             "names_started": sorted(set(after) - set(before)),
             "held": sorted({line.partition(" ")[2] for line in held}),
             "action": found,
@@ -1137,30 +1157,37 @@ class Trace:
         )
         assert result["aged"] > 300, f"{label}: only {result['aged']} entries aged"
         self._assert_probes_live(label, result)
-        result["closed"] = self._only_closed(result)
         return result
 
-    def _only_closed(self, phase: dict[str, Any]) -> list[str]:
-        """The paths of fanotify's events that nobody wrote to. The kernel
-        reports the end of a file that was open for writing whether anything
-        was written or not, and fatrace shows both as ``CW``. GNOME's indexer
-        closes its database so, by a timer of its own. Only the change time
-        tells: a write, a new name and a file put in its place each set it to
-        now, and no program can set it back. So a path counts as closed alone
-        when it is still there and changed last before the phase."""
-        named = still_named(phase)
-        if not named:
-            return []
+    def _only_closed(self, label: str, said: str, ref: int) -> list[str]:
+        """The paths of fanotify's events ``said`` that nobody wrote to. The
+        kernel reports the end of a file that was open for writing whether
+        anything was written or not, and fatrace shows both as ``CW``. GNOME's
+        indexer closes its database so, by a timer of its own. Only the change
+        time tells: a write sets it to now, and no program can set it back. So
+        a path counts as closed alone when it is still there and changed last
+        before the phase.
+
+        Not seen: a store through a mapping whose page was written to before
+        the phase and not yet saved, for which the kernel sets no new time. A
+        program that starts in the phase has no such page."""
+        named = [CANARY_WRITE, *(p for p in only_ended(said) if p != CANARY_WRITE)]
         told = self.machine.succeed(
             self.quiet(f"stat -c '%.9Z %n' -- {shlex.join(named)} 2> /dev/null || :")
         )
-        old = phase["ref"] - CHANGE_SLACK_NS
-        closed = []
+        changed: dict[str, int] = {}
         for line in told.splitlines():
-            changed, _, path = line.partition(" ")
-            if path in named and int(changed.replace(".", "")) < old:
-                closed.append(path)
-        return closed
+            at, _, path = line.partition(" ")
+            whole, _, part = at.partition(".")
+            assert len(part) == 9, f"{label}: stat gives no nanoseconds: {line!r}"
+            changed[path] = int(whole + part)
+        old = ref - CHANGE_SLACK_NS
+        # Were the times or the clock not what this takes them for, the file
+        # that was written would show it.
+        assert changed.get(CANARY_WRITE, 0) >= old, (
+            f"{label}: the write canary counts as closed alone: {told}"
+        )
+        return [path for path in named if changed.get(path, ref) < old]
 
     def _assert_probes_live(self, label: str, result: dict[str, Any]) -> None:
         """Every probe of the phase saw something, or the phase proves
@@ -1510,11 +1537,12 @@ class Trace:
             self.report["second_konsole"] = seconds
             print(f"FINDING: a second Konsole changes at first, then: {seconds}")
         # A control in full that is compared with nothing. On Debian GNOME Shell
-        # compiles one more shader at the full minute of the first phase that
-        # has a window open then, whosever window it is, although the windows
-        # of the warm-up stayed open over full minutes too. In a control it
-        # could hide what NAILS' window compiles.
+        # compiled one more shader at the full minute of the first phase that
+        # had a window open then, whosever window it was, when the warm-up
+        # began without the aging. In a control it could hide what NAILS'
+        # window compiles.
         first = self.phase("rehearsal", self.control_action)
+        self.report["rehearsal"] = self._told(first)
         compiled = [path for path in first["changes"] if SHADERS in path]
         self.report["rehearsal_shaders"] = compiled
         print(f"FINDING: shaders the rehearsal compiled: {compiled}")
@@ -1524,13 +1552,15 @@ class Trace:
             if label == "control":
                 grouped = self._group_entries()
             self.phases[label] = self.phase(label, action)
-            self.report["phases"][label] = {
-                k: v
-                for k, v in self.phases[label].items()
-                if k not in ("session_bus", "system_bus", "journal")
-            }
+            self.report["phases"][label] = self._told(self.phases[label])
             self.keep()
         self.report["window_group_entries"] = sorted(self._group_entries() - grouped)
+
+    @staticmethod
+    def _told(phase: dict[str, Any]) -> dict[str, Any]:
+        """What the report keeps of a phase."""
+        left_out = ("session_bus", "system_bus", "journal")
+        return {k: v for k, v in phase.items() if k not in left_out}
 
     def _disk_checks(self) -> list[str]:
         """What the disk service said since the boot of a drive it can't check,
@@ -1734,11 +1764,15 @@ class Trace:
                     }
                 )
         self.report["window_more_writes"] = more
-        closed = {
-            label: phase.get("closed", []) for label, phase in self.phases.items()
-        }
-        self.report["closed_without_a_write"] = closed
-        print(f"FINDING: files closed without a write, passed over: {closed}")
+        ended = {label: phase.get("closed", []) for label, phase in self.phases.items()}
+        self.report["closed_without_a_write"] = ended
+        print(f"FINDING: files closed without a write, passed over: {ended}")
+        # Reported and not judged: one that was read as well may show nowhere
+        # else, if something had read it since the aging.
+        elsewhere = {p for of, paths in ended.items() if of != "window" for p in paths}
+        alone = sorted(set(ended.get("window", [])) - elsewhere)
+        self.report["closed_with_the_window_alone"] = alone
+        print(f"FINDING: of those, with the window alone: {alone}")
         # What typing into an unfocused start leaves, reported and not judged:
         # it is the desktop's (its search), and the reason the operator must
         # click the window first (docs/gui.md).
