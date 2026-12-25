@@ -19,6 +19,10 @@ use std::process::Stdio;
 /// The marker's colour, dark teal.
 pub const TEAL: &str = "#0b4f4a";
 
+/// What [`apply`] says of a copy it gives no marker.
+pub const NONE: &str = "the copy gets no colour marker and looks like this system: \
+                        only KDE Plasma and a GNOME with the dconf program get one";
+
 /// The full-screen image, in the copy.
 pub const WALLPAPER: &str = "usr/share/backgrounds/marker.svg";
 /// The login logo tile, in the copy.
@@ -174,12 +178,13 @@ pub fn appended(existing: &str, block: &str) -> Option<String> {
 
 /// Mark the copy at `root` for the desktops it has, the dconf database
 /// compiled with `dconf`. A copy with neither GNOME's dconf nor Plasma is
-/// left as it is.
-pub fn apply(root: &Path, dconf: &str) -> io::Result<()> {
+/// left as it is, and `say` is told so.
+pub fn apply(root: &Path, dconf: &str, say: impl Fn(&str)) -> io::Result<()> {
     let copy = InRoot::open(root)?;
     let gnome = copy.exists(HAS_DCONF)?;
     let plasma = copy.exists(HAS_PLASMA)?;
     if !gnome && !plasma {
+        say(NONE);
         return Ok(());
     }
     for (rel, (width, height)) in [WALLPAPER, LOGO].into_iter().zip(SIZES) {
