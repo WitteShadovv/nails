@@ -206,17 +206,18 @@ cut.
 extensions and its logout can write down that a program ran. So the launcher
 opens the window there only on a desktop that passed the
 [trace test](gui.md#the-trace-test). It takes the desktop's name from
-[your session](gui.md#on-the-decoy). **No desktop is on the list yet.** Where one
-is, these limits remain:
+[your session](gui.md#on-the-decoy). On those desktops these limits remain:
 
 - **What it may leave.** The trace test covers a default installation of one
   release. A program you added that records windows, commands or the clipboard
   can keep more. Plasma saves the names of the programs with an open window at a
-  logout, and the window goes by Konsole's name there.
+  logout, and the window goes by Konsole's name there. Fedora ships with this
+  turned off.
 - **Plasma's access times.** Plasma reads two files of Konsole's when the window
   opens, and Konsole's icon where its cache does not hold it. The decoy's access
   times can then show that a Konsole window was opened. A real Konsole would
-  have dated many more files. A decoy mounted `noatime` records none of it.
+  have dated many more files. A decoy mounted `noatime` records none of it. The
+  task bar can also change Plasma's own cache, as it does for a real Konsole.
   [More on this](gui.md#on-the-decoy).
 - **Other programs of your account can operate the window**, and its helper is
   root. The kernel keeps them from attaching to a window that `sudo` started,

@@ -1,10 +1,10 @@
 # The window
 
 NAILS has a window for people who don't want to type every command. It is in the `gui/`
-folder of the 0.4.0 archive, and `nails gui` opens it. For now it opens only in a hidden
-session and not on the decoy ([why](#opening-the-window)). An automated test clicks Enter
-by Restart on a NixOS desktop with GNOME and arrives in the hidden system. It ends there
-and does not open the window in the hidden session.
+folder of the 0.4.0 archive, and `nails gui` opens it. It opens in a hidden
+session and on [four tested desktops](#on-the-decoy) of the decoy. Automated tests click
+Enter by Restart on a NixOS desktop with GNOME, arrive in the hidden system and open the
+window there. One ends the session from it and one presses Emergency.
 
 Every action goes to a root helper (`nails helper --stdio`), which runs the same code as
 the command line. The window only shows what the helper answers.
@@ -125,8 +125,14 @@ The window opens on the decoy only when all of these hold:
 - The system is not image-based, as Fedora Silverblue and Kinoite are.
 - The desktop is exactly one that passed the [trace test](#the-trace-test). The
   whole `XDG_CURRENT_DESKTOP` value, a Wayland session (`XDG_SESSION_TYPE`), the
-  os-release `ID` and the whole `VERSION_ID` have to match. No desktop is on the
-  list yet, so today the window does not open on the decoy.
+  os-release `ID` and the whole `VERSION_ID` have to match one of these:
+
+  | Desktop | Distribution |
+  | --- | --- |
+  | GNOME | Debian 13 |
+  | GNOME | NixOS 26.11 |
+  | KDE Plasma | Fedora 44 |
+  | KDE Plasma | NixOS 26.11 |
 
 If something is missing, the launcher names every reason and the command that
 works instead.
@@ -160,7 +166,8 @@ close it while the window is open.
 **Plasma shows the window as Konsole.** At a logout, restart or power-off Plasma
 saves the name of every program with an open window, to start it again at the
 next login. So on Plasma the window carries Konsole's name (`org.kde.konsole`),
-in the taskbar too. If no Konsole was open, the next login opens one.
+in the taskbar too. If no Konsole was open, the next login opens one. Fedora ships
+with this turned off.
 
 Plasma looks that name up when the window opens. This reads Konsole's entry in
 the list of programs and its entry in the list of shortcuts. On Fedora these are
@@ -172,6 +179,9 @@ dated many more files, about 800 on Fedora 44, because it also starts a shell. I
 would have added a line to `/var/log/wtmp` there too. Someone who looks closely
 can tell the two apart. A decoy whose disk is mounted `noatime` records none of
 these reads.
+
+The task bar can also change Plasma's own cache when the window opens
+(`~/.cache/plasma_theme_default.kcache`). It does the same for a real Konsole.
 
 ### The trace test
 

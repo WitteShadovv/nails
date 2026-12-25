@@ -3,7 +3,7 @@
     "desktop": "GNOME",
     "distribution": "debian",
     "release": "13",
-    "admitted": false
+    "admitted": true
   },
   "window-trace-debian-13-gnome-attach": {
     "part": "attach",
@@ -13,7 +13,7 @@
     "desktop": "KDE",
     "distribution": "fedora",
     "release": "44",
-    "admitted": false
+    "admitted": true
   },
   "window-trace-fedora-44-kde-attach": {
     "part": "attach",
@@ -27,7 +27,7 @@
     "desktop": "GNOME",
     "distribution": "nixos",
     "release": "26.11",
-    "admitted": false
+    "admitted": true
   },
   "window-trace-nixos-26-11-gnome-attach": {
     "part": "attach",
@@ -37,7 +37,7 @@
     "desktop": "KDE",
     "distribution": "nixos",
     "release": "26.11",
-    "admitted": false
+    "admitted": true
   },
   "window-trace-nixos-26-11-plasma-attach": {
     "part": "attach",

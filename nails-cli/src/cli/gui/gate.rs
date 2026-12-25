@@ -40,13 +40,16 @@ pub(super) struct Admitted {
     pub(super) distribution: &'static str,
     /// The whole os-release `VERSION_ID` (`13`, `44`, `26.11`).
     pub(super) release: &'static str,
-    /// The GitHub Actions run in which all of its trace test's cells passed.
-    pub(super) run: &'static str,
+    /// The GitHub Actions runs in which all of its trace test's cells passed,
+    /// all of one commit.
+    pub(super) runs: &'static [&'static str],
 }
 
+/// The run that admitted the desktops below: every window test on one commit.
+const TESTED_IN: &[&str] = &["51762713717"];
+
 /// The desktops whose trace test has passed on the decoy, each where it
-/// passed. None has yet: until one does, the window opens only in the hidden
-/// session.
+/// passed.
 ///
 /// That test has to clear what the window does at every start that its
 /// environment cannot turn off, which is all on the session bus: its toolkit
@@ -65,7 +68,32 @@ pub(super) struct Admitted {
 ///   colour, the font and the cursor blink, and a `SettingChanged`
 ///   subscription). Its reads carry `NO_AUTO_START`: where
 ///   xdg-desktop-portal does not run they are refused, and nothing starts.
-pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[];
+pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[
+    Admitted {
+        desktop: "GNOME",
+        distribution: "debian",
+        release: "13",
+        runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "KDE",
+        distribution: "fedora",
+        release: "44",
+        runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "GNOME",
+        distribution: "nixos",
+        release: "26.11",
+        runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "KDE",
+        distribution: "nixos",
+        release: "26.11",
+        runs: TESTED_IN,
+    },
+];
 
 /// What the gate knows about a decoy.
 #[derive(Debug, Clone, PartialEq, Eq)]

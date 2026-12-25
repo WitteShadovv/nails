@@ -539,8 +539,8 @@ fn a_relative_configuration_is_the_helpers_too() {
 fn the_decoy_gate_refuses_before_any_window_starts_and_says_why() {
     let bundle = Bundle::new(Some("echo started > \"$out/started\"\n"));
     let (exit, envelope) = bundle.launch(&[]);
-    // No test host passes the decoy gate: no desktop is admitted yet, and
-    // the host's journal may persist besides.
+    // No test host passes the decoy gate: the bundle's desktop, TEST, is not
+    // on the list, and the host's journal may persist besides.
     assert!(exit == 8 || exit == 4, "exit {exit}: {envelope}");
     let code = envelope["error"]["code"].as_str().unwrap();
     assert!(

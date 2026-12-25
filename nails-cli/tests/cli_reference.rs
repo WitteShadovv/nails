@@ -69,7 +69,7 @@ window may open here, and starts the root helper (`nails helper --stdio`) and
 the window (`<root>/gui/bin/session`, as the calling user) on one socket pair.
 Its prompt comes back at once. In a hidden session the window always opens. On
 the decoy it opens only where the decoy keeps no persistent record and the
-desktop's trace test has passed. No desktop has passed yet. With `--json` it
+desktop is on the [list of tested ones](gui.md#on-the-decoy). With `--json` it
 reports the two process ids. [docs/gui.md](gui.md) describes the window.
 ";
 

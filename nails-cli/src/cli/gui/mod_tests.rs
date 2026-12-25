@@ -36,7 +36,7 @@ const GNOME_ON_DEBIAN: &[Admitted] = &[Admitted {
     desktop: "GNOME",
     distribution: "debian",
     release: "13",
-    run: "1",
+    runs: &["1"],
 }];
 
 fn refusal(facts: &DecoyFacts, admitted: &[Admitted]) -> Refusal {
@@ -56,16 +56,21 @@ fn the_launcher_is_a_hidden_root_command_without_arguments() {
 }
 
 #[test]
-fn no_desktop_is_admitted_on_the_decoy_before_its_trace_test() {
-    assert!(ADMITTED_DESKTOPS.is_empty());
-    let refused = refusal(&decoy(&[], Some("GNOME")), ADMITTED_DESKTOPS);
+fn a_desktop_without_a_trace_test_does_not_open_on_the_decoy() {
+    let mut facts = decoy(&[], Some("GNOME"));
+    assert!(decide_on_decoy(&facts, ADMITTED_DESKTOPS, Path::new(ENGINE)).is_ok());
+    facts.release = Some("12".to_string());
+    let refused = refusal(&facts, ADMITTED_DESKTOPS);
     assert_eq!(refused.status, ExitStatus::Unsupported);
     assert_eq!(refused.status.code(), 8);
     assert_eq!(refused.body.code, "desktop_unsupported");
     assert_eq!(
         refused.body.message,
         "The window does not open on this desktop yet (GNOME in a wayland session on debian \
-         13). You can do everything in the terminal instead.\nUse: sudo /mnt/nails activate"
+         12). On the decoy it opens on GNOME in a wayland session on debian 13, KDE in a \
+         wayland session on fedora 44, GNOME in a wayland session on nixos 26.11, KDE in a \
+         wayland session on nixos 26.11. You can do everything in the terminal instead.\n\
+         Use: sudo /mnt/nails activate"
     );
 }
 
@@ -73,7 +78,11 @@ fn no_desktop_is_admitted_on_the_decoy_before_its_trace_test() {
 fn every_admitted_desktop_names_the_run_its_trace_test_passed_in() {
     for admitted in ADMITTED_DESKTOPS {
         assert!(
-            !admitted.run.is_empty() && admitted.run.bytes().all(|b| b.is_ascii_digit()),
+            !admitted.runs.is_empty()
+                && admitted
+                    .runs
+                    .iter()
+                    .all(|run| !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit())),
             "{admitted:?} names no run id"
         );
         assert!(
@@ -152,7 +161,7 @@ fn another_release_of_the_same_year_is_not_admitted() {
         desktop: "KDE",
         distribution: "nixos",
         release: "26.11",
-        run: "1",
+        runs: &["1"],
     }];
     let mut facts = decoy(&[], Some("KDE"));
     facts.distribution = Some("nixos".to_string());

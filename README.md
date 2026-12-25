@@ -126,6 +126,7 @@ the full [threat model](docs/threat-model.md).
 ## Documentation
 
 - [Using NAILS](docs/using-nails.md): commands and exit codes
+- [The window](docs/gui.md): NAILS without typing every command, and where it opens
 - [Operator guide](docs/operator-guide.md): the daily routine and what to do when
   something goes wrong
 - [Every refusal](docs/kexec-refusals.md) and how to fix it

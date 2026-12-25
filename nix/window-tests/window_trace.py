@@ -32,8 +32,8 @@ the test unless :data:`EXPLAINED_CALLS` or :data:`KONSOLE_READS` explains it.
 
 One desktop's test is dealt over cells that run side by side: the phases with
 the logout, and on Plasma the window against a real Konsole, and the programs
-that attack the window with its crashes. A desktop is admitted by a run in
-which all of its cells passed.
+that attack the window with its crashes. A desktop is admitted by runs of one
+commit in which all of its cells passed.
 
 Until ADMITTED_DESKTOPS names the desktop, the gate is asked first, with no
 hook: the decoy's posture must be clean, and the desktop the one thing the

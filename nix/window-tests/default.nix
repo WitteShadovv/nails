@@ -2,8 +2,8 @@
 # `sudo <engine> gui` leaves on a decoy's disk, in its journal and on its
 # buses. The launcher opens the window on a decoy only on a desktop whose cell
 # has passed (ADMITTED_DESKTOPS, nails-cli/src/cli/gui/gate.rs), so each entry
-# there names one of these cells and the run it and the desktop's -attach and
-# -konsole cells passed in.
+# there names one of these cells and the runs of one commit that it and the
+# desktop's -attach and -konsole cells passed in.
 #
 # Every cell is a host driver, `bin/test-driver`: the job builds it and runs
 # it outside the build sandbox (kexec.yml, group window), so its report,
