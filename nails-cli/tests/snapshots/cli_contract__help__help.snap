@@ -19,13 +19,15 @@ The program lives on the volume, so you run it by its full path from the
 mounted volume (e.g. `sudo /run/data/nails check`), never from a copy on the
 decoy disk.
 
-The workflow has four steps:
+The workflow has five steps:
   1. Open and mount the volume (e.g. unlock the LUKS volume).
-  2. `init` once, to install the hidden system onto the volume: a NixOS
+  2. `check`, to see what this computer still needs. The missing system is
+     refused until step 3.
+  3. `init` once, to install the hidden system onto the volume: a NixOS
      configuration (`init <flake>#<configuration>`) or a copy of this system
      (`init --clone`).
-  3. `check`, then `activate` to enter the hidden system.
-  4. `deactivate` to end the session and power off, or `emergency` to power
+  4. `check` again, then `activate` to enter the hidden system.
+  5. `deactivate` to end the session and power off, or `emergency` to power
      off at once.
 
 Usage: nails [OPTIONS] <COMMAND>
@@ -83,8 +85,8 @@ Options of verify, config and completions:
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.
   # In the hidden session the volume is /, so the program is /nails.
-  sudo /run/data/nails init --clone     Copy this system onto the volume (once)
   sudo /run/data/nails check            The readiness report, entering nothing
+  sudo /run/data/nails init --clone     Copy this system onto the volume (once)
   sudo /run/data/nails activate         Enter the hidden system
   sudo /nails deactivate                End the hidden session and power off
   sudo /nails emergency                 Power off at once
