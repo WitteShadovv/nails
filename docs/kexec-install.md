@@ -37,6 +37,9 @@ that one line. Delete it in the same terminal with
 `sed -i '/^set +o history$/d' ~/.bash_history` or
 `sed -i '/unset HISTFILE$/d' ~/.zsh_history`.
 
+`su` and `sudo -i` start a new shell that keeps a history of its own, also when you turned
+it off before. Type the line again as the first thing in that shell.
+
 ## The steps in short
 
 On another computer, or on this one started from a live system such as Tails:
@@ -424,7 +427,18 @@ Volume's System" names this command and does not run it.
 
 ## Debian 13
 
-This is for a default install from Debian's installer. You can paste it as one block.
+Your account has no `sudo` if you gave root a password in Debian's installer. Then set it up
+first. Run `su -`, type `set +o history` in the new shell and run these with your user name:
+
+```bash
+apt install -y sudo
+adduser <you> sudo
+```
+
+Type `exit`, log out and log in again. Turn the history off in the new terminal too.
+
+The next block is for a default install from Debian's installer. You can paste it as one
+block.
 
 ```bash
 sudo apt install -y cryptsetup python3-gi

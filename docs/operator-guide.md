@@ -65,7 +65,8 @@ another device too.
 
 Turn the shell's history off before the first command that names the volume. Use
 `set +o history` in bash, `unset HISTFILE` in zsh or a new shell started with
-`fish --private`. Every command you run with `sudo` also goes to the journal, so the
+`fish --private`. A root shell from `su` or `sudo -i` keeps a history of its own, so turn
+it off there too. Every command you run with `sudo` also goes to the journal, so the
 journal has to be in RAM before you start.
 
 ## The first entry

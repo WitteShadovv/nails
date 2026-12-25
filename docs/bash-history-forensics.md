@@ -42,6 +42,8 @@ you.
 
 - `init`, `check` and `status` kill no shell. A shell with history on saves
   those commands when it ends.
+- A new shell starts with its history on, whatever you set in the one before. A root
+  shell from `su` or `sudo -i` saves to `/root/.bash_history`.
 - NAILS knows shells by the name of their process: sh, bash, dash, the Korn and
   C shells, yash, zsh, fish, nu, elvish and xonsh. A shell of another name is
   not killed.
@@ -51,7 +53,8 @@ you.
   the kill reaches them.
 - A terminal or a history tool (atuin, for one) that saves by itself.
 
-So type every command that names the volume with history off from the start:
+So type every command that names the volume with history off from the start, in each
+shell you open:
 `set +o history` in bash, `unset HISTFILE` in zsh, `fish --private`.
 
 ## Why deletion alone is not enough
