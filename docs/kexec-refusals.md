@@ -95,7 +95,7 @@ the record. Set up a decoy's logging before the first unlock.
 | The hardware clock is held open or was set back, or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
 | A program blocks the shutdown, or a shutdown or sleep is under way | `shutdown-blockers`, `shutdown-under-way` | `systemd-inhibit --list` names it. Close it or wait. |
 | `activate` runs in a service. That is so under `systemd-run -t`, under `run0` where it opens no login session, or from a desktop's service. | `unit` | Run it from a terminal of a local login, a text console or ssh. Or run it with `systemd-run --scope`. |
-| A disk swap, or a resume device for hibernation | `swap` | `swapoff` it and remove it from `/etc/fstab`. For a resume device, remove `resume=` from the kernel command line. On Debian and Ubuntu with initramfs-tools also put `RESUME=none` in `/etc/initramfs-tools/conf.d/resume` and run `sudo update-initramfs -u -k all`. Then restart. `/sys/power/resume` must read `0:0`. zram without a backing disk is fine. |
+| A disk swap, or a resume device for hibernation | `swap` | Run `sudo swapoff -a` and `sudo systemctl mask swap.target`. The mask keeps it off after a restart. Without it systemd can turn on a swap partition that is no longer in `/etc/fstab`. On NixOS set no `swapDevices`. For a resume device, remove `resume=` from the kernel command line. On Debian and Ubuntu with initramfs-tools also put `RESUME=none` in `/etc/initramfs-tools/conf.d/resume` and run `sudo update-initramfs -u -k all`. Then restart. `/sys/power/resume` must read `0:0`. zram without a backing disk is fine. |
 | A shell that writes each command as it starts | `incremental-history-flush` warns | Turn off zsh's `INC_APPEND_HISTORY`, and `history -a` or `history -w` in bash's `PROMPT_COMMAND`. |
 | An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | Under Secure Boot or lockdown, the decoy was updated to a kernel the copy has no modules for | `kernel-modules` | Install that kernel in the volume's system, or start the decoy on a kernel the copy has. |
@@ -116,6 +116,7 @@ the record. Set up a decoy's logging before the first unlock.
 | A cloud kernel, which builds the NVMe driver in | `kernel-storage` | Install and boot the generic kernel. |
 | systemd-coredump keeps core dumps | `decoy-persistence` warns | Set `Storage=none` and `ProcessSizeMax=0` in `/etc/systemd/coredump.conf.d/50-discard.conf`. |
 | A package manager at work | `clone-busy` | Wait until it is done, then clone. |
+| The installer's swap partition or volume and the resume device on it | `swap` | Run the swap and resume lines of [the block for Debian](kexec-install.md#debian-13), then restart. |
 
 ### Ubuntu 24.04 and 26.04
 
@@ -127,7 +128,7 @@ Everything in the Debian table applies here too. Ubuntu adds:
 | apport | `crash-reporter` | `sudo systemctl disable --now apport.service`. Where systemd-coredump is installed, also mask `apport-coredump-hook@.service`. |
 | kerneloops where installed, while every user may read the kernel log | `crash-reporter` | Stop and disable it, or set `kernel.dmesg_restrict=1`. |
 | kdump-tools, which the installer arms from 24.10 on a computer with enough CPU threads, memory and disk space | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump-tools`, then restart. |
-| The swap file `/swap.img` | `swap` | Run `sudo swapoff -a` and remove its line from `/etc/fstab`. |
+| The swap file `/swap.img` | `swap` | Run `sudo swapoff -a` and `sudo systemctl mask swap.target`. |
 | snapd runs, at `init --clone` | `clone-busy` | `sudo systemctl stop snapd.socket snapd.service` for the copy. |
 | 24.04's 6.8 kernel keeps `pci_stub` in `linux-modules-extra` | `module-missing` | `sudo apt install linux-modules-extra-$(uname -r)` before `init --clone`. For any other module the text names, install the extra modules package of that kernel. |
 
@@ -158,7 +159,7 @@ Fedora's swap on zram passes.
 | Found | Identifier | What to do |
 |---|---|---|
 | pacman's lock `/var/lib/pacman/db.lck` exists | `clone-busy` | Wait for pacman. If none runs, the lock is left over. Remove it. |
-| A swap file or partition (the cloud image has one) | `swap` | Run `sudo swapoff -a` and remove its line from `/etc/fstab`. |
+| A swap file or partition (the cloud image has one) | `swap` | Run `sudo swapoff -a` and `sudo systemctl mask swap.target`. |
 | The kernel was upgraded and the system not restarted | `clone-source` | Restart into the new kernel, then clone. The copy needs the running kernel's image and module index. |
 | A syslog daemon, auditd or plocate you added | as in the Debian table | As in the Debian table. Remove plocate with `sudo pacman -Rns plocate`. |
 | The copy's kernel would not start the lockdown module | `kernel-lockdown-lsm` | Use a kernel whose configuration builds and starts it. Arch's packages ship no configuration, so this check passes. The session itself stops when lockdown did not start. |
@@ -272,7 +273,7 @@ check the advice.
 | `shutdown-under-way` | A shutdown or sleep is under way. | Wait for it, then try again. |
 | `smartd-log` | smartd keeps the drive's counters in files, or would write them when it stops. | Turn its attribute log and saved state off, remove their files and restart. A smartd after 7.5 can also write a JSON state (`-j`). The refusal names that option where your smartd has it. An older one does not start with it. |
 | `suspicious-nails-reference` | On NixOS, a `.nix` file in the decoy's `/etc/nixos` names the volume, its device or mount point, or NAILS. | Take the line out. Keep a configuration of the volume's own on the volume (`<volume>/nixos#<name>`). |
-| `swap` | A swap on a disk, or a resume device for hibernation. | Turn the swap off and remove it from `/etc/fstab`. Take the resume device out as [Everywhere](#everywhere) says. zram without a backing disk is fine. |
+| `swap` | A swap on a disk, or a resume device for hibernation. | Turn the swap off and take the resume device out as [Everywhere](#everywhere) says. zram without a backing disk is fine. |
 | `terminal-recorded` | sudo's I/O logging (`log_input`, `log_output`, a `LOG_OUTPUT:` tag) or a program such as `script` or tlog records the terminal, or sudo's settings cannot be told. | Take the setting out of sudoers or end the program. Delete the records in `/var/log/sudo-io` and start again in a new terminal. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
 | `volume-busy` | A program uses the volume, so it cannot be closed. This is a shell (and the `sudo` typed in it) that stands in one of its folders, or a program that runs from it or has a file of it open. The text names each with its process number. | Type `cd /` in that terminal, close the other programs and try again. |

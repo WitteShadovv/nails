@@ -40,6 +40,8 @@ use crate::hidden_root::separation::opens_plain;
 use crate::{Filesystem, Result};
 use std::path::{Path, PathBuf};
 
+mod remedy;
+
 /// The kernel's active-swap table.
 const PROC_SWAPS: &str = "/proc/swaps";
 /// Maps a dm-crypt mapper name to its backing device and key source.
@@ -171,64 +173,6 @@ pub fn classify_swap<F: Filesystem>(fs: &F) -> SwapPosture {
         unnamed_disk_swap,
         hibernation_active,
         unread,
-    }
-}
-
-/// Build the remediation for a failing swap posture, naming the exact devices to
-/// disable so the operator does not have to run a blanket `swapoff -a`, and
-/// the files NAILS could not read. A device whose name is no UTF-8 cannot be
-/// named: then the blanket form it is.
-fn fail_remediation(posture: &SwapPosture) -> String {
-    let swapoff = if posture.unnamed_disk_swap {
-        Some("sudo swapoff -a".to_string())
-    } else if posture.disk_swap_devices.is_empty() {
-        None
-    } else {
-        Some(format!(
-            "sudo swapoff {}",
-            posture.disk_swap_devices.join(" ")
-        ))
-    };
-    if posture.unread.is_empty() {
-        return channel_remediation(swapoff, posture.hibernation_active);
-    }
-    let read = format!(
-        "Make {} readable to NAILS, then run the check again.",
-        posture.unread.join(", ")
-    );
-    if swapoff.is_none() && !posture.hibernation_active {
-        read
-    } else {
-        format!(
-            "{} {read}",
-            channel_remediation(swapoff, posture.hibernation_active)
-        )
-    }
-}
-
-/// The remediation for the channels found: the disk swap to turn off
-/// (`swapoff`, when one was identified) and whether hibernation is active.
-fn channel_remediation(swapoff: Option<String>, hibernation_active: bool) -> String {
-    match (swapoff, hibernation_active) {
-        (Some(cmd), true) => format!(
-            "Disable the active disk swap ({cmd}) and hibernation (remove resume= and clear \
-             /sys/power/resume); keep only RAM-only zram."
-        ),
-        (Some(cmd), false) => {
-            format!("Disable the active disk swap: {cmd}. Keep only RAM-only zram.")
-        }
-        (None, true) => {
-            "Disable hibernation (remove resume= from the kernel command line and clear \
-             /sys/power/resume)."
-                .to_string()
-        }
-        // No specific disk device was identified (e.g. an unparsable row); fall
-        // back to the blanket form.
-        (None, false) => {
-            "Disable disk and file swap (sudo swapoff -a) and hibernation (remove resume=); \
-             keep only RAM-only zram."
-                .to_string()
-        }
     }
 }
 
@@ -410,7 +354,7 @@ fn hibernation_findings<F: Filesystem>(
     }
 
     if read(PROC_CMDLINE, "the kernel command line sets resume=")
-        .is_some_and(|cmdline| cmdline.split_whitespace().any(|t| t.starts_with("resume=")))
+        .is_some_and(|cmdline| sets_resume(&cmdline))
     {
         out.push(
             "kernel command line sets resume=; hibernation can write memory to disk".to_string(),
@@ -418,6 +362,11 @@ fn hibernation_findings<F: Filesystem>(
     }
 
     (out, untold)
+}
+
+/// Whether a kernel command line names a resume device.
+fn sets_resume(cmdline: &str) -> bool {
+    cmdline.split_whitespace().any(|t| t.starts_with("resume="))
 }
 
 /// Pre-flight check to validate swap cannot leak memory to persistent storage.
@@ -473,7 +422,7 @@ impl<F: Filesystem> PreFlightCheck<F> for SwapCheck {
                 posture.findings.join("; ")
             ))),
             SwapSeverity::Fail => {
-                let remediation = fail_remediation(&posture);
+                let remediation = remedy::of(fs, &posture);
                 Ok(CheckResult::fail_with(
                     format!(
                         "swap can leak memory to persistent storage: {}",
@@ -607,8 +556,9 @@ mod tests {
         assert_eq!(
             result.remediation(),
             Some(
-                "Disable the active disk swap: sudo swapoff /dev/sda2. Keep only RAM-only zram. \
-                 Make /sys/power/resume readable to NAILS, then run the check again."
+                "Turn the disk swap off with `sudo swapoff /dev/sda2`. Keep it off after a restart \
+                 with `sudo systemctl mask swap.target`, or on NixOS with no `swapDevices`. Make \
+                 /sys/power/resume readable to NAILS, then run the check again."
             )
         );
     }
@@ -909,7 +859,10 @@ mod tests {
         );
         assert_eq!(
             result.remediation(),
-            Some("Disable the active disk swap: sudo swapoff -a. Keep only RAM-only zram.")
+            Some(
+                "Turn the disk swap off with `sudo swapoff -a`. Keep it off after a restart with \
+                 `sudo systemctl mask swap.target`, or on NixOS with no `swapDevices`."
+            )
         );
 
         // Named, it is named in the fix.
@@ -922,7 +875,9 @@ mod tests {
         assert_eq!(
             SwapCheck::new().run(&fs).unwrap().remediation(),
             Some(
-                "Disable the active disk swap: sudo swapoff /home/cafe.swap. Keep only RAM-only zram."
+                "Turn the disk swap off with `sudo swapoff /home/cafe.swap`. Keep it off after a \
+                 restart with `sudo systemctl mask swap.target`, or on NixOS with no \
+                 `swapDevices`."
             )
         );
     }
