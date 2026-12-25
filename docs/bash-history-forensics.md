@@ -57,6 +57,9 @@ So type every command that names the volume with history off from the start, in 
 shell you open:
 `set +o history` in bash, `unset HISTFILE` in zsh, `fish --private`.
 
+If you forgot it, type `unset HISTFILE` in that bash or zsh before it ends. The shell then
+writes nothing from its memory to the file. Lines that it saved as you typed them stay there.
+
 ## Why deletion alone is not enough
 
 - A file system's journal can keep recent blocks after the file is gone.

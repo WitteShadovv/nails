@@ -26,15 +26,16 @@ When you are done the computer powers off, and the next start is the decoy again
 With the volume unlocked and mounted at `/run/data`:
 
 ```bash
+sudo /run/data/nails check
 sudo /run/data/nails init --clone
 sudo /run/data/nails check
 sudo /run/data/nails activate
 ```
 
-`init --clone` copies your system onto the volume. You do that once, and
-[NixOS](docs/kexec-install.md#nixos) does it differently. `check` says what to
-fix first and how. `activate` starts the hidden system. To leave it, run
-`sudo /nails deactivate` and the computer powers off.
+`check` says what to fix first and how. `init --clone` copies your system onto the
+volume. You do that once, and [NixOS](docs/kexec-install.md#nixos) does it
+differently. The second `check` also looks at the copy. `activate` starts the hidden
+system. To leave it, run `sudo /nails deactivate` and the computer powers off.
 
 NAILS is for experienced Linux users who worry that someone takes their computer
 and examines its disk later. That person may also force them to unlock the normal
@@ -63,7 +64,8 @@ design.
 
 Make a backup of your computer first. Then follow the
 [install guide](docs/kexec-install.md), which has every step for each
-distribution. Practise the whole routine before you need it.
+distribution. Read it on another device, because the decoy's browser remembers it.
+Practise the whole routine before you need it.
 
 To see a session without touching your own system, run one of the
 [VM tests](docs/try-it.md). You need Linux with KVM and Nix:

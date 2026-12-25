@@ -1,7 +1,9 @@
 # Installing NAILS
 
-This guide goes from an empty disk to the first session. Make a backup of the computer
-before you start.
+This guide goes from an empty disk to the first session. Read it on another device such
+as a phone, because the decoy's browser remembers the pages you open. Bring the longer
+blocks over as a text file on an ordinary USB stick. Make a backup of the computer before
+you start.
 
 After that, the [operator guide](operator-guide.md) covers the daily use, and
 [kexec-refusals.md](kexec-refusals.md) has the fix for every refusal you can meet. The
@@ -36,6 +38,8 @@ nothing after that line. A bash or zsh that saves each command as it runs still 
 that one line. Delete it in the same terminal with
 `sed -i '/^set +o history$/d' ~/.bash_history` or
 `sed -i '/unset HISTFILE$/d' ~/.zsh_history`.
+If you forgot it in bash or zsh, type `unset HISTFILE` before you close that terminal. The
+shell then saves none of it, unless it saves each command as it runs.
 
 `su`, `sudo -i` and `sudo -s` start a new shell with its history on, also when you turned
 it off before. Type the line again as the first thing in that shell.
@@ -55,10 +59,11 @@ On the computer you will use:
 4. Prepare the decoy as its section below says, and restart it.
 5. Unlock and mount the volume
    ([Opening the volume on the decoy](#opening-the-volume-on-the-decoy)).
-6. Run `init` on NixOS or `init --clone` on the others. Some disks also need the
+6. Run `check` and fix what it refuses ([how](#check-before-you-install)).
+7. Run `init` on NixOS or `init --clone` on the others. Some disks also need the
    volume's [settings file](#the-settings-file). Write it before `init` on NixOS and
    after `init --clone` on the others.
-7. Run `check` and then `activate` ([The first entry](#the-first-entry)).
+8. Run `check` again and then `activate` ([The first entry](#the-first-entry)).
 
 ## Every distribution
 
@@ -109,6 +114,9 @@ parentheses is what it prints when one is missing.
 The volume is an empty ext4 file system on dm-crypt over a partition or a whole disk
 with nothing else between (`stack-not-crypt`). It can't be in a container file or on
 software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`).
+
+The simplest place is a USB disk of its own. An examiner who gets it sees the LUKS header,
+or only random data if there is none, and the computer's own disk holds no volume.
 
 Make it once, on another computer or a live system. Never make it on the decoy, where
 that leaves traces ([why](operator-guide.md#where-setup-happens)). These commands use
@@ -199,10 +207,6 @@ terminal and asks for the passphrase.
 While the volume is mounted, other accounts on this computer can read files on it, so
 let nobody else be logged in then.
 
-You can find out whether this computer fits before you install a system.
-`sudo /run/data/nails check` looks at the IOMMU, the display, the disks and the decoy
-already now. It still refuses for the missing system.
-
 The [window](gui.md#installing-the-window) is optional. Its folder `gui/` goes beside
 `nails`.
 
@@ -215,6 +219,26 @@ console or ssh. A service or a container is refused (`unit`, `pid-namespace`). U
 If the volume still holds a release before 0.4.0, follow the
 [migration guide](migration.md). The new `nails` takes the old one's place. If anything
 else is at `/run/data/nails`, `init` refuses (`init-link-taken`).
+
+### Check before you install
+
+Run `check` once before `init`. It looks at the decoy, the computer and the volume's disk
+and changes nothing:
+
+```bash
+sudo /run/data/nails check
+```
+
+It still ends with `Not ready`, because the volume holds no system yet (`kernel-none`).
+`visible-header`, `drive-log` and `management-log` can stay until you write
+[the settings file](#the-settings-file). Fix everything else now and run it again. It can
+judge the volume's kernel and its modules only after `init`.
+
+If it refuses a log (`log-journal`, `log-syslog`, `log-audit`, `log-accounting`), that log
+may already show that you opened the volume. Run `sudo umount /run/data` and
+`sudo cryptsetup close data`. Turn the log off, restart and
+[delete the old logs](kexec-refusals.md#how-a-refusal-reads) before you open the volume
+again. Also delete the logs that an `old-records` warning names.
 
 ## What the decoy needs
 
@@ -309,6 +333,10 @@ Add this to the decoy's configuration, rebuild and restart:
 }
 ```
 
+NixOS keeps its journal on the disk by default. After the restart, delete the old one with
+`sudo rm -rf /var/log/journal`. If a logger below was on,
+[delete its logs](kexec-refusals.md#how-a-refusal-reads) too.
+
 Leave these off:
 
 - `services.rsyslogd` and `services.syslog-ng`
@@ -401,9 +429,10 @@ requests differ, and `check` and `activate` say so
 
 ### Install it
 
-Before it writes anything, `init` lists every record and header `activate` refuses until
-[the settings file](#the-settings-file) accepts it. It prints the lines to add and goes
-on. You can add them now or when it is done.
+[Open the volume](#opening-the-volume-on-the-decoy) and
+[run `check`](#check-before-you-install) first. Before it writes anything, `init` lists
+every record and header `activate` refuses until [the settings file](#the-settings-file)
+accepts it. It prints the lines to add and goes on. You can add them now or when it is done.
 
 ```bash
 sudo /run/data/nails init /run/data/nixos#<name>
@@ -477,7 +506,7 @@ If you added a syslog daemon, auditd, plocate, sysstat or a crash reporter, turn
 too. The table in [kexec-refusals.md](kexec-refusals.md#debian-13) lists each case. Use the
 distribution's generic kernel, because cloud kernels build the NVMe driver in
 (`kernel-storage`).
-Restart and [open the volume](#opening-the-volume-on-the-decoy). Then run:
+Restart, [open the volume](#opening-the-volume-on-the-decoy) and run `check`. Then run:
 
 ```bash
 sudo /run/data/nails init --clone
@@ -524,7 +553,7 @@ install the distribution's extra modules package for that kernel. The 7.0 kernel
 
 Restart after the steps above and
 [delete the old logs](kexec-refusals.md#how-a-refusal-reads). rsyslog's files stay when it
-is off. Then [open the volume](#opening-the-volume-on-the-decoy).
+is off. Then [open the volume](#opening-the-volume-on-the-decoy) and run `check`.
 
 The clone refuses while snapd runs (`clone-busy`), so stop it for the copy. It can run again
 when you enter:
@@ -580,7 +609,7 @@ What it does:
 
 Fedora's swap on zram is in RAM and fine. Restart and
 [delete the old logs](kexec-refusals.md#how-a-refusal-reads). Then
-[open the volume](#opening-the-volume-on-the-decoy) and run:
+[open the volume](#opening-the-volume-on-the-decoy), run `check` and then run:
 
 ```bash
 sudo /run/data/nails init --clone
@@ -633,7 +662,8 @@ Turn off any swap on a disk with `sudo swapoff -a` and `sudo systemctl mask swap
 Turn off any syslog daemon, auditd, plocate or sysstat you added
 ([kexec-refusals.md](kexec-refusals.md#arch)). Restart and
 [open the volume](#opening-the-volume-on-the-decoy). Do not upgrade the kernel between the
-restart and the clone, because the copy needs the running kernel's modules. Then run:
+restart and the clone, because the copy needs the running kernel's modules. Run `check` and
+then run:
 
 ```bash
 sudo /run/data/nails init --clone
@@ -733,16 +763,14 @@ echo accept-visible-header | sudo tee -a /run/data/etc/nails/kexec.conf
 
 ## The first entry
 
-Run the readiness report first. It makes every check `activate` makes before the close and
+Run `check` again. Now it makes every check `activate` makes before the close, and it
 enters nothing. Each refusal has a `fix:` line under it:
 
 ```bash
 sudo /run/data/nails check
 ```
 
-Fix what it refuses and run it again until it ends with `Ready`. A log you turn off keeps
-what it wrote before, such as the commands that opened the volume. Delete it too
-([how](kexec-refusals.md)). Then run:
+Fix what it refuses and run it again until the last line starts with `Ready`. Then run:
 
 ```bash
 sudo /run/data/nails activate
