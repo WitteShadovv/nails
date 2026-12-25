@@ -119,9 +119,9 @@ fn arrival_needs_a_user_uid_in_a_login_session() {
         (65535, false),
         (u32::MAX, false),
     ];
-    for (uid, want) in cases {
+    for (case, (uid, want)) in cases.into_iter().enumerate() {
         put(&w, "run/systemd/sessions/2", &session(uid, "user"));
-        assert_eq!(arrived(&w).unwrap(), want, "{uid}");
+        assert_eq!(arrived(&w).unwrap(), want, "case {case}");
     }
 }
 
@@ -155,7 +155,7 @@ fn arrival_needs_a_session_a_user_logged_in_to() {
     for uid in [1000, 1_234_401_103] {
         for (class, want) in cases {
             put(&w, "run/systemd/sessions/2", &session(uid, class));
-            assert_eq!(arrived(&w).unwrap(), want, "{uid} {class:?}");
+            assert_eq!(arrived(&w).unwrap(), want, "{class:?}");
         }
     }
     // A greeter beside a user's session does not hide it.
