@@ -37,7 +37,7 @@ that one line. Delete it in the same terminal with
 `sed -i '/^set +o history$/d' ~/.bash_history` or
 `sed -i '/unset HISTFILE$/d' ~/.zsh_history`.
 
-`su` and `sudo -i` start a new shell that keeps a history of its own, also when you turned
+`su`, `sudo -i` and `sudo -s` start a new shell with its history on, also when you turned
 it off before. Type the line again as the first thing in that shell.
 
 ## The steps in short
