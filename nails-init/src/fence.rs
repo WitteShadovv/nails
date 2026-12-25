@@ -182,19 +182,22 @@ pub fn self_test(k: &impl Kernel, hidden: &Hidden, d0: DevNum, root: DevNum) -> 
     // 3. The root opens.
     stop_if(node(k, true, root).and_then(|node| k.open(&node)).is_err(), Why::Probe(3))?;
     // 4. Every whole disk and d0 are read-only.
-    let disks = whole_disks(&sys).map_err(|_| Why::Probe(4))?;
-    for dev in disks.into_iter().chain([d0]) {
+    for dev in whole_disks(&sys).map_err(|_| Why::Probe(4))?.into_iter().chain([d0]) {
         stop_if(!matches!(sys.number(dev, "ro"), Ok(1)), Why::Probe(4))?;
     }
     // 5. No kexec can load.
     let disabled = std::fs::read_to_string(at(k, "/proc/sys/kernel/kexec_load_disabled"));
     let refused = matches!(k.kexec(), Err(error) if eperm(&error));
     stop_if(!(refused && matches!(disabled.as_deref().map(str::trim), Ok("1"))), Why::Probe(5))?;
-    // 6. No EFI variable store mounts.
+    // 6. No EFI variable store mounts: the kernel has no such file system
+    // (ENODEV: not built in, or up to Linux 6.2 not registered without EFI
+    // variables), or has it and no variables to serve (EOPNOTSUPP, from Linux
+    // 6.3). Any other error does not tell whether another try would mount it.
     let efivars = dir.join("efivars");
     std::fs::create_dir(&efivars).map_err(|_| Why::Probe(6))?;
     let flags = MountFlags::RDONLY | MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
-    stop_if(k.mount("efivarfs", &efivars, "efivarfs", flags, "").is_ok(), Why::Probe(6))?;
+    let tried = k.mount("efivarfs", &efivars, "efivarfs", flags, "").map_err(|e| e.raw_os_error());
+    stop_if(!matches!(tried, Err(Some(libc::ENODEV | libc::EOPNOTSUPP))), Why::Probe(6))?;
     // 7. No pstore backend: the command line's `pstore.backend=none` makes
     // the parameter read `none`, and a kernel without pstore has none.
     let backend = std::fs::read_to_string(at(k, "/sys/module/pstore/parameters/backend"));
