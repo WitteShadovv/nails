@@ -482,8 +482,8 @@ This is for a default Workstation install. You can paste it as one block:
 
 ```bash
 sudo dnf install -y cryptsetup tar policycoreutils
-# IOMMU (AMD: amd_iommu=force_isolation)
-sudo grubby --update-kernel=ALL --args=intel_iommu=on
+# IOMMU: one word for Intel, one for AMD. Each acts only on its own vendor.
+sudo grubby --update-kernel=ALL --args="intel_iommu=on amd_iommu=force_isolation"
 # ACPI ERST off, no effect on a computer without it
 sudo grubby --update-kernel=ALL --args=erst_disable
 # journal in RAM (Fedora keeps it on disk by default)
