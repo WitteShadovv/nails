@@ -19,12 +19,13 @@ code is in the crates `nails-kexec`, `nails-enter`, `nails-fence` and
 `nails init <flake directory>#<configuration>` installs the system of a
 NixOS configuration onto the volume. Run it once before the first `activate`:
 
-1. Unlock the empty volume with `cryptsetup open --disable-keyring`. By default
+1. On the other computer that made the volume, copy `nails` and `nails-init` onto it
+   with `sudo install -m0755`. The window runs `nails` only when root owns it and
+   every directory above it, and nobody else can write them. Write the
+   [configuration](kexec-install.md#the-volumes-system) onto it there too.
+2. On the decoy, unlock the volume with `cryptsetup open --disable-keyring`. By default
    a LUKS2 key is kept in the kernel keyring, and `init` refuses that.
-2. Mount it.
-3. Copy `nails` and `nails-init` onto it with `sudo install -m0755`. The window
-   runs `nails` only when root owns it and every directory above it, and nobody
-   else can write them.
+3. Mount it.
 4. Run `<mount>/nails init <mount>/nixos#<name>` as root. The configuration must
    be a flake's `nixosConfigurations.<name>`, kept on the volume.
 
@@ -718,7 +719,9 @@ network tor
 > This is not Tails. Browse with Tor Browser inside the session. The local network still sees this
 > computer's MAC address and name, and devices on it stay reachable without Tor.
 
-Then run `nails init` again, as in [Setting up a volume](#setting-up-a-volume).
+[The settings file](kexec-install.md#the-settings-file) has the command that adds a line
+without an editor on the decoy. Then run `nails init` again, as in
+[Setting up a volume](#setting-up-a-volume).
 `activate` refuses when the line is there and the system it would boot was built
 without the mode. The mode exists only for a NixOS system that `init`
 builds, and with a cloned system `activate` refuses the line. To switch the mode off,
@@ -751,8 +754,10 @@ reviewed these rules for its own system and not for what your configuration runs
 
 Never rebuild the system inside the session (`nixos-rebuild switch`). A
 configuration that loads other rules replaces the filter at once, and the
-session runs in clear until it ends. Change the configuration on the decoy
-and run `init` again.
+session runs in clear until it ends. Change only the text of the configuration in
+the session, where it is `/nixos/flake.nix`. Then end the session and run `init`
+again on the decoy. Do not open the configuration with an editor on the decoy, whose
+disk would keep its name ([the volume's system](kexec-install.md#the-volumes-system)).
 
 The mode also refuses container engines, hypervisors, bridges and other
 interfaces beside the network stack, and forwarding. Their traffic would
@@ -788,7 +793,8 @@ NetworkManager still connects on its own to every network that has a profile.
 
 Joining a new Wi-Fi network, or switching networks by hand, needs the administrator's
 password. Give it in the desktop's password dialog or use `sudo nmcli`. Or put the
-network in the configuration (`networking.networkmanager.ensureProfiles`).
+network in the [configuration](kexec-install.md#the-volumes-system)
+(`networking.networkmanager.ensureProfiles`).
 
 `init` refuses a configuration that does any of these:
 
@@ -1186,7 +1192,7 @@ picture in the graphics' own memory. The session's command line is fixed and car
 such word, so set it in the volume's system. Put the line `options amdgpu sg_display=0`
 in a file under its `/etc/modprobe.d`. On NixOS, put
 `boot.extraModprobeConfig = "options amdgpu sg_display=0";` in the volume's
-configuration. modprobe reads it when the session loads the driver, from the
+[configuration](kexec-install.md#the-volumes-system). modprobe reads it when the session loads the driver, from the
 next entry on. A clone takes the file over from the decoy when it is made.
 No NAILS test covers the flicker or the remedy.
 
@@ -1480,9 +1486,10 @@ posture would stop at after it:
 - A udev rule of a firmware-setting daemon (TLP, thinkfan, asusd and the
   like) in the `/etc/udev/rules.d` of the system that boots. The session's masks in
   `/run` cannot outrank it. On NixOS every rule is there. Turn off `services.tlp` (or the
-  nixos-hardware option that turns it on) in the volume's configuration and run `init`
-  with it again. `nixos-rebuild` on the decoy does not change the volume. In a copied
-  system delete the rule on the mounted volume.
+  nixos-hardware option that turns it on) in the volume's
+  [configuration](kexec-install.md#the-volumes-system) and run `init` with it again.
+  `nixos-rebuild` on the decoy does not change the volume. In a copied system delete the
+  rule on the mounted volume.
 - A system with none of the udev rules directories.
 - A `/etc/systemd/system.control` entry that names a unit the posture masks
   or a tmpfs unit it writes.

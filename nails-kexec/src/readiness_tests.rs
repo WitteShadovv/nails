@@ -60,6 +60,8 @@ const CHECKED: &[&str] = &[
     "kernel-unreadable",
     "kernel-amd-graphics",
     "init-evaluate",
+    "init-jobs",
+    "init-option",
     "init-unfinished",
     "kernel-hook",
     "kernel-storage",
@@ -103,6 +105,22 @@ fn a_drive_that_cannot_be_asked_is_not_told_to_accept_an_event_log() {
     assert!(!remedy("drive").shown().contains("event log"), "{}", remedy("drive").shown());
     assert!(remedy("drive").shown().contains("did not answer"), "{}", remedy("drive").shown());
     assert!(remedy("drive-log").shown().contains("event log"), "{}", remedy("drive-log").shown());
+}
+
+/// An editor on the decoy keeps the names of the files it opened, so a fix
+/// that changes a file of the volume's configuration says where to do it.
+#[test]
+fn a_fix_in_the_configuration_says_where_to_change_it() {
+    for id in ["platform", "settings-line", "init-evaluate", "init-jobs", "init-option"] {
+        let fix = remedy(id).shown();
+        assert!(fix.contains("on another computer"), "{id}: {fix}");
+        assert!(fix.contains("no editor on this one"), "{id}: {fix}");
+        assert!(fix_line(id) == Some(remedy(id)), "{id}");
+    }
+    // These stop the entry, so there is no session to change them in.
+    for id in ["platform", "settings-line"] {
+        assert!(!remedy(id).shown().contains("in a session"), "{id}");
+    }
 }
 
 #[test]

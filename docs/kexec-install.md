@@ -322,9 +322,12 @@ flake on the decoy only to reuse the decoy's own ordinary configuration, with no
 it about NAILS or the volume.
 
 Write it on the other computer while the volume is mounted there to receive the
-programs. Change it later in a session, where it is `/nixos/flake.nix`. Do not open it
-with an editor on the decoy. Editors and desktops keep the names of the files you open on
-the decoy's disk, and some keep copies.
+programs. Change it later in a session, where it is `/nixos/flake.nix`. If no session has
+started yet, or none starts any more, change it on the other computer again. After each
+change run `init` again on the decoy.
+
+Do not open it with an editor on the decoy. Editors and desktops keep the names of the
+files you open on the decoy's disk, and some keep copies.
 
 If you have to write it on the decoy, turn the shell's history off and run the two
 commands below. Paste the text, press Enter and then Ctrl+D:
@@ -679,6 +682,11 @@ volume, which erases everything on it. Put both programs back
 
 The volume's settings are in `/mnt/data/etc/nails/kexec.conf` with one setting per line. A
 line the program does not know is refused (`settings-line`).
+
+Do not open this file with an editor on the decoy either, for the reason given
+[above](#the-volumes-system). There you add a line with `tee -a` as shown below. To change or
+remove a line, open the file in a session, where it is `/etc/nails/kexec.conf`, or on the
+other computer.
 
 | Line | When you need it |
 |---|---|

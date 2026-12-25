@@ -68,7 +68,8 @@ computer and the decoy first.
    sudo /mnt/data/nails init --clone
    ```
 
-   On NixOS give `init` a flake kept on the volume instead:
+   On NixOS give `init` a flake kept on the volume instead. Write it on the other computer
+   too ([the volume's system](kexec-install.md#the-volumes-system)):
 
    ```bash
    sudo /mnt/data/nails init /mnt/data/nixos#laptop
@@ -94,7 +95,7 @@ computer and the decoy first.
 
 For a LUKS volume `init --clone` asks whether you accept the visible header. On NixOS add
 the line that `init` prints to the volume's
-[settings file](configuration.md#the-volumes-settings-file).
+[settings file](kexec-install.md#the-settings-file), without an editor on the decoy.
 
 ## The session lifecycle
 

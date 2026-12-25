@@ -26,6 +26,11 @@ and the volume's disk. A check of the volume's system that needs an earlier
 one's answer is left out until that one passes. The window's "Enter by Restart"
 page shows the same identifiers with the remedy for each.
 
+Some fixes change a file on the volume, such as its NixOS configuration or its settings
+file. Do not open those with an editor on the decoy, whose disk would keep their names. The
+install guide says how to change [the configuration](kexec-install.md#the-volumes-system) and
+[the settings](kexec-install.md#the-settings-file).
+
 Most refusals come while the volume is still open and nothing was entered. By
 then `activate` may have stopped abrt, turned off the kernel's crash store and
 taken the volume's key out of the keyring. The first two last until the decoy
@@ -209,13 +214,13 @@ check the advice.
 | `clone-password` | The new password was not taken in three tries. It was empty, the two differed or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with. Nothing was copied, unless setting the password failed after the copy. | Clone again, on a new file system if the copy was made. Choose a password that opens no account of this computer and type it twice the same. |
 | `clone-source` | The system cannot be copied as it is. There is an automount point where the copy reads, or there is no systemd, or there is no image and module index of the running kernel. | Mount the automount point. Restart into an upgraded kernel. |
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
-| `init-evaluate` | Nix could not evaluate the configuration, or did not start. | Nix's output above the line names the error in the configuration, or the line gives the reason. Correct it and run `init` again. |
+| `init-evaluate` | Nix could not evaluate the configuration, or did not start. | Nix's output above the line names the error in the configuration, or the line gives the reason. Correct it [without an editor on the decoy](#how-a-refusal-reads) and run `init` again. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
-| `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. | Remove the job from the configuration. |
+| `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. | Remove the job from the configuration [without an editor on the decoy](#how-a-refusal-reads). |
 | `init-link-taken` | Something other than this program or its link is at `<mount>/nails`. | For the engine of a release before 0.4.0 see the [migration guide](migration.md). Move anything else aside. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
-| `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`, or one that is a link or missing on this system. | Change what the text names. |
+| `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`, or one that is a link or missing on this system. | Change what the text names. Change the configuration [without an editor on the decoy](#how-a-refusal-reads). |
 | `init-password` | A password was not taken because it opens an account of the decoy, the two differ or none was read. | Choose one that opens no account of this computer and type it twice the same. |
 | `init-source` | The source is not one `init` takes. | Give `<flake directory>#<configuration>`. |
 | `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space or use a larger volume. |
@@ -237,9 +242,9 @@ check the advice.
 | `memory` | The program could not lock its memory. | Run it as root, with no memory lock limit below its size. |
 | `not-confirmed` | A question was not answered `yes`. | Nothing was started. `activate` leaves the volume open and `init --clone` copied nothing. After `activate --cancel` the kernel is still loaded. The question is on standard error, so do not redirect it. |
 | `pid-namespace` | It runs in a container or under `unshare`. | Run it from the computer itself. |
-| `platform` | This system could not be identified, or the volume's system holds what the session's posture cannot stop (a vendor daemon's udev rule that writes firmware settings, a kernel that builds `firmware_attributes_class` or `gsmi` in). | Read the text. On NixOS turn that service off in the volume's configuration and run `init` again. In a copy delete the rule on the mounted volume. |
+| `platform` | This system could not be identified, or the volume's system holds what the session's posture cannot stop (a vendor daemon's udev rule that writes firmware settings, a kernel that builds `firmware_attributes_class` or `gsmi` in). | Read the text. On NixOS turn that service off in the volume's configuration [without an editor on the decoy](#how-a-refusal-reads) and run `init` again. In a copy delete the rule on the mounted volume. |
 | `root` | It does not run as root. | Run it with `sudo`. |
-| `settings-line` | The settings file has a line this version does not read. | Correct that line. Remove it only if you do not want that setting. |
+| `settings-line` | The settings file has a line this version does not read. | Correct that line [without an editor on the decoy](#how-a-refusal-reads). Remove it only if you do not want that setting. |
 | `settings-unreadable` | The settings file could not be read. | Make it readable as root. |
 | `signals` | The program could not set its signal handlers. | Run it from a terminal where it may. |
 | `tools` | `busctl` or `systemctl` is missing from the system's directories. | Install systemd's `busctl` and `systemctl`. |
