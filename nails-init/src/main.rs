@@ -7,9 +7,9 @@
 //! the panic hook and runs the steps, the command line first, then the
 //! configuration and the image's age by the hardware clock, and every step
 //! that fails powers off. As systemd-shutdown's hook it powers off for
-//! every verb but exactly `poweroff`, an empty or missing one included. As
-//! the tripwire, a service of the hidden session, it watches the hidden
-//! disk's counters and powers off on an alarm (the `nails-tripwire` crate).
+//! every verb, an empty or missing one included. As the tripwire, a service
+//! of the hidden session, it watches the hidden disk's counters and powers
+//! off on an alarm (the `nails-tripwire` crate).
 //! Started any other way it prints one line and exits with status 2; a
 //! process that fakes the guard's facts inside namespaces of its own starts
 //! it only there (`guard.rs`).
@@ -34,7 +34,7 @@
 //! | 5 | The command line is the constant plus output-only words, with `lockdown=integrity` exactly for an init that is no Nix profile's, and then the kernel in lockdown | the check right after the specials mount, then the configuration's init and `/sys/kernel/security/lockdown` |
 //! | 6 | No device-mapper, md or loop device of non-zero size exists that nails-init did not make. One of size 0 (no table, no backing, an inactive array) is let be: it carries no I/O | the check before `d0`, the control node denied after the attach |
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
-//! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most a second, the command line's `sysctl.kernel.ctrl-alt-del=0` and the tripwire's row 8, which keep the kernel from answering Ctrl+Alt+Del with a restart of its own (but for the second after systemd-shutdown starts). A reboot by root (`systemctl reboot -ff`, `reboot(2)`) or from the keyboard (SysRq+B, which the posture allows with the power-off, a reset button) is not prevented |
+//! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most ten seconds, the command line's `sysctl.kernel.ctrl-alt-del=0` and the tripwire's row 8, which keep the kernel from answering Ctrl+Alt+Del with a restart of its own (but for the second after systemd-shutdown starts). A reboot by root (`systemctl reboot -ff`, `reboot(2)`) or from the keyboard (SysRq+B, which the posture allows with the power-off, a reset button) is not prevented |
 //! | 9 | The hidden kernel binds no NVMe controller but the hidden disk's | the command line's storage form, which keeps the NVMe and VMD drivers from loading unless the hidden disk needs them; the check that the form fits the configuration's modules; `none` in the `driver_override` of each other NVMe function the configuration lists (`nobind`, its vendor and device checked) before any module loads; the count of bound NVMe controllers once the disk is found. A rescan or a driver override by root is not prevented |
 
 // Tests look at their own temporary directories, never at the decoy.
@@ -60,7 +60,7 @@ use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
 use nails_init::exit::{self, Kernel};
 use nails_init::guard::{self, Facts, Mode};
-use nails_init::{hook, steps};
+use nails_init::steps;
 use nails_tripwire as tripwire;
 use rustix::fs::{CWD, FileType, Mode as Perm, OFlags, StatxFlags, statx};
 use rustix::mount::MountFlags;
@@ -239,10 +239,7 @@ fn main() -> ! {
             let why = steps::run(&REAL, booted);
             exit::power_off(&REAL, why)
         }
-        Mode::Hook(verb) => {
-            hook::run(&REAL, verb);
-            std::process::exit(0)
-        }
+        Mode::Hook => exit::halt(&REAL, exit::HOOK_SYNC_WAIT),
         Mode::Tripwire => {
             exit::install_panic_hook(&REAL);
             // SIGTERM is blocked before any thread starts, so only the
@@ -254,7 +251,7 @@ fn main() -> ! {
                 Ok(()) => std::process::exit(0),
                 Err(alarm) => {
                     REAL.say(&tripwire::line(alarm));
-                    exit::halt(&REAL)
+                    exit::halt(&REAL, exit::SYNC_WAIT)
                 }
             }
         }

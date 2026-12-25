@@ -74,10 +74,12 @@ const CORES: &[Core] = &[
     // top of next's nails-init as it was when #379 was rebased onto it.
     // Lowered to 1,260 by a trim (1,251 lines): duplicated logic merged,
     // `zone_name` moved to nails-fence, which the entry shares.
+    // Lowered to 1,242: the hook reads no verb, and the waits of a power-off
+    // moved to nails-fence.
     Core {
         name: "nails-init",
         dependencies: &["libc", "nails-fence", "nails-tripwire", "rustix"],
-        budget: 1_260,
+        budget: 1_242,
     },
     // The session's tripwire, a process of its own that nails-init's binary
     // starts: its own crate and budget, so nails-init's number stays the

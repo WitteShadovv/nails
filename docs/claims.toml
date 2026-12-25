@@ -191,6 +191,14 @@ proof = ["kexec-fence-e26", "kexec-fence-e28"]
 note = "NixOS, emergency and the tripwire, with a disk whose driver hangs in its shutdown. Ctrl+Alt+Backspace takes emergency's path. nails-fence/src/limit_tests.rs, nails-init/src/exit_tests.rs and nails-kexec/src/power_tests.rs hold the limit against fakes, and nails-init/src/posture_tests.rs the units' stop timeouts above it."
 
 [[claim]]
+id = "tm-power-off-limit-hook"
+doc = "docs/threat-model.md"
+anchor = "An orderly shutdown has the same limit in its last step, the hook."
+kind = "kexec-cell"
+proof = ["kexec-fence-e27", "kexec-clone-f44-stuck"]
+note = "deactivate with the same disk, on NixOS and on a Fedora clone with SELinux enforcing."
+
+[[claim]]
 id = "tm-arrival-bound"
 doc = "docs/threat-model.md"
 anchor = "The tripwire powers off when no normal user has logged in within ten minutes."

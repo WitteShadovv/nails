@@ -26,6 +26,10 @@ use std::{fmt, io, time::Duration};
 /// How long a power-off waits for `sync()` before it powers off anyway.
 pub const SYNC_WAIT: Duration = Duration::from_secs(1);
 
+/// The same for the power-off hook. It is the ordinary end of a session, so
+/// what is still unwritten counts more than nine seconds.
+pub const HOOK_SYNC_WAIT: Duration = Duration::from_secs(10);
+
 /// How long [`power_off`] leaves the line of a missing driver or disk on the
 /// screen, so that its number can be read.
 pub const HOLD: Duration = Duration::from_secs(10);
@@ -217,14 +221,14 @@ pub trait Kernel {
     fn switch_root(&self, new_root: &Path, init: &str);
 }
 
-/// Clear a wake alarm the session set, sync for at most [`SYNC_WAIT`], then
+/// Clear a wake alarm the session set, sync for at most `sync_wait`, then
 /// power off. When all of it takes longer than [`Kernel::limit`] gives, or
 /// the power-off and the halt both failed, the computer restarts.
-pub fn halt(k: &impl Kernel) -> ! {
+pub fn halt(k: &impl Kernel, sync_wait: Duration) -> ! {
     let _limited = k.limit();
     // An RTC wake alarm the session set would start the machine later.
     crate::hook::clear_alarm(k);
-    limit::at_most(SYNC_WAIT, vec![k.sync()]);
+    limit::at_most(sync_wait, vec![k.sync()]);
     k.halt()
 }
 
@@ -242,7 +246,7 @@ pub fn power_off(k: &impl Kernel, why: Why) -> ! {
     if matches!(why, Why::Module(_) | Why::Names | Why::NoDisk | Why::TwoDisks | Why::Mismatch) {
         k.sleep(HOLD);
     }
-    halt(k)
+    halt(k, SYNC_WAIT)
 }
 
 /// Make a panic power off too, through `k`.

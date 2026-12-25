@@ -1929,10 +1929,13 @@ open after the `unfence`. These cells run on NixOS only.
   As on Arch, each ends the session with `systemctl reboot -f`. `kexec-clone-f44-kexec`,
   `kexec-clone-f44-halt`, `kexec-clone-f45-kexec` and `kexec-clone-f45-halt` end it with
   `kexec -f` and `halt -f`. Each must end in a power-off.
+- `kexec-clone-f44-stuck` ends the session with `sudo /nails deactivate` while a disk's
+  driver hangs in the kernel's power-off. The power-off hook must restart the machine, so
+  SELinux must let it open `/proc/sysrq-trigger`.
 - In every clone test that enters, a person's account runs `sudo /nails status`
   in the session with the password given to `init --clone`. The Debian tests,
-  `kexec-clone-u2404`, `kexec-clone-u2604`, `kexec-clone-arch-deactivate` and
-  `kexec-clone-f44-deactivate` end the session with `sudo /nails deactivate` from
+  `kexec-clone-u2404`, `kexec-clone-u2604`, `kexec-clone-arch-deactivate`,
+  `kexec-clone-f44-deactivate` and `kexec-clone-f44-stuck` end the session with `sudo /nails deactivate` from
   that account. `kexec-clone-u2604-sb` uses `sudo /nails emergency`. The two tests
   of the quick endings end it by those.
 - `kexec-clone-d13-posture` is the Debian cell with power-profiles-daemon and
