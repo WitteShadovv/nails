@@ -247,6 +247,8 @@ class StubMachine:
             return 0, "mnt:[4026532999]\n"
         if command.startswith("findmnt -no OPTIONS"):
             return 0, "rw,relatime\n"
+        if f"/proc/{HELPER_PID}/comm" in command:
+            return 0, "nails\n"
         if "/mountinfo" in command:
             return 0, MOUNTINFO
         if "org.gnome.Shell.Eval" in command:

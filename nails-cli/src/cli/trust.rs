@@ -167,6 +167,9 @@ pub fn find_own_file(arg0: &std::ffi::OsStr) -> Result<(), String> {
     if !memfd::running_from_memfd().map_err(unread)? {
         return Ok(());
     }
+    // The kernel named it after the descriptor it started from, a number. A
+    // process list and process accounting show this name.
+    nix::sys::prctl::set_name(c"nails").map_err(|e| unread(e.into()))?;
     let own = memfd::origin(Path::new(arg0), Path::new(memfd::SELF_EXE)).map_err(unread)?;
     if nix::unistd::geteuid().is_root() {
         Trusted::open(&own, 0)?;

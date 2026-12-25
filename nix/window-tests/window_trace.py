@@ -1064,6 +1064,9 @@ class Trace:
             [str(WINDOW_GID)] * 4,
             [],
         ], f"the window's groups are {groups!r}"
+        # What a process list and process accounting show of the helper.
+        name = m.succeed(self.quiet(f"cat /proc/{helper_pid}/comm")).strip()
+        assert name == "nails", f"the helper is called {name!r}"
         mounts = m.succeed(self.quiet(f"cat /proc/{window_pid}/mountinfo"))
         self._assert_noatime_namespace(window_pid, mounts)
         # The keyboard, as a person uses it: to a field, a value typed, all
