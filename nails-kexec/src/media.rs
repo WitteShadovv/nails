@@ -48,7 +48,18 @@
 //! denies a closed disk: so `unfence` opens the disk once itself, right
 //! after the fence changed, and reads the disks again. A medium the kernel
 //! finds changed by that open is closed again and refused; the size it
-//! reads then is the one recorded. `refence` keeps of the opened disks only
+//! reads then is the one recorded.
+//!
+//! The kernel also reads the partition table when it adds a disk, and the
+//! fence denies that read too. An open reads it again on a disk with
+//! exchangeable media only, so a USB hard disk would never show its
+//! partitions. `unfence` asks the kernel to read the table again
+//! (`BLKRRPART`) when the disk named shows no partition after the open. It
+//! asks through a read-only descriptor, once that descriptor is known to be
+//! the disk named, by its number and its sequence number. The kernel reads
+//! the table and writes nothing.
+//!
+//! `refence` keeps of the opened disks only
 //! those still present with the same sequence number and the same size
 //! that still pass both tests, and opens each one's partitions present
 //! then. A `refence` that cannot replace the program powers off
@@ -62,6 +73,7 @@ use nails_fence::devices::{self, Majors};
 use nails_fence::program::{self, Policy};
 use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io::{self, Read, Seek, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 /// The device-mapper name of the session's root, as nails-init makes it.
@@ -205,6 +217,17 @@ pub trait Fence {
     /// again. An open that fails changes nothing: the next reading of the
     /// disks decides.
     fn look(&self, path: &Path);
+    /// Have the kernel read the partition table of the disk `id` again,
+    /// through its node `path` opened for reading. A node of any other disk
+    /// is an error, and nothing is asked of it.
+    fn rescan(&self, path: &Path, id: Identity) -> io::Result<()>;
+}
+
+/// Open the node `path` of a disk for reading, without waiting for a medium.
+fn open_read(path: &Path) -> io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(rustix::fs::open(path, flags, Mode::empty())?)
 }
 
 /// The running kernel's fence.
@@ -252,12 +275,32 @@ impl Fence for Real {
     }
 
     fn look(&self, path: &Path) {
-        use rustix::fs::{Mode, OFlags};
-        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        match rustix::fs::open(path, flags, Mode::empty()) {
+        match open_read(path) {
             Ok(_) | Err(_) => {}
         }
     }
+
+    fn rescan(&self, path: &Path, id: Identity) -> io::Result<()> {
+        let disk = open_read(path)?;
+        is_disk(&disk, &Sysfs { root: "/sys".into() }, id)?;
+        nails_fence::sys::blk_rescan(disk.as_fd())
+    }
+}
+
+/// An error unless `file` is open on the disk `id`. While it is open the
+/// kernel gives the disk's number to no other disk, so what sysfs says of
+/// the number is said of this one.
+fn is_disk(file: &OwnedFd, sys: &Sysfs, id: Identity) -> io::Result<()> {
+    let there = rustix::fs::fstat(file)?;
+    let kind = rustix::fs::FileType::from_raw_mode(there.st_mode);
+    let block = kind == rustix::fs::FileType::BlockDevice;
+    if block
+        && DevNum::from_raw(there.st_rdev) == id.dev
+        && sys.number(id.dev, "diskseq")? == id.seq
+    {
+        return Ok(());
+    }
+    Err(io::Error::other(format!("the node is not {id}")))
 }
 
 /// The node in `/dev` of the device `dev`, named as the kernel names it.
@@ -714,8 +757,21 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
     // medium changed in the meantime gets its new sequence number now, and
     // the size is read again. What is there after it is what stays open. A
     // node that was not made is told below, once the disks are read again.
+    let mut words = Vec::new();
     if let Ok(node) = &node {
         fence.look(node);
+        // The fence denied the kernel's own look at the partition table when
+        // the disk came, and the open repeats it for exchangeable media only.
+        if matches!(partitions(places, id), Ok(shown) if shown.is_empty())
+            && let Err(e) = fence.rescan(node, id)
+        {
+            words.push(match e.kind() {
+                io::ErrorKind::ResourceBusy => {
+                    format!("{id} is in use as a whole disk, so no partition was looked for")
+                }
+                _ => format!("the partitions of {id} were not looked for: {e}"),
+            });
+        }
     }
     let present = disks(places)?;
     // The size the disk named has now: none when another medium took its
@@ -762,7 +818,8 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
     })?;
     // The same reminder `media` and the window's question show: the choice
     // is made, but a disk that was there before can pass both tests.
-    Ok(vec![format!("{id} {} {}", open.bytes, disk.name), WARNING.to_string(), ADVICE.to_string()])
+    let disk = format!("{id} {} {}", open.bytes, disk.name);
+    Ok([vec![disk], words, vec![WARNING.to_string(), ADVICE.to_string()]].concat())
 }
 
 /// `refence`: keep open only the opened disks still present with their
