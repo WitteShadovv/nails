@@ -458,6 +458,7 @@ impl<F: Filesystem> Verifier<F> {
         result.checks_run = ran.len();
         result.areas_not_checked = areas_not_checked;
         result.examiner = examiner;
+        result.escape_quoted();
         Ok(result)
     }
 

@@ -6,9 +6,10 @@
 
 use super::{TEXT_LIMIT, Verifier};
 use crate::verify::journal::FakeJournalReader;
-use crate::verify::{Finding, Severity, StateFileStatus, VerifyResult};
+use crate::verify::{ExaminerOptions, Finding, Severity, StateFileStatus, VerifyResult};
 use crate::{MockFilesystem, RealFilesystem};
 use rustix::fs::{CWD, FileType, Mode, mknodat};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 const RECENT: &str = ".local/share/recently-used.xbel";
@@ -156,4 +157,74 @@ fn a_table_of_accounts_that_was_not_read_is_said_so() {
     assert_eq!(live(&fs, false), [""; 0]);
     fs.mock_add_file("/etc/passwd", "root:x:0:0::/root:/bin/sh\n");
     assert_eq!(live(&fs, true), [""; 0]);
+}
+
+/// Whoever names a file chooses what its name holds. A line break in it would
+/// forge a line of the report, and a terminal sequence could hide one, so the
+/// report writes both out, wherever it names the file.
+#[test]
+fn a_name_cannot_change_how_the_report_is_shown() {
+    const NAME: &str = "nails\n\u{1b}[2J\u{202e}\u{fc}'x.hc";
+    const SHOWN: &str = "nails\\n\\u{1b}[2J\\u{202e}\u{fc}'x.hc";
+    let root = image();
+    for dir in ["etc/lvm/backup", "home"] {
+        std::fs::create_dir_all(root.path().join(dir).join(NAME)).unwrap();
+    }
+    std::fs::create_dir_all(root.path().join("var/tmp")).unwrap();
+    std::fs::write(root.path().join("var/tmp").join(NAME), "").unwrap();
+    let mut luks = b"LUKS\xba\xbe".to_vec();
+    luks.resize(1 << 20, 0);
+    std::fs::write(alice(root.path()).join(NAME), luks).unwrap();
+    let command = format!("cryptsetup open {NAME} data");
+    std::fs::write(
+        alice(root.path()).join(".bash_history"),
+        command.replace('\n', ""),
+    )
+    .unwrap();
+    symlink(
+        ".bash_history",
+        root.path().join("home").join(NAME).join(".bash_history"),
+    )
+    .unwrap();
+
+    let result = Verifier::new(RealFilesystem)
+        .offline_under(root.path().to_path_buf())
+        .with_examiner(ExaminerOptions::default())
+        .run(true)
+        .unwrap();
+    let report = result.examiner.as_ref().unwrap();
+    let mut texts: Vec<&str> = result
+        .areas_not_checked
+        .iter()
+        .map(String::as_str)
+        .collect();
+    texts.extend(report.not_checked.iter().map(String::as_str));
+    for finding in &result.findings {
+        texts.push(&finding.message);
+        texts.extend(finding.fix_guidance.as_deref());
+    }
+    for finding in report.findings() {
+        texts.extend([finding.location.as_str(), finding.evidence.as_str()]);
+    }
+    for text in &texts {
+        assert!(
+            !text.contains(|c: char| c.is_control() || c == '\u{202e}'),
+            "{text:?}"
+        );
+    }
+    for shown in [
+        format!(
+            "NAILS-related file found: {}/var/tmp/{SHOWN}",
+            root.path().display()
+        ),
+        format!("rm {}/var/tmp/{SHOWN}", root.path().display()),
+        format!("/etc/lvm/backup/{SHOWN}, read for the LVM metadata"),
+        format!("/home/alice/{SHOWN}"),
+        "command: cryptsetup open nails\\u{1b}[2J".to_string(),
+    ] {
+        assert!(
+            texts.iter().any(|text| text.contains(&shown)),
+            "{shown}: {texts:#?}"
+        );
+    }
 }
