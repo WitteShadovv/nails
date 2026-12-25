@@ -496,8 +496,12 @@ Without it `activate` refuses (`module-missing`). If the refusal names another m
 install the distribution's extra modules package for that kernel. Ubuntu 26.04's kernel
 needs no extra package.
 
-The clone refuses while snapd runs (`clone-busy`). Restart after the steps above and
-[open the volume](#opening-the-volume-on-the-decoy). Then stop snapd for the copy:
+Restart after the steps above and
+[delete the old logs](kexec-refusals.md#how-a-refusal-reads). rsyslog's files stay when it
+is off. Then [open the volume](#opening-the-volume-on-the-decoy).
+
+The clone refuses while snapd runs (`clone-busy`), so stop it for the copy. It can run again
+when you enter:
 
 ```bash
 sudo systemctl stop snapd.socket snapd.service

@@ -18,14 +18,19 @@ GUIDE = REPO_ROOT / "docs" / "kexec-install.md"
 WORDS = ["intel_iommu=on", "amd_iommu=force_isolation", "erst_disable"]
 
 
-def blocks(heading: str) -> list[str]:
-    """The blocks of commands in the section below ``heading``."""
-    [section] = re.findall(
+def section(heading: str) -> str:
+    """The text of the section below ``heading``."""
+    [text] = re.findall(
         rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)",
         GUIDE.read_text("utf-8"),
         re.M | re.S,
     )
-    return re.findall(r"^```bash\n(.*?)^```$", section, re.M | re.S)
+    return str(text)
+
+
+def blocks(heading: str) -> list[str]:
+    """The blocks of commands in that section."""
+    return re.findall(r"^```bash\n(.*?)^```$", section(heading), re.M | re.S)
 
 
 class ArchTest(unittest.TestCase):
@@ -50,6 +55,16 @@ class ArchTest(unittest.TestCase):
         [block] = [block for block in blocks("Arch") if "journald" in block]
         moved = block.index("sudo systemctl restart systemd-journald\n")
         self.assertIn("sudo rm -rf /var/log/journal\n", block[moved:])
+
+
+class OldLogsTest(unittest.TestCase):
+    def test_where_rsyslog_wrote_the_reader_deletes_its_files(self) -> None:
+        # `check` warns about them until somebody does (old-records).
+        for heading in ("Ubuntu 24.04 and 26.04", "Fedora 44 and 45"):
+            with self.subTest(heading=heading):
+                text = section(heading)
+                off = text.index("rsyslog.service")
+                self.assertIn("(kexec-refusals.md#how-a-refusal-reads)", text[off:])
 
 
 if __name__ == "__main__":
