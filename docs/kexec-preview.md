@@ -405,6 +405,10 @@ too.
 - Any directory the copy would read is an idle automount point. Mount it first.
 - The system has no systemd at `/usr/lib/systemd/systemd`, or no image and module
   index of its running kernel.
+- The system has no normal account in `/etc/passwd`. A session where only root logs
+  in is powered off after ten minutes. Accounts of systemd-homed, winbind or LDAP
+  without sssd are not in that file and do not count here. With `--with /var/lib/sss`
+  this is not asked, because an account of the domain may log in.
 
 On a default Ubuntu 24.04 or 26.04 the clone and the entry refuse until the
 system is prepared as [the decoy requirements](decoy-requirements.md) ask. Each

@@ -13,6 +13,12 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Fixed
+
+- `init --clone` refuses a system without a normal account before it copies anything
+  (`clone-source`). A session where only root logs in is powered off after ten minutes, and the copy
+  did not say so.
+
 ## [0.4.0-rc.1]
 
 This release has a new design. NAILS now enters the hidden system by kexec, and the soft-reboot
