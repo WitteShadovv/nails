@@ -125,6 +125,43 @@ fn with_one_directory_adds_only_that_one() {
     assert!(plan.alone.iter().any(|t| t == "var/lib/sss"), "sss made empty");
 }
 
+/// The copy has nothing of a `/opt` that is a link, nor of one that is not
+/// there: asked for by name, that is told and not passed over.
+#[test]
+fn a_with_directory_that_is_a_link_or_missing_is_told() {
+    let with = ["/opt", "/usr/local", "/var/lib/sss"].map(String::from);
+    let from = tempfile::tempdir().expect("a directory");
+    for dir in &with {
+        std::fs::create_dir_all(from.path().join(&dir[1..])).expect("mkdir");
+    }
+    let of = |root: &[(String, Kind)]| {
+        ahead::with_there(from.path(), &plan(root, &var(), &var_lib(), &with), &with)
+    };
+    let mut root = debian_root();
+    assert_eq!(of(&root), Ok(()));
+    root.iter_mut().filter(|(name, _)| name == "opt").for_each(|entry| entry.1 = Kind::Link);
+    let refused = of(&root).expect_err("a link");
+    assert_eq!(refused.id, "init-option");
+    assert!(refused.text.starts_with("/opt is a link or not there"), "{refused}");
+    root.retain(|(name, _)| name != "opt");
+    assert_eq!(of(&root).expect_err("nothing there").id, "init-option");
+    let none = plan(&root, &var(), &var_lib(), &[]);
+    assert_eq!(ahead::with_there(from.path(), &none, &[]), Ok(()));
+    // The plan always has a tree for /usr/local, there or not.
+    let local = from.path().join("usr/local");
+    std::fs::remove_dir(&local).expect("rmdir");
+    let refused = of(&debian_root()).expect_err("no /usr/local");
+    assert!(refused.text.starts_with("/usr/local is a link or not there"), "{refused}");
+    std::os::unix::fs::symlink("../opt", &local).expect("symlink");
+    assert_eq!(of(&debian_root()).expect_err("a link").id, "init-option");
+    let source = include_str!("clone.rs");
+    let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    assert!(
+        at("ahead::with_there(Path::new(\"/\"), &plan, with)?;")
+            < at("new_password(&shadow, ask)?;")
+    );
+}
+
 #[test]
 fn a_name_tar_would_read_as_an_option_is_skipped() {
     let root = entries(&[("--to-command=x", Kind::Dir), ("-C", Kind::Link), ("usr", Kind::Dir)]);

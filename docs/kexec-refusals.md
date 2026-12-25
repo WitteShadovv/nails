@@ -215,7 +215,7 @@ check the advice.
 | `init-link-taken` | Something other than this program or its link is at `<mount>/nails`. | For the engine of a release before 0.4.0 see the [migration guide](migration.md). Move anything else aside. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
-| `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`. | Change what the text names. |
+| `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`, or one that is a link or missing on this system. | Change what the text names. |
 | `init-password` | A password was not taken because it opens an account of the decoy, the two differ or none was read. | Choose one that opens no account of this computer and type it twice the same. |
 | `init-source` | The source is not one `init` takes. | Give `<flake directory>#<configuration>`. |
 | `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space or use a larger volume. |
