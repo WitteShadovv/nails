@@ -537,8 +537,7 @@ fn computer_checks(
 ) {
     let attached = attached::check(sys, disk);
     report.step("storage-attached", "no other disk or stick is attached", attached);
-    let guarded = sys
-        .dir(disk)
+    let guarded = nails_enter::drive::hardware_dir(sys, disk)
         .map_err(unreadable("the disk's devices"))
         .and_then(|dir| iommu::check(&sys.root, &dir));
     report.step("iommu-off", "the IOMMU guards the disk", guarded);

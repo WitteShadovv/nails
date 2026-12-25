@@ -336,7 +336,7 @@ or `update`. Those never stop an entry.
 | `disk-tunnel` | The volume's disk is behind Thunderbolt or USB4. | Plug it into a USB port on another controller. |
 | `display-no-reset` | AMD Raven, Raven2, Dali or Picasso graphics. | There is no fix. Use another computer. |
 | `display-nvidia-only` | No connected display is on graphics other than NVIDIA. | Set hybrid or integrated graphics in the firmware. |
-| `drive` | The volume's drive could not be told, or an NVMe drive of the computer could not be opened or asked for its identity. | Read the text. Use a computer whose drives answer. |
+| `drive` | The volume's drive could not be told, an NVMe drive has more than one controller or path, or an NVMe drive of the computer could not be opened or asked for its identity. | Read the text. Use a computer whose drives answer and have one controller. |
 | `drive-log` | An NVMe drive of the computer keeps a persistent event log the settings do not accept. | Add one `accept-drive-log <serial>` line for each drive to the settings file, or use another computer. |
 | `firmware-log` | The firmware keeps an event log in flash of every start. | There is no fix. Use another computer. |
 | `management-log` | The computer has a management controller (IPMI), whose log the settings do not accept. | Add `accept-controller-log <uuid>` to the settings file, or use another computer. |

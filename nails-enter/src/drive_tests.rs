@@ -96,7 +96,43 @@ fn a_namespace_on_two_controllers_is_an_error() {
         root.join("devices/virtual/nvme-subsystem/nvme-subsys1/nvme2"),
     )
     .expect("symlink");
-    assert!(controller(&sys, DevNum::parse("259:1").expect("a number")).is_err());
+    let shared = DevNum::parse("259:1").expect("a number");
+    let error = controller(&sys, shared).expect_err("two controllers").to_string();
+    assert!(error.contains("more than one controller or path"), "{error}");
+    assert!(hardware_dir(&sys, shared).is_err());
+}
+
+/// The disk of native multipath hangs below a virtual device. Its drivers and
+/// its IOMMU group are read from its controller up.
+#[test]
+fn a_multipath_volume_is_judged_from_its_controller_up() {
+    let (dir, sys) = sysfs();
+    let root = std::fs::canonicalize(dir.path()).expect("a path");
+    let dev = |text| DevNum::parse(text).expect("a number");
+    let function = root.join("devices/pci0/0000:00:06.0");
+    let start = hardware_dir(&sys, dev("259:1")).expect("read");
+    assert_eq!(start, function.join("nvme/nvme1"));
+    let direct = root.join("devices/pci0/0000:00:05.0/nvme/nvme0");
+    assert_eq!(hardware_dir(&sys, dev("259:0")).expect("read"), direct);
+    let other = hardware_dir(&sys, dev("253:0")).expect("read");
+    assert_eq!(other, sys.dir(dev("253:0")).expect("read"));
+
+    for at in ["module/nvme", "drivers/nvme", "class/iommu/dmar0", "bus/pci/devices"] {
+        std::fs::create_dir_all(root.join(at)).expect("mkdir");
+    }
+    std::fs::write(root.join("module/nvme/initstate"), "live\n").expect("write");
+    symlink(root.join("module/nvme"), root.join("drivers/nvme/module")).expect("symlink");
+    symlink(root.join("drivers/nvme"), function.join("driver")).expect("symlink");
+    let chain = crate::modules::disk_chain(&root.join("devices"), &start).expect("a chain");
+    assert_eq!(chain, [("nvme".to_string(), true)]);
+
+    let group = root.join("kernel/iommu_groups/7");
+    std::fs::create_dir_all(&group).expect("mkdir");
+    symlink(&group, function.join("iommu_group")).expect("symlink");
+    for (kind, passes) in [("DMA-FQ", true), ("identity", false)] {
+        std::fs::write(group.join("type"), kind).expect("write");
+        assert_eq!(crate::iommu::check(&root, &start).is_ok(), passes, "{kind}");
+    }
 }
 
 #[test]

@@ -181,6 +181,22 @@ HIDDEN_BUSES = {
         f"ide-hd,bus=ahci.0,drive={HIDDEN},serial={HIDDEN_SERIAL}",
     ],
 }
+#: The QEMU devices of the flow disk, and of the flow disk of a `multipath`
+#: cell: the one namespace of an NVMe controller in a subsystem, which Linux
+#: runs with its own multipath.
+FLOW_DISK = ["-device", f"virtio-blk-pci,drive={DISK},bootindex=1"]
+FLOW_MULTIPATH = [
+    "-device",
+    "nvme-subsys,id=subsys0",
+    "-device",
+    "nvme,id=flowctl,serial=kexec-flow,subsys=subsys0",
+    "-device",
+    f"nvme-ns,drive={DISK},bus=flowctl,bootindex=1",
+]
+#: What the kernel shows of that drive: the path to it, which is hidden and has
+#: no number, and the nodes a session's programs may not open.
+HIDDEN_PATH = "/sys/class/block/nvme0c0n1"
+MULTIPATH_NODES = ("nvme0", "ng0n1", "nvme0n1", "nvme0n1p1", "nvme0n1p2", "nvme0n1p3")
 NVME_SIZE = "1G"
 #: Seconds the decoy has to reach the hold, and the session its power-off.
 HOLD_WAIT = 300
@@ -280,6 +296,8 @@ class Inputs:
     #: Whether the cell has a SATA decoy disk beside a SATA volume, and
     #: judges that both end the run on STANDBY IMMEDIATE (``standby.py``).
     standby: bool = False
+    #: Whether the flow disk is an NVMe drive with native multipath.
+    multipath: bool = False
     #: The guest's memory in MiB.
     memory: int = 3072
 
@@ -318,6 +336,7 @@ class Inputs:
             hidden_bus=str(raw.get("hidden_bus", "")),
             hidden_disk=str(raw.get("hidden_disk", "")),
             standby=bool(raw.get("standby", False)),
+            multipath=bool(raw.get("multipath", False)),
             memory=int(raw.get("memory", 3072)),
         )
 
@@ -337,7 +356,8 @@ def start_command(
     dump: Path | None = None,
 ) -> str:
     """The QEMU command of one boot: OVMF with its own variable store, the
-    flow disk on virtio-blk, an empty NVMe drive of the decoy when given, an
+    flow disk on virtio-blk (on NVMe in a `multipath` cell), an empty NVMe
+    drive of the decoy when given, an
     e1000e on user networking (with a forwarded port for the traffic), QEMU's
     trace of the card and of the NVMe drive when asked, paused at the first
     instruction for the store's bitmap, and paused at the power-off. A crash
@@ -370,8 +390,7 @@ def start_command(
         f"if=pflash,format=raw,unit=1,file={variables}",
         "-drive",
         f"file={disk},if=none,id={DISK},format=qcow2,discard=unmap",
-        "-device",
-        f"virtio-blk-pci,drive={DISK},bootindex=1",
+        *(FLOW_MULTIPATH if inputs.multipath else FLOW_DISK),
         "-netdev",
         net,
         "-device",
@@ -622,6 +641,38 @@ def _raid_assembled(machine: Any) -> None:
     LVM volume, as a decoy that uses them does before the entry."""
     machine.wait_until_succeeds("grep -q '^md.* : active' /proc/mdstat", timeout=60)
     machine.wait_until_succeeds("test -b /dev/decoyvg/data", timeout=60)
+
+
+def _multipath_decoy(machine: Any) -> list[str]:
+    """A `multipath` cell's decoy: its kernel must show the drive's hidden path
+    and the disk below a virtual device, and ``check`` must pass."""
+    path = machine.succeed(
+        f"cat {HIDDEN_PATH}/hidden; test -e {HIDDEN_PATH}/dev || echo no number; "
+        "readlink -f /sys/class/block/nvme0n1"
+    ).split("\n")
+    _, out = machine.execute(f"{_scoped(CHECK)} 2>&1")
+    machine.log(f"{bitmaps.MARK}: flow: the drive's hidden path: {path}")
+    machine.log(f"kexec flow: check said: {out.strip()}")
+    failures = []
+    if path[:2] != ["1", "no number"] or "/devices/virtual/" not in path[2]:
+        failures.append(f"the decoy's drive has no native multipath: {path}")
+    if "Ready: every check passed" not in out:
+        failures.append(f"check was not ready: {out.strip()[-600:]}")
+    return failures
+
+
+def _multipath_session(machine: Any) -> list[str]:
+    """In a `multipath` cell's session the drive has its hidden path again, and
+    each of its nodes refuses to open."""
+    failures = []
+    if machine.succeed(f"cat {HIDDEN_PATH}/hidden").strip() != "1":
+        failures.append("the session's drive has no hidden path")
+    for name in MULTIPATH_NODES:
+        _, out = machine.execute(f"head -c 1 /dev/{name} 2>&1 >/dev/null")
+        machine.log(f"{bitmaps.MARK}: flow: /dev/{name} in the session: {out.strip()}")
+        if "Operation not permitted" not in out:
+            failures.append(f"/dev/{name} did not refuse in the session: {out.strip()}")
+    return failures
 
 
 def _close(stack: str) -> str:
@@ -1277,6 +1328,8 @@ def _run(
             f"mkdir -p {MNT}/etc/nails",
             f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
         )
+        if inputs.multipath:
+            failures += _multipath_decoy(machine)
         declined = (
             _declined(machine)
             + _unscoped(machine)
@@ -1323,6 +1376,8 @@ def _run(
             _, guard = machine.execute(usbguard.COMMAND)
             log(f"{said} USBGuard in the session: {guard.strip()}")
             failures += [f"USBGuard: {f}" for f in usbguard.judge(guard)]
+        if inputs.multipath:
+            failures += _multipath_session(machine)
         machine.succeed(
             "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
             "status=none",

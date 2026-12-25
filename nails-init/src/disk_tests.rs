@@ -50,6 +50,19 @@ fn with_the_nvme_driver_loaded_the_hidden_disk_s_controller_is_the_only_one() {
     assert_eq!(find(&fake(), &nvme), Err(Why::Storage));
 }
 
+/// A decoy's NVMe drive with native multipath: the fence covers the disk
+/// that shows, and the hidden path behind it has no number to open.
+#[test]
+fn the_disk_of_a_multipath_nvme_drive_is_a_whole_disk() {
+    let fake = fake();
+    let head = "virtual/nvme-subsystem/nvme-subsys0/nvme0n1";
+    fake.block(head, dev(259, 0), 4194304, true, None);
+    let path = at(&fake, "/sys/class/block/nvme0c0n1");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("hidden"), "1\n").unwrap();
+    assert!(whole_disks(&sysfs(&fake)).unwrap().contains(&dev(259, 0)));
+}
+
 #[test]
 fn whole_disks_are_those_with_hardware_and_no_parent() {
     let fake = fake();

@@ -1119,6 +1119,10 @@ on one function, or one whose details do not read. A drive behind a VMD controll
 refuses too, because nails-init writes the overrides before the VMD driver makes its
 functions. The other drives' power state is left as the firmware left it.
 
+Linux runs some NVMe drives with its own multipath. The disk then hangs below a virtual
+device, so `activate` looks up its drivers and its IOMMU group from the drive's
+controller. A drive with more than one controller or path is refused, and the text says so.
+
 A function can change between the entry and the kexec, when a drive is re-plugged or two
 drives of one model swap addresses. Its vendor and device do not tell it apart. Then the
 volume's drive can be the one kept unbound. The other drive is bound until its disk is
@@ -1787,6 +1791,9 @@ refuse. These cells run on NixOS only.
 - The cell `kexec-flow-n1` runs the entry with an NVMe drive beside the virtio hidden
   disk. After the decoy's shutdown notification to that drive, QEMU's trace must show no
   admin command and no controller disable.
+- The cell `kexec-flow-n3` has the decoy and the volume on one NVMe drive that Linux runs
+  with its own multipath. `check` must pass and the session must start. The decoy's part
+  of the drive may take no write from the decoy's last moment on.
 - The cell `kexec-flow-x1` kills `activate` and the guard together right after the final
   load, through their control group. Then it restarts the decoy with `systemctl reboot`,
   and in another boot powers it off with `systemctl poweroff`. The first unit must power

@@ -97,6 +97,39 @@ fn a_hidden_disk_behind_a_tunnel_refuses() {
     assert_eq!(check(&sys, dev("259:0")).expect_err("refused").id, "storage-attached");
 }
 
+/// An NVMe drive with native multipath: its disk hangs below the virtual
+/// subsystem, which links the controller on its PCI function.
+#[test]
+fn a_multipath_nvme_drive_is_judged_by_its_controllers_place() {
+    let function = "pci0000:00/0000:00:1c.0/0000:03:00.0";
+    let disk = "virtual/nvme-subsystem/nvme-subsys1/nvme1n1";
+    for (mark, unpluggable) in [("fixed", false), ("removable", true)] {
+        let (dir, sys) = sysfs(&[NVME], &[(&format!("{function}/removable"), mark)]);
+        let devices = dir.path().join("devices");
+        let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+        let controller = devices.join(function).join("nvme/nvme1");
+        std::fs::create_dir_all(&controller).expect("mkdir");
+        std::fs::create_dir_all(devices.join(disk)).expect("mkdir");
+        for (name, text) in [("dev", "259:1\n"), ("size", "1000\n")] {
+            std::fs::write(devices.join(disk).join(name), text).expect("write");
+        }
+        let subsystem = devices.join("virtual/nvme-subsystem/nvme-subsys1");
+        link(subsystem.clone(), devices.join(disk).join("device")).expect("link");
+        link(controller, subsystem.join("nvme1")).expect("link");
+        link(devices.join(disk), dir.path().join("dev/block/259:1")).expect("link");
+        link(devices.join(disk), dir.path().join("class/block/nvme1n1")).expect("link");
+        // The path disk behind it, which the kernel hides.
+        std::fs::create_dir(dir.path().join("class/block/nvme1c1n1")).expect("mkdir");
+        std::fs::write(dir.path().join("class/block/nvme1c1n1/hidden"), "1\n").expect("write");
+        assert_eq!(external(&sys, dev("259:1")).expect("reads"), unpluggable, "{mark}");
+        // As the volume's disk, and as a disk beside the volume.
+        let volume = check(&sys, dev("259:1")).map_err(|refused| refused.id);
+        assert_eq!(volume, if unpluggable { Err("disk-tunnel") } else { Ok(()) });
+        let beside = check(&sys, dev("259:0")).map_err(|refused| refused.id);
+        assert_eq!(beside, if unpluggable { Err("storage-attached") } else { Ok(()) });
+    }
+}
+
 #[test]
 fn a_removable_mark_off_a_pci_function_is_no_tunnel() {
     let (_dir, sys) = sysfs(&[USB], &[("pci0000:00/0000:00:14.0/usb2/2-1/removable", "removable")]);
