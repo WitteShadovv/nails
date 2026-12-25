@@ -13,8 +13,8 @@
 //! reason to refuse activation on its own. A probe path the check cannot look
 //! up, for another reason than that nothing is there, warns that it cannot
 //! tell whether the channel is live, also for a row whose hit is only noted.
-//! The check only tests existence and lists directories (without updating
-//! access times); it writes nothing.
+//! The check only tests existence, lists directories and reads LVM's backups
+//! (without updating access times); it writes nothing.
 //!
 //! It asks the automount guard before each lookup ([`Guarded`]): a probe
 //! path behind an automount point that nothing is mounted on yet (a `/var`
@@ -22,12 +22,20 @@
 //! point) is not looked up, which would mount it, and warns the same way,
 //! naming the point and how to mount it. Without the mount table it looks up
 //! nothing.
+//!
+//! One hit is let go after a look inside: a backup LVM keeps of the volume
+//! group the decoy itself runs on ([`own_group_backup`]). Every install on
+//! LVM has one, and there is nothing to do about it.
 
 use crate::filesystem::automount::{Guarded, OnSkip, Snapshot, describe, settle};
 use crate::residue_catalog::{self, Platforms, Probe, ProbeHit, ProbeSeverity};
 use crate::{Filesystem, Result};
+use nails_base::blockdev::{self, DmKind, LoopFollow};
 use nails_base::preflight::{CheckResult, PreFlightCheck};
 use std::path::{Path, PathBuf};
+
+/// Where LVM keeps the current metadata of each volume group.
+const LVM_BACKUP: &str = "/etc/lvm/backup";
 
 /// Pre-flight check that runs the catalog's path probes.
 #[derive(Debug)]
@@ -129,6 +137,8 @@ impl ResidueCatalogCheck {
             for path in paths {
                 match residue_catalog::path_probe_hit(fs, &self.rebase(path)) {
                     ProbeHit::NoHit => {}
+                    ProbeHit::Hit
+                        if *path == LVM_BACKUP && own_group_backup(fs, &self.rebase(path)) => {}
                     ProbeHit::Hit => hits.push(Hit {
                         id: row.id,
                         path,
@@ -148,6 +158,59 @@ impl ResidueCatalogCheck {
         }
         judge(&hits, &untold, probed)
     }
+}
+
+/// Whether every file in `dir`, LVM's backup folder, is of the volume group
+/// that holds the decoy's root file system.
+///
+/// Such a file names no volume of NAILS, since the entry takes none with LVM
+/// above or below it (`stack-not-crypt`). The group is compared by its uuid
+/// and not by its name, which a second group can share. Whatever cannot be
+/// read or told counts as another group. `/etc/lvm/archive` is not asked: it
+/// keeps what a group was before, with the command that changed it.
+fn own_group_backup<F: Filesystem>(fs: &F, dir: &Path) -> bool {
+    let Some(own) = root_group(fs) else {
+        return false;
+    };
+    fs.list_directory(dir).is_ok_and(|files| {
+        !files.is_empty()
+            && files.iter().all(|file| {
+                fs.read_file_content(file)
+                    .is_ok_and(|text| group_of(&text).as_ref() == Some(&own))
+            })
+    })
+}
+
+/// The uuid of the volume group under the decoy's root file system, without
+/// its dashes: a logical volume's own is `LVM-`, the group's 32 characters and
+/// the volume's 32.
+fn root_group<F: Filesystem>(fs: &F) -> Option<String> {
+    let mounts = fs.mount_table().ok()?;
+    let root = mounts.iter().rfind(|m| m.mount_point == Path::new("/"))?;
+    let device = blockdev::device_of_mount(fs, root)?;
+    let layers = blockdev::stack(fs, &device, LoopFollow::Never);
+    let dm = layers.first()?.dm.as_ref()?;
+    let ids = dm.uuid.trim().strip_prefix("LVM-")?;
+    (dm.kind == DmKind::Lvm && ids.len() >= 64)
+        .then(|| ids.get(..32))
+        .flatten()
+        .map(str::to_string)
+}
+
+/// The uuid of the one volume group a metadata file describes, without its
+/// dashes. The group is the file's only block at the left edge, and its uuid
+/// the first line in it.
+fn group_of(text: &str) -> Option<String> {
+    let mut lines = text.lines().skip_while(|line| !opens_block(line));
+    lines.next()?;
+    let id = lines.next()?.trim().strip_prefix("id = \"")?;
+    let id = id.strip_suffix('"')?.replace('-', "");
+    lines.all(|line| !opens_block(line)).then_some(id)
+}
+
+/// Whether a line of LVM metadata opens a block at the left edge.
+fn opens_block(line: &str) -> bool {
+    !line.starts_with([' ', '\t', '#']) && line.trim_end().ends_with('{')
 }
 
 /// The check's result for `hits` and the probe paths it could not look up,
@@ -283,6 +346,92 @@ mod tests {
             "{}",
             result.message()
         );
+    }
+
+    /// A decoy on LVM with `files` in LVM's backup folder and its root on a
+    /// logical volume of the group `GROUP`.
+    fn on_lvm(files: &[(&str, &str)]) -> crate::MockFilesystem {
+        let fs = crate::MockFilesystem::new();
+        fs.mock_set_mount_table("1 0 254:1 / / rw - ext4 /dev/mapper/vg-root rw\n");
+        let device = "/sys/devices/virtual/block/dm-1";
+        fs.create_symlink(Path::new(device), Path::new("/sys/dev/block/254:1"))
+            .unwrap();
+        fs.mock_set_path_type(device, crate::filesystem::PathKind::Dir);
+        fs.mock_add_file(&format!("{device}/dev"), "254:1\n");
+        fs.mock_add_file(&format!("{device}/dm/name"), "vg-root\n");
+        let uuid = format!("LVM-{}{}\n", GROUP.replace('-', ""), "r".repeat(32));
+        fs.mock_add_file(&format!("{device}/dm/uuid"), &uuid);
+        fs.mock_set_path_type(LVM_BACKUP, crate::filesystem::PathKind::Dir);
+        let paths = files.iter().map(|(name, text)| {
+            let path = format!("{LVM_BACKUP}/{name}");
+            fs.mock_add_file(&path, text);
+            PathBuf::from(path)
+        });
+        fs.mock_set_directory_contents(Path::new(LVM_BACKUP), paths.collect());
+        fs
+    }
+
+    const GROUP: &str = "aaaaaa-bbbb-cccc-dddd-eeee-ffff-gggggg";
+
+    /// What LVM writes of a volume group `name` with the uuid `id`.
+    fn backup(name: &str, id: &str) -> String {
+        format!(
+            "# Generated by LVM2\n\ncontents = \"Text Format Volume Group\"\nversion = 1\n\n\
+             description = \"Created *after* executing 'vgchange -ay'\"\n\n\
+             {name} {{\n\tid = \"{id}\"\n\tseqno = 3\n\n\tphysical_volumes {{\n\n\
+             \t\tpv0 {{\n\t\t\tid = \"pppppp\"\n\t\t}}\n\t}}\n}}\n"
+        )
+    }
+
+    /// Debian's installer puts the decoy on LVM, so every such install has a
+    /// backup of its own group and nothing to do about it.
+    #[test]
+    fn a_backup_of_the_decoys_own_group_is_no_warning() {
+        let own = backup("debian-vg", GROUP);
+        let result = ResidueCatalogCheck::new()
+            .run(&on_lvm(&[("debian-vg", &own)]))
+            .unwrap();
+        assert!(result.is_pass(), "{result:?}");
+    }
+
+    #[test]
+    fn a_backup_that_may_be_of_another_group_warns() {
+        let own = backup("debian-vg", GROUP);
+        // The same name, and another uuid.
+        let other = backup("debian-vg", "zzzzzz-bbbb-cccc-dddd-eeee-ffff-gggggg");
+        let two = format!("{own}{other}");
+        for files in [
+            vec![("debian-vg", other.as_str())],
+            vec![("debian-vg", own.as_str()), ("hidden", other.as_str())],
+            vec![("debian-vg", two.as_str())],
+            vec![("debian-vg", "")],
+        ] {
+            let result = ResidueCatalogCheck::new().run(&on_lvm(&files)).unwrap();
+            assert!(result.is_warn(), "{files:?}: {result:?}");
+            assert!(result.message().contains(LVM_BACKUP), "{result:?}");
+        }
+
+        // The root on no logical volume, and a uuid that is not whole.
+        let device = "/sys/devices/virtual/block/dm-1/dm/uuid";
+        for uuid in ["CRYPT-LUKS2-00-root\n", "LVM-aaaa\n", ""] {
+            let fs = on_lvm(&[("debian-vg", &own)]);
+            fs.mock_add_file(device, uuid);
+            let result = ResidueCatalogCheck::new().run(&fs).unwrap();
+            assert!(result.is_warn(), "{uuid:?}: {result:?}");
+        }
+
+        // What a group was before stays a warning.
+        let fs = on_lvm(&[("debian-vg", &own)]);
+        let old = "/etc/lvm/archive/debian-vg_00000-1.vg";
+        fs.mock_add_file(old, &own);
+        fs.mock_set_path_type("/etc/lvm/archive", crate::filesystem::PathKind::Dir);
+        fs.mock_set_directory_contents(Path::new("/etc/lvm/archive"), vec![old.into()]);
+        let result = ResidueCatalogCheck::new().run(&fs).unwrap();
+        assert!(
+            result.message().contains("(/etc/lvm/archive)"),
+            "{result:?}"
+        );
+        assert!(!result.message().contains(LVM_BACKUP), "{result:?}");
     }
 
     #[test]
