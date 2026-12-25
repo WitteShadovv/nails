@@ -1602,8 +1602,8 @@ class Trace:
             self.report["phases"][label] = self._told(self.phases[label])
             self.keep()
         self.report["window_group_entries"] = sorted(self._group_entries() - grouped)
-        # The save after the window's phase falls into the second control, so
-        # its content counts and not its time. No phase opens another program.
+        # The save after the window's phase may come in a later phase or in none,
+        # so its content counts and not its time. No phase opens another program.
         now = self._programs_in_use()
         self.report["programs_in_use"] = sorted(now)
         self.report["new_programs_in_use"] = sorted(now - in_use)

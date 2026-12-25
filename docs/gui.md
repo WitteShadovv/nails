@@ -202,8 +202,10 @@ be explained. At the end the test logs out with the window open. On Plasma it al
 compares the window with a real Konsole. The window may date no file that Konsole
 leaves alone.
 
-The test also crashes the window. On Ubuntu it does so with the crash reporter
-apport on, as Ubuntu ships it.
+The test also crashes the window. On Ubuntu the crash reporter apport is on for
+that, as Ubuntu ships it. The rest of the test on Ubuntu runs with apport and
+kdump-tools off, as the [installation guide](kexec-install.md) asks, and after
+the welcome of the first login.
 
 These things are outside the test:
 
