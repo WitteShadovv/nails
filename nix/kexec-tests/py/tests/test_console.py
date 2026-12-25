@@ -7,7 +7,7 @@ import unittest
 from typing import Any
 from unittest import mock
 
-from nails_kexec import cells, console, fence, layout, verdict
+from nails_kexec import cells, console, expiry, fence, flow, layout, verdict
 
 LANE = cells.load(layout.load())
 #: The end of kexec-fence-w10's console in a run on a hosted runner.
@@ -42,6 +42,15 @@ class Machine:
     def get_console_log(self) -> str:
         return self.text
 
+    def succeed(self, *commands: str) -> str:
+        return "masked\n" if "LoadState" in commands[0] else ""
+
+    def execute(self, *_: Any, **__: Any) -> tuple[int, str]:
+        return 0, ""
+
+    def log(self, _: str) -> None:
+        pass
+
 
 class Window:
     """A window whose guest powers off, or does not."""
@@ -50,6 +59,9 @@ class Window:
         self.off = off
         self.waits: list[float] = []
         self.panic = False
+
+    def cut(self, _qmp: Any, _phase: str) -> None:
+        pass
 
     def wait_for_power_off(self, _qmp: Any, timeout: float) -> None:
         self.waits.append(timeout)
@@ -152,6 +164,58 @@ class StopTest(NoSleep):
         self.assertEqual(
             failures, ["nails-init ran, in a cell whose initrd has no /init"]
         )
+
+
+class FlowTest(NoSleep):
+    """The flow lane's lines that stand right before a power-off or a restart."""
+
+    def boot(self, text: str) -> tuple[Any, Any]:
+        machine = Machine(text)
+        boot = mock.Mock(spec=flow.Boot)
+        boot.machine, boot.qmp, boot.window = machine, None, Window()
+        return machine, boot
+
+    def test_the_broken_restart_s_mark_is_read_split(self) -> None:
+        text = (
+            "kexec-flow: bro[   50.000001] kexec: a message\nken\n"
+            "[   51.000000] shutdown[1]: Powering off.\n"
+        )
+        self.assertEqual(flow._enter_to_orderly_off(*self.boot(text)), [])
+
+    def test_an_orderly_power_off_inside_another_line_still_counts(self) -> None:
+        text = "kexec-flow: broken\nx[   51.000000] shutdown[1]: Powering off.\n"
+        self.assertEqual(flow._enter_to_orderly_off(*self.boot(text)), [])
+
+    def test_a_split_word_before_activate_s_own_power_off_is_found(self) -> None:
+        machine, boot = self.boot(f"{flow.QUESTION}\n")
+
+        def answer(_machine: Any, _line: str) -> None:
+            machine.text += "logind refused[   50.000001] a message\n the power-off\n"
+
+        with (
+            mock.patch.object(flow, "_ask"),
+            mock.patch.object(flow, "_answer", answer),
+        ):
+            failures = flow._refused_after_load(machine, boot)
+        self.assertEqual(
+            failures,
+            ["activate wrote 'logind refused the power-off' before its power-off"],
+        )
+
+    def test_a_split_state_after_the_kill_is_not_taken_for_another(self) -> None:
+        mark = f"{flow.KILLED} 1 sto[   50.000001] a message\npping\n"
+        failures = flow._killed_after_load(*self.boot(mark))
+        self.assertEqual(
+            failures,
+            [
+                "the kill came before the load or after the reboot call: "
+                f"'{flow.KILLED} 1 stopping'"
+            ],
+        )
+
+    def test_the_marks_of_the_watch_are_read_split(self) -> None:
+        text = f"{expiry.CLOCK} 100 13[   50.000001] a message\n00\n"
+        self.assertEqual(expiry.read_marks(console.unspliced(text)).clock, (100, 1300))
 
 
 if __name__ == "__main__":

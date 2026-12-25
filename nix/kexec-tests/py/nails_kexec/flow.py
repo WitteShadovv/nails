@@ -102,6 +102,7 @@ from . import (
     usbguard,
     verdict,
 )
+from .console import after_power_off, unspliced
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -1335,8 +1336,8 @@ def _run(
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
         failures += nvme.judge(after)
-    after = machine.get_console_log().rpartition(RELEASED)[2]
-    if shown := ON_SERIAL.search(after):
+    released = unspliced(machine.get_console_log()).rpartition(RELEASED)[2]
+    if shown := ON_SERIAL.search(released):
         failures.append(f"the session's start reached the serial line: {shown[0]!r}")
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
@@ -1482,7 +1483,7 @@ def _killed_after_load(machine: Any, boot: Boot) -> list[str]:
     boot.window.wait_for_power_off(boot.qmp, timeout=GUARD_OFF * 2)
     took = time.monotonic() - marked
     machine.log(f"kexec flow: the decoy powered off {took:.1f} s after the kill")
-    found = KILLED_LINE.search(machine.get_console_log())
+    found = KILLED_LINE.search(after_power_off(machine))
     failures = []
     if found is None or found[1] != "1" or found[2] == "stopping":
         mark = found[0] if found is not None else "none"
@@ -1540,7 +1541,7 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
             f"the decoy powered off {took:.1f} s after the answer, over "
             f"{ACTIVATE_OFF} s: not activate's own power-off"
         )
-    after = machine.get_console_log()[asked:]
+    after = after_power_off(machine, asked)
     for words in ("logind refused the power-off", "the power-off did not happen"):
         if words in after:
             failures.append(f"activate wrote {words!r} before its power-off")
@@ -1594,7 +1595,7 @@ def _enter_to_orderly_off(machine: Any, boot: Boot) -> list[str]:
         f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
     )
     boot.window.wait_for_power_off(boot.qmp, timeout=ORDERLY_OFF)
-    console = machine.get_console_log()
+    console = after_power_off(machine)
     failures = []
     if "kexec-flow: broken" not in console:
         failures.append("the restart was not broken after the load")
@@ -1791,7 +1792,7 @@ def _expiry_row(
     reads = boot.window.finish(boot.qmp)
     _quit(boot)
     boot.window.closed()
-    console = boot.machine.get_console_log()
+    console = unspliced(boot.machine.get_console_log())
     found = expiry.read_marks(console)
     log(f"{bitmaps.MARK}: flow: the {name} row's marks: {found}")
     failures += [f"the {name} row: {f}" for f in expiry.marks(found, row)]
