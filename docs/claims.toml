@@ -199,6 +199,14 @@ proof = ["kexec-fence-e27", "kexec-clone-f44-stuck"]
 note = "deactivate with the same disk, on NixOS and on a Fedora clone with SELinux enforcing."
 
 [[claim]]
+id = "tm-power-off-limit-lid"
+doc = "docs/threat-model.md"
+anchor = "When the lid closes, an orderly shutdown usually runs beside the power-off."
+kind = "kexec-cell"
+proof = ["kexec-fence-e29"]
+note = "NixOS with systemd 262, the same disk and no desktop that holds logind's lid lock. The restart came from the listener's own limit. No test runs the lid on a systemd before 257, where the hook's limit may count."
+
+[[claim]]
 id = "tm-arrival-bound"
 doc = "docs/threat-model.md"
 anchor = "The tripwire powers off when no normal user has logged in within ten minutes."
