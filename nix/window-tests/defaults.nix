@@ -1,7 +1,8 @@
 # What a default installation of each image's desktop has and the test image
 # lacks, where it runs in the session or as a service: an admission stands for
 # that installation, so the trace test has to run with all of it. Each package
-# comes by its hash from the snapshot the image itself was installed from.
+# comes by its hash from the snapshot the image itself was installed from, or
+# for Fedora's GNOME from that snapshot itself.
 #
 # How the lists were made, against the image's package manifest:
 #
@@ -10,6 +11,14 @@
 #                    metapackage. Of what is missing, only these packages have
 #                    a unit, a D-Bus service or a search provider (Debian's
 #                    Contents index), with what they depend on.
+#   fedora-44-gnome  the workstation-product-environment group and the
+#                    Workstation edition's recipe (fedora-kiwi-descriptions,
+#                    Workstation-Live). The image is the cloud edition with
+#                    that group installed: it lacks the edition's identity
+#                    package, whose presets decide which services run and which
+#                    turns a GNOME Shell extension on, and Boxes, which has a
+#                    D-Bus service and a search provider and brings libvirt's
+#                    daemons. LibreOffice is missing too and has none of these.
 #   fedora-44-kde    the kde-desktop-environment group and the KDE edition's
 #                    recipe (fedora-kiwi-descriptions, KDE-Desktop-Live). The
 #                    image is the cloud edition with that group installed: it
@@ -91,6 +100,17 @@ in
     set -eu
     DEBIAN_FRONTEND=noninteractive dpkg -i ${toString debs}
     test -z "$(dpkg --audit)"
+  '';
+  # Boxes takes some 150 packages with it. They come from the one repository
+  # the image was installed from, the release's own, which never changes after
+  # the release, and dnf checks their signatures.
+  fedora-44-gnome = ''
+    set -eu
+    nm-online -q -t 120
+    dnf -y -q --repo=fedora-release install --allowerasing \
+      fedora-release-identity-workstation gnome-boxes
+    grep -qx 'VARIANT_ID=workstation' /etc/os-release
+    systemctl preset sshd.socket sshd.service cups.socket cups.path cups.service
   '';
   # The user is there already, so the first-run setup counts as done. The
   # edition's presets then apply as at its installation.

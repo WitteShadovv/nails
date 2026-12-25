@@ -23,6 +23,15 @@ let
   defaults = import ./defaults.nix { inherit pkgs; };
   images = lib.importJSON ../distro-tests/images.json;
 
+  # What Fedora 44's two images share.
+  fedora44 = {
+    family = "fedora";
+    # The images' 6.19.10 has no fix of CVE-2026-46333, so the race must be
+    # won there where the window runs in the operator's own group.
+    openKernel = "True";
+    # Their disk is btrfs.
+    writers = "${parts.writes}/bin/writes";
+  };
   # The desktop images (nix/distro-tests/desktop): the family that says how
   # nix-vm-test prepares each, a pgrep -f pattern of its shell, its
   # compositor (window_trace.py, focus) and what a default installation runs
@@ -40,15 +49,18 @@ let
         "[l]ocalsearch|[t]racker-miner-fs"
       ];
     };
-    fedora-44-kde = {
-      family = "fedora";
+    fedora-44-gnome = fedora44 // {
+      shell = "[g]nome-shell";
+      focus = "gnome";
+      background = [
+        "[a]brtd"
+        "[e]volution-source-registry"
+        "[l]ocalsearch"
+      ];
+    };
+    fedora-44-kde = fedora44 // {
       shell = "[p]lasmashell";
       focus = "kde";
-      # The image's 6.19.10 has no fix of CVE-2026-46333, so the race must be
-      # won there where the window runs in the operator's own group.
-      openKernel = "True";
-      # Its disk is btrfs.
-      writers = "${parts.writes}/bin/writes";
       background = [
         "[a]brtd"
         "[b]aloo_file"
@@ -171,12 +183,13 @@ let
                 + "[AC][SuspendAndShutdown]\\nAutoSuspendAction=0\\n' > /etc/xdg/powerdevilrc"
             )
             # The test gives a window the focus as a click does, through
-            # GNOME Shell's Eval, which only --unsafe-mode answers.
+            # GNOME Shell's Eval, which only --unsafe-mode answers. Its unit
+            # has the session's type for a name, and from GNOME 50 on its mode.
             vm.succeed(
-                "if command -v gnome-shell >/dev/null; then "
-                + "d=/etc/systemd/user/org.gnome.Shell@wayland.service.d && mkdir -p $d && "
+                "if command -v gnome-shell >/dev/null; then for name in wayland user; do "
+                + "d=/etc/systemd/user/org.gnome.Shell@$name.service.d && mkdir -p $d && "
                 + "printf '[Service]\\nExecStart=\\nExecStart=%s --unsafe-mode\\n' "
-                + "\"$(command -v gnome-shell)\" > $d/unsafe.conf; fi"
+                + "\"$(command -v gnome-shell)\" > $d/unsafe.conf || exit 1; done; fi"
             )
             vm.succeed(
                 "if [ -d /usr/share/glib-2.0/schemas ]; then "
