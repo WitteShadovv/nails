@@ -59,12 +59,16 @@ pub fn fix(path: &str) -> String {
 /// The lines that put a copy of the file `path`, root's and writable by
 /// root alone, in its place. A new file, not a `chown` of the old one: a
 /// program that opened the old file for writing before would keep writing
-/// to it.
+/// to it. Not install(1): for a volume below `/run` it asks the SELinux
+/// policy for the label by path, and Fedora names one that does not run.
 #[must_use]
 pub fn fix_file(path: &str) -> String {
     let new = quoted(&format!("{path}.new"));
     let path = quoted(path);
-    format!("sudo install -o root -g root -m 0755 {path} {new} && sudo mv -f {new} {path}")
+    format!(
+        "sudo cp --remove-destination {path} {new} && sudo chown root:root {new} && \
+         sudo chmod 0755 {new} && sudo mv -f {new} {path}"
+    )
 }
 
 /// Group- and world-write.
