@@ -520,6 +520,9 @@ class Restart:
         assert written["volume"] > 0, "the record of writes saw none to the volume"
         assert written["decoy"] == 0, f"the session wrote to the decoy: {written}"
         assert orderly == (end != "emergency"), f"not the end expected:\n{console}"
+        # The driver syncs a machine it takes for running once the test is done,
+        # and would wait for the answer of one that is off.
+        m.crash()
 
     def may_power_off(self, hidden: Any, window: int) -> None:
         """polkit lets the window's process power off without a password, and
