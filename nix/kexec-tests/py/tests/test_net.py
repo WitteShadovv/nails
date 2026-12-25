@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from nails_kexec import net, wire
 
@@ -15,16 +16,22 @@ CELLS = Path(__file__).resolve().parents[2] / "cells.json"
 
 class FakeMachine:
     """As the NixOS test driver's machine: ``execute`` returns the
-    command's status only when asked to check it, and -1 otherwise."""
+    command's status only when asked to check it, and -1 otherwise. The probe
+    says what came of all its tries but ``silent``."""
 
-    def __init__(self, status: int = 0) -> None:
+    def __init__(self, status: int = 0, silent: tuple[str, ...] = ()) -> None:
         self.commands: list[str] = []
         self.logs: list[str] = []
         self.status = status
+        self.said = "".join(
+            f"net-{name} errno=0 at=connect\n"
+            for name, *_ in wire.NET_PROBES
+            if name not in silent
+        )
 
     def execute(self, command: str, check_return: bool = True) -> tuple[int, str]:
         self.commands.append(command)
-        return (self.status if check_return else -1), "net-tcp4-80 errno=0\n"
+        return (self.status if check_return else -1), self.said
 
     def log(self, text: str) -> None:
         self.logs.append(text)
@@ -69,7 +76,8 @@ class NetTest(unittest.TestCase):
 
     def test_rounds_get_their_own_ports(self) -> None:
         machine = FakeMachine()
-        rounds = net.Rounds(machine)
+        failures: list[str] = []
+        rounds = net.Rounds(machine, failures)
         rounds.run("boot")
         rounds.run("running")
         self.assertEqual(
@@ -84,6 +92,49 @@ class NetTest(unittest.TestCase):
             },
         )
         self.assertEqual(len(machine.commands), 6)
+        self.assertEqual(failures, [])
+
+    def test_a_probe_that_did_not_run_through_fails_its_round(self) -> None:
+        # Without a frame on the wire its round would look like a tight fence.
+        for silent in (("tcp6", "icmp6-mc"), tuple(p[0] for p in wire.NET_PROBES)):
+            failures: list[str] = []
+            net.Rounds(FakeMachine(silent=silent), failures).run("killed")
+            self.assertEqual(
+                failures,
+                [
+                    f"killed {user}: the probe says nothing of {', '.join(silent)}"
+                    for user in wire.USERS
+                ],
+            )
+
+    def test_only_a_look_that_found_none_says_that_tor_is_gone(self) -> None:
+        for status, failed in ((1, 0), (0, 1), (2, 1), (127, 1)):
+            with self.subTest(status=status):
+                failures: list[str] = []
+                net._no_tor(FakeMachine(status), failures, "tor came back")
+                self.assertEqual(len(failures), failed)
+
+    def test_tor_is_looked_for_before_and_after_the_round_without_it(self) -> None:
+        for statuses, words in (
+            ((1, 1), None),
+            ((0, 1), "a tor process still runs"),
+            ((1, 2), "tor came back during the round"),
+        ):
+            looks = iter(statuses)
+
+            def execute(command: str, _looks: Any = looks) -> tuple[int, str]:
+                return (next(_looks) if command == "pgrep -x tor" else 0), ""
+
+            machine = mock.Mock(execute=execute)
+            machine.succeed.return_value = "active\n"
+            failures: list[str] = []
+            with (
+                self.subTest(statuses=statuses),
+                mock.patch.object(net.fence, "_wait_for_nails_init", return_value=None),
+            ):
+                net._session(machine, True, mock.Mock(), failures)
+                self.assertEqual(len(failures), 0 if words is None else 1)
+                self.assertIn(words or "", "".join(failures))
 
     def test_marks_stop_a_retry(self) -> None:
         # ci/e2e/run.py never retries a log with these (KEXEC_WINDOW_MARKS).

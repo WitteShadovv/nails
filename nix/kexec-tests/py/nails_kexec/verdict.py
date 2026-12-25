@@ -368,10 +368,9 @@ def _rule_canaries(canaries: Canaries, verdict: Verdict) -> None:
 
 def scan(path: Path, tokens: Iterable[str]) -> set[str]:
     """The ``tokens`` found anywhere in the file ``path``, a raw drive image
-    or a decrypted volume."""
+    or a decrypted volume. An empty file holds nothing to look in:
+    ``ValueError``."""
     wanted = {token: token.encode() for token in tokens}
-    if not path.stat().st_size:
-        return set()
     with (
         path.open("rb") as file,
         mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,

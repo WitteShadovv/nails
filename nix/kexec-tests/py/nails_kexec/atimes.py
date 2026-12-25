@@ -807,7 +807,8 @@ def scan(
     """Run each of ``commands`` (an :func:`aged` command and the words it must
     print) and return the failures. ``detached`` starts a unit. The control is
     what each of :data:`TRIES` runs of nothing stamped, as for a command: a
-    read another program made once hides nothing."""
+    read another program made once hides nothing. The probe is read after each
+    command too, so a listing that shows nothing fails there as well."""
     prepare(machine, detached, volume, nixos)
 
     def control_run() -> None:
@@ -827,12 +828,17 @@ def scan(
 
         def run(command: str = command, said: list[str] = said) -> None:
             said.append(machine.execute(f"{command} 2>&1", timeout=timeout)[1])
+            machine.succeed(f"read -r _ < {PROBE}")
 
         runs: list[set[str]] = []
         while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):
             began = time.monotonic()
             runs.append(stamped(machine, f"{name} {len(runs) + 1}", run, control))
             longest = max(longest, time.monotonic() - began)
+            if PROBE not in runs[-1]:
+                failures.append(
+                    f"{name} {len(runs)}: the scan does not show the read of {PROBE}"
+                )
         machine.log(f"kexec atimes: {name} said: {said[0].strip()}")
         for out in said:
             if words not in out:
