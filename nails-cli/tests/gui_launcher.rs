@@ -41,7 +41,7 @@ impl Bundle {
         let engine = dir.path().join("nails");
         let binary = assert_cmd::cargo::cargo_bin!("nails");
         if std::fs::hard_link(binary, &engine).is_err() {
-            std::fs::copy(binary, &engine).unwrap();
+            nails_core::test_support::copy_executable(binary, &engine, 0o755);
         }
         std::fs::create_dir(dir.path().join("out")).unwrap();
         if let Some(script) = script {
@@ -49,12 +49,8 @@ impl Bundle {
             std::fs::create_dir_all(&bin).unwrap();
             let program = bin.join("session");
             let out = dir.path().join("out");
-            std::fs::write(
-                &program,
-                format!("#!/bin/sh\nout='{}'\n{script}", out.display()),
-            )
-            .unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = format!("#!/bin/sh\nout='{}'\n{script}", out.display());
+            nails_core::test_support::write_executable(&program, script, 0o755);
         }
         let config = dir.path().join("nails.toml");
         let root = dir.path().join("hidden-volume");
