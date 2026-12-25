@@ -299,13 +299,16 @@ fn what_logind_would_refuse_the_reboot_for_refuses_before_the_keys() {
     let blocked = ready_from(Some(vec!["apt".into()]), Seen::Preparing(false), Some(false));
     assert_eq!(blocked.expect_err("a blocker").id, "shutdown-blockers");
     let unanswered = ready_from(None, Seen::Preparing(false), Some(false));
-    assert_eq!(unanswered.expect_err("no list").id, "shutdown-blockers");
+    assert_eq!(unanswered.expect_err("no list").id, "logind-silent");
+    // logind did not answer for the shutdown, or for the sleep.
+    for (seen, sleep) in [(Seen::NoAnswer, Some(false)), (Seen::Preparing(false), None)] {
+        let refused = ready_from(quiet(), seen, sleep).expect_err("refused");
+        assert_eq!(refused.id, "logind-silent", "{seen:?} {sleep:?}");
+    }
     for (seen, sleep) in [
         // A shutdown under way, by systemd's state or by logind's flag.
         (Seen::Preparing(true), Some(false)),
-        // logind did not answer for the shutdown, or for the sleep.
-        (Seen::NoAnswer, Some(false)),
-        (Seen::Preparing(false), None),
+        (Seen::Preparing(true), None),
         // A sleep logind began.
         (Seen::Preparing(false), Some(true)),
         // What the look never returns without a SIGTERM refuses all the same.
@@ -356,7 +359,31 @@ fn the_questions_are_asked_of_logind_and_systemd() {
     let (busctl, systemctl) = asked(dir.path(), false, true, "degraded");
     assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("a sleep").id, "shutdown-under-way");
     let silent = tool(dir.path(), "busctl", "exit 1");
-    assert_eq!(ready(&silent, Some(&systemctl)).expect_err("no answer").id, "shutdown-blockers");
+    assert_eq!(ready(&silent, Some(&systemctl)).expect_err("no answer").id, "logind-silent");
+}
+
+/// A busy logind may miss each question once: it is asked again, and no more
+/// than that.
+#[test]
+fn a_question_logind_misses_is_asked_once_more() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (busctl, systemctl) = asked(dir.path(), false, false, "running");
+    let log = dir.path().join("log");
+    let miss = |times: usize| {
+        std::fs::write(&log, "").expect("an empty log");
+        let script = format!(
+            "echo \"$*\" >> {log}\n[ $(grep -cxF -- \"$*\" {log}) -gt {times} ] || exit 1\n\
+             exec {} \"$@\"",
+            busctl.display(),
+            log = log.display()
+        );
+        let ended = ready(&tool(dir.path(), "busy", &script), Some(&systemctl));
+        let asked = std::fs::read_to_string(&log).expect("the log").lines().count();
+        (ended.map_err(|refusal| refusal.id), asked)
+    };
+    assert_eq!(miss(0), (Ok(()), 3));
+    assert_eq!(miss(1), (Ok(()), 6), "three questions, each asked twice");
+    assert_eq!(miss(2), (Err("logind-silent"), 2), "one question that stays without an answer");
 }
 
 #[test]
