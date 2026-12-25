@@ -141,6 +141,10 @@ SETTLE_SECONDS = 30
 #: that to a later one, in whichever phase it falls.
 WARM_ROUNDS = 6
 WARM_LIMIT = 20
+#: How many of them, at least, first stay open over a full minute. The clock in
+#: the desktop's bar draws itself anew then, and with a window open the desktop
+#: compiles something more for it, at the first such minute only.
+MINUTE_ROUNDS = 2
 #: What the wait after each takes, for the effect and the cache's writer.
 WARM_SECONDS = 4
 #: How long the second Konsole before the phases stays open.
@@ -909,26 +913,38 @@ class Trace:
 
     def warm_shaders(self) -> None:
         """Open and close the ordinary window until the desktop's shader cache
-        stays as it is. What NAILS' window alone makes the desktop compile
-        still shows in its phase."""
+        stays as it is, first over full minutes, then quickly. What NAILS'
+        window alone makes the desktop compile still shows in its phase."""
         if not self.neutral:
             return
-        cache = (
+        cache = self.quiet(
             f"find /home/{self.user}/.cache -path '*mesa_shader_cache*' -type f"
             " -printf '%p %s %T@\\n' 2>/dev/null | sort"
         )
-        before = None
-        for rounds in range(1, WARM_LIMIT + 1):
-            self._close_neutral(self._open_neutral())
-            time.sleep(WARM_SECONDS)
-            now = self.machine.succeed(self.quiet(cache))
-            if rounds >= WARM_ROUNDS and now == before:
-                print(f"FINDING: the shader cache is settled after {rounds} windows")
-                return
-            before = now
-        raise AssertionError(
-            f"the desktop writes its shader cache after {WARM_LIMIT} windows"
-        )
+        before = self.machine.succeed(cache)
+        for over_a_minute, least in ((True, MINUTE_ROUNDS), (False, WARM_ROUNDS)):
+            kind = "windows over a full minute" if over_a_minute else "windows"
+            changed_by = []
+            for rounds in range(1, WARM_LIMIT + 1):
+                pid = self._open_neutral()
+                if over_a_minute:
+                    time.sleep(60 - self.now_ns() / 10**9 % 60 + WARM_SECONDS)
+                self._close_neutral(pid)
+                time.sleep(WARM_SECONDS)
+                now = self.machine.succeed(cache)
+                if now != before:
+                    changed_by.append(rounds)
+                elif rounds >= least:
+                    print(
+                        f"FINDING: the shader cache is settled after {rounds} {kind},"
+                        f" changed by those with the numbers {changed_by}"
+                    )
+                    break
+                before = now
+            else:
+                raise AssertionError(
+                    f"the desktop writes its shader cache after {WARM_LIMIT} {kind}"
+                )
 
     def _konsoles(self) -> set[str]:
         """The process ids of the operator's Konsoles."""

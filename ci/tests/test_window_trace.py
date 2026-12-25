@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -669,22 +670,35 @@ class TraceTest(unittest.TestCase):
             ):
                 self.trace.phase("control", self.trace.control_action)
 
-    def warm(self, caches: Iterable[str]) -> int:
+    def warm(self, caches: Iterable[str]) -> tuple[int, list[float]]:
         """How many ordinary windows open before the shader cache, as each
-        leaves it, counts as settled."""
+        leaves it, counts as settled, and how long each is held open."""
         listed = iter(caches)
         with (
             mock.patch.object(self.trace, "_open_neutral", return_value="7") as opened,
-            mock.patch.object(self.trace, "_close_neutral"),
+            mock.patch.object(self.trace, "_close_neutral") as closed,
+            mock.patch.object(self.trace, "now_ns", return_value=1798185073 * 10**9),
             mock.patch.object(self.machine, "succeed", lambda _command: next(listed)),
+            mock.patch.object(self.module.time, "sleep") as slept,
         ):
+            steps = mock.Mock()
+            for name, of in (("open", opened), ("close", closed), ("sleep", slept)):
+                steps.attach_mock(of, name)
             self.trace.warm_shaders()
-        return int(opened.call_count)
+        held = [
+            after.args[0]
+            for step, after in itertools.pairwise(steps.mock_calls)
+            if step[0] == "open" and after[0] == "sleep"
+        ]
+        return int(opened.call_count), held
 
     def test_ordinary_windows_open_until_the_shader_cache_stays(self) -> None:
-        self.assertEqual(self.warm(["a"] * 20), 6)
-        # The closing effect came with the sixth window only.
-        self.assertEqual(self.warm(["a"] * 5 + ["a b"] * 15), 7)
+        # 47 s to the full minute, and 4 s for what the bar's clock draws.
+        self.assertEqual(self.warm(["a"] * 40), (2 + 6, [51, 51]))
+        # The closing effect came with the sixth quick window only.
+        self.assertEqual(self.warm(["a"] * 8 + ["a b"] * 15), (2 + 7, [51, 51]))
+        # The second full minute still changed it.
+        self.assertEqual(self.warm(["a"] * 2 + ["a b"] * 20), (3 + 6, [51] * 3))
 
     def test_a_second_konsole_opens_and_closes_beside_the_first(self) -> None:
         with self.assertRaisesRegex(AssertionError, "no second Konsole"):
@@ -697,8 +711,12 @@ class TraceTest(unittest.TestCase):
         self.assertIn("kill 7001", self.machine.commands)
 
     def test_a_shader_cache_that_never_settles_fails(self) -> None:
-        with self.assertRaisesRegex(AssertionError, "after 20 windows"):
-            self.warm(str(n) for n in range(30))
+        for first, said in ((0, "20 windows over a full minute"), (3, "20 windows$")):
+            with (
+                self.subTest(said=said),
+                self.assertRaisesRegex(AssertionError, f"after {said}"),
+            ):
+                self.warm(["a"] * first + [str(n) for n in range(30)])
 
     def test_every_phase_reads_its_own_programs_before_the_reference(self) -> None:
         self.trace.login()
