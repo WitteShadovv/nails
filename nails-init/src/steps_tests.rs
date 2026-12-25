@@ -29,7 +29,7 @@ fn the_steps_run_in_their_order() {
     let fake = Fake::booted();
     let baselined = through_baseline(&fake).unwrap();
     assert_eq!(baselined.0.hidden.disk, dev(253, 0));
-    assert_eq!((baselined.0.d0, baselined.0.root), (dev(254, 0), dev(254, 1)));
+    assert_eq!((baselined.0.claim.d0, baselined.0.root), (dev(254, 0), dev(254, 1)));
     let kinds = kinds(&fake.log());
     let want =
         ["mount", "module", "rtc", "mknod", "read", "dm", "ro", "attach", "open", "kexec", "fds"];

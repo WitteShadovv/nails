@@ -85,13 +85,13 @@ pub struct Loaded(Conf);
 /// The hidden disk is found.
 pub struct Found(Conf, Hidden);
 
-/// `d0` holds the hidden range and every whole disk is read-only.
-pub struct Claimed(Conf, Hidden, DevNum);
+/// `d0` holds the hidden range and every whole disk then present is read-only.
+pub struct Claimed(Conf, Hidden, fence::Claim);
 
 /// What the steps after the map need: no key.
 struct Session {
     hidden: Hidden,
-    d0: DevNum,
+    claim: fence::Claim,
     root: DevNum,
     init: String,
     hook: String,
@@ -190,14 +190,14 @@ pub fn find(k: &impl Kernel, Loaded(conf): Loaded) -> Result<Found, Why> {
 
 /// Claim the hidden range.
 pub fn claim(k: &impl Kernel, Found(conf, hidden): Found) -> Result<Claimed, Why> {
-    fence::claim(k, &hidden).map(|d0| Claimed(conf, hidden, d0))
+    fence::claim(k, &hidden).map(|claim| Claimed(conf, hidden, claim))
 }
 
 /// Map the crypt layers, then drop the configuration with its keys.
-pub fn map(k: &impl Kernel, Claimed(conf, hidden, d0): Claimed) -> Result<Mapped, Why> {
-    let root = fence::map(k, &conf.crypt, &hidden, d0)?;
+pub fn map(k: &impl Kernel, Claimed(conf, hidden, claim): Claimed) -> Result<Mapped, Why> {
+    let root = fence::map(k, &conf.crypt, &hidden, claim.d0)?;
     let Conf { init, hook, .. } = conf;
-    Ok(Mapped(Session { hidden, d0, root, init, hook }))
+    Ok(Mapped(Session { hidden, claim, root, init, hook }))
 }
 
 /// Attach the device program.
@@ -207,12 +207,12 @@ pub fn fence(k: &impl Kernel, Mapped(session): Mapped) -> Result<Fenced, Why> {
 
 /// Test the fence by its effects.
 pub fn verify(k: &impl Kernel, Fenced(session): Fenced) -> Result<Verified, Why> {
-    fence::self_test(k, &session.hidden, session.d0, session.root).map(|()| Verified(session))
+    fence::self_test(k, &session.hidden, &session.claim, session.root).map(|()| Verified(session))
 }
 
 /// Keep the counters of the hidden disk and of `d0`.
 pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baselined, Why> {
-    disk::baseline(k, session.hidden.disk, session.d0).map(|()| Baselined(session))
+    disk::baseline(k, session.hidden.disk, session.claim.d0).map(|()| Baselined(session))
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
