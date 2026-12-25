@@ -50,7 +50,7 @@ Options of verify, config and completions:
           Accepted for the window, which passes it. No command writes a log file
 
 EXAMPLES:
-  sudo /mnt/data/nails check                   Each check, its result and its fix
-  sudo /mnt/data/nails check --kernel 6.18.2   The same for this kernel release
+  sudo /run/data/nails check                   Each check, its result and its fix
+  sudo /run/data/nails check --kernel 6.18.2   The same for this kernel release
 
 ----- stderr -----

@@ -82,21 +82,21 @@ This is for a NixOS decoy and a volume of the right shape. Do steps 1 to 4 on th
 computer or live system where you got the programs. On the decoy, a file or an editor's
 history can be recovered.
 
-1. Unlock the volume and mount it at `/mnt/data`.
+1. Unlock the volume and mount it at `/run/data`.
 2. Move the old program and its window out of the way and put the new programs in
    place. Leave out the line with `gui` if you did not install the window:
 
    ```bash
-   sudo mkdir /mnt/data/old
-   sudo mv /mnt/data/nails /mnt/data/old/
-   sudo mv /mnt/data/gui /mnt/data/old/
-   sudo install -m0755 nails nails-init /mnt/data/
+   sudo mkdir /run/data/old
+   sudo mv /run/data/nails /run/data/old/
+   sudo mv /run/data/gui /run/data/old/
+   sudo install -m0755 nails nails-init /run/data/
    ```
 
    The old program does not work from the new place. It is only there in case
    you have to move it back.
 3. Write a NixOS configuration for the volume's system. Put it in a flake on the volume
-   that only root can write, for example `/mnt/data/nixos-new`. Do not reuse the old
+   that only root can write, for example `/run/data/nixos-new`. Do not reuse the old
    hidden flake, because it was built around a module that no longer exists. Leave the
    old [panic unit](#panic-keys-and-shortcuts) out.
 4. If the volume needs it, write the
@@ -107,9 +107,9 @@ history can be recovered.
    the system, check, and enter for the first time:
 
    ```bash
-   sudo /mnt/data/nails init /mnt/data/nixos-new#<name>
-   sudo /mnt/data/nails check
-   sudo /mnt/data/nails activate
+   sudo /run/data/nails init /run/data/nixos-new#<name>
+   sudo /run/data/nails check
+   sudo /run/data/nails activate
    ```
 
 6. In the session the volume is `/`. The files your old sessions changed are
@@ -135,7 +135,7 @@ always take this path. So does a volume whose shape no longer fits.
    ([The volume](kexec-install.md#the-volume)).
 3. There, put `nails` and `nails-init` on it, and for NixOS the flake. Then, on
    the decoy, [open and mount it](kexec-install.md#opening-the-volume-on-the-decoy)
-   and run `init --clone`, or on NixOS `init /mnt/data/nixos#<name>`. Then run
+   and run `init --clone`, or on NixOS `init /run/data/nixos#<name>`. Then run
    `check` and `activate`.
 4. A clone is a copy of the decoy. Packages, settings and units you added in old
    sessions are not in it. That includes your [panic key](#panic-keys-and-shortcuts), so

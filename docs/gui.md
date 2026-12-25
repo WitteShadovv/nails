@@ -19,7 +19,7 @@ the decoy's disk:
 
 ```bash
 sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz \
-  -C /mnt/data --strip-components=1 nails-<version>-x86_64-unknown-linux-musl/gui
+  -C /run/data --strip-components=1 nails-<version>-x86_64-unknown-linux-musl/gui
 ```
 
 `nails gui` looks for the window at `<root>/gui/bin/session`, beside `nails`.
@@ -45,7 +45,7 @@ start, and a window of another release is refused. If you build from source,
 file readable, so take the read bits off a copy of that folder:
 
 ```bash
-sudo chmod go-r /mnt/data/gui/bin/session /mnt/data/gui/libexec/session
+sudo chmod go-r /run/data/gui/bin/session /run/data/gui/libexec/session
 ```
 
 `nails init` and `nails init --clone` do not copy or change the folder. It stays
@@ -78,7 +78,7 @@ text fields.
 ## Opening the window
 
 Type `sudo <root>/nails gui` in a terminal. `<root>` is the folder that holds
-`nails`, for example `/mnt/data`. On the decoy, [turn the shell's history
+`nails`, for example `/run/data`. On the decoy, [turn the shell's history
 off](operator-guide.md#history-off-on-the-decoy) first because the line names
 the volume. The launcher then does four things:
 
@@ -299,7 +299,7 @@ for, it says how many are missing and names the command that lists them all.
 This step runs in a terminal, and the page names the command:
 
 ```bash
-sudo /mnt/data/nails init <flake folder>#<configuration>
+sudo /run/data/nails init <flake folder>#<configuration>
 ```
 
 It builds a NixOS configuration's system into the volume's own Nix store. Do this once before

@@ -139,7 +139,7 @@ impl Source {
         let refused = || {
             Refusal::new(
                 "init-source",
-                "name a flake directory on the volume and a configuration in it, as /mnt/data/nixos#<name>",
+                "name a flake directory on the volume and a configuration in it, as /run/data/nixos#<name>",
             )
         };
         let (dir, name) = arg.split_once('#').ok_or_else(refused)?;

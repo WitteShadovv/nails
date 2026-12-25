@@ -20,7 +20,7 @@ Image-based systems (Fedora Silverblue, Kinoite, CoreOS, bootc images) cannot
 be cloned (`clone-image-based`).
 
 In the commands, `/dev/sdX2` is the partition or whole disk of the volume. `data` is
-its mapping name and `/mnt/data` its mount point. Keep names neutral and set no file
+its mapping name and `/run/data` its mount point. Keep names neutral and set no file
 system label.
 
 Turn the shell's history off in every terminal you use for this guide. Do it before
@@ -115,8 +115,8 @@ LUKS2 and erase everything on `/dev/sdX2`:
 sudo cryptsetup luksFormat --type luks2 /dev/sdX2
 sudo cryptsetup open /dev/sdX2 data
 sudo mkfs.ext4 /dev/mapper/data
-sudo mkdir -p /mnt/data
-sudo mount /dev/mapper/data /mnt/data
+sudo mkdir -p /run/data
+sudo mount /dev/mapper/data /run/data
 ```
 
 Leave it mounted for the next step. Never run this block again, because it erases the
@@ -156,7 +156,7 @@ Unpack the two programs straight onto the top of the mounted volume:
 
 ```bash
 release=nails-<version>-x86_64-unknown-linux-musl
-sudo tar -xzf out/$release.tar.gz -C /mnt/data \
+sudo tar -xzf out/$release.tar.gz -C /run/data \
   --strip-components=1 $release/nails $release/nails-init
 ```
 
@@ -168,11 +168,11 @@ For a NixOS decoy, write [the volume's flake](#the-volumes-system) now too while
 volume is mounted here. Then close the volume:
 
 ```bash
-sudo umount /mnt/data
+sudo umount /run/data
 sudo cryptsetup close data
 ```
 
-`init` later moves both into the volume's system. It leaves `/mnt/data/nails` as a link,
+`init` later moves both into the volume's system. It leaves `/run/data/nails` as a link,
 so the same path keeps working.
 
 ### Opening the volume on the decoy
@@ -180,10 +180,13 @@ so the same path keeps working.
 Do this each time on the prepared and restarted decoy with the shell's history off:
 
 ```bash
-sudo mkdir -p /mnt/data
+sudo mkdir -p /run/data
 sudo cryptsetup open --disable-keyring /dev/sdX2 data
-sudo mount /dev/mapper/data /mnt/data
+sudo mount /dev/mapper/data /run/data
 ```
+
+`/run` is in RAM, so the folder leaves nothing on the decoy's disk. It is gone after every
+restart, and the first line makes it again.
 
 `--disable-keyring` keeps the key out of the kernel keyring. `init` refuses a key that
 is in it (`crypt-keyring`). If a desktop's disk tool opened the volume without
@@ -194,7 +197,7 @@ While the volume is mounted, other accounts on this computer can read files on i
 let nobody else be logged in then.
 
 You can find out whether this computer fits before you install a system.
-`sudo /mnt/data/nails check` looks at the IOMMU, the display, the disks and the decoy
+`sudo /run/data/nails check` looks at the IOMMU, the display, the disks and the decoy
 already now. It still refuses for the missing system.
 
 The [window](gui.md#installing-the-window) is optional. Its folder `gui/` goes beside
@@ -208,7 +211,7 @@ console or ssh. A service or a container is refused (`unit`, `pid-namespace`). U
 
 If the volume still holds a release before 0.4.0, follow the
 [migration guide](migration.md). The new `nails` takes the old one's place. If anything
-else is at `/mnt/data/nails`, `init` refuses (`init-link-taken`).
+else is at `/run/data/nails`, `init` refuses (`init-link-taken`).
 
 ## What the decoy needs
 
@@ -318,7 +321,7 @@ To turn a running auditd off, set `security.auditd.enable = false`, run
 ### The volume's system
 
 The volume's system is a NixOS configuration of its own, `nixosConfigurations.<name>`
-in a flake. **Keep the flake on the volume**, for example in `/mnt/data/nixos`. On the
+in a flake. **Keep the flake on the volume**, for example in `/run/data/nixos`. On the
 decoy, a configuration for another system points at that system. Let only root write the
 flake, because whoever writes it decides what runs as root in the volume's system. Use a
 flake on the decoy only to reuse the decoy's own ordinary configuration, with nothing in
@@ -336,11 +339,11 @@ If you have to write it on the decoy, turn the shell's history off and run the t
 commands below. Paste the text, press Enter and then Ctrl+D:
 
 ```bash
-sudo mkdir -p /mnt/data/nixos
-sudo tee /mnt/data/nixos/flake.nix > /dev/null
+sudo mkdir -p /run/data/nixos
+sudo tee /run/data/nixos/flake.nix > /dev/null
 ```
 
-A small one to start from, `/mnt/data/nixos/flake.nix`:
+A small one to start from, `/run/data/nixos/flake.nix`:
 
 ```nix
 {
@@ -400,7 +403,7 @@ Before it writes anything, `init` lists every record and header `activate` refus
 on. You can add them now or when it is done.
 
 ```bash
-sudo /mnt/data/nails init /mnt/data/nixos#<name>
+sudo /run/data/nails init /run/data/nixos#<name>
 ```
 
 Before it builds, `init` asks for a login password for each account of the volume's
@@ -408,7 +411,7 @@ system that logs in. These are root, every normal user and every user the config
 gives a password. Type each twice at the prompt. Do not pipe them in, because a piped
 password lands in the shell's history and through `sudo` in the decoy's journal. A
 password that opens any account of the decoy is refused (`init-password`). The hashes go
-to `/mnt/data/etc/nails/passwords/` and replace the configuration's own password settings
+to `/run/data/etc/nails/passwords/` and replace the configuration's own password settings
 for these accounts.
 
 With `users.mutableUsers` on (NixOS's default), NixOS sets a password from
@@ -463,7 +466,7 @@ distribution's generic kernel, because cloud kernels build the NVMe driver in
 Restart and [open the volume](#opening-the-volume-on-the-decoy). Then run:
 
 ```bash
-sudo /mnt/data/nails init --clone
+sudo /run/data/nails init --clone
 ```
 
 For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
@@ -514,7 +517,7 @@ when you enter:
 
 ```bash
 sudo systemctl stop snapd.socket snapd.service
-sudo /mnt/data/nails init --clone
+sudo /run/data/nails init --clone
 ```
 
 For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
@@ -566,7 +569,7 @@ Fedora's swap on zram is in RAM and fine. Restart and
 [open the volume](#opening-the-volume-on-the-decoy) and run:
 
 ```bash
-sudo /mnt/data/nails init --clone
+sudo /run/data/nails init --clone
 ```
 
 For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
@@ -619,7 +622,7 @@ Turn off any syslog daemon, auditd, plocate or sysstat you added
 restart and the clone, because the copy needs the running kernel's modules. Then run:
 
 ```bash
-sudo /mnt/data/nails init --clone
+sudo /run/data/nails init --clone
 ```
 
 For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
@@ -686,7 +689,7 @@ volume, which erases everything on it. Put both programs back
 
 ## The settings file
 
-The volume's settings are in `/mnt/data/etc/nails/kexec.conf` with one setting per line. A
+The volume's settings are in `/run/data/etc/nails/kexec.conf` with one setting per line. A
 line the program does not know is refused (`settings-line`).
 
 Do not open this file with an editor on the decoy either, for the reason given
@@ -710,8 +713,8 @@ a block that has the file and every line to add. `init` and `init --clone` show 
 block as a warning before they build or copy.
 
 ```bash
-sudo mkdir -p /mnt/data/etc/nails
-echo accept-visible-header | sudo tee -a /mnt/data/etc/nails/kexec.conf
+sudo mkdir -p /run/data/etc/nails
+echo accept-visible-header | sudo tee -a /run/data/etc/nails/kexec.conf
 ```
 
 ## The first entry
@@ -720,7 +723,7 @@ Run the readiness report first. It makes every check `activate` makes before the
 enters nothing. Each refusal has a `fix:` line under it:
 
 ```bash
-sudo /mnt/data/nails check
+sudo /run/data/nails check
 ```
 
 Fix what it refuses and run it again until it ends with `Ready`. A log you turn off keeps
@@ -728,7 +731,7 @@ what it wrote before, such as the commands that opened the volume. Delete it too
 ([how](kexec-refusals.md)). Then run:
 
 ```bash
-sudo /mnt/data/nails activate
+sudo /run/data/nails activate
 ```
 
 `activate` checks again, lists the start settings it will not carry over and asks you to
@@ -763,10 +766,10 @@ If an entry stopped halfway, `check` or `activate` can report a loaded kernel
 powers the computer off at once:
 
 ```bash
-sudo /mnt/data/nails activate --cancel
+sudo /run/data/nails activate --cancel
 ```
 
-`sudo /mnt/data/nails status` shows the last entry and whether a kernel
+`sudo /run/data/nails status` shows the last entry and whether a kernel
 is loaded.
 
 ## After an update
@@ -782,7 +785,7 @@ is loaded.
   `activate` refuses (`kernel-hook`).
   - On NixOS unpack both onto the volume again, as in
     [The programs](#the-programs), and run `init` again. Use `tar` or `install`,
-    not `cp`, which writes through the link `/mnt/data/nails`.
+    not `cp`, which writes through the link `/run/data/nails`.
   - For a clone no command does it yet, because `init --clone` takes only an empty volume.
     Save the new files on the volume in a session, for example in `/new`. Then put them in
     place yourself on the decoy with the volume mounted. Do this only for a copy you have
@@ -791,17 +794,20 @@ is loaded.
     password hashes. Make a new file system and run `init --clone` again instead.
 
     ```bash
-    cd /mnt/data
-    sudo install -m0755 new/nails new/nails-init usr/local/sbin/
-    sudo install -m0755 new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
+    cd /run/data
+    sudo chmod 0755 new/nails new/nails-init
+    sudo cp --remove-destination new/nails new/nails-init usr/local/sbin/
+    sudo cp --remove-destination new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
     sudo ln -sfn usr/local/sbin/nails nails
     sudo rm -f usr/local/sbin/nails-kexec
     cd /
     ```
 
-    `nails-kexec` is the program's name in an earlier preview. The last line leaves the
-    volume, because it can't be closed while a shell is in it. No VM test covers this. Run
-    `check` afterwards.
+    Use `cp` here and not `install`. On Fedora `install` gives files below `/run` an
+    SELinux label that takes away rights they need in the session. `nails-kexec` is the
+    program's name in an earlier preview. The last line leaves the volume, because it
+    can't be closed while a shell is in it. No VM test covers this. Run `check`
+    afterwards.
   - If you use the window, unpack `gui/` of the same release again too, as
     [Installing the window](gui.md#installing-the-window) says. `nails` refuses a window
     of another release.

@@ -61,8 +61,8 @@ WHAT HAPPENS:
   powers off. docs/threat-model.md lists the residual channels.
 
 EXAMPLES:
-  sudo /mnt/data/nails activate              Enter the hidden system
-  sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
-  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, power off at once
+  sudo /run/data/nails activate              Enter the hidden system
+  sudo /run/data/nails activate --kernel 6.18.2   Enter with this kernel release
+  sudo /run/data/nails activate --cancel     Unload a kernel left loaded, power off at once
 
 ----- stderr -----

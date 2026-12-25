@@ -5,7 +5,8 @@ The [install guide](kexec-install.md) has the commands for each distribution, an
 [kexec-refusals.md](kexec-refusals.md) has the fix for every refusal. What NAILS
 protects against is in the [threat model](threat-model.md).
 
-The examples use the mapping name `data` and the mount point `/mnt/data`.
+The examples use the mapping name `data` and the mount point `/run/data`.
+[These commands](kexec-install.md#opening-the-volume-on-the-decoy) open the volume each day.
 
 **Contents:** [Where each step runs](#where-each-step-runs) ·
 [Setting up](#setting-up) · [The first entry](#the-first-entry) ·
@@ -52,7 +53,7 @@ another device too.
    onto the volume ([the command](kexec-install.md#the-programs)). For NixOS, write
    the volume's flake there too. Don't write it in an editor on the decoy.
 5. On the decoy, open the volume with `cryptsetup open --disable-keyring` and mount
-   it. On NixOS run `init /mnt/data/nixos#<name>`, which builds your configuration
+   it. On NixOS run `init /run/data/nixos#<name>`, which builds your configuration
    from the volume into it. On Debian, Ubuntu, Fedora and Arch run `init --clone`,
    which copies the running decoy. Both ask for new passwords and refuse one that
    opens an account of the decoy.
@@ -73,7 +74,7 @@ journal has to be in RAM before you start.
    nothing:
 
    ```bash
-   sudo /mnt/data/nails check
+   sudo /run/data/nails check
    ```
 
    Each refusal has a `fix:` line. Fix what it names and run it again until it
@@ -86,7 +87,7 @@ journal has to be in RAM before you start.
 3. Save your work on the decoy. Then:
 
    ```bash
-   sudo /mnt/data/nails activate
+   sudo /run/data/nails activate
    ```
 
    It checks again and lists the start settings it will not carry over. It goes on
@@ -195,11 +196,11 @@ software protects a running session against someone who can read its memory.
 - **The computer turned off during the entry.** After the final kernel load every
   failure powers off at once and prints nothing. The decoy's file systems replay
   their journals at its next start. Run `check`, and look at the last entry with
-  `sudo /mnt/data/nails status`.
+  `sudo /run/data/nails status`.
 - **The session did not arrive.** The next `activate` says so. It offers the newest
   kernel that did arrive if there is one.
 - **A kernel stayed loaded** (`kexec-loaded`). It may hold the volume's keys. Save your
-  work and run `sudo /mnt/data/nails activate --cancel`. It asks for a `yes`, unloads
+  work and run `sudo /run/data/nails activate --cancel`. It asks for a `yes`, unloads
   the kernel and powers off at once.
 - **Something stopped working after an update.** Under Secure Boot or lockdown the
   session runs the decoy's running kernel. After a kernel update on the decoy,
@@ -252,7 +253,7 @@ decoy mounted the volume and lists that as not checked. Name the path in a file 
 memory:
 
 ```bash
-echo 'hidden_volume_root = "/mnt/data"' > /dev/shm/nails.toml
+echo 'hidden_volume_root = "/run/data"' > /dev/shm/nails.toml
 sudo ./nails --config /dev/shm/nails.toml verify --deep --offline --root /mnt/decoy
 ```
 

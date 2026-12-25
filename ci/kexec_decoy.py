@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from ci.kexec_distro import VM
 
-MNT = "/mnt/data"
+MNT = "/run/data"
 
 #: The residue catalog's rows this cell proves.
 ROWS = (
@@ -138,7 +138,7 @@ FAULTS: tuple[Fault, ...] = (
         "printf '[Journal]\\nStorage=persistent\\n' "
         "> /etc/systemd/journald.conf.d/10-persistent.conf; "
         "systemctl restart systemd-journald; journalctl --flush; "
-        "logger 'cell: /mnt/data/nails activate'",
+        "logger 'cell: /run/data/nails activate'",
         check="decoy-persistence",
         says="systemd-journald keeps a persistent journal",
         remedy="Storage=volatile for journald",
@@ -222,9 +222,9 @@ FAULTS: tuple[Fault, ...] = (
     Fault(
         name="a noauto fstab line for the volume",
         setup="cp -a /etc/fstab /run/fstab; "
-        "echo '/dev/mapper/data /mnt/data ext4 noauto 0 0' >> /etc/fstab",
+        "echo '/dev/mapper/data /run/data ext4 noauto 0 0' >> /etc/fstab",
         check="backend-entries",
-        says="/etc/fstab: '/dev/mapper/data /mnt/data ext4'",
+        says="/etc/fstab: '/dev/mapper/data /run/data ext4'",
         remedy="Earlier copies of the file can remain on the disk",
         undo="cp -a /run/fstab /etc/fstab",
         row="crypttab-fstab",

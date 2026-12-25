@@ -116,8 +116,8 @@ RELEASE = "kexec-flow-release"
 RELEASED = "kexec-flow released"
 #: The test volume's passphrase (disks.nix).
 PASSPHRASE = "kexec-harness-test"
-#: Where the decoy mounts the volume.
-MNT = "/mnt/volume"
+#: Where the decoy mounts the volume, as docs/kexec-install.md does.
+MNT = "/run/data"
 #: The volume's own program, as the entry runs it.
 ACTIVATE = f"{MNT}/usr/local/sbin/nails activate"
 CHECK = f"{MNT}/usr/local/sbin/nails check"
