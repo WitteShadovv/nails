@@ -114,6 +114,9 @@ history can be recovered.
    sudo /run/data/nails activate
    ```
 
+   The first `check` also sees what the old release left on the volume, so it can report
+   more about the volume than `kernel-none`.
+
 6. In the session the volume is `/`. The files your old sessions changed are
    below `/root/upper`, for example `/root/upper/home/<you>`. Copy what you
    need into your new home as root and give it to your new account with
