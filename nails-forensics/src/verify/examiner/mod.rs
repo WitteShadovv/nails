@@ -119,7 +119,7 @@ pub fn examine(root: &Path, options: &ExaminerOptions) -> ExaminerReport {
     findings.extend(files::config_entries(root, &mut not_checked));
     checks_run.push("examiner-config");
 
-    findings.extend(files::lvm_metadata(root));
+    findings.extend(files::lvm_metadata(root, &mut not_checked));
     checks_run.push("examiner-lvm");
 
     findings.extend(files::tooling(root));

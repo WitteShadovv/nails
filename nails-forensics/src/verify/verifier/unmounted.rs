@@ -53,10 +53,11 @@ impl<F: Filesystem> Verifier<F> {
     /// what the decoy mounts there is not mounted under the root: each mount
     /// point of the decoy's `/etc/fstab` that is missing or empty there, and
     /// each home of a login account of its `/etc/passwd` that is, outside
-    /// those mount points, and the fstab itself when it cannot be read inside
-    /// the root. A btrfs decoy scanned by its system subvolume alone misses
-    /// its `@home` this way, and on archinstall its `@log`. The line of a
-    /// mount point says how to mount it without writing to the decoy's disk:
+    /// those mount points, and the fstab and the passwd themselves when they
+    /// cannot be read inside the root. A btrfs decoy scanned by its system
+    /// subvolume alone misses its `@home` this way, and on archinstall its
+    /// `@log`. The line of a mount point says how to mount it without writing
+    /// to the decoy's disk:
     /// again and read-only when its device is mounted already, read-only and
     /// without a journal replay when it is not, a file of the image through
     /// a read-only loop device, and a mapping that is not open here once it
@@ -129,6 +130,7 @@ impl<F: Filesystem> Verifier<F> {
             ));
             unmounted.push(entry.file);
         }
+        areas.extend(self.passwd_unread());
         for (user, home) in self.login_homes() {
             if unmounted.iter().any(|seen| home.starts_with(seen)) {
                 continue;
@@ -156,14 +158,31 @@ impl<F: Filesystem> Verifier<F> {
     /// where nobody used it has it empty, and one that keeps it on a
     /// filesystem of its own names that in its fstab.
     fn login_homes(&self) -> Vec<(String, PathBuf)> {
-        let Some(text) = self.passwd_text() else {
-            return Vec::new();
-        };
-        text.lines()
+        self.passwd_text()
+            .lines()
             .filter_map(login_account)
             .filter(|(_, home)| home.starts_with('/') && *home != "/root")
             .map(|(user, home)| (user.to_string(), PathBuf::from(home)))
             .collect()
+    }
+
+    /// The line of the areas not checked for an `/etc/passwd` that does not
+    /// tell whose homes there are to read: one that is missing, cannot be
+    /// read, names no account or is longer than the scan reads. `None` for
+    /// one that was read whole.
+    pub(super) fn passwd_unread(&self) -> Option<String> {
+        let path = Path::new(PASSWD_FILE);
+        let why = match self.place(path).map(|place| self.read_lossy(&place)) {
+            Some(Ok((_, true))) => format!("only its first {} MiB were read", TEXT_LIMIT >> 20),
+            Some(Ok((text, false))) if text.contains(':') => return None,
+            Some(Ok(_)) => "it names no account".to_string(),
+            _ => self
+                .why_unread(path)
+                .unwrap_or_else(|| "it is missing".to_string()),
+        };
+        Some(format!(
+            "{PASSWD_FILE}, the table of accounts ({why}: the homes it names are not known)"
+        ))
     }
 
     /// Why the decoy's file `path` could not be read, when it is there under

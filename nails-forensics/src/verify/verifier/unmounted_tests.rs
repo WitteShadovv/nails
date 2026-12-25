@@ -24,6 +24,9 @@ const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
                       bob:x:1001:1001:Bob:/srv/bob:/bin/zsh\n\
                       nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n";
 
+/// A passwd that names no home to look for.
+const ROOT: &str = "root:x:0:0:root:/root:/bin/bash\n";
+
 /// An archinstall layout: the system in `@`, the rest in subvolumes of
 /// their own, mounted inside it, and a bind of a folder of the image.
 const FSTAB: &str = "UUID=1 / btrfs rw,subvol=/@ 0 0\n\
@@ -191,6 +194,7 @@ fn each_mount_point_says_how_to_mount_it_by_how_its_device_is_mounted_now() {
     let fs = MockFilesystem::new();
     fs.mock_set_path_type("/mnt/decoy", PathKind::Dir);
     fs.mock_set_path_type("/mnt/decoy/etc", PathKind::Dir);
+    fs.mock_add_file("/mnt/decoy/etc/passwd", ROOT);
     fs.mock_add_file(
         "/mnt/decoy/etc/fstab",
         "UUID=r /home ext4 defaults 0 2\n\
@@ -254,6 +258,7 @@ fn a_mount_table_that_cannot_be_read_is_named_and_no_mount_is_given() {
     let fs = MockFilesystem::new();
     fs.mock_set_path_type("/mnt/decoy", PathKind::Dir);
     fs.mock_set_path_type("/mnt/decoy/etc", PathKind::Dir);
+    fs.mock_add_file("/mnt/decoy/etc/passwd", ROOT);
     fs.mock_add_file(
         "/mnt/decoy/etc/fstab",
         "UUID=r /home btrfs rw,subvol=/@home 0 0\n",
@@ -293,6 +298,7 @@ fn a_file_or_a_mapping_that_is_not_open_is_opened_read_only_before_its_mount() {
     let fs = MockFilesystem::new();
     fs.mock_set_path_type("/mnt/decoy", PathKind::Dir);
     fs.mock_set_path_type("/mnt/decoy/etc", PathKind::Dir);
+    fs.mock_add_file("/mnt/decoy/etc/passwd", ROOT);
     fs.mock_add_file(
         "/mnt/decoy/etc/fstab",
         "/home/alice/disk.img /mnt/x ext4 loop 0 0\n\
@@ -897,7 +903,7 @@ fn what_a_mount_point_holds_is_told_by_what_it_is() {
     let fs = MockFilesystem::new();
     fs.mock_set_path_type("/mnt/decoy", PathKind::Dir);
     fs.mock_set_path_type("/mnt/decoy/etc", PathKind::Dir);
-    fs.mock_add_file("/mnt/decoy/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n");
+    fs.mock_add_file("/mnt/decoy/etc/passwd", ROOT);
     fs.mock_add_file(
         "/mnt/decoy/etc/fstab",
         "UUID=1 /srv/a ext4 defaults 0 2\n\
@@ -946,7 +952,7 @@ fn a_place_the_scan_cannot_look_at_again_is_listed_as_not_read() {
     let fs = MockFilesystem::new();
     fs.mock_set_path_type("/mnt/decoy", PathKind::Dir);
     fs.mock_set_path_type("/mnt/decoy/etc", PathKind::Dir);
-    fs.mock_add_file("/mnt/decoy/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n");
+    fs.mock_add_file("/mnt/decoy/etc/passwd", ROOT);
     fs.mock_add_file("/mnt/decoy/etc/fstab", "UUID=1 /srv/d ext4 defaults 0 2\n");
     fs.mock_set_path_type("/mnt/decoy/srv/d", PathKind::Dir);
     fs.mock_fail_only(
@@ -1079,6 +1085,7 @@ fn a_mapping_of_another_table_of_the_decoy_is_named_with_its_table() {
     ] {
         fs.mock_add_file(&format!("/mnt/decoy/etc/{file}"), text);
     }
+    fs.mock_add_file("/mnt/decoy/etc/passwd", ROOT);
 
     let result = Verifier::new(fs)
         .offline_under("/mnt/decoy".into())

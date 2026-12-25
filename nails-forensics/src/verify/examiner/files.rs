@@ -103,6 +103,46 @@ fn read_decoy(
     None
 }
 
+/// The decoy paths of what lies in the decoy's folder `dir`, sorted, the
+/// folder looked up inside the root ([`in_root`]). A folder that is there but
+/// cannot be listed goes to `not_checked`, as does a link that leads to none,
+/// with what it is listed `for`. Where nothing is, nothing is left unread.
+fn list_decoy(
+    root: &Path,
+    dir: &str,
+    purpose: &str,
+    not_checked: &mut Vec<String>,
+) -> Vec<PathBuf> {
+    let why = match in_root(root, dir) {
+        None => NOT_RESOLVED.to_string(),
+        Some(place) => match read_dir_noatime(&place) {
+            Ok(entries) => {
+                let mut paths: Vec<_> = entries
+                    .into_iter()
+                    .map(|entry| Path::new(dir).join(entry.name))
+                    .collect();
+                paths.sort();
+                return paths;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let link = in_root_entry(root, dir)
+                    .is_some_and(|entry| nomount::look(&entry, false).is_ok());
+                if !link {
+                    return Vec::new();
+                }
+                let target = place.strip_prefix(root).unwrap_or(&place);
+                format!(
+                    "a link that leads to /{} inside the root, where nothing is",
+                    target.display()
+                )
+            }
+            Err(error) => format!("it could not be listed: {error}"),
+        },
+    };
+    not_checked.push(format!("{dir}, listed for {purpose} ({why})"));
+    Vec::new()
+}
+
 fn finding(
     id: &'static str,
     severity: Severity,
@@ -229,20 +269,12 @@ fn lvm_vg_name(text: &str) -> Option<&str> {
 }
 
 /// Every metadata file under /etc/lvm/archive and /etc/lvm/backup.
-pub(super) fn lvm_metadata(root: &Path) -> Vec<ExaminerFinding> {
+pub(super) fn lvm_metadata(root: &Path, not_checked: &mut Vec<String>) -> Vec<ExaminerFinding> {
+    const PURPOSE: &str = "the LVM metadata";
     let mut out = Vec::new();
     for dir in ["/etc/lvm/archive", "/etc/lvm/backup"] {
-        let Some(path) = in_root(root, dir) else {
-            continue;
-        };
-        let Ok(entries) = read_dir_noatime(&path) else {
-            continue;
-        };
-        let mut names: Vec<_> = entries.into_iter().map(|entry| entry.name).collect();
-        names.sort();
-        for name in names {
-            let file = path.join(&name);
-            let Ok((text, _)) = read_text(&file, TEXT_LIMIT) else {
+        for file in list_decoy(root, dir, PURPOSE, not_checked) {
+            let Some(text) = read_decoy(root, &file, PURPOSE, not_checked) else {
                 continue;
             };
             let vg = lvm_vg_name(&text).unwrap_or("?");
@@ -262,7 +294,7 @@ pub(super) fn lvm_metadata(root: &Path) -> Vec<ExaminerFinding> {
             out.push(finding(
                 "lvm-metadata-archive",
                 Severity::Warn,
-                format!("{dir}/{}", name.to_string_lossy()),
+                file.display().to_string(),
                 evidence,
             ));
         }
@@ -548,15 +580,7 @@ fn homes(root: &Path, not_checked: &mut Vec<String>) -> Vec<PathBuf> {
             .or_else(|| Some(login_account(line)?.1).filter(|home| home.starts_with('/')))
             .map(PathBuf::from)
     }));
-    if let Some(home) = in_root(root, "/home")
-        && let Ok(entries) = read_dir_noatime(&home)
-    {
-        homes.extend(
-            entries
-                .into_iter()
-                .map(|entry| Path::new("/home").join(entry.name)),
-        );
-    }
+    homes.extend(list_decoy(root, "/home", PURPOSE, not_checked));
     let mut seen = BTreeSet::new();
     homes.retain(|home| seen.insert(home.clone()));
     homes

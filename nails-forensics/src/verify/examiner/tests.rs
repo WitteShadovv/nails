@@ -947,3 +947,49 @@ fn a_home_whose_name_is_not_utf_8_is_read() {
     let report = examine(root.path(), &ExaminerOptions::default());
     assert_eq!(histories(&report), ["/home/jos\u{fffd}/.bash_history"]);
 }
+
+/// A folder of LVM metadata that cannot be listed, and a file in it that
+/// cannot be read or is too long, were passed over without a word. So was a
+/// link to a folder that is not under the root. A decoy without LVM has none
+/// of them, and nothing is said.
+#[test]
+fn lvm_metadata_that_cannot_be_read_is_not_checked() {
+    let root = clean_root();
+    let lines = |report: &ExaminerReport| -> Vec<String> {
+        let lvm = |line: &&String| line.contains(" for the LVM metadata");
+        report.not_checked.iter().filter(lvm).cloned().collect()
+    };
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert_eq!(lines(&report), [""; 0]);
+
+    let mut long = b"hiddenvg {\n}\n".to_vec();
+    long.resize((4 << 20) + 1, b'\n');
+    write(root.path(), "/etc/lvm/archive/a.vg", &long);
+    std::fs::create_dir(root.path().join("etc/lvm/archive/b.vg")).unwrap();
+    std::os::unix::fs::symlink("/var/lvm", root.path().join("etc/lvm/backup")).unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    assert_eq!(
+        lines(&report),
+        [
+            "/etc/lvm/archive/a.vg beyond its first 4 MiB, read for the LVM metadata",
+            "/etc/lvm/archive/b.vg, read for the LVM metadata (it could not be read: not a \
+             regular file)",
+            "/etc/lvm/backup, listed for the LVM metadata (a link that leads to /var/lvm inside \
+             the root, where nothing is)",
+        ]
+    );
+    // The start of the long file still names its group.
+    assert_eq!(ids(&report), BTreeSet::from(["lvm-metadata-archive"]));
+
+    let backup = root.path().join("etc/lvm/backup");
+    std::fs::remove_file(&backup).unwrap();
+    write(root.path(), "/etc/lvm/backup", b"");
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let area = "/etc/lvm/backup, listed for the LVM metadata (it could not be listed: Not a \
+                directory (os error 20))";
+    assert!(
+        lines(&report).iter().any(|line| line == area),
+        "{:#?}",
+        lines(&report)
+    );
+}
