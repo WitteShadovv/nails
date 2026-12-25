@@ -19,9 +19,9 @@ code is in the crates `nails-kexec`, `nails-enter`, `nails-fence` and
 `nails init <flake directory>#<configuration>` installs the system of a
 NixOS configuration onto the volume. Run it once before the first `activate`:
 
-1. On the other computer that made the volume, copy `nails` and `nails-init` onto it
-   with `sudo install -m0755`. The window runs `nails` only when root owns it and
-   every directory above it, and nobody else can write them. Write the
+1. On the other computer that made the volume, unpack `nails` and `nails-init` onto it
+   [as root with `tar`](kexec-install.md#the-programs). The window runs `nails` only when
+   root owns it and every directory above it, and nobody else can write them. Write the
    [configuration](kexec-install.md#the-volumes-system) onto it there too.
 2. On the decoy, unlock the volume with `cryptsetup open --disable-keyring`. By default
    a LUKS2 key is kept in the kernel keyring, and `init` refuses that.
