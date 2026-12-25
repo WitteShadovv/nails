@@ -94,8 +94,8 @@ class ScreenTest(unittest.TestCase):
 
 
 class HoldsTest(unittest.TestCase):
-    MAPS = "7f00-7f01 r-xp 00000000 fd:0a 12 /mnt/volume/gui/lib/libc.so.6\n"
-    MOUNTS = "30 20 253:10 / /mnt/volume rw - ext4 /dev/mapper/volume rw\n"
+    MAPS = "7f00-7f01 r-xp 00000000 fd:0a 12 /run/data/gui/lib/libc.so.6\n"
+    MOUNTS = "30 20 253:10 / /run/data rw - ext4 /dev/mapper/volume rw\n"
 
     def test_a_mapped_file_and_a_mount_of_the_volume_show(self) -> None:
         held = window_restart.holds("253:10", self.MAPS, self.MOUNTS)
@@ -321,7 +321,7 @@ class SessionEndTest(unittest.TestCase):
     def test_a_refusal_fails_with_the_id_and_text_of_every_row(self) -> None:
         said = {
             "activate": "Reads the volume.\nrefused: a program uses it (volume-busy)\n",
-            "--scope --quiet /mnt": "ready    unit: a scope\n",
+            "--scope --quiet /run": "ready    unit: a scope\n",
             "check": "ready    unit: ok\nrefused  volume-busy: a program uses it\n",
         }
         machine = mock.Mock()
