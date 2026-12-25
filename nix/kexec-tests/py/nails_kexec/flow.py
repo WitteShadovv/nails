@@ -103,12 +103,15 @@ from . import (
     usbguard,
     verdict,
 )
-from .console import LAST_WAIT, after_power_off, unspliced
+from .console import LAST_WAIT, after_power_off, cut, unspliced
 from .layout import load as load_layout
 from .limit import BOOT, Limit, LimitPassed, whole
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
 HOLD = "kexec-flow hold"
+#: What the hold says in the kernel's log before that, for a check that there
+#: was none: a program's line on the serial port can be lost.
+HELD = "kexec-flow: held"
 RELEASE = "kexec-flow-release"
 RELEASED = "kexec-flow released"
 #: The test volume's passphrase (disks.nix).
@@ -1459,14 +1462,23 @@ def _off_row(
     reads = boot.window.finish(boot.qmp)
     _quit(boot)
     boot.window.closed()
-    if HOLD in boot.machine.get_console_log():
-        failures.append(
-            f"the {name} row's console shows the hold: the entry went on to the restart"
-        )
+    console = unspliced(boot.machine.get_console_log())
+    failures += _no_hold(name, console)
     judged = verdict.judge_power_off(reads, _scan(inputs, boot, (token,), work))
     verdict.report(judged, log)
     failures += [f"the {name} row's oracle: finding: {f}" for f in judged.findings]
     failures += [f"the {name} row's oracle: error: {e}" for e in judged.errors]
+    return failures
+
+
+def _no_hold(name: str, console: str) -> list[str]:
+    """The failures of the ``name`` row, whose decoy must not get to the
+    restart, by its ``console``: it shows the hold, or lacks its end."""
+    failures = [f"the {name} row: {failure}" for failure in cut(console)]
+    if HELD in console or HOLD in console:
+        failures.append(
+            f"the {name} row's console shows the hold: the entry went on to the restart"
+        )
     return failures
 
 
@@ -1527,7 +1539,10 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
     race: the power-off must come within :data:`ACTIVATE_OFF` of the answer,
     so it is ``activate``'s own, the only place its power-off arm runs, and
     the console must hold none of the words of that way out, which would
-    mean they came before the power-off.
+    mean they came before the power-off. Written to the serial port they
+    could be lost at the power-off. So ``activate`` writes to the kernel's log
+    here, whose lines all come before the kernel's last word. The question
+    comes the same way.
 
     The mask is a link to ``/dev/null`` in ``/run/systemd/system.control``.
     NixOS links every unit in ``/etc/systemd/system``, which outranks
@@ -1537,7 +1552,7 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
     breaks the row off before the answer."""
     machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
-    _ask(machine, "/dev/ttyS0")
+    _ask(machine, "/dev/kmsg")
     machine.wait_for_console_text(QUESTION, timeout=HOLD_WAIT)
     machine.succeed(
         "mkdir -p /run/systemd/system.control",
@@ -1561,7 +1576,7 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
             f"the decoy powered off {took:.1f} s after the answer, over "
             f"{ACTIVATE_OFF} s: not activate's own power-off"
         )
-    after = after_power_off(machine, asked)
+    after = after_power_off(machine, asked, whole=True)
     for words in ("logind refused the power-off", "the power-off did not happen"):
         if words in after:
             failures.append(f"activate wrote {words!r} before its power-off")
@@ -1820,8 +1835,7 @@ def _expiry_row(
     if row.boots:
         judged = _judge_booted(inputs, layout, reads, row, canaries)
     else:
-        if HOLD in console:
-            failures.append(f"the {name} row's console shows the hold before a kexec")
+        failures += _no_hold(name, console)
         items = _items(inputs, boot, reads, work)
         log(f"{bitmaps.MARK}: flow: the {name} row's items: {sorted(items)}")
         down = verdict.DecoyDown(DISK, frozenset(items), frozenset(ordinary))

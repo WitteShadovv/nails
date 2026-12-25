@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import threading
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -133,6 +134,29 @@ class LimitTest(unittest.TestCase):
         for words in ("the killed boot", "succeed (test_limit.py:", "was shutdown"):
             self.assertIn(words, said)
         self.assertEqual(machine.lines, [f"kexec flow: {said}"])
+
+    def test_a_row_that_takes_the_limit_s_end_for_the_guest_s_does_not_pass(
+        self,
+    ) -> None:
+        machine = Machine()
+        boot = mock.Mock(spec=flow.Boot)
+        boot.machine, boot.qmp, boot.window = machine, Qmp(), mock.Mock()
+        boot.limit = limit.Limit("killed", machine, Qmp(), 0.2)
+
+        def row(_machine: Any, _boot: Any) -> list[str]:
+            assert machine.process is not None
+            self.assertTrue(machine.process.gone.wait(20))
+            return []
+
+        made: Any = mock.Mock()
+        with (
+            mock.patch.object(flow, "_boot", return_value=boot),
+            mock.patch.object(flow, "_open"),
+            mock.patch.object(flow, "_settings", return_value="''"),
+            mock.patch.object(machine, "succeed", return_value=""),
+            self.assertRaisesRegex(limit.LimitPassed, "the killed boot took over"),
+        ):
+            flow._off_row(made, made, None, Path(), made, "killed", row)
 
     def test_a_boot_that_ends_in_time_is_left_alone(self) -> None:
         machine = Machine()

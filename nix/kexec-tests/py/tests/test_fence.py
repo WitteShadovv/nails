@@ -371,7 +371,11 @@ class OfflineUpdateTest(unittest.TestCase):
             return self.console
 
     def run_with(self, console: str) -> tuple[list[str], list[str]]:
-        machine = self.Machine(console + "[  700.000001] reboot: Power down\n")
+        machine = self.Machine(
+            console
+            + "[  700.000000] shutdown[1]: Sending SIGKILL to remaining processes...\n"
+            "[  700.000001] reboot: Power down\n"
+        )
         found = fence.offline_update(machine, lambda: machine.steps.append("off"))
         return found, machine.steps
 

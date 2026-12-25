@@ -34,6 +34,30 @@ LAST_WAIT = 20.0
 PAUSE = 0.2
 
 
+class CutError(Exception):
+    """The console lacks its end, so nothing can be said to be absent."""
+
+
+def cut(console: str) -> list[str]:
+    """The failure of a check that something is absent from ``console``, when
+    the kernel's last word is not there: what the check looks for may only be
+    missing too.
+
+    The word proves this for the kernel's own lines alone, which it prints in
+    order, those a program wrote to ``/dev/kmsg`` among them. The line of a
+    program that writes to the serial port waits in a buffer, and what is still
+    there when the machine goes off is lost: a console can hold the kernel's
+    last word and then end in the middle of a program's line. So a check for a
+    program's line also needs a line of the kernel's log that shows that the
+    program did not come to write its own."""
+    if LAST.search(console):
+        return []
+    return [
+        "the console lacks the kernel's last word, so what it does not show "
+        "may only be missing"
+    ]
+
+
 def unspliced(console: str) -> str:
     """``console`` with every line that kernel messages split joined again,
     and each of those messages on a line of its own after it. Nothing is left
@@ -54,12 +78,15 @@ def unspliced(console: str) -> str:
     return "\n".join(lines)
 
 
-def after_power_off(machine: Any, start: int = 0) -> str:
+def after_power_off(machine: Any, start: int = 0, *, whole: bool = False) -> str:
     """The console from its character ``start`` on, :func:`unspliced`, once
     the guest's last lines reached the driver: the kernel's own last word is
     there, or :data:`LAST_WAIT` seconds have passed without it. On a busy host
     the lines can come more than a second after the power-off. The wait is the
-    host's: the guest is off, so a guest command would hang."""
+    host's: the guest is off, so a guest command would hang.
+
+    A caller that fails on what it finds asks for the ``whole`` console: it
+    raises :class:`CutError` when that word never came."""
 
     def read() -> str:
         return unspliced(str(machine.get_console_log())[start:])
@@ -69,10 +96,12 @@ def after_power_off(machine: Any, start: int = 0) -> str:
             break
         time.sleep(PAUSE)
     else:
-        # What the caller finds to be absent may only not have arrived.
         machine.log(
             f"kexec console: no last word of the kernel within {LAST_WAIT:.0f} s, "
             "so the lines before it may be missing too"
         )
     time.sleep(PAUSE)
-    return read()
+    text = read()
+    if whole and (missing := cut(text)):
+        raise CutError(missing[0])
+    return text
