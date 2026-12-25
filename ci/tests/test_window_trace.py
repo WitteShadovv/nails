@@ -176,6 +176,8 @@ class StubMachine:
             return 0, "nixos 26.11\n"
         if command.startswith("id -u"):
             return 0, "1000\n"
+        if "kwriteconfig6" in command and "HOME=/home/" not in command:
+            return 2, ""
         if "kwriteconfig6" in command:
             self.login_mode = shlex.split(command)[-1].split()[-1]
             return 0, ""

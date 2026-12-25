@@ -1799,10 +1799,13 @@ class Trace:
         time.sleep(SETTLE_SECONDS)
 
     def _as_plasma(self, command: str) -> str:
-        """``command`` of the operator's with the folders of settings of the
-        session, to which a distribution adds its own."""
+        """``command`` of the operator's with their own settings and the
+        folders of settings of the session, to which a distribution adds its
+        own. The test's shell has root's home, where the operator may not
+        write."""
         folders = "$(systemctl --user show-environment | grep ^XDG_CONFIG_DIRS=)"
-        return f"{self.as_user} sh -c {shlex.quote(f'env {folders} {command}')}"
+        line = f"env HOME=/home/{self.user} {folders} {command}"
+        return f"{self.as_user} sh -c {shlex.quote(line)}"
 
     def _login_mode(self) -> str:
         """What Plasma does with the open windows at a logout, as it reads it."""
