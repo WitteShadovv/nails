@@ -5,8 +5,9 @@
 //! file it does not read to its end.
 
 use super::{TEXT_LIMIT, Verifier};
-use crate::RealFilesystem;
+use crate::verify::journal::FakeJournalReader;
 use crate::verify::{Finding, Severity, StateFileStatus, VerifyResult};
+use crate::{MockFilesystem, RealFilesystem};
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use std::path::{Path, PathBuf};
 
@@ -109,4 +110,50 @@ fn a_file_longer_than_the_scan_reads_is_said_so() {
     finding(&result, "Shell history contains nails commands");
     finding(&result, "Desktop recency file references the hidden volume");
     assert_eq!(result.findings.len(), 2, "{:#?}", result.findings);
+}
+
+/// Without the table of accounts the scan reads only root's home. It says so,
+/// on an image and on the running system.
+#[test]
+fn a_table_of_accounts_that_was_not_read_is_said_so() {
+    let line = |why: &str| {
+        format!("/etc/passwd, the table of accounts ({why}: the homes it names are not known)")
+    };
+    let said = |result: &VerifyResult| -> Vec<String> {
+        let passwd = |area: &&String| area.starts_with("/etc/passwd, ");
+        result
+            .areas_not_checked
+            .iter()
+            .filter(passwd)
+            .cloned()
+            .collect()
+    };
+    let root = image();
+    assert_eq!(said(&scan(root.path())), [""; 0]);
+    let passwd = root.path().join("etc/passwd");
+
+    let file = std::fs::File::options().write(true).open(&passwd).unwrap();
+    file.set_len(TEXT_LIMIT + 1).unwrap();
+    assert_eq!(
+        said(&scan(root.path())),
+        [line("only its first 64 MiB were read")]
+    );
+    std::fs::write(&passwd, "\n").unwrap();
+    assert_eq!(said(&scan(root.path())), [line("it names no account")]);
+    std::fs::remove_file(&passwd).unwrap();
+    assert_eq!(said(&scan(root.path())), [line("it is missing")]);
+    std::fs::create_dir(&passwd).unwrap();
+    assert_eq!(said(&scan(root.path())), [line("it could not be read")]);
+
+    let live = |fs: &MockFilesystem, deep: bool| {
+        let journal = FakeJournalReader::with_entries([""; 0]);
+        let verifier = Verifier::new(fs.clone()).with_journal_reader(Box::new(journal));
+        said(&verifier.run(deep).unwrap())
+    };
+    let fs = MockFilesystem::new();
+    assert_eq!(live(&fs, true), [line("it is missing")]);
+    // A scan that is not deep reads no home.
+    assert_eq!(live(&fs, false), [""; 0]);
+    fs.mock_add_file("/etc/passwd", "root:x:0:0::/root:/bin/sh\n");
+    assert_eq!(live(&fs, true), [""; 0]);
 }

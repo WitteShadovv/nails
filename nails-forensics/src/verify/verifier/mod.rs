@@ -250,10 +250,13 @@ impl<F: Filesystem> Verifier<F> {
 
     /// The text of the decoy's `/etc/passwd`, read as
     /// [`read_lossy`](Self::read_lossy) reads a file, so one name that is not
-    /// UTF-8 hides no other account. `None` when it cannot be read.
-    fn passwd_text(&self) -> Option<String> {
-        let place = self.place(Path::new(PASSWD_FILE))?;
-        self.read_lossy(&place).ok().map(|(text, _)| text)
+    /// UTF-8 hides no other account. Empty when it cannot be read, which
+    /// [`passwd_unread`](Self::passwd_unread) says.
+    fn passwd_text(&self) -> String {
+        self.place(Path::new(PASSWD_FILE))
+            .and_then(|place| self.read_lossy(&place).ok())
+            .map(|(text, _)| text)
+            .unwrap_or_default()
     }
 
     /// The hidden volume root from config, when configured and non-empty.
@@ -431,6 +434,10 @@ impl<F: Filesystem> Verifier<F> {
 
         let mut areas_not_checked = self.areas_not_checked(deep, journal_searched);
         areas_not_checked.extend(scanner_not_checked);
+        // An offline scan says it among the places it could not read.
+        if deep && !offline {
+            areas_not_checked.extend(self.passwd_unread());
+        }
         areas_not_checked.extend(self.catalog_areas_not_checked(&ran, examiner.is_some()));
         match &examiner {
             Some(report) => areas_not_checked.extend(report.not_checked.iter().cloned()),

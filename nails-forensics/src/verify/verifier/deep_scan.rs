@@ -229,19 +229,17 @@ impl<F: Filesystem> Verifier<F> {
         // Root's home is always present and always worth scanning.
         homes.insert(PathBuf::from("/root"));
 
-        if let Some(content) = self.passwd_text() {
-            let accounts = content.lines().filter_map(login_account);
-            homes.extend(accounts.map(|(_, home)| PathBuf::from(home)));
-        }
+        let passwd = self.passwd_text();
+        let accounts = passwd.lines().filter_map(login_account);
+        homes.extend(accounts.map(|(_, home)| PathBuf::from(home)));
 
         // Prefer the invoking user's real home when running under sudo on the
         // live host; an offline scan has no meaningful live environment.
         if !self.is_offline()
             && let Some(sudo_user) = self.invoking_user.as_deref()
             && !sudo_user.is_empty()
-            && let Some(content) = self.passwd_text()
         {
-            for line in content.lines() {
+            for line in passwd.lines() {
                 let fields: Vec<&str> = line.split(':').collect();
                 if fields.len() >= 7 && fields[0] == sudo_user && !fields[5].is_empty() {
                     homes.insert(PathBuf::from(fields[5]));
