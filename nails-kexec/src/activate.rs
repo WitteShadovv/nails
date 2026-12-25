@@ -825,7 +825,7 @@ struct Real<'a> {
     busctl: &'a Path,
     systemctl: Option<&'a Path>,
     guard: Option<Child>,
-    units: Option<handover::Units>,
+    units: Option<handover::Held>,
 }
 
 impl Machine for Real<'_> {
@@ -844,7 +844,10 @@ impl Machine for Real<'_> {
         Ok(())
     }
     fn restart_held(&mut self) -> bool {
-        self.units.as_ref().is_some_and(|held| handover::alive(self.systemctl, held))
+        self.units.as_ref().is_some_and(|held| handover::alive(self.systemctl, &held.names))
+    }
+    fn arm_restart(&mut self) -> bool {
+        self.units.as_ref().is_some_and(handover::arm)
     }
     fn guard_alive(&mut self) -> bool {
         self.guard.as_mut().is_some_and(guard::alive)

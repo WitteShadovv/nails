@@ -50,10 +50,11 @@ class MarksTest(unittest.TestCase):
         gone = GOOD.replace("1 running 0 0", "1 degraded gone 0")
         self.assertEqual(expiry.marks(expiry.read_marks(gone), Row.EXPIRED), [])
 
-    def test_the_unit_lives_in_the_restarted_row_only(self) -> None:
+    def test_the_unit_lives_in_the_rows_that_boot_no_image(self) -> None:
         unmoved = GOOD.replace("kexec-flow: clock 1767225600 1767226801\n", "")
         lives = expiry.read_marks(unmoved.replace("1 running 0 0", "1 running 0 1"))
         self.assertEqual(expiry.marks(lives, Row.RESTARTED), [])
+        self.assertEqual(expiry.marks(lives, Row.POWERED_OFF), [])
         self.assertEqual(len(expiry.marks(lives, Row.WITHIN)), 1)
         gone = expiry.read_marks(unmoved)
         self.assertEqual(
@@ -104,7 +105,10 @@ class WatchTest(unittest.TestCase):
                 # The third kill, of the unit's program, comes right after.
                 third = [at for at, s in enumerate(steps) if s.startswith("kill ")]
                 self.assertEqual(third, [kill + 1] if row.boots else [])
-                self.assertEqual(steps[-1], "systemctl reboot")
+                off = row is Row.POWERED_OFF
+                self.assertEqual(
+                    steps[-1], f"systemctl {'poweroff' if off else 'reboot'}"
+                )
                 self.assertIn(f"sleep {expiry.AFTER_KILL}", steps)
                 self.assertGreater(expiry.AFTER_KILL, 30)
                 moves = [s for s in steps if "hwclock" in s or "date -u -s" in s]

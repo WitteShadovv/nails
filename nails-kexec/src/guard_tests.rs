@@ -644,6 +644,10 @@ impl Machine for Race<'_> {
         self.acts.push("held");
         true
     }
+    fn arm_restart(&mut self) -> bool {
+        self.acts.push("arm");
+        true
+    }
     fn ask_power_off(&mut self) -> Outcome {
         self.acts.push("reboot");
         Outcome::Done

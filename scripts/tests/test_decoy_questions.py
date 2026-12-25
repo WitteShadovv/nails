@@ -72,9 +72,10 @@ ASKED: dict[str, tuple[int, str]] = {
     "nails-kexec/src/entry.rs": (2, SESSION),
     "nails-kexec/src/guard.rs": (1, "systemd's own state, in memory"),
     "nails-kexec/src/handover.rs": (
-        4,
+        5,
         "the call that starts two units with no file, which has systemd read "
-        "systemd-poweroff.service as every power-off does; that unit's commands "
+        "systemd-poweroff.service as every power-off does; the process of the "
+        "first of them, which runs and is held; the power-off unit's commands "
         "and the jobs, in memory",
     ),
     "nails-kexec/src/manager.rs": (

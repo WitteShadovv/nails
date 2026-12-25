@@ -25,7 +25,9 @@
 //!    of way out (below);
 //! 6. the shells are killed again;
 //! 7. a look at the guard and the units again, right before
-//! 8. logind's power-off.
+//! 8. the first unit is told that the next power-off is the entry's
+//!    ([`crate::handover::arm`]), since it ends any other in a power-off;
+//! 9. logind's power-off.
 //!
 //! The network functions go in that power-off, by the first unit's stop,
 //! after everything that needs the network and every program that would read
@@ -84,6 +86,9 @@ pub trait Machine {
     fn hold_restart(&mut self) -> io::Result<()>;
     /// Whether systemd still holds them ([`crate::handover::alive`]).
     fn restart_held(&mut self) -> bool;
+    /// Tell the first unit that the next power-off is the entry's; whether it
+    /// got that ([`crate::handover::arm`]).
+    fn arm_restart(&mut self) -> bool;
     /// Whether the guard started still runs: it has not ended, and no signal
     /// stopped it ([`crate::guard::alive`]).
     fn guard_alive(&mut self) -> bool;
@@ -181,6 +186,9 @@ pub fn finish(m: &mut impl Machine) -> Ended {
     }
     if !m.restart_held() {
         return power_off(m, "systemd let the restart go before it");
+    }
+    if !m.arm_restart() {
+        return power_off(m, "the restart's unit was gone before it");
     }
     match m.ask_power_off() {
         Outcome::Done | Outcome::Unknown => Ended::Handed,

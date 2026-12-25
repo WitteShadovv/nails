@@ -1244,7 +1244,9 @@ does nothing.
 The first unit waits until the services, login prompts and sessions have ended. Then it
 has systemd-udevd stopped and lets the network cards go. So none of these reads a file or
 runs a rule because a card went away. The second unit turns the power-off into the
-restart.
+restart. That is only for the power-off that `activate` asks for, and `activate`
+announces it to the first unit right before. At any other shutdown with the kernel loaded
+the first unit powers the computer off at once.
 
 If one of the two units fails, the power-off stays an ordinary one. This is so when
 systemd-udevd does not stop or a card does not let go within twenty seconds, for example.
@@ -1309,18 +1311,17 @@ lid on GNOME, with a dock present.
 - One kill that takes `activate` and the guard together after the load, as a
   kill of their control group does (systemd-oomd, `systemctl kill`). The kernel
   stays loaded with the keys in memory. The first of the
-  [two units](#the-units-of-the-restart) still runs, so what comes next decides:
-  - At an ordinary restart that unit powers the computer off, as `activate` would.
-  - An ordinary power-off still ends in the restart into the loaded kernel.
-  - With the unit's program killed too, an ordinary restart boots the kernel and a
-    power-off stays one.
-
-  Within 15 minutes of its forming, by the hardware clock, the kernel starts the
-  volume's system. Later it ends in `nails-init`'s power-off (above).
-  `activate --cancel` or `emergency` powers off. A later `activate` refuses and
-  says so.
-- The guard killed after `activate`'s last look at it, and a restart that then
-  comes to nothing. The kernel stays loaded, as above.
+  [two units](#the-units-of-the-restart) still runs. At an ordinary restart or
+  power-off it powers the computer off, as `activate` would. With that unit's program
+  killed too, an ordinary restart boots the kernel. Within 15 minutes of its forming, by
+  the hardware clock, the kernel starts the volume's system. Later it ends in
+  `nails-init`'s power-off (above). `activate --cancel` or `emergency` powers off. A
+  later `activate` refuses and says so.
+- The guard killed after `activate`'s last look at it, and a power-off that then comes
+  to nothing. The kernel stays loaded, as above. Here `activate` has already told the
+  unit of its power-off, so an ordinary power-off later still ends in the restart into
+  the loaded kernel. The same holds when `activate` and the guard are killed in the
+  moment between that and the call to logind.
 - What the 15 minutes cannot see. An old kernel looks fresh when somebody sets the
   hardware clock back before the restart, with root on the running system or in the
   firmware's setup. So does one whose clock stands or runs slow after `activate` formed
@@ -1711,13 +1712,14 @@ refuse. These cells run on NixOS only.
   disk. After the decoy's shutdown notification to that drive, QEMU's trace must show no
   admin command and no controller disable.
 - The cell `kexec-flow-x1` kills `activate` and the guard together right after the final
-  load, through their control group. Then it restarts the decoy with `systemctl reboot`.
-  The first unit must power the decoy off, with nothing written that an ordinary
-  power-off does not write. In two more boots the cell kills that unit's program too, so
-  the restart boots the kernel they left. It does this once with the hardware clock
-  moved 20 minutes forward, where `nails-init` must power off with nothing written. It
-  does it once without, where the volume's system must start. The cell moves the clock
-  instead of waiting, so the 15 minutes it tests are the ones that ship.
+  load, through their control group. Then it restarts the decoy with `systemctl reboot`,
+  and in another boot powers it off with `systemctl poweroff`. The first unit must power
+  the decoy off both times, with nothing written that an ordinary power-off does not
+  write. In two more boots the cell kills that unit's program too, so the restart boots
+  the kernel they left. It does this once with the hardware clock moved 20 minutes
+  forward, where `nails-init` must power off with nothing written. It does it once
+  without, where the volume's system must start. The cell moves the clock instead of
+  waiting, so the 15 minutes it tests are the ones that ship.
 - Three stops of the fence lane give `nails-init` a reading an hour old, one an hour ahead
   and no driver of the clock. Each must power off with nothing written.
 - The distribution cell `kexec-clone-d13` (`ci/kexec_distro.py`, in the same

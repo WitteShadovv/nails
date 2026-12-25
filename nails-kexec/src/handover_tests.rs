@@ -131,13 +131,27 @@ fn only_a_power_off_with_a_kernel_loaded_lets_the_network_go() {
     assert!(!powers_off("12 poweroff.target stop waiting\n"));
     assert!(!powers_off(""));
     let unread = || Err(io::Error::other("unread"));
-    assert_eq!(stopped(Some(off), &Ok(true)), Stopped::LetGo);
-    assert_eq!(stopped(Some(off), &Ok(false)), Stopped::Fail, "a plain restart would follow");
-    assert_eq!(stopped(Some(off), &unread()), Stopped::Fail, "the power-off goes on");
-    for jobs in [Some(again), Some(""), None] {
-        assert_eq!(stopped(jobs, &Ok(true)), Stopped::PowerOff, "{jobs:?}: the keys would stay");
-        assert_eq!(stopped(jobs, &unread()), Stopped::PowerOff, "{jobs:?}");
-        assert_eq!(stopped(jobs, &Ok(false)), Stopped::Fail, "{jobs:?}: nothing is loaded");
+    assert_eq!(stopped(true, Some(off), &Ok(true)), Stopped::LetGo);
+    assert_eq!(stopped(true, Some(off), &Ok(false)), Stopped::Fail, "a plain restart would follow");
+    assert_eq!(stopped(true, Some(off), &unread()), Stopped::Fail, "the power-off goes on");
+    // Not armed, a power-off is somebody else's and gets no kexec either.
+    let cases = [Some(again), Some(""), None].map(|jobs| (true, jobs));
+    let unarmed = [Some(off), Some(again), Some(""), None].map(|jobs| (false, jobs));
+    for (armed, jobs) in cases.into_iter().chain(unarmed) {
+        let what = format!("armed {armed}, {jobs:?}");
+        assert_eq!(stopped(armed, jobs, &Ok(true)), Stopped::PowerOff, "{what}: the keys stay");
+        assert_eq!(stopped(armed, jobs, &unread()), Stopped::PowerOff, "{what}");
+        assert_eq!(stopped(armed, jobs, &Ok(false)), Stopped::Fail, "{what}: nothing is loaded");
+    }
+}
+
+#[test]
+fn systemd_names_the_first_units_program() {
+    let path = "/org/freedesktop/systemd1/unit/run_2d1a2b3c4d_2eservice";
+    assert_eq!(object("run-1a2b3c4d.service"), path);
+    assert_eq!(main_pid("u 1234\n"), Some(1234));
+    for said in ["u 0\n", "", "1234", "s \"1234\"", "u -1"] {
+        assert_eq!(main_pid(said), None, "{said:?}");
     }
 }
 
@@ -200,12 +214,22 @@ fn a_power_off_that_runs_a_command_is_an_error() {
         units.display()
     );
     let lists = tool("systemctl", &list);
+    let pid = std::process::id();
     let bus = |name: &str, answer: &str| {
-        tool(name, &format!("case $1 in get-property) {answer};; *) {note};; esac"))
+        let body = format!(
+            "case \"$*\" in get-property*MainPID) echo u {pid};; get-property*) {answer};; \
+             *) {note};; esac"
+        );
+        tool(name, &body)
     };
     let none = "a(sasbttttuii) 0\\n";
-    let names = start(&bus("none", &format!("printf '{}'", none.repeat(6))), Some(&lists));
-    assert!(names.expect("held").last.ends_with("-1.service"));
+    let held = start(&bus("none", &format!("printf '{}'", none.repeat(6))), Some(&lists));
+    let held = held.expect("held");
+    assert!(held.names.last.ends_with("-1.service"));
+    assert_eq!(held.program.pid(), pid);
+    let nobody = tool("nobody", &format!("case $1 in get-property) echo u 0;; *) {note};; esac"));
+    let error = start(&nobody, Some(&lists)).expect_err("no program").to_string();
+    assert!(error.contains("did not name its program"), "{error}");
     let one = format!("printf '{}a(sasbttttuii) 1 \"/x\" 1 \"/x\"\\n'", none.repeat(5));
     for (name, answer) in [("one", one), ("five", format!("printf '{}'", none.repeat(5)))] {
         let error = start(&bus(name, &answer), Some(&lists)).expect_err(name).to_string();
@@ -213,6 +237,20 @@ fn a_power_off_that_runs_a_command_is_an_error() {
     }
     let error = start(&bus("mute", "exit 1"), Some(&lists)).expect_err("no answer");
     assert!(error.to_string().contains("did not say what"), "{error}");
+}
+
+/// Being told ends a program that does not wait for it, which shows here that
+/// the signal arrived, and that nobody else got it.
+#[test]
+fn arming_signals_the_units_program_and_fails_once_it_has_ended() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut child = std::process::Command::new("sleep").arg("60").spawn().expect("a program");
+    let program = ProcessHandle::open(child.id()).expect("its handle");
+    let held = Held { names: Units::of(7), program };
+    assert!(arm(&held));
+    let ended = child.wait().expect("its end");
+    assert_eq!(ended.signal(), Some(signal_hook::consts::SIGUSR1));
+    assert!(!arm(&held), "nobody is there to be told");
 }
 
 #[test]

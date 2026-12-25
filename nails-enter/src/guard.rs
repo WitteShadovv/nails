@@ -68,12 +68,14 @@
 //!   shutdown cancelled or failed after logind took the call, or a call
 //!   whose outcome is unknown, then leaves it loaded. While the first unit
 //!   of nails-kexec's `handover` runs, a later restart powers off and a
-//!   later power-off boots it. Without that unit a later restart boots it. So
-//!   does one kill that takes the program and the guard together after the
-//!   load (a kill of their control group, as systemd-oomd or `systemctl
-//!   kill` sends): one act, not two faults. A
-//!   guard root stops while the program still runs is held only until the
-//!   program ends: the program's exit orphans the guard's process group, and
+//!   later power-off boots it. Without that unit a later restart boots it.
+//! - One kill that takes the program and the guard together after the load (a
+//!   kill of their control group, as systemd-oomd or `systemctl kill` sends):
+//!   one act, not two faults. The image stays loaded. That unit was not told of
+//!   the program's power-off yet, so it powers off at a later restart and at a
+//!   later power-off alike. Without it a later restart boots the image.
+//! - A stopped guard. One that root stops while the program still runs is held
+//!   only until the program ends: the program's exit orphans the guard's process group, and
 //!   the kernel sends a stopped orphaned group SIGHUP, which the guard
 //!   ignores, and SIGCONT. Each needs root or the OOM killer, and one of
 //!   those faults on top.

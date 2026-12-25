@@ -39,8 +39,8 @@ A run that must end in the decoy's own power-off from its decoy-down phase
 counters hold, and no canary token is on any drive. What the decoy wrote
 before that power-off is not judged: it is the decoy's own emergency end, a
 power-off with no unmount, and the preview claims nothing about it. The
-expiry cell's restarted row gives a control, an ordinary power-off of the
-same decoy, and is judged by rule 3 as well.
+expiry cell's rows that boot no image have a control, an ordinary power-off of
+the same decoy, and are judged by rule 3 as well.
 
 A run in which the decoy restarts as usual into an image an entry left
 loaded (the expiry cell's other rows, ``rebooted``) has the decoy's two phases

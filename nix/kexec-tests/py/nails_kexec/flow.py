@@ -50,15 +50,15 @@ refusal of the restart, which ``activate`` must power off for itself, before
 it writes a word (:func:`_refused_after_load`). One row of it alone enters a
 session: :func:`_session_times` compares the decoy's access times after it.
 
-The expiry cell (``expiry``, :func:`run_expiry`, :mod:`expiry`) runs three
+The expiry cell (``expiry``, :func:`run_expiry`, :mod:`expiry`) runs four
 boots in which ``activate`` and its guard are killed together right after
-the final load and the decoy restarts as usual. In the first the entry's
-first unit lives on and must power the decoy off. In the other two its
-program is killed as well, so the restart boots the image they left: once
-after the hardware clock moved past the image's bound, where nails-init must
-power off before it opens anything, and once within it, where the hidden
-system must arrive. An ordinary power-off of the same decoy is the control of
-the first.
+the final load. In the first two the entry's first unit lives on and must
+power the decoy off by itself, at an ordinary restart and at an ordinary
+power-off. In the other two its program is killed as well, so an ordinary
+restart boots the image they left: once after the hardware clock moved past
+the image's bound, where nails-init must power off before it opens anything,
+and once within it, where the hidden system must arrive. An ordinary
+power-off of the same decoy is the control of the first two.
 
 Every flow cell's entry also marks the guard's start and the reboot
 call in the kernel log, and fails when the time between them is not well
@@ -1699,7 +1699,7 @@ def _ordinary_off(
 ) -> set[str]:
     """What an ordinary power-off of the decoy writes, with the volume opened
     and closed by stock tools and no entry: the control of the expiry cell's
-    restarted row, which runs as long from the cut to its end."""
+    rows that boot no image, which run as long from the cut to its end."""
     boot = _boot(create_machine, inputs, work, "ordinary", log)
     machine = boot.machine
     _open(machine, layout, inputs.stack, inputs)
@@ -1730,7 +1730,7 @@ def _expiry_row(
     """One boot of the expiry cell (:mod:`expiry`): the volume opened and
     mounted with its settings file and a canary token, the watch started,
     the window cut to ``decoy-down``, ``activate`` started in a scope and
-    answered ``yes``. The restarted row must end in the first unit's
+    answered ``yes``. A row that boots no image must end in the first unit's
     power-off, with no hold and nothing written that the ``ordinary``
     power-off did not write. In the others the window turns strict at the
     hold. The expired row must end in nails-init's stop for a stale image and
@@ -1757,9 +1757,9 @@ def _expiry_row(
         machine.wait_for_console_text(expiry.ALIVE_LINE.pattern, timeout=HOLD_WAIT)
         if row.boots:
             _at_hold(boot, verdict.STRICT_PHASE)
-        if row is expiry.Row.RESTARTED:
+        else:
             boot.window.wait_for_power_off(boot.qmp, timeout=expiry.UNIT_OFF)
-        elif row is expiry.Row.EXPIRED:
+        if row is expiry.Row.EXPIRED:
             boot.window.wait_for_power_off(boot.qmp, timeout=expiry.POWER_OFF)
             stops = set(screen.read(boot.qmp, work, expiry.STOP))
             if stops != {expiry.STALE}:
@@ -1767,7 +1767,7 @@ def _expiry_row(
                     f"the {name} row: nails-init's stops are {sorted(stops)}, "
                     f"not stop {expiry.STALE}"
                 )
-        else:
+        if row is expiry.Row.WITHIN:
             tokens.append(f"kexec-canary-{secrets.token_hex(16)}")
             machine.connected = False
             machine.connect()
