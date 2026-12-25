@@ -158,6 +158,7 @@ const FOREIGN: &[(&str, &[&str])] = &[
         "cargo test, in the artifact registry's note",
         &["--ignored"],
     ),
+    ("cp", &["--remove-destination"]),
 ];
 
 /// Commands and options of the soft-reboot engine, which [`FOREIGN`] may
