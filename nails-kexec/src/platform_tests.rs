@@ -254,6 +254,89 @@ fn no_rules_directory_a_taken_unit_or_an_unread_alarm_refuses() {
     assert!(check_posture(fd.as_fd(), &alarm.path().join("wakealarm")).is_ok());
 }
 
+/// Every path at which nails-init stops refuses here with that path in the
+/// text, and nothing else does: both read one list.
+#[test]
+fn whatever_nails_init_stops_at_refuses_before_with_its_path() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    let paths = nails_tripwire::overrides();
+    for path in [
+        "etc/systemd/system.control/reboot.target",
+        "etc/systemd/system.control/poweroff.target.d",
+        "etc/systemd/system.control/nails-tripwire.service",
+        "etc/systemd/system.control/nails-endings.service.d",
+        "etc/systemd/system/service.d",
+        "usr/local/lib/systemd/system/service.d",
+        "usr/lib/systemd/system/nails-.service.d",
+    ] {
+        assert!(paths.iter().any(|p| p == path), "{path} is not on the list");
+    }
+    for path in &paths {
+        let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
+        std::fs::create_dir_all(volume.path().join(path)).unwrap();
+        let fd = File::open(volume.path()).unwrap();
+        let refused = check_posture(fd.as_fd(), none).unwrap_err();
+        assert_eq!(refused.id, "platform", "{path}");
+        assert!(refused.text.contains(&format!("has /{path},")), "{}", refused.text);
+        assert!(refused.text.ends_with("Delete it on the mounted volume"), "{}", refused.text);
+        assert!(nails_init::posture::refuse_overrides(volume.path()).is_err(), "{path}");
+    }
+}
+
+/// What distributions and their users keep in the unit directories passes: a
+/// vendor `service.d` (Fedora's), drop-ins of other units, the properties
+/// `systemctl set-property` keeps, enabled units and masks.
+#[test]
+fn an_ordinary_systems_units_pass_as_they_do_in_nails_init() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
+    for path in [
+        "usr/lib/systemd/system/service.d",
+        "usr/lib/systemd/system/user@.service.d",
+        "etc/systemd/system/getty@tty1.service.d",
+        "etc/systemd/system/multi-user.target.wants",
+        "etc/systemd/system.control/user-1000.slice.d",
+        "etc/systemd/system.attached",
+    ] {
+        std::fs::create_dir_all(volume.path().join(path)).unwrap();
+    }
+    std::os::unix::fs::symlink("usr/lib", volume.path().join("lib")).unwrap();
+    let mask = volume.path().join("etc/systemd/system/cron.service");
+    std::os::unix::fs::symlink("/dev/null", mask).unwrap();
+    let fd = File::open(volume.path()).unwrap();
+    assert!(check_posture(fd.as_fd(), none).is_ok());
+    assert!(nails_init::posture::refuse_overrides(volume.path()).is_ok());
+}
+
+/// On NixOS the units of the system that boots are in its profile: a
+/// `service.d` there refuses before the first entry, when the volume has no
+/// `/etc` yet, and not only at the second.
+#[test]
+fn a_service_drop_in_of_a_nixos_configuration_refuses_before_the_first_boot() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    let volume = nixos_volume(&["99-systemd.rules"]);
+    let units = volume.path().join("nix/store/def-system-units");
+    std::fs::create_dir_all(units.join("sshd.service.d")).unwrap();
+    let etc = volume.path().join("nix/store/abc-system/etc/systemd");
+    std::fs::create_dir_all(&etc).unwrap();
+    std::os::unix::fs::symlink("/nix/store/def-system-units", etc.join("system")).unwrap();
+    let fd = File::open(volume.path()).unwrap();
+    assert!(check_posture(fd.as_fd(), none).is_ok());
+    std::fs::create_dir(units.join("service.d")).unwrap();
+    let refused = check_posture(fd.as_fd(), none).unwrap_err();
+    let path = "/nix/var/nix/profiles/system/etc/systemd/system/service.d";
+    assert!(refused.text.contains(path), "{}", refused.text);
+    assert!(refused.text.contains("Take it out of the volume's configuration"), "{}", refused.text);
+    // The volume's own /etc leads to the same entry after a boot, and
+    // still does once the configuration is clean.
+    std::fs::create_dir_all(volume.path().join("etc/systemd/system/service.d")).unwrap();
+    assert_eq!(check_posture(fd.as_fd(), none).unwrap_err().text, refused.text);
+    std::fs::remove_dir(units.join("service.d")).unwrap();
+    let refused = check_posture(fd.as_fd(), none).unwrap_err();
+    assert!(refused.text.contains("has /etc/systemd/system/service.d,"), "{}", refused.text);
+    assert!(refused.text.ends_with("Delete it on the mounted volume"), "{}", refused.text);
+}
+
 /// A NixOS volume as init installs it: no /etc, the system profile an
 /// absolute link into the store, holding `rules` in its udev directory.
 fn nixos_volume(rules: &[&str]) -> tempfile::TempDir {
