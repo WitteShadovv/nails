@@ -217,7 +217,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 
 | Cell | Kernel | What it shows |
 |---|---|---|
-| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
+| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec. Its decoy runs the kernel of NixOS's stable release (`stable-nixpkgs.nix`), which does not let efi_pstore be switched off, and a crash of that kernel after the entry's mute writes nothing into the firmware's variable store |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-n1 | LTS | as F1 with an empty NVMe drive beside the flow disk: from the decoy's shutdown notification to that drive on, QEMU's trace of it shows no admin command and no controller disable (the control's own kernel starts it again, so the trace is live) |
 | kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, logind's refusal of the restart after the load ends in `activate`'s own power-off with no word written before it, a load limit refuses the entry, a kernel left loaded refuses it until `activate --cancel` powers off, a kernel tainted by a warning (W) goes on to the question with a note and one tainted by an oops (D) refuses, and a crash of the decoy kernel after the entry's mute writes nothing into the firmware's variable store |
@@ -335,15 +335,20 @@ and NAILS claims nothing about it.
   `kexec-init-n1` compares the times around a second `init` in the phase it
   does not judge, and `kexec-clone-d13` (ext4)
   and `kexec-clone-f44` (btrfs) around `init --clone` and after their session.
-- **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
+- **A crash after the mute** (also in `kexec-flow-f1`, marked `crash`). Two
+  boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and
   fails unless it registers (switched on where it loads off). The control then crashes the decoy kernel with
   SysRq-C, and its variable store must take a write in `decoy-down`: the
-  crash dump and the store are live. The other boot first runs `activate`
-  answered `no`, whose mute must leave pstore's `kmsg_bytes` at 0, and the
-  same crash must then write no byte into the variable store
-  (`verdict.judge_crash`). Both hold the unmap and canary rules.
+  crash dump and the store are live. The other boot first runs `check`,
+  which must be ready and change nothing, and then `activate` answered `no`,
+  whose mute must leave pstore's `kmsg_bytes` at 0. The same crash must then
+  write no byte into the variable store (`verdict.judge_crash`). Both hold
+  the unmap and canary rules. `pstore_switch` in `cells.json` names the
+  `pstore_disable` the decoy's kernel has: writable, where the mute sets it to
+  Y, or read-only, where the size of 0 does the work alone. The row fails on a
+  kernel of the other kind.
 
 The expiry cell (`kexec-flow-x1`, marked `expiry` in `cells.json`,
 `py/nails_kexec/expiry.py`) has no login and no cold boot either. Its first

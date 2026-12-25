@@ -55,9 +55,38 @@ let
     lts-update = hiddenSystem "lts" "none" { update = true; };
   };
   flowDecoy = import ./flow-decoy.nix { inherit pkgs nixpkgs layout; };
-  disks = import ./disks.nix {
-    inherit pkgs layout hidden;
-    flow = flowDecoy;
+  disksOf =
+    flow:
+    import ./disks.nix {
+      inherit
+        pkgs
+        layout
+        hidden
+        flow
+        ;
+    };
+  disks = disksOf flowDecoy;
+  # The decoys of the flow cells by the name a flow's `decoy` gives, each
+  # with its disks: the LTS kernel, or the one of NixOS's stable release.
+  decoys = {
+    lts = {
+      inherit disks;
+      decoy = flowDecoy;
+    };
+    stable = rec {
+      disks = disksOf decoy;
+      decoy = import ./flow-decoy.nix {
+        inherit pkgs nixpkgs layout;
+        inherit
+          (import (import ./stable-nixpkgs.nix) {
+            inherit (pkgs.stdenv.hostPlatform) system;
+            config = { };
+            overlays = [ ];
+          })
+          linuxPackages
+          ;
+      };
+    };
   };
   cells = import ./lane.nix {
     inherit
@@ -83,10 +112,9 @@ let
         inherit
           pkgs
           lane
-          disks
+          decoys
           python
           ;
-        decoy = flowDecoy;
       }
       # The init cells: the real `init`, then a session of what it installed.
       // lib.optionalAttrs (release != null) (

@@ -38,7 +38,7 @@ class DocumentedStatusTest(unittest.TestCase):
 
 class InputsTest(unittest.TestCase):
     def test_every_flag_lands_in_its_own_field(self) -> None:
-        flags = ("traffic", "session", "off", "nvme", "expiry")
+        flags = ("traffic", "session", "off", "nvme", "expiry", "crash")
         text = {
             "cell": "c",
             "qemu": "q",
@@ -50,6 +50,7 @@ class InputsTest(unittest.TestCase):
             "stack": "s",
             "tools": {"debugfs": "/bin/debugfs"},
             "ssh_key": "k",
+            "pstore_switch": "read-only",
         }
         for on in flags:
             raw = dict(text, **{flag: flag == on for flag in flags})
@@ -85,6 +86,55 @@ class InputsTest(unittest.TestCase):
             (inputs.session, inputs.off, inputs.nvme, inputs.expiry, inputs.ssh_key),
             (False, False, False, False, ""),
         )
+        self.assertEqual((inputs.crash, inputs.pstore_switch), (False, ""))
+
+
+class CrashStoresTest(unittest.TestCase):
+    """What the crash rows require of efi_pstore's switch and of the mute."""
+
+    ON = ("10240", "efi_pstore", "N")
+
+    def test_a_cell_is_red_on_the_other_kind_of_switch(self) -> None:
+        for mode, kind in (("644", "writable"), ("444", "read-only")):
+            self.assertEqual(flow.judge_switch(mode, kind), [])
+        self.assertIn("read-only", flow.judge_switch("444", "writable")[0])
+        self.assertIn("writable", flow.judge_switch("644", "read-only")[0])
+        self.assertTrue(flow.judge_switch("644", ""))
+
+    def test_every_cell_with_crash_rows_names_its_switch(self) -> None:
+        lane = Path(__file__).parents[2] / "cells.json"
+        flows = json.loads(lane.read_text(encoding="utf-8"))["flows"]
+        crash = {n: f for n, f in flows.items() if f.get("crash") or f.get("off")}
+        self.assertTrue(crash)
+        for name, raw in crash.items():
+            self.assertIn(raw.get("pstore_switch"), ("writable", "read-only"), name)
+
+    def test_the_mute_of_each_kind_of_switch(self) -> None:
+        on = list(self.ON)
+        fixed, off = ["0", "efi_pstore", "N"], ["0", "(null)", "Y"]
+        self.assertEqual(flow.judge_mute("read-only", on, on, fixed), [])
+        self.assertEqual(flow.judge_mute("writable", on, on, off), [])
+        for switch, after in (
+            ("read-only", on),
+            ("read-only", off),
+            ("read-only", []),
+            ("writable", on),
+            ("writable", fixed),
+            ("writable", ["10240", "(null)", "Y"]),
+            ("writable", []),
+        ):
+            with self.subTest(switch=switch, after=after):
+                found = flow.judge_mute(switch, on, on, after)
+                self.assertEqual(len(found), 1)
+                self.assertIn("mute left", found[0])
+
+    def test_check_must_change_nothing_and_the_store_must_be_on_before(self) -> None:
+        on, muted = list(self.ON), ["0", "efi_pstore", "N"]
+        found = flow.judge_mute("read-only", on, muted, muted)
+        self.assertIn("check changed", found[0])
+        for before in (muted, ["10240", "(null)", "N"], ["10240", "efi_pstore", "Y"]):
+            found = flow.judge_mute("read-only", before, before, muted)
+            self.assertIn("was not on", found[0])
 
 
 class HiddenNvmeTest(unittest.TestCase):

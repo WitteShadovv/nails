@@ -548,10 +548,23 @@
     }
   },
   "flows": {
-    "kexec-flow-f1": { "stack": "luks2", "kernel": "lts", "traffic": false },
+    "kexec-flow-f1": {
+      "stack": "luks2",
+      "kernel": "lts",
+      "traffic": false,
+      "decoy": "stable",
+      "crash": true,
+      "pstore_switch": "read-only"
+    },
     "kexec-flow-h1": { "stack": "luks2", "kernel": "lts", "traffic": true },
     "kexec-flow-n1": { "stack": "luks2", "kernel": "lts", "traffic": false, "nvme": true },
-    "kexec-flow-p1": { "stack": "luks2", "kernel": "lts", "traffic": false, "off": true },
+    "kexec-flow-p1": {
+      "stack": "luks2",
+      "kernel": "lts",
+      "traffic": false,
+      "off": true,
+      "pstore_switch": "writable"
+    },
     "kexec-flow-x1": {
       "stack": "luks2",
       "kernel": "lts",

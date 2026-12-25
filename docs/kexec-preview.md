@@ -600,7 +600,8 @@ not make because an earlier one refused counts against it.
 
 It changes nothing `activate` would change:
 
-- It reads the crash stores and judges them as the mute would leave them.
+- It reads the crash stores and judges them as the mute would leave them. It opens
+  what the mute would set and writes nothing.
 - It names a running abrt without stopping it.
 - It names a crypt layer whose key is in the kernel keyring without refreshing it.
   The stack, disk and kernel checks are then not made.
@@ -1702,7 +1703,10 @@ refuse. These cells run on NixOS only.
   Two more of its boots crash the decoy kernel with SysRq-C while efi_pstore is
   registered. Without the entry's mute the crash writes into the firmware's variable
   store, which shows the row is live. After a declined entry's mute it must write nothing
-  there.
+  there. `kexec-flow-f1` makes the same two boots on a newer kernel. Linux 6.12.123,
+  6.18.69 and 7.3.10 took away the switch that turns efi_pstore off in a running system.
+  There the mute only sets pstore's dump size to 0. `check` runs first and must leave both
+  settings as they were.
 - The cell `kexec-flow-n1` runs the entry with an NVMe drive beside the virtio hidden
   disk. After the decoy's shutdown notification to that drive, QEMU's trace must show no
   admin command and no controller disable.

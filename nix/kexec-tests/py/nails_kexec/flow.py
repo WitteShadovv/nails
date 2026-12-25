@@ -114,6 +114,7 @@ PASSPHRASE = "kexec-harness-test"
 MNT = "/mnt/volume"
 #: The volume's own program, as the entry runs it.
 ACTIVATE = f"{MNT}/usr/local/sbin/nails activate"
+CHECK = f"{MNT}/usr/local/sbin/nails check"
 #: Where the kernel lists the IOMMU's units.
 IOMMU = "/sys/class/iommu"
 #: The volume's settings file the harness writes, as a shell word.
@@ -219,6 +220,12 @@ ON_SERIAL = re.compile(r"Linux version|nails-init")
 PANIC_LINE = "Kernel panic - not syncing"
 #: efi_pstore's switch, where its kernel has one.
 EFI_PSTORE_DISABLE = "/sys/module/efi_pstore/parameters/pstore_disable"
+#: pstore's dump size and backend and that switch, a line each.
+PSTORE_FACTS = (
+    "for f in kmsg_bytes backend; do "
+    'echo "$(cat /sys/module/pstore/parameters/$f)"; done; '
+    f"cat {EFI_PSTORE_DISABLE}"
+)
 PANIC_WAIT = 120
 PANIC_SETTLE = 20
 #: Seconds from the answer to ``activate``'s own power-off at most. The
@@ -250,6 +257,11 @@ class Inputs:
     off: bool = False
     nvme: bool = False
     expiry: bool = False
+    #: Whether the cell ends with the two crash rows of :func:`_crash_rows`.
+    crash: bool = False
+    #: What a cell with crash rows expects of its kernel's efi_pstore switch:
+    #: ``writable`` or ``read-only``.
+    pstore_switch: str = ""
     #: A decoy disk image with an md member and an LVM volume, or "".
     raid: str = ""
     #: The bus of a hidden disk of its own (a key of :data:`HIDDEN_BUSES`),
@@ -291,6 +303,8 @@ class Inputs:
             off=bool(raw.get("off", False)),
             nvme=bool(raw.get("nvme", False)),
             expiry=bool(raw.get("expiry", False)),
+            crash=bool(raw.get("crash", False)),
+            pstore_switch=str(raw.get("pstore_switch", "")),
             raid=str(raw.get("raid", "")),
             hidden_bus=str(raw.get("hidden_bus", "")),
             hidden_disk=str(raw.get("hidden_disk", "")),
@@ -1337,6 +1351,8 @@ def _run(
         if shutdown is not None and ran.shutdown is not None:
             failures += session.judge(ran.shutdown, shutdown)
     failures += _cold_boot(create_machine, inputs, boot, work)
+    if inputs.crash:
+        failures += _crash_rows(create_machine, inputs, layout, work, log)
     canaries = _scan(inputs, boot, (token,), work)
     drive, hidden_layout = inputs.hidden()
     expect = verdict.Expect(drive, layout.data_area(hidden_layout, inputs.stack))
@@ -1376,8 +1392,7 @@ def run_off(
     for name, row in rows:
         failures += _off_row(create_machine, inputs, layout, work, log, name, row)
     failures += _session_times(create_machine, inputs, layout, work, log)
-    for name, muted in (("crash-control", False), ("crash-muted", True)):
-        failures += _crash_row(create_machine, inputs, layout, work, log, name, muted)
+    failures += _crash_rows(create_machine, inputs, layout, work, log)
     for failure in failures:
         log(f"kexec flow: {failure}")
     log(f"kexec flow: {inputs.cell}: {'fail' if failures else 'pass'}")
@@ -1930,6 +1945,72 @@ def _left_loaded(machine: Any, boot: Boot) -> list[str]:
     return failures
 
 
+def _crash_rows(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+) -> list[str]:
+    """The failures of the crash without the mute and of the one with it."""
+    failures: list[str] = []
+    for name, muted in (("crash-control", False), ("crash-muted", True)):
+        failures += _crash_row(create_machine, inputs, layout, work, log, name, muted)
+    return failures
+
+
+def judge_switch(mode: str, expected: str) -> list[str]:
+    """The failure when efi_pstore's switch, of the octal ``mode``, is not of
+    the kind the cell stands for."""
+    found = "writable" if int(mode, 8) & 0o222 else "read-only"
+    if found == expected:
+        return []
+    return [
+        f"the decoy's kernel has a {found} pstore_disable (mode {mode}), and "
+        f"this cell stands for a {expected or 'named'} one: see pstore_switch "
+        "in cells.json"
+    ]
+
+
+def judge_mute(
+    switch: str, before: list[str], checked: list[str], after: list[str]
+) -> list[str]:
+    """The failures of what ``check`` and then a declined entry left of
+    :data:`PSTORE_FACTS` on a kernel whose switch is ``switch``. ``check``
+    changes nothing. The mute sets the size to 0, and the switch where that
+    can be set. Elsewhere the backend stays registered, so the size alone
+    keeps the crash out of the firmware."""
+    failures = []
+    if before[1:] != ["efi_pstore", "N"] or before[0] == "0":
+        failures.append(f"efi_pstore was not on before the mute: {before}")
+    if checked != before:
+        failures.append(f"check changed the crash stores: {before} to {checked}")
+    if switch == "read-only":
+        good = after == ["0", "efi_pstore", "N"]
+    else:
+        good = after[:1] == ["0"] and after[2:] == ["Y"]
+    if not good:
+        failures.append(f"the entry's mute left the crash stores at {after}")
+    return failures
+
+
+def _muted_by_the_entry(machine: Any, switch: str) -> list[str]:
+    """Run ``check`` and then the entry answered no, and judge what each left
+    of the crash stores."""
+    before = machine.succeed(PSTORE_FACTS).splitlines()
+    _, out = machine.execute(f"{_scoped(CHECK)} 2>&1")
+    checked = machine.succeed(PSTORE_FACTS).splitlines()
+    failures = _declined(machine)
+    after = machine.succeed(PSTORE_FACTS).splitlines()
+    machine.log(
+        f"{bitmaps.MARK}: flow: the crash stores before {before}, after check "
+        f"{checked}, after the declined entry {after}"
+    )
+    if "Ready: every check passed" not in out:
+        failures.append(f"check was not ready: {out.strip()[-600:]}")
+    return failures + judge_mute(switch, before, checked, after)
+
+
 def _crash_row(
     create_machine: Callable[..., Any],
     inputs: Inputs,
@@ -1942,9 +2023,9 @@ def _crash_row(
     """One boot that crashes the decoy kernel with SysRq-C, with the volume
     open and a canary token in it and efi_pstore, the firmware's crash
     store, registered. When ``muted``, a declined entry first mutes pstore
-    (:func:`_declined`): the crash must then write no byte into the variable
-    store. The control crashes without the mute and must write there, so the
-    store and the crash dump are live. The boot pauses at the panic's
+    (:func:`_muted_by_the_entry`): the crash must then write no byte into the
+    variable store. The control crashes without the mute and must write
+    there, so the store and the crash dump are live. The boot pauses at the panic's
     restart; :func:`verdict.judge_crash` judges it."""
     token = f"kexec-canary-{secrets.token_hex(16)}"
     boot = _boot(create_machine, inputs, work, name, log, crash=True)
@@ -1970,8 +2051,15 @@ def _crash_row(
             raise FlowError(
                 f"efi_pstore did not register: the crash has no store: {seen[-600:]}"
             )
+        mode = machine.succeed(f"stat -c %a {EFI_PSTORE_DISABLE}").strip()
+        machine.log(
+            f"{bitmaps.MARK}: flow: {machine.succeed('uname -r').strip()} has "
+            f"pstore_disable at mode {mode}"
+        )
+        found = judge_switch(mode, inputs.pstore_switch)
         if muted:
-            failures += [f"the {name} row: {f}" for f in _declined(machine)]
+            found += _muted_by_the_entry(machine, inputs.pstore_switch)
+        failures += [f"the {name} row: {f}" for f in found]
         machine.succeed("sync")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         machine.execute(

@@ -7,12 +7,14 @@
 # marked `off` instead boots the decoy once per row, each ending in the decoy's
 # own power-off, and a cell marked `expiry` once per row, each restarting the
 # decoy as usual with an image loaded that the entry left, after a boot that
-# powers off as usual.
+# powers off as usual. A cell marked `crash` crashes the decoy twice more at
+# its end, as an `off` cell does. Both name in `pstore_switch` whether their
+# decoy's kernel lets efi_pstore be switched off. `decoy` names the decoy
+# (default.nix's `decoys`), the LTS one without it.
 {
   pkgs,
   lane,
-  disks,
-  decoy,
+  decoys,
   python,
 }:
 let
@@ -20,6 +22,7 @@ let
   test =
     name: flow:
     let
+      inherit (decoys.${flow.decoy or "lts"}) disks decoy;
       disk = disks.disk {
         name = "flow";
         inherit (flow) stack kernel;
@@ -37,6 +40,8 @@ let
           session = flow.session or false;
           off = flow.off or false;
           expiry = flow.expiry or false;
+          crash = flow.crash or false;
+          pstore_switch = flow.pstore_switch or "";
           nvme = flow.nvme or false;
           raid = if flow.raid or false then "${disks.raid}/raid.qcow2" else "";
           hidden_bus = flow.hidden_bus or "";
