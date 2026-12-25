@@ -614,7 +614,7 @@ mod crypt_open_tests;
 mod deep_scan;
 #[cfg(test)]
 mod deep_scan_tests;
-pub(super) use deep_scan::login_account;
+pub(super) use deep_scan::{login_account, unescaped};
 mod journal_scan;
 use journal_scan::Searched;
 #[cfg(test)]

@@ -8,7 +8,7 @@ use crate::filesystem::real::{OpenKind, open_noatime, read_dir_noatime, read_sta
 use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
-use crate::verify::verifier::{DESKTOP_RECENT_FILES, HISTORY_FILES, login_account};
+use crate::verify::verifier::{DESKTOP_RECENT_FILES, HISTORY_FILES, login_account, unescaped};
 use nails_base::crypttab::parse_crypttab;
 use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
@@ -634,7 +634,7 @@ pub(super) fn history(
             };
             let traces: Vec<String> = if name.ends_with(".xbel") {
                 text.lines()
-                    .filter(|line| line.contains("href=") && names_container(line))
+                    .filter(|line| line.contains("href=") && names_container(&unescaped(line)))
                     .map(|line| {
                         let href = line.split("href=\"").nth(1);
                         let href = href.and_then(|rest| rest.split('"').next());
