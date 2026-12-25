@@ -85,8 +85,11 @@ BUS_POLL_SECONDS = 3
 #: many seconds that program tries.
 ATTACH_STARTS = 5
 ATTACH_SECONDS = 60
-#: How long after the login GNOME may take to open its overview.
-OVERVIEW_SECONDS = 60
+#: How long GNOME Shell may take to finish its start and to leave the overview.
+OVERVIEW_SECONDS = 120
+#: What the journal calls GNOME Shell's word that its start is done
+#: (GNOMESHELL_STARTED_MESSAGE_ID, js/ui/main.js).
+SHELL_STARTED = "f3ea493c22934e26811cd62abe8e203a"  # pragma: allowlist secret
 #: How long after the login the desktop may take to start its portal.
 PORTAL_SECONDS = 180
 #: The group the launcher runs the window in (WINDOW_GID, nails-cli).
@@ -548,22 +551,24 @@ class Trace:
     def _leave_overview(self) -> None:
         """Leave the overview GNOME opens once the login is done. A window in
         it is drawn small, and the first click only leaves it. The shell is
-        asked, since it loses a key that comes before it reads the keyboard."""
+        asked, since it loses a key that comes before it reads the keyboard.
+        It must have started by its own word first: an overview that closes
+        during the start's animation keeps the start from ever finishing, and
+        until then an unseen pane before every window takes each click."""
         if self.focus != "gnome":
             return
         ask = f"{self.as_user} busctl --user"
         what = "org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive"
-        shown = f"{ask} get-property {what}"
-        self.machine.succeed(
+        self.machine.wait_until_succeeds(
             self.quiet(
-                f"for i in $(seq {OVERVIEW_SECONDS}); do "
-                f"{shown} | grep -q true && break; sleep 1; done; true"
-            )
+                f"journalctl -b -q -o cat MESSAGE_ID={SHELL_STARTED} | grep -q ."
+            ),
+            timeout=OVERVIEW_SECONDS,
         )
         self.machine.wait_until_succeeds(
             self.quiet(
                 f"{ask} set-property {what} b false && sleep 1 && "
-                f"{shown} | grep -q false"
+                f"{ask} get-property {what} | grep -q false"
             ),
             timeout=OVERVIEW_SECONDS,
         )

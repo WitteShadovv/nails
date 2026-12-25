@@ -698,8 +698,14 @@ class TraceTest(unittest.TestCase):
             self.machine.commands.clear()
             self.trace.focus = focus
             self.trace.login()
-            leaves = [c for c in self.machine.commands if "OverviewActive b false" in c]
-            self.assertEqual(len(leaves), asked, focus)
+            asks = [
+                "started" if self.module.SHELL_STARTED in c else "leaves"
+                for c in self.machine.commands
+                if self.module.SHELL_STARTED in c or "OverviewActive b false" in c
+            ]
+            # Closed before the shell has started, the overview keeps it from
+            # ever finishing that, and no click reaches a window.
+            self.assertEqual(asks, ["started", "leaves"] * asked, focus)
             problems = [p for c in self.machine.commands for p in shell_problems(c)]
             self.assertEqual(problems, [], focus)
 
