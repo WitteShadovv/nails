@@ -22,6 +22,8 @@ of this changelog for that version becomes the release notes word for word, and
   Before, it stopped at once (stop 21) and a volume on USB could come too late.
 - A session no longer powers off at its start when a disk shows up a moment after the others. The
   fence denies such a disk like every other one.
+- `check`, `activate` and the session work on an NVMe drive that Linux runs with its own multipath,
+  and beside one. A drive with more than one controller is still refused.
 
 ## [0.4.0-rc.1]
 

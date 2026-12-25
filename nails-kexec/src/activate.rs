@@ -668,7 +668,7 @@ pub(crate) fn resolve(
         ));
     }
     crate::stub::first(&index)?;
-    let dir = sys.dir(disk).map_err(unreadable("the disk's devices"))?;
+    let dir = drive::hardware_dir(sys, disk).map_err(unreadable("the disk's devices"))?;
     let chain = modules::disk_chain(Path::new("/sys/devices"), &dir)
         .map_err(unreadable("the disk's drivers"))?;
     index.disk_drivers(&chain)?;
@@ -947,7 +947,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let (mut nobind, accepts) = to_accept(&sys, (stack.disk, stack.range.partition), &root)?;
     accepts.refuse(&volume.root, say)?;
     attached::check(&sys, stack.disk)?;
-    iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
+    let hardware = drive::hardware_dir(&sys, stack.disk);
+    iommu::check(&sys.root, &hardware.map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;
     nobind.extend(nvidia(&sys.root)?);
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;

@@ -106,13 +106,19 @@ impl Sysfs {
         self.dir(dev)?.join("device").try_exists()
     }
 
-    /// Every block device: its number and kernel name, by number.
+    /// Every block device: its number and kernel name, by number. One the
+    /// kernel hides (its `hidden` reads 1: the path of an NVMe drive behind
+    /// its multipath disk) has no number, so nothing can open it, and is
+    /// left out. Any other device without a number is an error.
     pub fn devices(&self) -> io::Result<Vec<(DevNum, String)>> {
         let mut found = Vec::new();
         for entry in std::fs::read_dir(self.root.join("class/block"))? {
             let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            found.push((Self::dev_in(&entry.path())?, name));
+            let hidden = std::fs::read_to_string(entry.path().join("hidden"));
+            match (Self::dev_in(&entry.path()), hidden.as_deref().map(str::trim)) {
+                (Err(e), Ok("1")) if e.kind() == io::ErrorKind::NotFound => {}
+                (dev, _) => found.push((dev?, entry.file_name().to_string_lossy().into_owned())),
+            }
         }
         found.sort();
         Ok(found)

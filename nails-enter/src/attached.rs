@@ -30,6 +30,7 @@
 //! and on an integrated controller.
 
 use crate::Refusal;
+use crate::drive::controller_dir;
 use crate::iommu::is_pci_address;
 use nails_fence::sysfs::{DevNum, Sysfs};
 use rustix::fs::{Mode, OFlags};
@@ -49,17 +50,14 @@ fn read_opt(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// The directories from the disk's device up to the sysfs root.
+/// The directories from the disk's device up to the sysfs root, then those
+/// from its NVMe controller up: a multipath disk hangs below no hardware.
 fn path_of(sys: &Sysfs, disk: DevNum) -> io::Result<Vec<PathBuf>> {
     let top = std::fs::canonicalize(&sys.root)?;
     let mut dirs = Vec::new();
-    let mut at = Some(sys.dir(disk)?);
-    while let Some(dir) = at {
-        if dir == top || !dir.starts_with(&top) {
-            break;
-        }
-        at = dir.parent().map(Path::to_path_buf);
-        dirs.push(dir);
+    for from in [Some(sys.dir(disk)?), controller_dir(sys, disk)?].into_iter().flatten() {
+        let below = from.ancestors().take_while(|dir| *dir != top && dir.starts_with(&top));
+        dirs.extend(below.map(Path::to_path_buf));
     }
     Ok(dirs)
 }
