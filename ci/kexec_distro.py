@@ -702,6 +702,17 @@ if command -v getenforce > /dev/null; then
   while read -r line; do out avc-line="$line"; done < /run/cell-avc
   out keys-relabel=$(restorecon -nRv /run/keys 2>&1 | wc -l)
   out clock-relabel=$(restorecon -nv /etc/localtime /etc/adjtime 2>&1 | wc -l)
+  # A policy update rebuilds the rules from the modules in /var/lib/selinux.
+  # Last, so that nothing it is denied counts as the copy's own boot.
+  # With no module there, semodule ends with 0 all the same.
+  out policy-modules=$(semodule -l | wc -l)
+  size() { cat /etc/selinux/targeted/policy/policy.* | wc -c; }
+  old=$(size)
+  policy=failed
+  if semodule -nB > /run/cell-policy 2>&1; then policy=rebuilt; fi
+  out policy=$policy
+  out policy-bytes=$old,$(size)
+  tail -n 3 /run/cell-policy | while read -r line; do out policy-line="$line"; done
 fi
 out end
 sync
@@ -1879,23 +1890,35 @@ def denial(line: str) -> tuple[str, str, str, str, str] | None:
     )
 
 
+#: Fewer modules than this are not Fedora's policy, which has some 400.
+POLICY_MODULES = 100
+
+
 def selinux_wrong(
     found: dict[str, list[str]],
     known: frozenset[tuple[str, str, str, str, str]] = KNOWN_DENIALS,
 ) -> list[str]:
     """What a Fedora cell's probe fails on beyond :func:`verdict`'s own:
     SELinux enforcing, no denial in the copy's boot but ``known`` (its decoy
-    boots with none), a readable journal, no lost audit line and
-    ``/run/keys`` labelled as the policy says."""
+    boots with none), a readable journal, no lost audit line,
+    ``/run/keys`` labelled as the policy says and a policy that can be
+    rebuilt from its modules, as an update does."""
     wrong = [
         f"{key}={found.get(key)} (want {value})"
         for key, value in {
             "selinux": "Enforcing",
             "keys-relabel": "0",
             "clock-relabel": "0",
+            "policy": "rebuilt",
         }.items()
         if found.get(key) != [value]
     ]
+    modules = found.get("policy-modules")
+    if not (modules and modules[0].isdigit() and int(modules[0]) >= POLICY_MODULES):
+        wrong.append(f"policy-modules={modules} (want {POLICY_MODULES} or more)")
+    sizes = [int(n) for n in found.get("policy-bytes", [""])[0].split(",") if n]
+    if len(sizes) != 2 or sizes[1] * 10 < sizes[0] * 9:
+        wrong.append(f"the rebuilt policy is not the old one's size: {sizes}")
     lines = found.get("avc-line", [])
     if found.get("avc") != [str(len(lines))]:
         wrong.append(f"avc={found.get('avc')} for {len(lines)} lines")
