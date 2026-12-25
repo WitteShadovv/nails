@@ -131,6 +131,7 @@ let
         engine="${engine}",
         config="/mnt/data/config/nails.toml",
         neutral="${parts.neutral}",
+        opens="${parts.writes}/bin/writes opens",
         focus="${desktop.focus}",
         background=${builtins.toJSON desktop.background},
         shot="window-on-${name}",

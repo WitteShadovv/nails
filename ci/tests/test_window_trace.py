@@ -377,6 +377,7 @@ class TraceTest(unittest.TestCase):
                     self.trace,
                     "phase",
                     lambda label, _, reads=reads: {
+                        "ref": 0,
                         "reads": reads[label],
                         "read_at": dict.fromkeys(reads[label], 1.0),
                         "changes": [],
@@ -692,6 +693,36 @@ class TraceTest(unittest.TestCase):
         stops = [c for c in self.machine.commands if "stop packagekit" in c]
         self.assertEqual(len(stops), 2)
         self.assertEqual([*runs, *busy], [])
+
+    def test_a_read_names_who_opened_the_file(self) -> None:
+        opens = (
+            "1700000003.250000 kded6(41): O /etc/machine-id\n"
+            "1700000004.000000 bash(42): O /etc/machine-id.bak/etc/machine-id2\n"
+            "1700000005.500000 konsole(43): O /usr/share/x y\n"
+        )
+
+        def succeed(command: str, timeout: int | None = None) -> str:
+            self.assertEqual(shell_problems(command), [])
+            if "readlink -f" in command:
+                return "/etc/machine-id\n/usr/share/x y\n"
+            self.assertIn("/window-opens.txt", command)
+            return opens
+
+        self.trace.as_user = "as-user"
+        with mock.patch.object(self.machine, "succeed", succeed):
+            said = self.trace._openers(
+                "window",
+                1_700_000_003 * 10**9,
+                ["/var/lib/dbus/machine-id", "/usr/share/x y"],
+            )
+            self.assertEqual(self.trace._openers("window", 0, []), [])
+        self.assertEqual(
+            said,
+            [
+                "0.2 s kded6(41): O /etc/machine-id",
+                "2.5 s konsole(43): O /usr/share/x y",
+            ],
+        )
 
     def test_the_login_leaves_the_overview_gnome_opens(self) -> None:
         for focus, asked in (("gnome", 1), ("kde", 0)):

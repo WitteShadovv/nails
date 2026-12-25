@@ -408,6 +408,8 @@ class Trace:
     dbus_monitor: str = "dbus-monitor"
     #: What records who wrote what, up to the file it writes to.
     fatrace: str = "fatrace -t -t -f '+WD<>' -o"
+    #: What records who opened what, up to the file it writes to.
+    opens: str = "writes opens"
     user: str = "testuser"
     work: str = "/run/window-trace"
     #: The report's file: a cell with two traces names one of them itself.
@@ -766,6 +768,7 @@ class Trace:
             "session_bus": f"{self.work}/{label}-session-bus.txt",
             "system_bus": f"{self.work}/{label}-system-bus.txt",
             "fatrace": f"{self.work}/{label}-fatrace.txt",
+            "opens": f"{self.work}/{label}-opens.txt",
         }
         m = self.machine
         m.succeed(
@@ -780,17 +783,47 @@ class Trace:
                 f" 2> {files['system_bus']}.err < /dev/null &"
             )
         )
-        m.succeed(
-            self.quiet(
-                f"setsid {self.fatrace} {files['fatrace']}"
-                f" < /dev/null > {files['fatrace']}.err 2>&1 &"
+        for name, watcher in (("fatrace", self.fatrace), ("opens", self.opens)):
+            m.succeed(
+                self.quiet(
+                    f"setsid {watcher} {files[name]}"
+                    f" < /dev/null > {files[name]}.err 2>&1 &"
+                )
             )
+        # It sees an open that dates nothing.
+        m.wait_until_succeeds(
+            self.quiet(
+                f"cat {CANARY_READ} > /dev/null; grep -q {CANARY_READ} {files['opens']}"
+            ),
+            timeout=60,
         )
         m.wait_until_succeeds(
             f"test -s {files['session_bus']} && test -s {files['system_bus']}",
             timeout=60,
         )
         return files
+
+    def _openers(self, label: str, ref: int, paths: list[str]) -> list[str]:
+        """Who opened each of ``paths`` first in the phase ``label``, and how
+        long after ``ref``: the walk shows only that it was read. A link is
+        found by the file it leads to. A program that ended at once has no
+        name left."""
+        if not paths:
+            return []
+        m = self.machine
+        names = " ".join(map(shlex.quote, paths))
+        targets = m.succeed(self.quiet(f"readlink -f -- {names} || true")).splitlines()
+        wanted = tuple(f" {path}" for path in {*paths, *targets})
+        patterns = " ".join(f"-e {shlex.quote(path)}" for path in wanted)
+        found = m.succeed(
+            self.quiet(f"grep -F {patterns} {self.work}/{label}-opens.txt || true")
+        )
+        said = []
+        for line in found.splitlines():
+            at, _, rest = line.partition(" ")
+            if line.endswith(wanted):
+                said.append(f"{float(at) - ref / 1e9:.1f} s {rest}")
+        return said
 
     def _stop_monitors(self) -> None:
         names = "'dbus-monitor|fatrace|writes'"
@@ -1339,6 +1372,7 @@ class Trace:
         :meth:`run_phases` with both controls."""
         found: dict[str, dict[str, Any]] = {}
         self.report["against_konsole"] = found
+        refs: dict[str, int] = {}
         background = [self.phases["control"], self.phases["control2"]]
         for label, action in (
             ("konsole_before", self._konsole_action),
@@ -1355,6 +1389,7 @@ class Trace:
             )
             time.sleep(SETTLE_SECONDS)
             phase = self.phase(label, action)
+            refs[label] = phase["ref"]
             found[label] = {
                 kind: sorted(
                     set(phase[kind]).difference(*(c[kind] for c in background))
@@ -1381,8 +1416,15 @@ class Trace:
         }
         self.keep()
         print(f"FINDING: against a Konsole: {json.dumps(found['compared'])}")
-        for label in ("konsole_before", "window_without_konsole", "konsole"):
+        alone = found["compared"]["reads"]["window only"]
+        found["compared"]["openers"] = {
+            label: self._openers(label, ref, alone) for label, ref in refs.items()
+        }
+        self.keep()
+        for label in refs:
             print(f"FINDING: seconds into {label}: {found[label]['read_at']}")
+            for line in found["compared"]["openers"][label]:
+                print(f"FINDING: opener in {label}: {line}")
         assert all(one["reads"] for one in konsoles), (
             "a Konsole read nothing, so the comparison is empty"
         )
@@ -1420,7 +1462,10 @@ class Trace:
                 only = sorted(set(only) - KONSOLE_READS)
             self.report[f"window_only_{kind}"] = only
             print(f"FINDING: the window phase's {kind} no control has: {only}")
-            # Who wrote each, as fanotify saw it.
+            # Who read and who wrote each, as fanotify saw it.
+            if kind == "reads":
+                for line in self._openers("window", window["ref"], only):
+                    print(f"FINDING: opener: {line}")
             for line in window["fatrace"].splitlines():
                 if any(line.endswith(" " + path) for path in only):
                     print(f"FINDING: writer: {line}")

@@ -188,6 +188,7 @@ let
             shot="window-on-${name}",
             dbus_monitor="${pkgs.dbus}/bin/dbus-monitor",
             fatrace="${desktop.writers}",
+            opens="${parts.writes}/bin/writes opens",
         )
 
         with subtest("the desktop runs, logged in by its display manager on Wayland"):
