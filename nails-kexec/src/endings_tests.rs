@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use nails_fence::limit::Limited;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +19,9 @@ impl Power for Fake {
         io::Error::other("fake")
     }
     fn clear_alarm(&self) {}
+    fn limit(&self) -> Limited {
+        std::sync::mpsc::channel().0
+    }
 }
 
 /// Batches of what the devices show, then an error once they run out.

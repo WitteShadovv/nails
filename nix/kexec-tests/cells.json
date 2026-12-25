@@ -545,6 +545,33 @@
       "like": "kexec-fence-f1",
       "end": "end-reboot",
       "update": true
+    },
+    "kexec-fence-e24": {
+      "like": "kexec-fence-f1",
+      "end": "end-emergency",
+      "stuck_driver": true,
+      "within": 40,
+      "kexec": true
+    },
+    "kexec-fence-e25": {
+      "like": "kexec-fence-f1",
+      "end": "end-deactivate",
+      "stuck_driver": true,
+      "within": 105,
+      "kexec": true
+    },
+    "kexec-fence-e26": {
+      "like": "kexec-fence-f1",
+      "end": "end-tripwire",
+      "stuck_driver": true,
+      "within": 42
+    },
+    "kexec-fence-e27": {
+      "like": "kexec-fence-f1",
+      "end": "end-lid-logind",
+      "stuck_driver": true,
+      "within": 105,
+      "kexec": true
     }
   },
   "flows": {

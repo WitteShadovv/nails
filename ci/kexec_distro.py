@@ -256,6 +256,17 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
     },
+    # A driver that hangs at the session's end (the harness's scsi_debug
+    # disk): the power-off hook must open the kernel's last resort under
+    # enforcing SELinux, and the machine restart.
+    "kexec-clone-f44-stuck": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        "stuck": True,
+    },
     "kexec-clone-f45": {
         "index": FEDORA.format(45),
         "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
@@ -397,6 +408,7 @@ SPEC_KEYS = {
     "pvpanic",
     "end",
     "ending",
+    "stuck",
     "desktop",
     "before",
     "memory",
@@ -434,6 +446,13 @@ TEST_IMAGES = "https://github.com/WitteShadovv/nails-test-images/releases/downlo
 KEXEC_ALARM_CLEARED = "quick ending: wake alarm cleared"
 #: The name systemd's orderly shutdown logs under.
 ORDERLY = "systemd-shutdown["
+#: The kernel's line for the restart a power-off that hangs ends in.
+LAST_RESORT = "sysrq: Resetting"
+#: How long the end of a session with a driver that hangs takes, from the
+#: probe's ``stuck-ready``: longer than the limit of the hook's power-off
+#: (nails-fence's ``LIMIT``), and no longer than the shutdown before it and
+#: slack add to that.
+STUCK_WITHIN = (30.0, 105.0)
 #: How long an ending may take, from the probe's ``ready-ending`` to the
 #: machine's power-off: the lid closes right after it, the chord comes
 #: 1.5 s after it, and the listener's sync waits at most a second.
@@ -457,7 +476,7 @@ POSTURE_TMPFS = (
 #: (nails-init's ``hook::ALARM_CLEARED``).
 ALARM_CLEARED = "nails-init: wake alarm cleared"
 #: What the cells look for on the session's screen at its power-off.
-SCREEN_WORDS = (ALARM_CLEARED, KEXEC_ALARM_CLEARED, ORDERLY)
+SCREEN_WORDS = (ALARM_CLEARED, KEXEC_ALARM_CLEARED, ORDERLY, LAST_RESORT)
 #: How much of the screen before and after a word :func:`screen_lines` reads:
 #: a text console of 128 columns and 48 rows, two bytes a character.
 SCREEN_BYTES = 128 * 48 * 2
@@ -823,6 +842,10 @@ def probe(spec: Mapping[str, object]) -> str:
     """The probe of the cell ``spec``, which ends the session as it says."""
     end = str(spec.get("end", "deactivate"))
     command = f"person {end}" if end in OWN_ENDS else f"systemctl {end}"
+    if spec.get("stuck"):
+        # The screen shows every line of the kernel's log, as in an ending cell.
+        steps = ["dmesg -n 8", *harness("fence").STUCK_DRIVER, "out stuck-ready"]
+        command = f"{{ {' && '.join(f'({step})' for step in steps)} && {command}; }}"
     return PROBE.replace("ENDCOMMAND", command)
 
 
@@ -2035,7 +2058,28 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
         }
     if spec.get("pvpanic"):
         out |= {"pvpanic": "unbound,unbound,"}
+    if spec.get("stuck"):
+        out |= {"stuck-ready": ""}
     return out
+
+
+def stuck_wrong(screen: set[str], ready: float | None, off: float | None) -> list[str]:
+    """What a cell with a driver that hangs fails on: the session's end must be
+    the hook's last resort, at its limit. ``ready`` and ``off`` are the host's
+    times of the probe's ``stuck-ready`` and of QEMU's shutdown event, which
+    the restart makes too (:func:`cell`), and ``screen`` is as for
+    :func:`ending_wrong`."""
+    wrong = [
+        f"the session's screen has no {words!r}"
+        for words in (ORDERLY, LAST_RESORT)
+        if words not in screen
+    ]
+    if ready is None or off is None:
+        return [*wrong, "no restart after the driver hung"]
+    least, most = STUCK_WITHIN
+    if not least <= off - ready <= most:
+        wrong.append(f"the restart came {off - ready:.1f} s after the driver hung")
+    return wrong
 
 
 def ending_wrong(
@@ -2108,12 +2152,12 @@ def on_screen(memory: Path, words: str) -> bool:
         return re.search(b"(?s)" + cells, held) is not None
 
 
-def screen_lines(memory: Path) -> list[str]:
+def screen_lines(memory: Path, words: str = KEXEC_ALARM_CLEARED) -> list[str]:
     """The kernel's lines, each with its time, on the text console that shows
-    :data:`KEXEC_ALARM_CLEARED` in the dump ``memory``: when the lid closed,
-    when the listener cleared the alarm and when the kernel said it powers
-    down. They tell a slow machine from an ending that hung."""
-    cells = b"".join(re.escape(c.encode()) + b"." for c in KEXEC_ALARM_CLEARED)
+    ``words`` in the dump ``memory``: when the lid closed, when the listener
+    cleared the alarm and when the kernel said it powers down. They tell a
+    slow machine from an ending that hung."""
+    cells = b"".join(re.escape(c.encode()) + b"." for c in words)
     with (
         memory.open("rb") as file,
         mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as held,
@@ -2777,6 +2821,10 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         if not opened and (KEXEC in line or "Linux version" in line):
             clear(qmp)
             opened.append(f"{time.time():.3f} {line.strip()}")
+            if spec.get("stuck"):
+                # The restart pauses QEMU as a power-off does, with the
+                # session's screen in memory.
+                qmp.call("set-action", reboot="shutdown")
 
     activate = f"systemd-run --scope --quiet {MNT}/nails activate"
     entered = len(vm.lines)
@@ -2819,8 +2867,14 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             if spec.get("ending") == "chord":
                 threading.Thread(target=press, daemon=True).start()
 
+    def at_stuck(line: str) -> None:
+        if line.rstrip().endswith("PROBE stuck-ready"):
+            times["ready"] = time.time()
+
     if spec.get("ending"):
         vm.on_line.append(at_ending)
+    if spec.get("stuck"):
+        vm.on_line.append(at_stuck)
     crypt_files = vm.must(CRYPT_FILES) if spec.get("calamares") else ""
     store = vm.vars.read_bytes()
     started = len(vm.lines)
@@ -2864,7 +2918,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         f"closed {time.time():.3f} at the power-off, {session} bytes",
     )
     screen: set[str] = set()
-    if spec.get("posture") or spec.get("ending"):
+    if spec.get("posture") or spec.get("ending") or spec.get("stuck"):
         alarm.append(alarm_on(qmp))
         log("the clock's wake alarm", str(alarm))
         memory = work / "memory.elf"
@@ -2876,6 +2930,9 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             log("the ending", took, "s from ready to off")
             for line in screen_lines(memory)[-12:]:
                 log("the ending's screen", line)
+        if spec.get("stuck"):
+            for line in screen_lines(memory, LAST_RESORT)[-25:]:
+                log("the hung power-off's screen", line)
         memory.unlink()
     quit_qemu(vm, qmp)
     if aged:
@@ -2903,6 +2960,11 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         + (
             ending_wrong(vm.lines[started:], screen, times.get("ready"), qmp.off)
             if spec.get("ending")
+            else []
+        )
+        + (
+            stuck_wrong(screen, times.get("ready"), qmp.off)
+            if spec.get("stuck")
             else []
         )
         + (["no session data"] if images and "session-data" not in found else [])

@@ -56,10 +56,13 @@ const CORES: &[Core] = &[
     // 1,230 for `nails-kexec unfence`, which changes the session's device
     // program in one step: the program query, the descriptor by identifier
     // and the attach with `BPF_F_REPLACE` are bpf calls, which live only here.
+    // 1,272 for the limit of a power-off (`limit.rs`), which nails-init, the
+    // tripwire and the entry share: this is the one crate all of them use.
+    // Three copies of the wait for a sync went away for it.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_230,
+        budget: 1_272,
     },
     // Lowered from 1,500 when the tripwire moved to its own crate: the init
     // path's size then, with the session's posture, plus about 5%.
@@ -71,10 +74,12 @@ const CORES: &[Core] = &[
     // top of next's nails-init as it was when #379 was rebased onto it.
     // Lowered to 1,260 by a trim (1,251 lines): duplicated logic merged,
     // `zone_name` moved to nails-fence, which the entry shares.
+    // Lowered to 1,242: the hook reads no verb, and the waits of a power-off
+    // moved to nails-fence.
     Core {
         name: "nails-init",
         dependencies: &["libc", "nails-fence", "nails-tripwire", "rustix"],
-        budget: 1_260,
+        budget: 1_242,
     },
     // The session's tripwire, a process of its own that nails-init's binary
     // starts: its own crate and budget, so nails-init's number stays the
@@ -98,7 +103,9 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 17)];
+/// 18 for the signals a program ignores before its power-off, which rustix
+/// does not offer.
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 18)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[

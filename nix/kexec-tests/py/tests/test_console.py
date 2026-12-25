@@ -28,6 +28,8 @@ TWO = (
     "op 23\n"
     "[    2.035958] reboot: Power down"
 )
+#: systemd-shutdown's line once every process has had its SIGTERM.
+KILLED = "[   50.0] shutdown[1]: Sending SIGKILL to remaining processes...\n"
 
 
 class Machine:
@@ -255,24 +257,50 @@ class StopTest(NoSleep):
         [failure] = ends("", off=False)
         self.assertIn("no power-off within 60.0 s of a refence that failed", failure)
 
+    def end(self, cell: cells.Cell, text: str) -> list[str]:
+        window: Any = Window()
+        run = fence.Run()
+        with mock.patch.dict(fence.QUICK, clear=True):
+            fence._end(Machine(text), window, mock.Mock(), cell, run)
+        return run.failures
+
+    def test_a_driver_that_hangs_must_end_in_the_last_resort(self) -> None:
+        def wrong(name: str, text: str, took: float = 31.0) -> int:
+            with mock.patch.object(fence.time, "monotonic", side_effect=[0.0, took]):
+                return len(self.end(LANE.cells[f"kexec-fence-{name}"], text))
+
+        reset = "[   60.0] sysrq: Resetting\n"
+        other = "[   60.0] reboot: Restarting system\n"
+        alarm = "nails-init: tripwire 2\n"
+        self.assertEqual([wrong("e24", reset), wrong("e24", other)], [0, 1])
+        self.assertEqual(wrong("e24", reset, took=29.0), 1)
+        self.assertEqual([wrong("e26", alarm + reset), wrong("e26", reset)], [0, 1])
+        self.assertEqual(wrong("e26", alarm.replace("2", "5") + reset), 1)
+        logind = "[   29.0] systemd-logind[483]: System is powering down.\n"
+        self.assertEqual([wrong("e27", logind + reset), wrong("e27", reset)], [0, 1])
+        # A passing cell keeps its time and the lines of the end.
+        with mock.patch.object(Machine, "log") as log:
+            wrong("e24", "[   20.0] another line\n" + KILLED + reset)
+        start = "kexec oracle: kexec-fence-e24: "
+        said = ["the restart came 31.0 s after the end", KILLED.strip(), reset.strip()]
+        self.assertEqual([c.args[0] for c in log.mock_calls], [start + s for s in said])
+
     def test_every_end_of_a_session_looks_for_an_alarm(self) -> None:
         def end(row: str, text: str) -> list[str]:
-            cell = next(c for c in LANE.cells.values() if c.end_row == row)
-            window: Any = Window()
-            run = fence.Run()
-            with mock.patch.dict(fence.QUICK, clear=True):
-                fence._end(Machine(text), window, mock.Mock(), cell, run)
-            return run.failures
+            return self.end(
+                next(c for c in LANE.cells.values() if c.end_row == row), text
+            )
 
         ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}
         self.assertLess(attacks.DIRECT, ends)
-        ended = "[   50.0] shutdown[1]: Sending SIGKILL to remaining processes...\n"
-        for row in sorted(ends & {c.end_row for c in LANE.cells.values()}):
+        # A driver that hangs ends otherwise (the test above).
+        rows = {c.end_row for c in LANE.cells.values() if not c.stuck_driver}
+        for row in sorted(ends & rows):
             with self.subTest(row=row):
-                self.assertEqual(end(row, ended + OFF), [])
+                self.assertEqual(end(row, KILLED + OFF), [])
                 self.assertEqual(len(end(row, OFF)), row not in attacks.DIRECT)
                 self.assertEqual(
-                    end(row, "nails-init: tripwire 5\n" + ended + OFF),
+                    end(row, "nails-init: tripwire 5\n" + KILLED + OFF),
                     ["tripwire: alarms ['5'] in a session with no breach"],
                 )
 

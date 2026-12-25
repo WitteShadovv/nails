@@ -4,29 +4,30 @@
 //! The one way out (invariant 2). Every error of nails-init as the PID 1 of the RAM
 //! disk, and every panic, ends in [`power_off`]: one neutral console line,
 //! then [`halt`]: `sync()` for at most [`SYNC_WAIT`], `reboot(RB_POWER_OFF)`,
-//! and a wait for ever if the power-off failed. Nothing returns to the decoy.
+//! and a halt if the power-off failed. One that has not happened after
+//! [`limit::LIMIT`], because a driver hangs for example, restarts the
+//! computer: that alone goes back to the decoy without a power-off.
 //!
 //! The sync runs on a thread of its own that nobody joins. A sync stuck on a
-//! dead mount would otherwise hold the power-off for ever; in the power-off
-//! hook, systemd-shutdown would kill the hook after its timeout and go on
-//! with its verb, a reboot that hands the session's RAM to the decoy's boot.
+//! dead mount would otherwise hold the power-off until that limit.
 //!
 //! [`Kernel`] is the seam through which nails-init acts on the kernel. The
 //! binary implements it with the kernel itself; the tests implement it with
 //! a fake that records each act, so a test sees every power action and every
 //! block and device-mapper request instead of making it.
 
+use nails_fence::limit::{self, Job, Limited};
 use nails_fence::{program::Policy, rtc::RtcTime, sys::DmBuf, sysfs::DevNum};
 use rustix::mount::MountFlags;
 use std::path::{Path, PathBuf};
-use std::{fmt, io, sync::mpsc, time::Duration};
+use std::{fmt, io, time::Duration};
 
 /// How long a power-off waits for `sync()` before it powers off anyway.
 pub const SYNC_WAIT: Duration = Duration::from_secs(1);
 
-/// `sync()` as a job for a thread of its own: on a dead mount it may never
-/// return.
-pub type SyncJob = Box<dyn FnOnce() + Send>;
+/// The same for the power-off hook. It is the ordinary end of a session, so
+/// what is still unwritten counts more than nine seconds.
+pub const HOOK_SYNC_WAIT: Duration = Duration::from_secs(10);
 
 /// `Err(why)` when `bad`.
 pub fn stop_if(bad: bool, why: Why) -> Result<(), Why> {
@@ -161,7 +162,10 @@ pub trait Kernel {
     /// with it: nothing else could carry it.
     fn say(&self, line: &str);
     /// The kernel's `sync()`, as a job [`halt`] runs on a thread of its own.
-    fn sync(&self) -> SyncJob;
+    fn sync(&self) -> Job;
+    /// Start the limit of the power-off ([`limit::start`]), after which the
+    /// computer restarts.
+    fn limit(&self) -> Limited;
     /// `reboot(RB_POWER_OFF)`, then `reboot(RB_HALT_SYSTEM)` if that returned,
     /// with no sync, then wait for ever.
     fn halt(&self) -> !;
@@ -213,34 +217,21 @@ pub trait Kernel {
     fn switch_root(&self, new_root: &Path, init: &str);
 }
 
-/// Sync for at most [`SYNC_WAIT`], then power off. The sync's thread is
-/// left to itself when it takes longer; when no thread can start, the
-/// power-off does not wait for a sync at all.
-pub fn halt(k: &impl Kernel) -> ! {
+/// Clear a wake alarm the session set, sync for at most `sync_wait`, then
+/// power off. When all of it takes longer than [`Kernel::limit`] gives, or
+/// the power-off and the halt both failed, the computer restarts.
+pub fn halt(k: &impl Kernel, sync_wait: Duration) -> ! {
+    let _limited = k.limit();
     // An RTC wake alarm the session set would start the machine later.
     crate::hook::clear_alarm(k);
-    let (done, synced) = mpsc::channel();
-    let job = k.sync();
-    let started = std::thread::Builder::new().spawn(move || {
-        job();
-        match done.send(()) {
-            // The power-off may have stopped waiting already.
-            Ok(()) | Err(_) => {}
-        }
-    });
-    if started.is_ok() {
-        match synced.recv_timeout(SYNC_WAIT) {
-            // Synced, or the wait is over: power off either way.
-            Ok(()) | Err(_) => {}
-        }
-    }
+    limit::at_most(sync_wait, vec![k.sync()]);
     k.halt()
 }
 
 /// Stop for `why`: say its number, sync and power off.
 pub fn power_off(k: &impl Kernel, why: Why) -> ! {
     k.say(&format!("nails-init: stop {why}"));
-    halt(k)
+    halt(k, SYNC_WAIT)
 }
 
 /// Make a panic power off too, through `k`.

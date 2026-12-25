@@ -26,7 +26,7 @@ fn only_the_pid_1_of_a_ram_disk_with_no_sysroot_runs_the_steps() {
         (Facts { root: None, ..PID1 }, Mode::Refuse),
         (Facts { no_sysroot: false, ..PID1 }, Mode::Refuse),
         (Facts { pid: 2, ..PID1 }, Mode::Refuse),
-        (Facts { pid: 2, shutdown: true, ..PID1 }, Mode::Hook(Verb::Other)),
+        (Facts { pid: 2, shutdown: true, ..PID1 }, Mode::Hook),
     ];
     for (facts, want) in cases {
         assert_eq!(mode(&facts, &args(&["/init"])), want, "{facts:?}");
@@ -51,16 +51,12 @@ fn the_hook_starts_only_while_pid_1_is_systemd_shutdown() {
     }
 }
 
+/// systemd 262.0 hands its hooks an empty verb: a power-off, a reboot, a halt,
+/// a kexec and every verb the hook does not know go the one way out.
 #[test]
-fn only_exactly_poweroff_leaves_the_power_off_to_systemd() {
-    assert_eq!(mode(&HOOK, &args(&["hook", "poweroff"])), Mode::Hook(Verb::PowerOff));
-}
-
-/// systemd 262.0 hands its hooks an empty verb: a reboot, a halt, a kexec
-/// and every verb the hook does not know power off, never restart.
-#[test]
-fn every_other_verb_shape_powers_off() {
-    let shapes: [&[&str]; 13] = [
+fn every_verb_shape_powers_off() {
+    let shapes: [&[&str]; 14] = [
+        &["hook", "poweroff"],
         &["hook", "reboot"],
         &["hook", "halt"],
         &["hook", "kexec"],
@@ -76,10 +72,10 @@ fn every_other_verb_shape_powers_off() {
         &["hook", "exit"],
     ];
     for words in shapes {
-        assert_eq!(mode(&HOOK, &args(words)), Mode::Hook(Verb::Other), "{words:?}");
+        assert_eq!(mode(&HOOK, &args(words)), Mode::Hook, "{words:?}");
     }
     let invalid = vec![OsString::from("hook"), OsString::from_vec(b"poweroff\xff".to_vec())];
-    assert_eq!(mode(&HOOK, &invalid), Mode::Hook(Verb::Other));
+    assert_eq!(mode(&HOOK, &invalid), Mode::Hook);
 }
 
 #[test]
@@ -100,7 +96,7 @@ fn the_tripwire_starts_only_on_its_word_as_a_child_of_pid_1() {
     assert_eq!(mode(&SERVICE, &args(&["nails-init", "tripwire"])), Mode::Tripwire);
     // While PID 1 is systemd-shutdown it is the hook, never the tripwire.
     let down = Facts { shutdown: true, ..SERVICE };
-    assert_eq!(mode(&down, &args(&["nails-init", "tripwire"])), Mode::Hook(Verb::Other));
+    assert_eq!(mode(&down, &args(&["nails-init", "tripwire"])), Mode::Hook);
     let cases = [
         (Facts { ppid: 2, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (Facts { pid: 1, ..SERVICE }, vec!["nails-init", "tripwire"]),

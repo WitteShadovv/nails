@@ -13,6 +13,13 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Fixed
+
+- The end of a session no longer hangs for good when a driver does not let go. The computer
+  restarts into the decoy about 30 seconds after an emergency power-off began. After an orderly
+  power-off or a closed lid it can take up to two minutes. Turn the computer off then, because a
+  restart does not clear the memory. The threat model lists the few power-offs without this limit.
+
 ## [0.4.0-rc.1]
 
 This release has a new design. NAILS now enters the hidden system by kexec, and the soft-reboot

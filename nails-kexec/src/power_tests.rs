@@ -11,6 +11,8 @@ struct Fake {
     stuck: bool,
     /// The clock never answers the alarm's clear.
     clock_stuck: bool,
+    /// The power-off hangs, as with a hung driver, until the restart.
+    hung: bool,
     acts: Arc<Mutex<Vec<&'static str>>>,
     /// Whether the alarm was cleared: apart from `acts`, since the clear and
     /// the sync run on threads of their own, in either order.
@@ -20,6 +22,15 @@ struct Fake {
 impl Fake {
     fn note(&self, act: &'static str) {
         self.acts.lock().expect("the acts").push(act);
+    }
+
+    /// Wait until `act` is the last act.
+    fn wait_for(&self, act: &'static str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.acts.lock().expect("the acts").last() != Some(&act) {
+            assert!(Instant::now() < deadline, "no {act}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -34,6 +45,9 @@ impl Power for Fake {
 
     fn power_off(&self) -> io::Error {
         self.note("power-off");
+        if self.hung {
+            self.wait_for("restart");
+        }
         io::Error::other("fake")
     }
 
@@ -43,6 +57,34 @@ impl Power for Fake {
         }
         *self.cleared.lock().expect("the clear") = true;
     }
+
+    fn limit(&self) -> Limited {
+        let limit = if self.hung { Duration::from_millis(50) } else { limit::LIMIT };
+        let fake = self.clone();
+        // The limit runs from before the sync on. On a slow machine it may
+        // pass before the power-off is noted.
+        let restart = move || {
+            fake.wait_for("power-off");
+            fake.note("restart");
+        };
+        limit::after(limit, Box::new(restart))
+    }
+}
+
+/// A driver that hangs in its shutdown holds the power-off up for good. The
+/// restart then comes at the limit.
+#[test]
+fn a_power_off_that_hangs_restarts_the_computer_at_the_limit() {
+    let fake = Fake { hung: true, ..Fake::default() };
+    panic_off(&fake);
+    let acts = fake.acts.lock().expect("the acts").clone();
+    assert_eq!(acts, ["sync", "synced", "power-off", "restart"]);
+}
+
+/// The window asks systemd for a power-off only once the restart is overdue.
+#[test]
+fn the_window_waits_longer_than_the_limit() {
+    assert!(nails_api::kexec_session::POWER_OFF_BEGUN_WAIT > limit::LIMIT);
 }
 
 /// The power-off clears a wake alarm the session set before it powers off,

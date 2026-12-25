@@ -180,6 +180,10 @@ file you saved just before can be lost too.
 If the screen is not dark within three seconds of an emergency, hold the power
 button.
 
+If nobody does that and a driver holds up the power-off, the computer restarts into the
+decoy. That takes about 30 seconds, or up to two minutes after an orderly power-off or a
+closed lid. Turn the computer off then too, because a restart does not clear the memory.
+
 Leave the computer off for a few minutes before anyone else gets it.
 
 ### Cold-boot and running-memory attacks

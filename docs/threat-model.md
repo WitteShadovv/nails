@@ -294,6 +294,32 @@ Every way to end a session ends in a power-off:
 - `nails-init` powers off when the loaded kernel is more than 15 minutes old by
   the hardware clock, so that a kernel left loaded is not entered later.
 
+A power-off can hang in the kernel, for example in the driver of a graphics card or a USB
+device. `nails emergency`, Ctrl+Alt+Backspace, the tripwire and `nails-init` then restart
+the computer into the decoy about 30 seconds after they began to power off. `nails-init`
+cannot do that before it has mounted `/proc` and in the moment when `/proc` moves into the
+hidden system.
+
+An orderly shutdown has the same limit in its last step, the hook. When the lid closes, an
+orderly shutdown usually runs beside the power-off. It can kill the program that holds the
+limit, mostly on systemd before 257, and then the hook's limit counts. A restart through the
+hook can take up to two minutes.
+
+A restart ends the session, but RAM keeps its contents until the power is off. So turn the
+computer off when you find it in the decoy. A computer that needs more than 30 seconds to
+power off restarts as well.
+
+These power-offs have no limit. If one hangs, hold the power button:
+
+- `nails emergency` when another shutdown, for example from the power button, starts before
+  its 30 seconds are over and ends the login session it runs in. This happens on systemd
+  257 and later
+- `systemctl poweroff -ff`
+- SysRq+O
+- the one systemd makes when it crashes itself
+- Ctrl+Alt+Del held down
+- the firmware's part of any power-off, which comes after the kernel has stopped
+
 NAILS does not stop a reboot that root forces past systemd, SysRq+B or a reset button. It
 also does not stop Ctrl+Alt+Del in about one second late in a shutdown. By then systemd's
 last program has given the keys back to the kernel, and the tripwire has not yet taken them

@@ -108,8 +108,29 @@ fn a_sync_that_never_returns_holds_the_power_off_for_the_wait_only() {
 fn a_sync_that_returns_is_not_waited_for_longer() {
     let fake = Fake::new();
     let started = Instant::now();
-    halts(&fake, || halt(&fake));
+    halts(&fake, || halt(&fake, SYNC_WAIT));
     assert!(started.elapsed() < SYNC_WAIT, "{:?}", started.elapsed());
+}
+
+/// The hook's sync gets its own, longer wait, which leaves most of the limit
+/// to the power-off.
+#[test]
+fn the_wait_for_the_sync_is_the_callers() {
+    let (fake, wait) = (Fake::stuck(), Duration::from_millis(100));
+    let started = Instant::now();
+    assert_eq!(halts(&fake, || halt(&fake, wait)), ["sync", "halt"]);
+    let took = started.elapsed();
+    assert!(took >= wait && took < SYNC_WAIT, "{took:?}");
+    assert!(HOOK_SYNC_WAIT * 2 < limit::LIMIT);
+}
+
+/// A driver that hangs in its shutdown holds the power-off up for good: the
+/// restart comes at the limit, whatever stopped nails-init.
+#[test]
+fn a_power_off_that_hangs_restarts_the_computer_at_the_limit() {
+    let fake = Fake::hung();
+    let log = halts(&fake, || power_off(&fake, Why::NoDisk));
+    assert_eq!(log, ["say nails-init: stop 6", "sync", "halt", "restart"]);
 }
 
 #[test]
@@ -160,7 +181,7 @@ fn every_power_off_clears_a_wake_alarm_the_session_set() {
     let fake = Fake::new();
     fake.put(crate::hook::KEPT_ALARM, "\n");
     fake.put(crate::hook::WAKEALARM, "1900000000\n");
-    halts(&fake, || halt(&fake));
+    halts(&fake, || halt(&fake, SYNC_WAIT));
     let alarm = std::fs::read_to_string(crate::at(&fake, crate::hook::WAKEALARM)).unwrap();
     assert_eq!(alarm, "0");
 }

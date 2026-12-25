@@ -27,6 +27,7 @@ SPLICED = re.compile(r"(?<=[^\n])\[ *\d+\.\d{6}\] ")
 #: prints it at every log level.
 LAST = re.compile(
     r"reboot: (Power down|Restarting system|System halted)|Kernel panic - not syncing"
+    r"|sysrq: Resetting"
 )
 #: How long that word may take to reach the driver, and the wait between two
 #: looks, in seconds.

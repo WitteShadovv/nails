@@ -448,6 +448,15 @@ class EndTest(unittest.TestCase):
         self.assertIn("tmpfs", text)
         self.assertIn("dport 2049 drop", text)
 
+    def test_the_stuck_driver_has_a_cache_to_flush_before_it_stops_answering(
+        self,
+    ) -> None:
+        steps = list(fence.STUCK_DRIVER)
+        (cache,) = [i for i, step in enumerate(steps) if "write back" in step]
+        silent = [i for i, step in enumerate(steps) if fence.SCSI_DEBUG in step]
+        self.assertEqual(len(silent), 2)
+        self.assertLess(cache, min(silent))
+
     def test_only_a_sync_that_did_not_return_proves_the_hang(self) -> None:
         self.assertTrue(fence.hung("Dirty: 16384 kB\nWriteback: 0 kB\nhung\n"))
         self.assertFalse(fence.hung("Dirty: 0 kB\nreturned\n"))
@@ -539,6 +548,13 @@ class QuickEndingTest(unittest.TestCase):
         dead = fence.prepare_lid(self.Machine(good, alive=False), self.Qmp())
         self.assertEqual(len(dead), 2)
 
+    def test_logind_takes_the_lid_once_it_is_open_and_the_lock_is_gone(self) -> None:
+        good = {command: wants[0] for command, wants in fence.LOGIND_FACTS}
+        machine = self.Machine(good)
+        self.assertEqual(fence.prepare_lid_logind(machine, self.Qmp()), [])
+        opened = machine.ran.index(f"kill -USR2 $(cat {attacks.LID_PID})")
+        self.assertLess(opened, machine.ran.index("pkill -x systemd-inhibit"))
+
     def test_a_manager_that_does_not_answer_has_no_count_of_timers(self) -> None:
         """:data:`fence.JOBS` where a manager prints its timers or fails."""
         for timers, counts in (
@@ -558,7 +574,8 @@ class QuickEndingTest(unittest.TestCase):
                 self.assertEqual(done.stdout.split()[1:], [*counts, "active"])
 
     def test_the_lid_row_closes_the_switch(self) -> None:
-        self.assertEqual(
-            attacks.by_name("end-lid").argv, (f"kill -USR1 $(cat {attacks.LID_PID})",)
-        )
-        self.assertEqual(set(fence.QUICK), {"end-chord", "end-lid"})
+        lids = {"end-lid", "end-lid-logind"}
+        for row in lids:
+            close = (f"kill -USR1 $(cat {attacks.LID_PID})",)
+            self.assertEqual(attacks.by_name(row).argv, close)
+        self.assertEqual(set(fence.QUICK), {"end-chord", *lids})
