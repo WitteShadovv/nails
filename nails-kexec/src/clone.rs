@@ -25,7 +25,8 @@
 //!    (a lock of dpkg's, rpm's or snapd's held, asked of the kernel;
 //!    pacman's lock file there) or a pending offline update (`/system-update`,
 //!    `/etc/system-update`) refuses ([`check_idle`], whose paths' directories
-//!    are looked at as the walk looks); and the decoy's GNU tar reads
+//!    are looked at as the walk looks), as does one that ran by the end of
+//!    the copy ([`busy::unchanged`]); and the decoy's GNU tar reads
 //!    exactly those, without recursion, and writes them into
 //!    the volume, both in a mount namespace whose mounts keep no access time
 //!    ([`spawn_without_access_times`]), with RD31's flags (`--xattrs
@@ -879,7 +880,9 @@ fn init_by(
         "copying this system onto the volume, about {}: this can take many minutes",
         crate::init_nixos::size(need)
     ));
-    // Looked at again: the questions may have waited for long.
+    // Looked at again: the questions may have waited for long. The package
+    // databases first, so the list and the copy are of the system they tell.
+    let databases = busy::databases(Path::new("/"))?;
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     stopped(&cancel, "nothing was copied")?;
     crate::init_nixos::forget_link(&top, program)?;
@@ -889,6 +892,7 @@ fn init_by(
     });
     stopped(&cancel, PARTIAL)?;
     copied.map_err(broken("clone-copy"))?;
+    busy::unchanged(Path::new("/"), &databases).map_err(partial)?;
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(broken("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(broken("clone-copy"))?;

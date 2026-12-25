@@ -956,6 +956,73 @@ fn the_busy_check_comes_after_the_walk_and_before_the_copy() {
     assert!(asked < walked && walked < last && last < copied);
     let between = source.get(last + idle.len()..copied).expect("the text between");
     assert!(!between.contains(';'), "{between}");
+    // What the databases said before that walk is compared right after the copy.
+    let before = at("let databases = busy::databases(Path::new(\"/\"))?;");
+    assert!(asked < before && before < walked);
+    let after = at("busy::unchanged(Path::new(\"/\"), &databases).map_err(partial)?;");
+    assert!(copied < after && after < at("homes(tar, &root, &accounts)"));
+}
+
+/// A package manager that starts after the last busy check and is done before
+/// the copy ends holds no lock at either look: its database tells.
+#[test]
+fn a_package_manager_that_ran_during_the_copy_refuses_it() {
+    use std::os::unix::fs::MetadataExt;
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800);
+    let status = "var/lib/dpkg/status";
+    let places = [
+        status,
+        "var/lib/rpm/rpmdb.sqlite",
+        "usr/lib/sysimage/rpm/rpmdb.sqlite",
+        "var/lib/pacman/local",
+    ];
+    for place in places {
+        let root = tempfile::tempdir().expect("a directory");
+        let at = root.path().join(place);
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        let empty = busy::databases(root.path()).expect("no database");
+        if place.ends_with("local") {
+            std::fs::create_dir(&at).expect("mkdir");
+        } else {
+            std::fs::write(&at, "old").expect("write");
+        }
+        // As dpkg, rpm and pacman write: a new file, the same file, an entry.
+        let age = |path: &Path| {
+            std::fs::File::open(path).expect("open").set_modified(long_ago).expect("aged");
+        };
+        age(&at);
+        let before = busy::databases(root.path()).expect("read");
+        assert_eq!(busy::unchanged(root.path(), &before), Ok(()), "{place}");
+        if place == status {
+            let new = root.path().join("var/lib/dpkg/status-new");
+            std::fs::write(&new, "new").expect("write");
+            age(&new);
+            std::fs::rename(&new, &at).expect("rename");
+        } else if place.ends_with("local") {
+            std::fs::create_dir(at.join("new-1.0-1")).expect("mkdir");
+        } else {
+            let inode = std::fs::metadata(&at).expect("stat").ino();
+            std::fs::write(&at, "new").expect("write");
+            assert_eq!(std::fs::metadata(&at).expect("stat").ino(), inode, "the same file");
+        }
+        for seen in [&before, &empty] {
+            let refused = busy::unchanged(root.path(), seen).expect_err(place);
+            assert_eq!(refused.id, "clone-copy", "{place}");
+            assert_eq!(refused.text, "a package manager ran during the copy");
+        }
+    }
+    // One still at work when the copy ends may not have written yet.
+    let root = tempfile::tempdir().expect("a directory");
+    let lock = root.path().join("var/lib/dpkg/lock-frontend");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&lock, "").expect("write");
+    let before = busy::databases(root.path()).expect("read");
+    let held = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    let refused = busy::unchanged(root.path(), &before).expect_err("at work");
+    assert_eq!((refused.id, refused.text.as_str()), ("clone-copy", BUSY));
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).expect("unlock");
+    assert_eq!(busy::unchanged(root.path(), &before), Ok(()), "done, with nothing changed");
 }
 
 /// Arch keeps its package database in `/var/lib/pacman`, GDM's state in

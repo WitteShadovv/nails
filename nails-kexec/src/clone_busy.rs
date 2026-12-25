@@ -2,14 +2,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The clone's busy check: no package manager at work and no offline update
-//! pending on the system it copies, asked without mounting anything and
-//! without changing an access time.
+//! pending on the system it copies, and after the copy none that ran
+//! meanwhile ([`unchanged`]), asked without mounting anything and without
+//! changing an access time.
 
 use super::{LOCKS, MARKERS, automount, look, refused};
 use crate::Refusal;
 use nails_sys::in_root::retry_lookup;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::SystemTime;
+
+/// The package databases of dpkg, of rpm at both of its places, and of pacman.
+/// Each gets another inode or time with every package put in or taken out:
+/// dpkg writes a new `status`, rpm its database file, and pacman makes a
+/// directory for each package.
+const DATABASES: [&str; 4] = [
+    "/var/lib/dpkg/status",
+    "/var/lib/rpm/rpmdb.sqlite",
+    "/usr/lib/sysimage/rpm/rpmdb.sqlite",
+    "/var/lib/pacman/local",
+];
+
+/// The inode and the time of each of [`DATABASES`], `None` for a missing one.
+pub type Databases = Vec<Option<(u64, SystemTime)>>;
+
+/// The package databases of the system at `root` (`/`) as they are now, each
+/// opened as a lock file is ([`open_lock`]) and not read.
+pub fn databases(root: &Path) -> Result<Databases, Refusal> {
+    let quiet = || nails_sys::noatime::quiet_copy(root);
+    let stamp = |path: &str| -> io::Result<_> {
+        let Some(fd) = open_lock(root, path.trim_start_matches('/'), &quiet, true)? else {
+            return Ok(None);
+        };
+        let seen = std::fs::File::from(fd).metadata()?;
+        Ok(Some((seen.ino(), seen.modified()?)))
+    };
+    let mut all = Vec::new();
+    for path in DATABASES {
+        let there = way_in(root, path)?;
+        all.push(if there { stamp(path).map_err(refused("clone-busy"))? } else { None });
+    }
+    Ok(all)
+}
+
+/// Refuse the copy just made of the system at `root` (`/`) when a package
+/// manager is at work or an update is pending now ([`check_idle`]), or when
+/// one ran since `before` was read: the copy may hold old and new files of one
+/// package. The locks are asked first, so one that ends between the two
+/// questions has changed its database by the second.
+pub fn unchanged(root: &Path, before: &Databases) -> Result<(), Refusal> {
+    let text = match check_idle(root) {
+        Err(refusal) => refusal.text,
+        Ok(()) if databases(root)? == *before => return Ok(()),
+        Ok(()) => "a package manager ran during the copy".into(),
+    };
+    Err(Refusal::new("clone-copy", text))
+}
 
 /// Refuse while a package manager is at work or an update is pending on
 /// the system at `root` (`/`): no file of [`LOCKS`] locked, none of

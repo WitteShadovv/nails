@@ -632,7 +632,9 @@ It checks these things before the copy:
 
 - The volume is empty (`clone-not-empty`) and has room for the copy (`init-space`).
 - There is no disk swap (`swap`).
-- No package manager is at work and no offline update is pending (`clone-busy`).
+- No package manager is at work and no offline update is pending (`clone-busy`). It
+  looks again after the copy and refuses it if a package manager ran meanwhile
+  (`clone-copy`).
 - There is no idle automount point where it reads (`clone-source`).
 - The system's kernels start the lockdown module (`kernel-lockdown-lsm`).
 
