@@ -345,12 +345,16 @@ page "Install the Volume's System" names the command. A stopped `init` leaves a 
 filled store and maybe a new profile generation. Run it again to repair that, as every
 step of `init` can run again.
 
+Before they ask for or write anything, `init` and `init --clone` run the checks of
+`check` that need no system on the volume. What `activate` would refuse the decoy or the
+computer for refuses here too (`init-not-ready`,
+[what counts](kexec-refusals.md#how-a-refusal-reads)).
+
 Before `init` writes anything and before `init --clone` copies, both warn of
 what `activate` will refuse until the volume's settings file
 (`etc/nails/kexec.conf`) accepts it. That is every NVMe drive that keeps the
 persistent event log, a management controller and a visible header. The warning
-has the lines to add. A drive that cannot be asked stops `init`. The clone only
-says so.
+has the lines to add. A drive that cannot be asked stops both.
 
 `init` turns off every job of the configuration's options that would run on
 its own in the session and names each with its reason. That covers every timer of
@@ -579,8 +583,8 @@ configuration is the first of these files:
 
 A volume without a configuration passes that check, and the session's own check
 decides. Arch's kernel packages ship none (only its headers do).
-Before the copy, `init --clone` refuses a system when the configurations of all its
-kernels fail this check.
+Before the copy, `init --clone` makes this check for the newest kernel installed here,
+which the copy starts.
 
 `init --clone` also makes this check after the copy. When it refuses then, the copy is
 complete but cannot be entered. Fix the kernel, empty the volume and clone again. It

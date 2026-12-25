@@ -5,13 +5,6 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-#[test]
-fn a_volume_that_does_not_read_is_never_said_to_be_accepted() {
-    let none = (DevNum { major: 0, minor: 0 }, 0);
-    let refused = warn_to_accept(none, Path::new("/nonexistent-volume"), |all| all);
-    assert_eq!(refused.expect_err("nothing there").id, "unreadable");
-}
-
 fn source() -> Source {
     Source::parse("/etc/nixos#laptop").unwrap()
 }
@@ -609,7 +602,7 @@ impl Fake {
             may_isolate: Box::new(|| true),
             volume: Box::new(volume),
             crypt_only: Box::new(|dev| Ok((dev, 1))),
-            drive: Box::new(|_, _| Ok(())),
+            ready: Box::new(|_, _| Ok(())),
             isolate: mark,
             signals: Box::new(|| Ok(Stop::default())),
             nix: Some(self.bin.join("nix")),
@@ -754,17 +747,16 @@ fn init_refuses_a_volume_that_is_not_dm_crypt_before_any_nix_run() {
 }
 
 #[test]
-fn init_checks_the_volumes_drive_as_activate_does_before_any_nix_run() {
+fn init_checks_this_system_and_the_computer_before_any_nix_run() {
     let f = fake("end\\n", true);
     let mut sys = f.system();
-    let disk = (nails_fence::sysfs::DevNum::from_raw(0x0103), 2);
-    sys.crypt_only = Box::new(move |_| Ok(disk));
     let root = f.root.clone();
-    sys.drive = Box::new(move |seen, at| {
-        assert_eq!((seen, at), (disk, root.as_path()), "the stack's disk, in the volume");
-        Err(Refusal::new("drive", "did not answer"))
+    sys.ready = Box::new(move |origin, volume| {
+        assert_eq!((origin.parent(), &volume.root), (Some(root.as_path()), &root));
+        Err(Refusal::new("init-not-ready", "a journal"))
     });
-    assert_eq!(f.run_on(&sys).unwrap_err().id, "drive");
+    sys.ask = Box::new(|_, _| panic!("a password asked for"));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "init-not-ready");
     assert_eq!(f.log(), "");
     assert!(!f.root.join(WRAPPER).exists());
 }

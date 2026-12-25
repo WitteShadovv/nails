@@ -294,7 +294,7 @@ unlock the volume. Change them, restart and unlock only after that.
 
 **kexec and shutdown**
 
-- The decoy has systemd 254 or newer (`systemd-version`). `init` refuses an older one too.
+- The decoy has systemd 254 or newer (`systemd-version`).
 - `/etc/default/kexec` has no `LOAD_KEXEC=true` (`load-kexec`).
 - There is no `kexec_load_disabled` and no load limit (`kexec-disabled`, `kexec-limit`).
 - systemd's `poweroff.target` and `systemd-poweroff.service` are not masked
@@ -430,9 +430,13 @@ requests differ, and `check` and `activate` say so
 ### Install it
 
 [Open the volume](#opening-the-volume-on-the-decoy) and
-[run `check`](#check-before-you-install) first. Before it writes anything, `init` lists
-every record and header `activate` refuses until [the settings file](#the-settings-file)
-accepts it. It prints the lines to add and goes on. You can add them now or when it is done.
+[run `check`](#check-before-you-install) first. `init` looks at the decoy and the computer
+again as `check` does. When `activate` would refuse them it stops there (`init-not-ready`)
+and names what to do.
+
+Before it writes anything, `init` lists every record and header `activate` refuses until
+[the settings file](#the-settings-file) accepts it. It prints the lines to add and goes
+on. You can add them now or when it is done.
 
 ```bash
 sudo /run/data/nails init /run/data/nixos#<name>
@@ -686,13 +690,13 @@ copy, so update it inside a session.
 
 It checks these things before the copy:
 
+- The decoy and the computer are ready for `activate` (`init-not-ready`). It runs the same
+  checks as `check`, on the newest kernel installed here too.
 - The volume is empty (`clone-not-empty`) and has room for the copy (`init-space`).
-- There is no disk swap (`swap`).
 - No package manager is at work and no offline update is pending (`clone-busy`). It
   looks again after the copy and refuses it if a package manager ran meanwhile
   (`clone-copy`).
 - There is no idle automount point where it reads (`clone-source`).
-- The system's kernels start the lockdown module (`kernel-lockdown-lsm`).
 
 It then asks for one new password for root and every normal account. You type it twice
 and get up to three tries. The decoy's passwords do not open the copy, and a new one that

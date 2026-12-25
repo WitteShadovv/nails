@@ -111,21 +111,15 @@ fn system_of(kernels: &[(&str, Option<&str>)]) -> (tempfile::TempDir, std::fs::F
 }
 
 #[test]
-fn a_system_none_of_whose_kernels_can_lock_down_is_refused_before_the_copy() {
+fn a_kernel_that_cannot_lock_down_is_refused_before_the_copy() {
     use rustix::fd::AsFd;
-    let good = "CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y\n";
-    let judged = |kernels: &[(&str, Option<&str>)]| {
-        let (_dir, view) = system_of(kernels);
-        before_copy(view.as_fd()).map_err(|refusal| refusal.id)
-    };
-    assert_eq!(judged(&[("6.1", Some("CONFIG_X=y\n"))]), Err("kernel-lockdown-lsm"));
-    let both = [("6.1", Some("")), ("6.2", Some(""))];
-    assert_eq!(judged(&both), Err("kernel-lockdown-lsm"));
-    // One that can, one with no configuration, or no kernel at all: the check
-    // of the finished copy decides.
-    assert_eq!(judged(&[("6.1", Some("")), ("6.2", Some(good))]), Ok(()));
-    assert_eq!(judged(&[("6.1", Some("")), ("6.2", None)]), Ok(()));
-    assert_eq!(judged(&[]), Ok(()));
+    let (_dir, view) =
+        system_of(&[("6.1", Some("CONFIG_X=y\n")), ("6.2", Some(ON)), ("6.3", None)]);
+    let judged = |release| before_copy(view.as_fd(), release).map_err(|refusal| refusal.id);
+    assert_eq!(judged("6.1"), Err("kernel-lockdown-lsm"));
+    assert_eq!(judged("6.2"), Ok(()));
+    // With no configuration the check of the finished copy decides.
+    assert_eq!(judged("6.3"), Ok(()));
 }
 
 /// A FIFO in the place of a kernel's configuration on `/boot` holds nothing
@@ -140,7 +134,7 @@ fn a_fifo_for_a_configuration_does_not_hold_the_check_before_the_copy() {
     let (kind, mode) = (rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600));
     rustix::fs::mknodat(rustix::fs::CWD, &fifo, kind, mode, 0).expect("a FIFO");
     let (done, result) = std::sync::mpsc::channel();
-    std::thread::spawn(move || done.send(before_copy(view.as_fd()).map_err(|r| r.id)));
+    std::thread::spawn(move || done.send(before_copy(view.as_fd(), "6.1").map_err(|r| r.id)));
     let result = result.recv_timeout(std::time::Duration::from_secs(10));
     assert_eq!(result.expect("it ended in time"), Ok(()));
 }

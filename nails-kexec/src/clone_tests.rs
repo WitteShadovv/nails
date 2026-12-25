@@ -1880,18 +1880,6 @@ fn a_lookup_raced_past_the_cap_refuses_and_says_to_try_again() {
     assert!(refusal.text.contains("try again in a moment"), "{refusal}");
 }
 
-#[test]
-fn a_file_system_of_the_systems_own_is_refused_before_anything_is_written() {
-    for (source, first) in [
-        (include_str!("clone.rs"), "check_empty(&root)?"),
-        (include_str!("init_nixos.rs"), "    warn_to_accept(disk, root, "),
-    ] {
-        let at = |call: &str| source.find(call).unwrap_or_else(|| panic!("{call}"));
-        assert!(at("crate::volume::to_set_up") > 0);
-        assert!(at("checks::not_this_systems(") < at(first));
-    }
-}
-
 /// Every question and every refusal that can come first does: the copy's
 /// first write is after them all.
 #[test]
@@ -1900,7 +1888,7 @@ fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
     let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
     let copy = at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)");
     for step in [
-        "crate::checks::swap_on(&nails_core::RealFilesystem)?;",
+        "crate::readiness::before_init(origin, &volume, true)?;",
         "ahead::finishable()?;",
         "ahead::someone(",
         "ahead::fits(&root, &found)?;",

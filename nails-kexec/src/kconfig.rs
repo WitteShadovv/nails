@@ -70,42 +70,35 @@ pub fn check(root: rustix::fd::BorrowedFd<'_>, k: &Kernel) -> Result<(), Refusal
     Ok(())
 }
 
-/// Refuse before a copy a running system whose every kernel would be refused
-/// after it ([`check`]): `view` is the system, read without access times.
-/// Only a configuration that was read and lacks the module counts. A kernel
-/// without one, or one that does not read here, passes: the check of the
-/// finished copy judges it.
-pub fn before_copy(view: rustix::fd::BorrowedFd<'_>) -> Result<(), Refusal> {
-    use nails_enter::kernel::{MODULE_TREES, names_in, open_boot, regular};
-    let Ok(releases) = names_in(view, MODULE_TREES) else { return Ok(()) };
-    let mut lacking = None;
-    for release in releases {
-        if !matches!(regular(view, &format!("{MODULE_TREES}/{release}/modules.dep")), Ok(true)) {
-            continue;
-        }
-        let flags = OFlags::RDONLY | OFlags::NONBLOCK;
-        let texts =
-            config_paths(&release).into_iter().map(|path| match path.strip_prefix("boot/") {
-                Some(name) => open_boot(view, name, flags).and_then(text_of),
-                None => read_config(view, &path),
-            });
-        let first = texts
-            .into_iter()
-            .find(|text| !matches!(text, Err(e) if e.kind() == io::ErrorKind::NotFound));
-        match first {
-            Some(Ok(text)) if !has_lockdown_lsm(&text) => lacking = Some(release),
-            _ => return Ok(()),
-        }
+/// Open `path` of the running system `view`, whose `boot` may be a file system
+/// of its own ([`nails_enter::kernel::open_boot`]).
+pub(crate) fn open_of_system(
+    view: rustix::fd::BorrowedFd<'_>,
+    path: &str,
+    flags: OFlags,
+) -> io::Result<rustix::fd::OwnedFd> {
+    match path.strip_prefix("boot/") {
+        Some(name) => nails_enter::kernel::open_boot(view, name, flags),
+        None => open_in(view, path, flags),
     }
-    match lacking {
-        None => Ok(()),
-        Some(release) => {
-            let text = format!(
-                "this system's kernel {release} does not start the lockdown module, which a copy \
-                 needs; install and start a kernel that does, then copy; nothing was copied"
-            );
+}
+
+/// Refuse before a copy the kernel `release` of the running system `view`,
+/// read without access times, when [`check`] would refuse it in the copy.
+/// Only a configuration that was read and lacks the module counts. One that
+/// does not read here passes: the check of the finished copy judges it.
+pub fn before_copy(view: rustix::fd::BorrowedFd<'_>, release: &str) -> Result<(), Refusal> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK;
+    let first = config_paths(release)
+        .iter()
+        .map(|path| open_of_system(view, path, flags).and_then(text_of))
+        .find(|text| !matches!(text, Err(e) if e.kind() == io::ErrorKind::NotFound));
+    match first {
+        Some(Ok(text)) if !has_lockdown_lsm(&text) => {
+            let text = "it does not start the lockdown module, which a copy needs";
             Err(Refusal::new("kernel-lockdown-lsm", text))
         }
+        _ => Ok(()),
     }
 }
 
