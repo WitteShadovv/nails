@@ -84,6 +84,7 @@
 //!
 //! The kexec entry's decoy side reads the stores through this module.
 
+use crate::boot_words;
 use rustix::mount::{FsOpenFlags, FsPickFlags};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -116,13 +117,8 @@ pub struct Facts {
     pub hyperv: bool,
 }
 
-/// What to do about an open ERST, for every way a supported system sets its
-/// kernel command line.
-pub const ERST_REMEDY: &str = "add erst_disable to the kernel command line, then restart: in a \
-    Nix configuration, boot.kernelParams = [ \"erst_disable\" ]; and rebuild; with \
-    /etc/default/grub, add it to GRUB_CMDLINE_LINUX there, then run update-grub or \
-    grub-mkconfig -o /boot/grub/grub.cfg; with grubby, grubby --update-kernel=ALL \
-    --args=erst_disable; with systemd-boot, add it to the options line of the boot entry";
+/// The word that turns the ACPI ERST off.
+pub const ERST_WORD: &str = "erst_disable";
 
 /// The word that keeps the IPMI handler from writing a panic into a BMC's
 /// event log.
@@ -133,7 +129,7 @@ pub fn ipmi_refusal() -> String {
     format!(
         "the IPMI driver would write a panic of the session into the event log of the \
          machine's BMC, which outlives it (ipmi_msghandler's panic_op does not read none); {}",
-        ERST_REMEDY.replace("erst_disable", IPMI_WORD)
+        boot_words::add(&[IPMI_WORD])
     )
 }
 

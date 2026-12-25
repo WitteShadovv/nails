@@ -7,7 +7,8 @@
 //! read the system with: the mount table parser, the process, shell and
 //! cgroup readers, the lookups that never fire an automount, the lookups
 //! inside another root, the access-time rule, the loop driver's record, the
-//! crash stores, the bounded tool runner and systemd's unit names.
+//! crash stores, the bounded tool runner, systemd's unit names and how to add
+//! words to the kernel command line.
 //!
 //! The crate depends on `rustix`, `libc` and `serde` only, so it stays
 //! reviewable as one crate and its four dependencies.
@@ -19,6 +20,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod audit;
+pub mod boot_words;
 pub mod cgroup;
 pub mod crash_store;
 pub mod decoy;

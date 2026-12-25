@@ -81,7 +81,7 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         // check into ERST itself, past pstore (`apei_write_mce`).
         Some(Keeps::Backend(erst)) if erst == "erst" => Err(refused(&format!(
             "the crash store erst cannot be muted for the entry; {}",
-            crash_store::ERST_REMEDY
+            nails_sys::boot_words::add(&[crash_store::ERST_WORD])
         ))),
         Some(Keeps::Backend(other)) => Err(refused(&format!(
             "the crash store {other} cannot be muted for the entry; add pstore.backend=none to the kernel command line and restart"

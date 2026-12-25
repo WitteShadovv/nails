@@ -592,7 +592,7 @@ fn the_ipmi_handler_refuses_unless_its_panic_op_reads_none() {
         };
         assert!(text.contains("ipmi_msghandler.panic_op=none"), "{text}");
         assert!(
-            text.contains("grubby --update-kernel=ALL --args=ipmi_msghandler.panic_op=none"),
+            text.contains("--args=\"ipmi_msghandler.panic_op=none\""),
             "{text}"
         );
     }
