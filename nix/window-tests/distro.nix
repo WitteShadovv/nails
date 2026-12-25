@@ -4,7 +4,7 @@
 # with its display manager's automatic login on Wayland, makes the decoy
 # amnesic as the operator guide says (a volatile journal, no log or audit
 # daemon), masks every timer, stops dimming and the screen lock, and boots once
-# more; then it puts a hidden root at /mnt/data with the engine and the window
+# more; then it puts a hidden root at /run/data with the engine and the window
 # on it, and runs the phases.
 {
   pkgs,
@@ -144,7 +144,7 @@ let
         sys.path.insert(0, "${parts.module}")
         import window_trace  # noqa: E402
 
-        ENGINE = "/mnt/data/nails"
+        ENGINE = "/run/data/nails"
         USER = "testuser"
         # The screen stays on and unlocked (GNOME).
         GSETTINGS = (
@@ -243,7 +243,7 @@ let
             walk="${parts.walk}",
             load="${parts.load}/bin/load",
             engine=ENGINE,
-            config="/mnt/data/config/nails.toml",
+            config="/run/data/config/nails.toml",
             neutral="${parts.neutral}",
             focus="${desktop.focus}",
             background=${builtins.toJSON desktop.background},

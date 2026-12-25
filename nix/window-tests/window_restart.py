@@ -34,8 +34,9 @@ import window_screen
 
 #: The test volume's passphrase (nix/kexec-tests/disks.nix).
 PASSPHRASE = "kexec-harness-test"
-#: Where the decoy mounts the volume, and the engine `init` installs there.
-MNT = "/mnt/volume"
+#: Where the decoy mounts the volume, as docs/kexec-install.md does, and the
+#: engine `init` installs there.
+MNT = "/run/data"
 ENGINE = f"{MNT}/usr/local/sbin/nails"
 #: Prints the name of the crypt device a system's root lies on, and nothing for
 #: another root. Not the host name: the entry gives the volume's system the
@@ -221,7 +222,8 @@ class Restart:
             f"printf 'accept-visible-header\\n' > {MNT}/etc/nails/kexec.conf",
             f"cp -R {self.bundle} {MNT}/gui && chown -R root:root {MNT}/gui && "
             f"chmod 0711 {MNT}/gui/bin/session {MNT}/gui/libexec/session",
-            f"install -m 0711 {self.hold} {MNT}/gui/hold",
+            # Not install(1), as in window_trace.py.
+            f"cp {self.hold} {MNT}/gui/hold && chmod 0711 {MNT}/gui/hold",
             "sync",
         )
         self.device = m.succeed(f"findmnt -no MAJ:MIN {MNT}").strip()
