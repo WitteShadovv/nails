@@ -137,7 +137,7 @@ Everything in the Debian table applies here too. Ubuntu adds:
 |---|---|---|
 | The journal kept on disk, Fedora's default | `decoy-persistence`, `log-journal` | Set `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`. Then restart and delete `/var/log/journal`. |
 | auditd, Fedora's default. Its unit refuses a plain `systemctl stop`. | `decoy-persistence`, `log-audit` | Run `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service` and `sudo auditctl --signal stop`. Then restart and delete `/var/log/audit`. |
-| rsyslog, on by default in Workstation | `decoy-persistence`, `log-syslog` | Run `sudo systemctl mask --now syslog.socket rsyslog.service`, then restart. |
+| rsyslog, on by default in Workstation | `decoy-persistence`, `log-syslog` | Run `sudo systemctl mask --now syslog.socket rsyslog.service`. Then restart and delete its files in `/var/log`. |
 | psacct, where enabled | `log-accounting` | Run `sudo systemctl mask --now psacct.service`. Delete the files in `/var/account` and restart. |
 | kdump armed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump`, then restart. |
 | tuned and tuned-ppd, on by default in Workstation, started with a log file (`-l`) | `decoy-persistence` | Add a drop-in for each that starts it without `-l`. See [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |

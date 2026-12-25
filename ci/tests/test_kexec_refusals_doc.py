@@ -70,6 +70,14 @@ class KexecRefusalsDoc(unittest.TestCase):
         stale = sorted(documented() - program)
         self.assertEqual(stale, [], "rows the program has no identifier for")
 
+    def test_a_logger_that_is_turned_off_leaves_no_records(self) -> None:
+        # What it wrote before stays on the disk until somebody deletes it.
+        rows = re.findall(r"^\|.*`log-[a-z]+`.*\|$", DOC.read_text(), re.MULTILINE)
+        self.assertGreater(len(rows), 10)
+        for row in rows:
+            with self.subTest(row=row):
+                self.assertRegex(row, r"\b[Dd]elete\b")
+
     def test_the_readers_find_the_lists(self) -> None:
         self.assertGreater(len(pinned()), 90)
         self.assertIn("swap", kept())
