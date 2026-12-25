@@ -272,15 +272,15 @@ class SessionEndTest(unittest.TestCase):
                 self.assertEqual(restart.sleeper("unit", "{sleep} infinity"), 7)
                 self.assertEqual(waited.call_count, 2)
 
-    def test_another_system_that_comes_up_ends_the_wait_by_its_name(self) -> None:
-        for host, why in (
-            ("hidden", "the hidden system came up, no refusal: .*'Programs'"),
-            ("decoy", "a system named 'decoy' came up"),
+    def test_another_system_that_comes_up_ends_the_wait_by_its_root(self) -> None:
+        for root, why in (
+            ("nails-root", "the hidden system came up, no refusal: .*'Programs'"),
+            ("", "a system with the root '' came up"),
         ):
             ours, theirs = socket.socketpair()
-            with ours, theirs, self.subTest(host):
+            with ours, theirs, self.subTest(root):
                 machine = mock.Mock(shell=ours)
-                machine.succeed.return_value = f"{host}\n"
+                machine.succeed.return_value = f"{root}\n"
                 restart = window_restart.Restart(
                     mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
                 )
@@ -290,6 +290,33 @@ class SessionEndTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, why):
                     restart.wait_for("Programs")
                 machine.connect.assert_called_once_with()
+
+    def test_only_the_hidden_root_with_the_decoys_name_is_an_arrival(self) -> None:
+        for roots, names, why in (
+            (["", "nails-root"], ["machine", "machine"], ""),
+            (["", ""], ["machine", "machine"], "arrived on a system with the root ''"),
+            (["", "nails-root"], ["machine", "volume"], "hidden system is 'volume'"),
+            (["nails-root", "nails-root"], ["machine", "machine"], "'nails-root' too"),
+        ):
+            said = {window_restart.ROOT_NAME: iter(roots), "hostname": iter(names)}
+
+            def succeed(command: str, said: Any = said) -> str:
+                part = next((part for part in said if command.endswith(part)), "")
+                return f"{next(said[part])}\n" if part else ""
+
+            machine = mock.Mock(succeed=succeed)
+            restart = window_restart.Restart(
+                mock.Mock(machine=machine), "gui", "hold", "/dev/volume", "shot"
+            )
+            failure = self.assertRaisesRegex(AssertionError, why)
+            with (
+                self.subTest(why),
+                mock.patch.object(restart, "answer"),
+                mock.patch.object(restart, "click"),
+                failure if why else contextlib.nullcontext(),
+            ):
+                restart.arrive()
+                self.assertEqual(restart.report["arrived"]["root"], "nails-root")
 
     def test_a_refusal_fails_with_the_id_and_text_of_every_row(self) -> None:
         said = {

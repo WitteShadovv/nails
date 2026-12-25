@@ -37,8 +37,12 @@ PASSPHRASE = "kexec-harness-test"
 #: Where the decoy mounts the volume, and the engine `init` installs there.
 MNT = "/mnt/volume"
 ENGINE = f"{MNT}/usr/local/sbin/nails"
-#: The hidden system's host name (nix/kexec-tests/hidden-system.nix).
-HIDDEN_HOST = "hidden"
+#: Prints the name of the crypt device a system's root lies on, and nothing for
+#: another root. Not the host name: the entry gives the volume's system the
+#: decoy's, so that the network cannot tell them apart.
+ROOT_NAME = 'cat "/sys/dev/block/$(stat -c %Hd:%Ld /)/dm/name" 2>/dev/null || true'
+#: The one nails-init makes for the hidden system's root.
+HIDDEN_ROOT = "nails-root"
 #: The root-owned program that keeps the volume busy for the late refusal.
 HOLDER = "window-restart-holder"
 #: The one that keeps a copy of the mounts, and with it the stick.
@@ -188,11 +192,11 @@ class Restart:
             return
         m.connected = False
         m.connect()
-        host = m.succeed("cat /proc/sys/kernel/hostname").strip()
+        root = m.succeed(ROOT_NAME).strip()
         came = (
             "the hidden system came up, no refusal"
-            if host == HIDDEN_HOST
-            else f"a system named {host!r} came up"
+            if root == HIDDEN_ROOT
+            else f"a system with the root {root!r} came up"
         )
         m.screenshot(f"{self.shot}-lost")
         raise AssertionError(f"{came}: the screen was to read {label!r}")
@@ -393,17 +397,21 @@ class Restart:
         m.succeed(f"systemctl stop {HOLDER}")
 
     def arrive(self) -> None:
-        """The second answer closes the volume and starts the hidden system."""
+        """The second answer closes the volume and starts the hidden system,
+        which has the decoy's name on the network."""
         m = self.machine
+        root = m.succeed(ROOT_NAME).strip()
+        assert root != HIDDEN_ROOT, f"the decoy's root is {root!r} too"
+        name = m.succeed("cat /proc/sys/kernel/hostname").strip()
         self.answer()
         self.click("Shut Down and Enter")
         m.connected = False
         m.connect()
+        root = m.succeed(ROOT_NAME).strip()
+        assert root == HIDDEN_ROOT, f"arrived on a system with the root {root!r}"
         host = m.succeed("cat /proc/sys/kernel/hostname").strip()
-        assert host == HIDDEN_HOST, f"arrived on {host!r}"
+        assert host == name, f"the hidden system is {host!r}, the decoy {name!r}"
         m.wait_for_unit("multi-user.target")
-        root = m.succeed("findmnt -no SOURCE /").strip()
-        assert root.startswith("/dev/mapper/"), f"the root is {root}"
         print(m.succeed(f"uname -r; {ENGINE.removeprefix(MNT)} status"))
         self.report["arrived"] = {"host": host, "root": root}
 
