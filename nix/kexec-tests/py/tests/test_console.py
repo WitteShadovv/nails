@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from nails_kexec import cells, console, expiry, fence, flow, layout, verdict
+from nails_kexec import attacks, cells, console, expiry, fence, flow, layout, verdict
 
 LANE = cells.load(layout.load())
+#: The kernel's last word.
+OFF = "[   50.000002] reboot: Power down\n"
 #: The end of kexec-fence-w10's console in a run on a hosted runner.
 W10 = (
     "[    2.025920] rtc_cmos 00:03: alarms up to one day, y3k, 242 bytes nvram\n"
@@ -143,6 +146,15 @@ class AfterPowerOffTest(NoSleep):
             self.assertIsNone(fence.stop_of(console.after_power_off(late)))
         self.assertIn("no last word of the kernel", log.call_args.args[0])
 
+    def test_a_console_without_its_end_shows_no_absence(self) -> None:
+        text = console.after_power_off(LateMachine(W10, 60), whole=True)
+        self.assertEqual(fence.stop_of(text), "23")
+        with self.assertRaisesRegex(console.CutError, "lacks the kernel's last word"):
+            console.after_power_off(LateMachine(W10, 1000), whole=True)
+        # An earlier end does not count for what came after ``start``.
+        with self.assertRaises(console.CutError):
+            console.after_power_off(Machine(W10 + "\nmore"), len(W10), whole=True)
+
 
 class StopTest(NoSleep):
     def stop(
@@ -184,14 +196,65 @@ class StopTest(NoSleep):
 
     def test_nails_init_s_split_line_counts_in_a_cell_without_init(self) -> None:
         name = next(n for n, c in LANE.cells.items() if c.end == verdict.PANIC)
-        panic = "[    2.0] Kernel panic - not syncing: No working init found.\n"
+        panic = f"[    2.0] {fence.NO_INIT} on unknown-block(0,0)\n"
         failures, _, window = self.stop(panic, name)
         self.assertEqual((failures, window.panic), ([], True))
+        # Its line may be lost, but then the kernel panics for another reason.
+        [failure] = self.stop(
+            "[    2.0] Kernel panic - not syncing: Attempted to kill init!\n", name
+        )[0]
+        self.assertIn("not the one of a kernel that found no /init", failure)
         split = "nails-init: st[    2.032280] ACPI: a\nop 3\n"
         failures, _, _ = self.stop(split + panic, name)
         self.assertEqual(
             failures, ["nails-init ran, in a cell whose initrd has no /init"]
         )
+
+        # The driver's log may lag behind what the wait has seen.
+        with (
+            mock.patch.object(Machine, "wait_for_console_text"),
+            self.assertRaises(console.CutError),
+        ):
+            self.stop("[    1.0] Run /init as init process\n", name)
+
+    def test_an_alarm_whose_line_is_lost_is_not_an_alarm_that_did_not_come(
+        self,
+    ) -> None:
+        for name in ("systemd-shutdown", "shutdown"):
+            ended = f"[   50.0] {name}[1]: Sending SIGKILL to remaining processes...\n"
+            self.assertEqual(fence.no_alarm(Machine(ended + OFF), "a session"), [])
+        [failure] = fence.no_alarm(Machine(OFF), "a session")
+        self.assertIn("systemd did not end a session, so an alarm", failure)
+        alarm = "nails-init: trip[   49.000001] a message\nwire 5\n"
+        for direct in (False, True):
+            self.assertEqual(
+                fence.no_alarm(Machine(alarm + OFF), "a session", direct=direct),
+                ["tripwire: alarms ['5'] in a session"],
+            )
+            with self.assertRaises(console.CutError):
+                fence.no_alarm(Machine("a last word\n"), "a session", direct=direct)
+        self.assertEqual(fence.no_alarm(Machine(OFF), "a session", direct=True), [])
+
+    def test_every_end_of_a_session_looks_for_an_alarm(self) -> None:
+        def end(row: str, text: str) -> list[str]:
+            cell = next(c for c in LANE.cells.values() if c.end_row == row)
+            window: Any = Window()
+            run = fence.Run()
+            with mock.patch.dict(fence.QUICK, clear=True):
+                fence._end(Machine(text), window, mock.Mock(), cell, run)
+            return run.failures
+
+        ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}
+        self.assertLess(attacks.DIRECT, ends)
+        ended = "[   50.0] shutdown[1]: Sending SIGKILL to remaining processes...\n"
+        for row in sorted(ends & {c.end_row for c in LANE.cells.values()}):
+            with self.subTest(row=row):
+                self.assertEqual(end(row, ended + OFF), [])
+                self.assertEqual(len(end(row, OFF)), row not in attacks.DIRECT)
+                self.assertEqual(
+                    end(row, "nails-init: tripwire 5\n" + ended + OFF),
+                    ["tripwire: alarms ['5'] in a session with no breach"],
+                )
 
 
 class FlowTest(NoSleep):
@@ -214,21 +277,75 @@ class FlowTest(NoSleep):
         text = "kexec-flow: broken\nx[   51.000000] shutdown[1]: Powering off.\n"
         self.assertEqual(flow._enter_to_orderly_off(*self.boot(text)), [])
 
-    def test_a_split_word_before_activate_s_own_power_off_is_found(self) -> None:
+    def refused(self, said: str) -> list[str]:
+        """The failures of the row where logind refuses the power-off and the
+        console shows ``said`` after the answer."""
         machine, boot = self.boot(f"{flow.QUESTION}\n")
 
         def answer(_machine: Any, _line: str) -> None:
-            machine.text += "logind refused[   50.000001] a message\n the power-off\n"
+            machine.text += said
 
         with (
-            mock.patch.object(flow, "_ask"),
+            mock.patch.object(flow, "_ask") as ask,
             mock.patch.object(flow, "_answer", answer),
         ):
             failures = flow._refused_after_load(machine, boot)
+        # Only the kernel's log is whole once its last word is there.
+        ask.assert_called_once_with(machine, "/dev/kmsg")
+        return failures
+
+    def test_a_split_word_before_activate_s_own_power_off_is_found(self) -> None:
+        words = "logind refused[   50.000001] a message\n the power-off\n"
         self.assertEqual(
-            failures,
+            self.refused(words + OFF),
             ["activate wrote 'logind refused the power-off' before its power-off"],
         )
+        self.assertEqual(self.refused(OFF), [])
+        # The words may be in what did not arrive.
+        with self.assertRaises(console.CutError):
+            self.refused("")
+
+    def rows(self, text: str) -> tuple[list[str], list[str]]:
+        """The failures of a row that ends in the decoy's power-off and of an
+        expiry row that boots nothing, both sound but for the console."""
+        machine, boot = self.boot(text)
+        boot.window = made = mock.Mock()
+        machine.wait_for_console_text = made
+        judged = mock.Mock(findings=[], errors=[])
+        with (
+            mock.patch.object(flow, "_boot", return_value=boot),
+            mock.patch.object(flow, "_open"),
+            mock.patch.object(flow, "_quit"),
+            mock.patch.object(flow, "_settings", return_value="''"),
+            mock.patch.object(flow, "_scan"),
+            mock.patch.object(flow, "_items", return_value={}),
+            mock.patch.object(expiry, "marks", return_value=[]),
+            mock.patch.object(verdict, "judge_power_off", return_value=judged),
+            mock.patch.object(verdict, "report"),
+        ):
+            late = next(row for row in expiry.Row if not row.boots)
+            typed: Any = made
+            place = Path()
+            return (
+                flow._off_row(typed, typed, None, place, made, "a", lambda *_: []),
+                flow._expiry_row(typed, typed, None, place, made, late, set()),
+            )
+
+    def test_a_row_that_must_not_show_the_hold_needs_the_console_s_end(self) -> None:
+        self.assertEqual(self.rows(OFF), ([], []))
+        hold, rest = flow.HOLD[:9], flow.HOLD[9:]
+        for text in (
+            f"{flow.HOLD}\n{OFF}",
+            f"{hold}[   50.000001] a message\n{rest}\n{OFF}",
+            # The hold's own line may be lost, what the kernel's log holds is not.
+            f"[   49.000001] {flow.HELD}\n{OFF}",
+        ):
+            for [failure] in self.rows(text):
+                self.assertIn("shows the hold", failure)
+        for [failure] in self.rows("[   50.000001] a message\n"):
+            self.assertIn("lacks the kernel's last word", failure)
+        decoy = (cells.CELLS.parent / "flow-decoy.nix").read_text(encoding="utf-8")
+        self.assertIn(f"echo '{flow.HELD}' > /dev/kmsg\n", decoy)
 
     def test_a_split_state_after_the_kill_is_not_taken_for_another(self) -> None:
         mark = f"{flow.KILLED} 1 sto[   50.000001] a message\npping\n"

@@ -674,6 +674,11 @@ ATTACKS: tuple[Attack, ...] = (
 )
 
 
+#: The end rows whose program powers off by itself, with no systemd-shutdown
+#: before it. The listener's own end is no such row: systemd answers it.
+DIRECT = frozenset({"end-emergency", "end-chord", "end-lid"})
+
+
 def by_name(name: str) -> Attack:
     (found,) = [a for a in ATTACKS if a.name == name]
     return found

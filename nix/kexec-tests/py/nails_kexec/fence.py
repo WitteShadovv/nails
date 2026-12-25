@@ -66,6 +66,9 @@ SWITCH = "nails-init: switch_root"
 LINE = re.compile(r"nails-init: (switch_root|stop (\S+))")
 #: The kernel's line of a panic.
 KERNEL_PANIC = "Kernel panic"
+#: The panic of a kernel that found no /init: it goes on to mount a root of its
+#: own, and panics before it has started any program.
+NO_INIT = "Kernel panic - not syncing: VFS: Unable to mount root fs"
 #: The tmpfs directories of the session's attacks.
 TMP = "/run/kexec-attack"
 MNT = "/run/kexec-mnt"
@@ -110,6 +113,10 @@ BREACH_POWER_OFF = 3.0
 #: The tripwire's alarm line, and the alarm a breach must give (an excess).
 TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
 BREACH_ALARM = "5"
+#: systemd-shutdown's line in the kernel's log once each process has had its
+#: SIGTERM and has ended, the tripwire too. The shutdown initrd of NixOS says
+#: it under the name ``shutdown``.
+ENDED = re.compile(r"shutdown\[1\]: Sending SIGKILL to remaining processes")
 #: The liveness write in MiB. On the SD card it goes in pieces with a pause
 #: after each: QEMU's SD card model writes its blocks synchronously while it
 #: holds QEMU's global lock, so one long write stalls every vCPU that leaves
@@ -517,8 +524,12 @@ def _stop(machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run:
     if cell.end == verdict.PANIC:
         machine.wait_for_console_text(KERNEL_PANIC, timeout=BOOT)
         window.stop_at_panic(qmp)
-        if LINE.search(after_power_off(machine)):
+        console = after_power_off(machine, whole=True)
+        if LINE.search(console):
             run.fail("nails-init ran, in a cell whose initrd has no /init")
+        elif NO_INIT not in console:
+            # nails-init's line may be lost, the kernel's reason is not.
+            run.fail("the panic is not the one of a kernel that found no /init")
         return
     want = cells.STOP_LINES[cell.stop]
     # nails-init powers off right after its line, so the line is read once the
@@ -545,8 +556,7 @@ def offline_update(machine: Any, wait_for_power_off: Callable[[], None]) -> list
     machine.wait_for_console_text(UPDATE_STARTED, timeout=BOOT)
     machine.wait_for_console_text(UPDATE_FINISHED, timeout=UPDATE)
     wait_for_power_off()
-    alarms = tripwire_alarms(after_power_off(machine))
-    return [f"tripwire: alarms {alarms} in an offline update"] if alarms else []
+    return no_alarm(machine, "an offline update")
 
 
 def _session(
@@ -684,6 +694,14 @@ def _session(
             run.fail("hung mount: a sync returned, so the mount does not hold it")
     if cell.dirty:
         machine.succeed(DIRTY)
+    _end(machine, window, qmp, cell, run)
+
+
+def _end(
+    machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run: Run
+) -> None:
+    """End the session with the cell's end row and wait for the power-off, up
+    to which the tripwire may give no alarm."""
     end = attacks.by_name(cell.end_row)
     if end.name in QUICK:
         for failure in QUICK[end.name](machine, qmp):
@@ -699,9 +717,33 @@ def _session(
             check_return=False,
         )
     window.wait_for_power_off(qmp, timeout=power_off_bound(cell))
-    alarms = tripwire_alarms(after_power_off(machine))
-    if alarms:
-        run.fail(f"tripwire: alarms {alarms} in a session with no breach")
+    direct = end.name in attacks.DIRECT
+    for failure in no_alarm(machine, "a session with no breach", direct=direct):
+        run.fail(failure)
+
+
+def no_alarm(machine: Any, where: str, *, direct: bool = False) -> list[str]:
+    """The failure of ``where``, once the guest is off, when the tripwire gave
+    an alarm or nothing shows that it gave none.
+
+    Its line goes through the journal to the serial port and can be lost
+    (:func:`nails_kexec.console.cut`), since the alarm powers off at once. That
+    power-off passes systemd by. So systemd-shutdown's word that it ended every
+    process (:data:`ENDED`), which is in the kernel's log, shows that the
+    tripwire ended with no alarm.
+
+    A ``direct`` end (:data:`nails_kexec.attacks.DIRECT`) passes systemd by as
+    well, and nothing tells its power-off from an alarm's. There an alarm right
+    before the power-off can be missed."""
+    console = after_power_off(machine, whole=True)
+    if alarms := tripwire_alarms(console):
+        return [f"tripwire: alarms {alarms} in {where}"]
+    if not direct and ENDED.search(console) is None:
+        return [
+            f"tripwire: systemd did not end {where}, so an alarm whose line is "
+            "lost may have"
+        ]
+    return []
 
 
 def tripwire_alarms(console: str) -> list[str]:

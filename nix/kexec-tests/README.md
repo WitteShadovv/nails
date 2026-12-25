@@ -88,7 +88,7 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 | W1 to W12 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller, an image an hour old by the hardware clock (stop 23), a clock that reads an hour before the image's formation (stop 23), no driver of the clock (stop 22) |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 | E11-E13 | as F1 | | the session's own ends, from the hidden system's `nails`: E11 `emergency` with a hard NFS mount of the guest's own export holding dirty pages after its server became unreachable (the cell first shows that `sync` does not return within 5 s), QEMU paused at the power-off within 6 s of the call (the 5 s bound and the lane's 1 s delay); E12 `systemctl reboot` in the same state, within 180 s (systemd-shutdown's own sync waits 30 s before it goes on); E13 `deactivate`. E11 and E13 are built only with nails-kexec in the image |
-| E14 | as F1 | | `systemctl poweroff` with about 150 MB of unwritten data on the hidden root: the end's sync takes a while after systemd hands over to systemd-shutdown, and the tripwire must not alarm (no tripwire line) |
+| E14 | as F1 | | `systemctl poweroff` with about 150 MB of unwritten data on the hidden root: the end's sync takes a while after systemd hands over to systemd-shutdown, and the tripwire must not alarm (no tripwire line, and systemd-shutdown's word in the kernel's log that it ended every process) |
 | E15, E16 | as F1 | | the quick endings of `nails listen`, within 6 s, with nothing written outside the data area (the strict verdict): E15 Ctrl+Alt+Backspace sent over QMP to the guest's PS/2 keyboard, once (which must end nothing within 3 s) and then twice 0.5 s apart; E16 a uinput lid switch closed from its start (which must end nothing), opened, then closed, with the `handle-lid-switch` lock held as GNOME's gsd-power and KDE's PowerDevil hold it, so logind leaves the lid alone and the power-off can only be the listener's. Before the lid, E16 checks that logind's lid action is a power-off on battery and on mains, that `CanSuspend` and `CanSuspendThenHibernate` answer `na` or `no` and that `systemctl suspend` is refused (read as a word: the driver runs commands under `set -e`), so nothing suspends first. No real GNOME or KDE session runs: their closures do not fit the 4 GiB hidden partition. Built only with nails in the image |
 | E17, E18 | as F1 | | the listener's own end, which must power off within 6 s as fail-closed asks: E17 a plain `kill` (SIGTERM) of it, E18 `systemctl stop` of its unit. Built only with nails in the image |
 | E19 | as F1 | | removable media. A virtio-blk disk hot-plugged into a PCIe root port in the session, a disk on an internal bus that the kernel finds late: `nails media` lists it `fixed`, `unfence` refuses it (`media-fixed`), and a write through a node of its number is refused before and after. Then a stick (a USB card reader, `usb-bot` with a `scsi-hd` on QEMU's `null-co`, outside the window) hot-plugged into an xHCI controller: no `/dev` node is there and its write open is refused, `media` lists it `fenced`, `unfence` opens it, makes its node and records its size, and a write through `/dev/sda` passes; unplugged (`device_del`), the `nails-refence@` unit takes it off `/run/fence-open`, and a second stick on the same device number is refused again, through the first one's node too; then `systemctl poweroff`. Built only with nails in the image |
@@ -260,9 +260,9 @@ with no unmount needs its journal. It boots the decoy once per row, opens and
 mounts the volume, writes its settings file and a canary token into it, cuts
 the window to `decoy-down` and runs `activate` in a scope, then waits for the
 decoy's own power-off. Each row fails when the console shows the hold (the
-entry went on to the restart), when QEMU ends other than with
-`guest-shutdown`, on an unmap, and when the token, which only the volume's
-plaintext holds, is on a drive (`verdict.judge_power_off`). What the decoy
+entry went on to the restart) or lacks the kernel's last word, when QEMU ends
+other than with `guest-shutdown`, on an unmap, and when the token, which only
+the volume's plaintext holds, is on a drive (`verdict.judge_power_off`). What the decoy
 wrote before its own power-off is not judged: it is the decoy's emergency end,
 and NAILS claims nothing about it.
 
@@ -287,7 +287,9 @@ and NAILS claims nothing about it.
   started after the answer, powers off no earlier than thirty seconds after its
   start, so this power-off is `activate`'s own), and when the console shows
   the words of that way out, which would mean `activate` wrote before it
-  powered off. This is the only run of `activate`'s power-off.
+  powered off. `activate` writes to `/dev/kmsg` in this row, since a line on
+  the serial port can be lost at a power-off and the kernel's lines are not.
+  This is the only run of `activate`'s power-off.
 - **The restart's units fail**, a row per step. A condition on the units that
   does not hold: `activate` must refuse before the load, with no kernel loaded
   and nothing of the units left in systemd or `/run`. The same condition
