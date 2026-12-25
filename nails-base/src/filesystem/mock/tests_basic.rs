@@ -305,6 +305,9 @@ fn a_file_of_bytes_reads_as_bytes_and_in_ranges_but_not_as_text() {
     );
     assert_eq!(fs.file_size(Path::new(path)).unwrap(), 4);
     assert!(fs.path_exists(Path::new(path)).unwrap());
+    let start = |limit| fs.read_file_start(Path::new(path), limit).unwrap();
+    assert_eq!(start(3), (vec![0xff, 0, 1], true));
+    assert_eq!(start(4), (vec![0xff, 0, 1, 2], false));
     assert_eq!(fs.read_file_range(Path::new(path), 1, 2).unwrap(), [0, 1]);
     assert_eq!(fs.read_file_range(Path::new(path), 3, 9).unwrap(), [2]);
     assert!(

@@ -356,6 +356,13 @@ pub(super) fn read_file_bytes(path: &Path) -> Result<Vec<u8>> {
     })
 }
 
+/// Read the first `limit` bytes of the regular file at `path`, and whether it
+/// holds more, as [`read_start_noatime`](super::noatime::read_start_noatime)
+/// reads them.
+pub(super) fn read_file_start(path: &Path, limit: u64) -> Result<(Vec<u8>, bool)> {
+    super::noatime::read_start_noatime(path, super::noatime::OpenKind::File, limit).at_path(path)
+}
+
 /// Read `len` bytes from `offset` on of the file at `path`, which must not be
 /// a symbolic link (`O_NOFOLLOW`), without updating its access time: fewer
 /// where the file ends first.

@@ -170,6 +170,10 @@ pub fn resolve_in_root(root: &Path, path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The longest file [`read_in_root`] reads: a table a system boots from is far
+/// shorter.
+const MOST_IN_ROOT: u64 = 64 << 20;
+
 /// Read the file at `path` as if `root` were `/` (absolute symlinks resolve
 /// inside `root`), such as the `/etc/fstab` of a root, which on NixOS is a
 /// link into its store.
@@ -181,7 +185,14 @@ pub fn resolve_in_root(root: &Path, path: &Path) -> Option<PathBuf> {
 /// NixOS the decoy's `/etc/fstab` and `/etc/static` are links on its root,
 /// and the lookup that follows them can still update their access times
 /// outside a quiet copy ([`crate::decoy::quiet`]).
+///
+/// Only a regular file of at most [`MOST_IN_ROOT`] bytes is read, and
+/// `/dev/null` holds nothing. A FIFO or a device in its place is not opened,
+/// so it neither blocks the caller nor fills its memory.
 pub fn read_in_root(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
+    if !crate::decoy::fd_holds_bytes(&open_in_root(root, path, OFlags::PATH)?)? {
+        return Ok(Vec::new());
+    }
     let dir = open_root(root)?;
     let relative = path.strip_prefix("/").unwrap_or(path);
     let fd = with_noatime(|noatime| {
@@ -189,16 +200,20 @@ pub fn read_in_root(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
             rustix::fs::openat2(
                 &dir,
                 relative.as_os_str().as_bytes(),
-                noatime | OFlags::RDONLY | OFlags::CLOEXEC,
+                noatime | crate::decoy::READ | OFlags::CLOEXEC,
                 Mode::empty(),
                 ResolveFlags::IN_ROOT,
             )
         })
     })
     .map_err(to_io)?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::fs::File::from(fd), &mut bytes)?;
-    Ok(bytes)
+    match crate::decoy::read_start(fd, MOST_IN_ROOT)? {
+        (bytes, false) => Ok(bytes),
+        (_, true) => Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!("longer than {} MiB", MOST_IN_ROOT >> 20),
+        )),
+    }
 }
 
 #[cfg(test)]

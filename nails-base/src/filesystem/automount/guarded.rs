@@ -364,6 +364,11 @@ impl<F: Filesystem> Filesystem for Guarded<F> {
         self.inner.read_file_bytes(path)
     }
 
+    fn read_file_start(&self, path: &Path, limit: u64) -> Result<(Vec<u8>, bool)> {
+        self.enters(path, true)?;
+        self.inner.read_file_start(path, limit)
+    }
+
     fn read_file_range(&self, path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
         self.enters(path, true)?;
         self.inner.read_file_range(path, offset, len)

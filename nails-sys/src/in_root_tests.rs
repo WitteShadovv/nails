@@ -278,3 +278,29 @@ fn a_read_in_a_root_keeps_the_access_time_of_the_callers_own_file() {
         eprintln!("the temporary directory keeps no access times: the test proved nothing");
     }
 }
+
+/// A FIFO in the place of a table would block the read for good and a file
+/// without end would fill the memory. Each is an error at once. A table
+/// linked to `/dev/null` is one that is switched off: it holds nothing.
+#[test]
+fn only_a_regular_file_of_a_bounded_length_is_read_in_a_root() {
+    use rustix::fs::{CWD, FileType, mknodat};
+    let root = tempfile::tempdir().unwrap();
+    let fifo = root.path().join("fifo");
+    mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    let long = std::fs::File::create(root.path().join("long")).unwrap();
+    long.set_len(MOST_IN_ROOT + 1).unwrap();
+    let kind = |path: &str| {
+        read_in_root(root.path(), Path::new(path))
+            .unwrap_err()
+            .kind()
+    };
+    assert_eq!(kind("/fifo"), io::ErrorKind::InvalidInput);
+    assert_eq!(kind("/"), io::ErrorKind::InvalidInput);
+    assert_eq!(kind("/long"), io::ErrorKind::FileTooLarge);
+
+    let zero = read_in_root(Path::new("/"), Path::new("/dev/zero")).unwrap_err();
+    assert_eq!(zero.kind(), io::ErrorKind::InvalidInput);
+    let null = read_in_root(Path::new("/"), Path::new("/dev/null")).unwrap();
+    assert!(null.is_empty());
+}

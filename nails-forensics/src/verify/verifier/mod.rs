@@ -30,6 +30,11 @@ const PASSWD_FILE: &str = "/etc/passwd";
 /// deep scan and the examiner cover.
 pub(super) const FIRST_LOGIN_UID: u32 = 1000;
 
+/// Most bytes read from a file in a home or from the account database. The
+/// owner of a home decides what lies there, and a file without end would fill
+/// the memory.
+const TEXT_LIMIT: u64 = 64 << 20;
+
 /// Per-home relative paths whose contents are searched for a reference to the
 /// configured hidden volume root.
 const DESKTOP_RECENT_FILES: &[&str] = &[
@@ -233,12 +238,14 @@ impl<F: Filesystem> Verifier<F> {
         }
     }
 
-    /// The text of the file at `place`, a path as [`place`](Self::place) gives
-    /// it, with every byte that is not UTF-8 replaced. A history holds such
-    /// bytes: zsh writes each character outside ASCII in an encoding of its own.
-    fn read_lossy(&self, place: &Path) -> Result<String> {
-        let bytes = self.filesystem.read_file_bytes(place)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    /// The text of the first [`TEXT_LIMIT`] bytes of the regular file at
+    /// `place`, a path as [`place`](Self::place) gives it, and whether the
+    /// file holds more. Every byte that is not UTF-8 is replaced. A history
+    /// holds such bytes: zsh writes each character outside ASCII in an
+    /// encoding of its own.
+    fn read_lossy(&self, place: &Path) -> Result<(String, bool)> {
+        let (bytes, more) = self.filesystem.read_file_start(place, TEXT_LIMIT)?;
+        Ok((String::from_utf8_lossy(&bytes).into_owned(), more))
     }
 
     /// The text of the decoy's `/etc/passwd`, read as
@@ -246,7 +253,7 @@ impl<F: Filesystem> Verifier<F> {
     /// UTF-8 hides no other account. `None` when it cannot be read.
     fn passwd_text(&self) -> Option<String> {
         let place = self.place(Path::new(PASSWD_FILE))?;
-        self.read_lossy(&place).ok()
+        self.read_lossy(&place).ok().map(|(text, _)| text)
     }
 
     /// The hidden volume root from config, when configured and non-empty.
@@ -592,6 +599,8 @@ mod crypt_open;
 #[cfg(test)]
 mod crypt_open_tests;
 mod deep_scan;
+#[cfg(test)]
+mod deep_scan_tests;
 pub(super) use deep_scan::is_login_shell;
 mod journal_scan;
 #[cfg(test)]

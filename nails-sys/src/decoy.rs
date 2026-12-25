@@ -175,29 +175,56 @@ pub fn open(path: &Path, flags: OFlags) -> io::Result<OwnedFd> {
 /// `/dev/null`'s major and minor number.
 const NULL: (u32, u32) = (1, 3);
 
-/// The bytes of the regular file at `path`, links followed; none for
-/// `/dev/null`, which a link to it puts in a settings file's place to switch
-/// it off. Anything else there is an error, and a FIFO does not block it.
-pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-    let fd = open(path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY)?;
-    let stat = rustix::fs::fstat(&fd)?;
-    let kind = FileType::from_raw_mode(stat.st_mode);
+/// The flags that open a file for its bytes alone: a FIFO does not block the
+/// open, and a terminal does not become the process's own.
+pub const READ: OFlags = OFlags::RDONLY.union(OFlags::NONBLOCK).union(OFlags::NOCTTY);
+
+/// Whether a file of the type `kind`, and of the device number `device` when
+/// it is one, holds bytes to read: a regular file does, and `/dev/null` holds
+/// none. Anything else is an error: a FIFO or a device can block a read or
+/// have no end, and opening some devices does something.
+pub fn holds_bytes(kind: FileType, device: (u32, u32)) -> io::Result<bool> {
+    match kind {
+        FileType::RegularFile => Ok(true),
+        FileType::CharacterDevice if device == NULL => Ok(false),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        )),
+    }
+}
+
+/// [`holds_bytes`] of the open `fd`.
+pub fn fd_holds_bytes(fd: &OwnedFd) -> io::Result<bool> {
+    let stat = rustix::fs::fstat(fd)?;
     let device = (
         rustix::fs::major(stat.st_rdev),
         rustix::fs::minor(stat.st_rdev),
     );
-    if kind == FileType::CharacterDevice && device == NULL {
-        return Ok(Vec::new());
-    }
-    if kind != FileType::RegularFile {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
+    holds_bytes(FileType::from_raw_mode(stat.st_mode), device)
+}
+
+/// The first `limit` bytes of the regular file open as `fd` ([`READ`]), and
+/// whether it holds more; none for `/dev/null`. Anything else is an error.
+pub fn read_start(fd: OwnedFd, limit: u64) -> io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
-    std::fs::File::from(fd).read_to_end(&mut bytes)?;
-    Ok(bytes)
+    if !fd_holds_bytes(&fd)? {
+        return Ok((bytes, false));
+    }
+    std::fs::File::from(fd)
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let more = bytes.len() > limit;
+    bytes.truncate(limit);
+    Ok((bytes, more))
+}
+
+/// The bytes of the regular file at `path`, links followed; none for
+/// `/dev/null`, which a link to it puts in a settings file's place to switch
+/// it off. Anything else there is an error, and a FIFO does not block it.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    Ok(read_start(open(path, READ)?, u64::MAX)?.0)
 }
 
 /// [`read`] as text, each byte that is no UTF-8 replaced: a settings file
