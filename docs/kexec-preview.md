@@ -147,7 +147,9 @@ alone (the interrupt key, systemd or `kill`) makes it end Nix and refuse with
 `cancelled`. It sends SIGTERM to Nix's process group. It sends SIGKILL ten
 seconds later if Nix still runs, and once more when Nix has ended. Nothing is
 installed then. At any other time the three signals end `init` at once. If
-`init` is killed, the kernel sends Nix SIGTERM.
+`init` is killed, the kernel sends Nix SIGTERM. At a password prompt each of the
+three signals sets the terminal back, so it shows what you type again, and ends
+`init`.
 
 Nix runs in a background process group. A password prompt of a flake input (ssh,
 git) therefore does not reach the terminal, so give such inputs without a prompt.
