@@ -86,10 +86,7 @@ pub fn judge(name: &str, file: Facts, dirs: &[(String, Facts)], owner: u32) -> R
     }
     if file.owner != owner || file.mode & WRITABLE != 0 {
         return Err(format!(
-            "{name} must belong to root and be writable by root alone (owner {}, mode {:o}). \
-             Fix it with: {}",
-            file.owner,
-            file.mode & 0o7777,
+            "{name} must belong to root and be writable by root alone. Fix it with: {}",
             fix_file(name)
         ));
     }
