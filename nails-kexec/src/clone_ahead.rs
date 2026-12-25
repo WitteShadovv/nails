@@ -5,7 +5,7 @@
 //! progress line of the copy: a copy takes many minutes, and one that fails
 //! needs a new file system, so whatever can be known first is asked first.
 
-use super::{InRoot, refused};
+use super::{InRoot, Plan, look, refused};
 use crate::Refusal;
 use crate::activate::say;
 use crate::header::{self, ACCEPT};
@@ -18,6 +18,23 @@ use std::time::Duration;
 
 /// Free space a copy leaves beside what it needs, at the least.
 pub const SPARE: u64 = 256 << 20;
+
+/// Refuse a `--with` directory of `with` that is a link below `from`, or
+/// nothing: the copy would lack it without a word, or hold what the link
+/// leads to.
+pub fn with_there(from: &Path, plan: &Plan, with: &[String]) -> Result<(), Refusal> {
+    let copied = |dir: &str| {
+        let rel = dir.trim_start_matches('/');
+        let there = || look(&from.join(rel), false).is_ok_and(|at| at.dir);
+        plan.trees.iter().any(|tree| tree == rel) && there()
+    };
+    let Some(dir) = with.iter().find(|dir| !copied(dir)) else { return Ok(()) };
+    let text = format!(
+        "{dir} is a link or not there, so --with {dir} would copy nothing: run this again \
+         without it, or make {dir} a directory first"
+    );
+    Err(Refusal::new("init-option", text))
+}
 
 /// The bytes the entries of `list` (paths below `from`, each ended by a NUL)
 /// take on the disk, a file with several names counted once. One that is

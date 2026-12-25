@@ -848,6 +848,7 @@ fn init_by(
     let tar = TAR;
     let list = |path: &str| listing(path).map_err(refused("clone-copy"));
     let plan = plan(&list("/")?, &list("/var")?, &list("/var/lib")?, with);
+    ahead::with_there(Path::new("/"), &plan, with)?;
     let release = rustix::system::uname().release().to_string_lossy().into_owned();
     check_source(Path::new("/"), &release, &plan)?;
     // Whatever can be known or asked is, before anything is copied: a copy
