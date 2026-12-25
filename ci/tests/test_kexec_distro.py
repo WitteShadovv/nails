@@ -407,6 +407,26 @@ class ProbeTest(unittest.TestCase):
             kexec_distro.refusal_wrong(good, both), ["no refusal (log-accounting)"]
         )
 
+    def test_an_entry_that_ended_with_0_gets_time_for_its_shutdown(self) -> None:
+        asked = "Type yes to go on: "
+        limit = kexec_distro.SHUTDOWN_LIMIT
+        for said, since in [
+            ("", 0),
+            (asked, limit + 1),
+            (f"{asked}\nactivate-ended=0\n", 0),
+            (f"{asked}\nactivate-ended=0\n", limit),
+        ]:
+            self.assertIsNone(kexec_distro.entry_wrong(said, since), (said, since))
+        for said, since, words in [
+            (f"{asked}\nactivate-ended=1\n", 0, "the decoy stayed up: Type yes"),
+            (f"{asked}\nactivate-ended=10\n", 0, "the decoy stayed up: Type yes"),
+            # The question leaves the line open when nothing answers it.
+            (f"{asked}activate-ended=1\n", 0, "the decoy stayed up: Type yes"),
+            (f"{asked}\nactivate-ended=0\n", limit + 1, f"up for {limit} s: Type yes"),
+        ]:
+            wrong = kexec_distro.entry_wrong(said, since)
+            self.assertIn(words, str(wrong), (said, since))
+
     def test_the_ubuntu_cells(self) -> None:
         cells = kexec_distro.DISTROS
         for name in ["kexec-clone-u2404", "kexec-clone-u2604", "kexec-clone-u2604-sb"]:
