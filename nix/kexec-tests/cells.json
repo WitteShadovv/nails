@@ -553,6 +553,13 @@
       "within": 40,
       "kexec": true
     },
+    "kexec-fence-e25": {
+      "like": "kexec-fence-f1",
+      "end": "end-deactivate",
+      "stuck_driver": true,
+      "within": 105,
+      "kexec": true
+    },
     "kexec-fence-e26": {
       "like": "kexec-fence-f1",
       "end": "end-tripwire",

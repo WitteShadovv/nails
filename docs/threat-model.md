@@ -300,13 +300,20 @@ the computer into the decoy about 30 seconds after they began to power off. `nai
 cannot do that before it has mounted `/proc` and in the moment when `/proc` moves into the
 hidden system.
 
+An orderly shutdown has the same limit in its last step, the hook. When the lid closes, an
+orderly shutdown usually runs beside the power-off. It can kill the program that holds the
+limit, mostly on systemd before 257, and then the hook's limit counts. A restart through the
+hook can take up to two minutes.
+
 A restart ends the session, but RAM keeps its contents until the power is off. So turn the
 computer off when you find it in the decoy. A computer that needs more than 30 seconds to
 power off restarts as well.
 
 These power-offs have no limit. If one hangs, hold the power button:
 
-- an orderly shutdown, also the one that runs when the lid closes
+- `nails emergency` when another shutdown, for example from the power button, starts before
+  its 30 seconds are over and ends the login session it runs in. This happens on systemd
+  257 and later
 - `systemctl poweroff -ff`
 - SysRq+O
 - the one systemd makes when it crashes itself

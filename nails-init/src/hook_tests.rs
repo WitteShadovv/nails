@@ -2,28 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::exit::SYNC_WAIT;
-use crate::tests_fake::{Fake, halts};
+use crate::tests_fake::Fake;
 use std::os::unix::fs::symlink;
-use std::time::{Duration, Instant};
-
-#[test]
-fn every_verb_but_poweroff_powers_off() {
-    let fake = Fake::new();
-    assert_eq!(halts(&fake, || run(&fake, Verb::Other)), ["sync", "halt"]);
-    let fake = Fake::new();
-    run(&fake, Verb::PowerOff);
-    assert!(fake.log().is_empty());
-}
-
-#[test]
-fn a_sync_that_never_returns_does_not_hold_the_hook() {
-    let fake = Fake::stuck();
-    let started = Instant::now();
-    assert_eq!(halts(&fake, || run(&fake, Verb::Other)), ["sync", "halt"]);
-    let took = started.elapsed();
-    assert!(took >= SYNC_WAIT && took < SYNC_WAIT + Duration::from_secs(2), "{took:?}");
-}
 
 const HOOK: &str = "/etc/systemd/system-shutdown/nails-poweroff";
 
@@ -81,39 +61,33 @@ fn a_link_in_the_hidden_root_resolves_inside_it() {
 }
 
 #[test]
-fn a_wake_alarm_the_session_set_is_cleared_at_the_power_off() {
+fn only_a_wake_alarm_the_session_set_is_cleared() {
     // No RTC: nothing kept, nothing cleared.
     let fake = Fake::new();
     keep_alarm(&fake).unwrap();
     assert!(!at(&fake, KEPT_ALARM).exists());
-    run(&fake, Verb::PowerOff);
+    clear_alarm(&fake);
     assert!(!at(&fake, WAKEALARM).exists());
     // The alarm as the entry found it is left.
     let fake = Fake::new();
     fake.put(WAKEALARM, "1800000000\n");
     std::fs::create_dir_all(at(&fake, "/run")).unwrap();
     keep_alarm(&fake).unwrap();
-    run(&fake, Verb::PowerOff);
+    clear_alarm(&fake);
     assert_eq!(std::fs::read_to_string(at(&fake, WAKEALARM)).unwrap(), "1800000000\n");
     assert!(!at(&fake, "/dev/kmsg").exists());
-    // One the session set is cleared, for every verb.
-    for verb in [Verb::PowerOff, Verb::Other] {
-        let fake = Fake::new();
-        fake.put(WAKEALARM, "\n");
-        std::fs::create_dir_all(at(&fake, "/run")).unwrap();
-        fake.put("/dev/kmsg", "");
-        keep_alarm(&fake).unwrap();
-        fake.put(WAKEALARM, "1900000000\n");
-        if verb == Verb::PowerOff {
-            run(&fake, verb);
-        } else {
-            halts(&fake, || run(&fake, verb));
-        }
-        assert_eq!(std::fs::read_to_string(at(&fake, WAKEALARM)).unwrap(), "0", "{verb:?}");
-        // The kernel's log gets it, as a notice.
-        let kmsg = std::fs::read_to_string(at(&fake, "/dev/kmsg")).unwrap();
-        assert_eq!(kmsg, format!("<5>{ALARM_CLEARED}\n"), "{verb:?}");
-    }
+    // One the session set is cleared.
+    let fake = Fake::new();
+    fake.put(WAKEALARM, "\n");
+    std::fs::create_dir_all(at(&fake, "/run")).unwrap();
+    fake.put("/dev/kmsg", "");
+    keep_alarm(&fake).unwrap();
+    fake.put(WAKEALARM, "1900000000\n");
+    clear_alarm(&fake);
+    assert_eq!(std::fs::read_to_string(at(&fake, WAKEALARM)).unwrap(), "0");
+    // The kernel's log gets it, as a notice.
+    let kmsg = std::fs::read_to_string(at(&fake, "/dev/kmsg")).unwrap();
+    assert_eq!(kmsg, format!("<5>{ALARM_CLEARED}\n"));
 }
 
 #[test]

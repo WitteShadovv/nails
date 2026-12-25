@@ -6,9 +6,9 @@
 //!
 //! The test runs the binary only as an ordinary user. A guard that let it
 //! through would then fail at its first act for want of privilege, and
-//! never reach a mount or a power-off as root. The word `poweroff` is the
-//! one verb on which the hook does nothing, so a guard that took it for the
-//! hook would exit 0 and fail the test without acting either.
+//! never reach a mount or a power-off as root. A guard that took it for the
+//! hook would be refused the power-off and the restart after it, then wait,
+//! and fail the test at its deadline.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

@@ -279,6 +279,26 @@ class ProbeTest(unittest.TestCase):
             memory.write_bytes(screen)
             self.assertEqual(kexec_distro.screen_lines(memory), [])
 
+    def test_a_driver_that_hangs_ends_the_session_at_the_hooks_limit(self) -> None:
+        ends = {n for n, spec in kexec_distro.DISTROS.items() if spec.get("stuck")}
+        self.assertEqual(ends, {"kexec-clone-f44-stuck"})
+        script = kexec_distro.probe(kexec_distro.DISTROS["kexec-clone-f44-stuck"])
+        self.assertRegex(
+            script, r"every_nth\) && \(out stuck-ready\) && person deactivate; \} >"
+        )
+        screen = {kexec_distro.ORDERLY, kexec_distro.LAST_RESORT}
+        wrong = kexec_distro.stuck_wrong
+        self.assertEqual(wrong(screen, 100.0, 140.0), [])
+        for seen, ready, off in (
+            ({kexec_distro.ORDERLY}, 100.0, 140.0),
+            ({kexec_distro.LAST_RESORT}, 100.0, 140.0),
+            (screen, 100.0, 110.0),
+            (screen, 100.0, 300.0),
+            (screen, None, 140.0),
+            (screen, 100.0, None),
+        ):
+            self.assertEqual(len(wrong(seen, ready, off)), 1, (seen, ready, off))
+
     def test_every_clone_wants_the_listener_running(self) -> None:
         decoy = {"hostkey": "k", "release": "6.12.0"}
         for name, spec in kexec_distro.DISTROS.items():

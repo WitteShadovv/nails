@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 25)
+        self.assertEqual(kinds.count("end"), 26)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -213,7 +213,11 @@ class NewCellsTest(unittest.TestCase):
         lane = cells.load(LAYOUT)
         ends = [c for c in lane.cells.values() if c.kind == "end"]
         stuck = {c.name: c.end_row for c in ends if c.stuck_driver}
-        want = {"e24": "end-emergency", "e26": "end-tripwire"}
+        want = {
+            "e24": "end-emergency",
+            "e25": "end-deactivate",
+            "e26": "end-tripwire",
+        }
         self.assertEqual(stuck, {f"kexec-fence-{k}": v for k, v in want.items()})
         for cell in ends:
             end = "guest-reset" if cell.stuck_driver else "guest-shutdown"
