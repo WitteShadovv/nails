@@ -32,6 +32,8 @@
 //!   it writes the running programs with their command lines there, a last
 //!   time as the decoy shuts down. `atopacctd` alone keeps its files in
 //!   `/run`, and refuses only when it holds one open for writing on a disk.
+//!   Or a program such as sysstat's collector saves the disks' counters with
+//!   the time ([`crate::activity`]).
 //! - `watch-mark`: an inotify or fanotify mark on the volume's file system:
 //!   on one of its files, on the file system, or on a mount of it. A file
 //!   manager's window, an indexer, `clamonacc` and EDR agents each hold one,
@@ -130,7 +132,7 @@ const AUTOFS: rustix::fs::FsWord = 0x0187;
 /// The largest keyring file read.
 const KEYRING_MAX: u64 = 64 << 20;
 
-const LATER: &str = "then restart this computer, and unlock the volume only after that";
+pub(crate) const LATER: &str = "then restart this computer, and unlock the volume only after that";
 
 /// A refusal's text with its remedy.
 fn with_fix(text: String, fix: &str) -> String {
@@ -599,7 +601,7 @@ pub fn judge_secrets(saved: &[PathBuf]) -> Option<Refusal> {
     Some(Refusal::new("secret-store", with_fix(text, fix)))
 }
 
-fn unreadable(what: impl std::fmt::Display) -> impl Fn(io::Error) -> Refusal {
+pub(crate) fn unreadable(what: impl std::fmt::Display) -> impl Fn(io::Error) -> Refusal {
     move |e| {
         let text =
             format!("cannot read {what}: {e}; try again, and if it repeats, find what holds it");
@@ -999,8 +1001,9 @@ fn fapolicyd_state(systemctl: Option<&Path>) -> Option<String> {
     crate::checks::file_state(systemctl?, "fapolicyd.service")
 }
 
-/// Where the checks read the system: `/proc`, `/etc/passwd`, [`SMARTD_DIR`]
-/// and [`ACCOUNTING_FILES`], with the `systemctl` to ask.
+/// Where the checks read the system: `/proc`, `/etc/passwd`, [`SMARTD_DIR`],
+/// [`ACCOUNTING_FILES`] and the records of [`crate::activity`], with the
+/// `systemctl` to ask.
 #[derive(Debug, Clone)]
 pub struct Places {
     /// The proc file system.
@@ -1011,6 +1014,8 @@ pub struct Places {
     pub smartd: PathBuf,
     /// The kernel's accounting files.
     pub accounting: Vec<PathBuf>,
+    /// The root below which [`crate::activity`] looks.
+    pub root: PathBuf,
     /// systemctl, when found.
     pub systemctl: Option<PathBuf>,
     /// Asks the kernel for its audit daemon.
@@ -1025,6 +1030,7 @@ impl Places {
             passwd: PathBuf::from("/etc/passwd"),
             smartd: PathBuf::from(SMARTD_DIR),
             accounting: ACCOUNTING_FILES.map(PathBuf::from).into(),
+            root: PathBuf::from("/"),
             systemctl: tools::find(None, "systemctl"),
             audit_daemon: nails_sys::audit::daemon,
         }
@@ -1115,6 +1121,7 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     refused.extend(judge_fapolicyd(&processes, state.as_deref()));
     let (units, grown) = accounting(places.systemctl.as_deref(), &places.accounting)?;
     refused.extend(judge_accounting(&processes, &units, &grown));
+    refused.extend(crate::activity::check(&places.proc, &places.root)?);
     let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
     refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));

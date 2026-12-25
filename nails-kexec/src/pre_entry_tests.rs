@@ -40,6 +40,9 @@ Num       RefCount Protocol Flags    Type St Inode Path
 0000000000000000: 00000003 00000000 00000000 0001 03 105
 ";
 
+/// A system whose files are all on a disk.
+const ON_DISK: &str = "20 1 8:2 / / rw - ext4 /dev/sda2 rw\n";
+
 const NETLINK: &str = "\
 sk               Eth Pid        Groups   Rmem     Wmem     Dump  Locks    Drops    Inode
 0000000000000000 0   1          00000000 0        0        0     2        0        201
@@ -529,6 +532,7 @@ fn check_at_refuses_a_saved_state_alone() {
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    std::fs::write(proc.join("self/mountinfo"), ON_DISK).unwrap();
     for pid in ["self", "1"] {
         std::fs::create_dir_all(proc.join(pid).join("ns")).unwrap();
         std::os::unix::fs::symlink("mnt:[4026531841]", proc.join(pid).join("ns/mnt")).unwrap();
@@ -543,6 +547,7 @@ fn check_at_refuses_a_saved_state_alone() {
         passwd,
         smartd,
         accounting: Vec::new(),
+        root: dir.path().into(),
         systemctl: None,
         audit_daemon: || Ok(0),
     };
@@ -919,6 +924,7 @@ fn tripping_system(dir: &Path) -> Places {
     std::os::unix::fs::symlink("mnt:[4026532001]", proc.join("self/ns/mnt")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    std::fs::write(proc.join("self/mountinfo"), ON_DISK).unwrap();
     let mountinfo = "20 1 8:2 / / rw - ext4 /dev/sda2 rw\n21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
     let info = |flags: &str, mnt: u32| format!("pos:\t0\nflags:\t{flags}\nmnt_id:\t{mnt}\n");
     let journal = info("0100002", 20);
@@ -960,6 +966,7 @@ fn tripping_system(dir: &Path) -> Places {
         passwd,
         smartd,
         accounting: Vec::new(),
+        root: dir.into(),
         systemctl: None,
         audit_daemon: || Ok(612),
     }
@@ -999,6 +1006,7 @@ fn a_clean_system_passes_check_at() {
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    std::fs::write(proc.join("self/mountinfo"), ON_DISK).unwrap();
     for pid in ["self", "1"] {
         std::fs::create_dir_all(proc.join(pid).join("ns")).unwrap();
         std::os::unix::fs::symlink("mnt:[4026531841]", proc.join(pid).join("ns/mnt")).unwrap();
@@ -1020,11 +1028,23 @@ fn a_clean_system_passes_check_at() {
         passwd,
         smartd,
         accounting,
+        root: dir.path().into(),
         systemctl: Some(systemctl),
         audit_daemon: || Ok(0),
     };
+    // sysstat's file from an earlier start, then the one of this start.
+    let samples = dir.path().join("var/log/sysstat/sa25");
+    std::fs::create_dir_all(samples.parent().unwrap()).unwrap();
+    std::fs::write(&samples, "old").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+    let times = std::fs::FileTimes::new().set_modified(old);
+    std::fs::File::options().append(true).open(&samples).unwrap().set_times(times).unwrap();
     assert!(check_at(&places, TARGET).unwrap().is_empty());
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
+    std::fs::write(&samples, "new").unwrap();
+    let refused = check_at(&places, TARGET).unwrap();
+    assert_eq!(ids(&refused), ["log-accounting"]);
+    assert!(refused[0].text.contains("var/log/sysstat/sa25"), "{}", refused[0].text);
 }
 
 #[test]

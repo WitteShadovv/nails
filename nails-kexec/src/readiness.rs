@@ -408,7 +408,7 @@ fn record_remedy(id: &str) -> Option<Text> {
             "run it as root on the computer itself, outside a container or sandbox that forbids the setting"
         )),
         "log-accounting" => Some(terminal!(
-            "turn the process accounting or atop off for good, delete the records it kept, restart, and unlock the volume only after that"
+            "turn what the text names off for good or remove it (process accounting, atop, sysstat), delete the records it kept, restart, and unlock the volume only after that"
         )),
         "terminal-recorded" => Some(terminal!(
             "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
@@ -739,7 +739,7 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
     }
     match crate::old_records::check() {
         Some(note) => report.warn("old-records", &note),
-        None => report.ready("old-records", "no journal file, no audit log and no syslog file of a name this check knows is on this system's disk"),
+        None => report.ready("old-records", "no journal file, no audit log, no syslog file and no activity record of a name this check knows is on this system's disk"),
     }
     let read = clock::read(Path::new(clock::RTC)).map_err(|e| activate::clock_unread(&e));
     report.step("clock", "the hardware clock reads", read);

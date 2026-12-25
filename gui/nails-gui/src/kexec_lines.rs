@@ -473,7 +473,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "log-accounting",
-        "This system keeps a record of every program that runs. Turn the process accounting or atop off for good, delete the records it kept, restart, and unlock the volume only after that.",
+        "This system keeps dated records of its programs or its disks. Turn what the text names off for good or remove it (process accounting, atop, sysstat). Delete the records it kept, restart, and unlock the volume only after that.",
     ),
     (
         "management-log",
