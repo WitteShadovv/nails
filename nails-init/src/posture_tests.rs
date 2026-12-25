@@ -216,7 +216,7 @@ fn sysroot(entries: &[&str]) -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
     let (_dir, root) = sysroot(&["other.service", "reboot.target.wants"]);
-    refuse_masks(&root).unwrap();
+    refuse_overrides(&root).unwrap();
     for entry in [
         "reboot.target",
         "kexec.target.d",
@@ -236,32 +236,32 @@ fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
         "nails-endings.service.d",
     ] {
         let (_dir, root) = sysroot(&[entry]);
-        assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
+        assert_eq!(refuse_overrides(&root), Err(Why::Posture), "{entry}");
     }
     let (_dir, root) = sysroot(&[]);
     std::os::unix::fs::symlink("/nowhere", root.join("etc/systemd/system.control/halt.target"))
         .unwrap();
-    assert_eq!(refuse_masks(&root), Err(Why::Posture));
+    assert_eq!(refuse_overrides(&root), Err(Why::Posture));
 }
 
 #[test]
 fn a_hidden_root_without_the_directory_passes_and_an_odd_one_stops() {
     let dir = tempfile::tempdir().unwrap();
-    refuse_masks(dir.path()).unwrap();
+    refuse_overrides(dir.path()).unwrap();
     std::fs::create_dir_all(dir.path().join("etc")).unwrap();
     std::fs::write(dir.path().join("etc/systemd"), "").unwrap();
-    assert_eq!(refuse_masks(dir.path()), Err(Why::Posture));
-    assert_eq!(refuse_masks(&dir.path().join("missing")), Err(Why::Posture));
+    assert_eq!(refuse_overrides(dir.path()), Err(Why::Posture));
+    assert_eq!(refuse_overrides(&dir.path().join("missing")), Err(Why::Posture));
 }
 
 #[test]
 fn a_hidden_root_that_is_a_link_stops() {
     let (_dir, root) = sysroot(&[]);
-    refuse_masks(&root).unwrap();
+    refuse_overrides(&root).unwrap();
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("sysroot");
     std::os::unix::fs::symlink(&root, &link).unwrap();
-    assert_eq!(refuse_masks(&link), Err(Why::Posture));
+    assert_eq!(refuse_overrides(&link), Err(Why::Posture));
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn a_link_out_of_the_hidden_root_is_followed_inside_it() {
     let dir = tempfile::tempdir().unwrap();
     let link = outside.path().join("etc");
     std::os::unix::fs::symlink(&link, dir.path().join("etc")).unwrap();
-    refuse_masks(dir.path()).unwrap();
+    refuse_overrides(dir.path()).unwrap();
 }
 
 #[test]
@@ -295,10 +295,10 @@ fn a_hidden_root_with_a_drop_in_of_the_tripwire_stops() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(path)).unwrap();
         let want = if stops { Err(Why::Posture) } else { Ok(()) };
-        assert_eq!(refuse_drop_ins(dir.path()), want, "{path}");
+        assert_eq!(refuse_overrides(dir.path()), want, "{path}");
     }
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(refuse_drop_ins(dir.path()), Ok(()));
+    assert_eq!(refuse_overrides(dir.path()), Ok(()));
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn a_drop_in_that_is_a_dangling_link_stops_too() {
     let unit_dir = dir.path().join("etc/systemd/system");
     std::fs::create_dir_all(&unit_dir).unwrap();
     std::os::unix::fs::symlink("/nowhere", unit_dir.join("nails-tripwire.service.d")).unwrap();
-    assert_eq!(refuse_drop_ins(dir.path()), Err(Why::Posture));
+    assert_eq!(refuse_overrides(dir.path()), Err(Why::Posture));
 }
 
 /// The listener the posture starts is the one the NixOS module defines: the
@@ -362,7 +362,7 @@ fn vendor_daemons_udev_rules_are_masked_in_run_and_one_in_etc_stops() {
 fn a_hidden_root_that_overrides_a_tmpfs_unit_stops() {
     for entry in ["var-lib-upower.mount", "var-lib-upower.mount.d", "local-fs.target.wants"] {
         let (_dir, root) = sysroot(&[entry]);
-        assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
+        assert_eq!(refuse_overrides(&root), Err(Why::Posture), "{entry}");
     }
 }
 
