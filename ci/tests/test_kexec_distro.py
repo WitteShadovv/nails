@@ -545,6 +545,37 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(kexec_distro.daily_wrong("Not ready: 1 refused\n", ""))
         self.assertTrue(kexec_distro.daily_wrong("Operation not permitted\n", ""))
 
+    def test_a_decoy_that_was_not_asked_has_not_closed_the_volume(self) -> None:
+        # Of the first grep, what ended meanwhile makes the status 2.
+        fakes = (
+            "ls() { return 2; }; "
+            'grep() { if [ "$1" = -l ]; then printf %s "{held}"; return 2; fi; '
+            "return {read}; }; "
+        )
+
+        def left(held: str, read: int, lost: bool = False) -> str:
+            def ssh(command: str, *_: object) -> subprocess.CompletedProcess[str]:
+                script = fakes.replace("{held}", held).replace("{read}", str(read))
+                return subprocess.run(
+                    ["bash", "-c", "exit 255" if lost else script + command],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            vm = object.__new__(kexec_distro.VM)
+            with (
+                mock.patch.object(vm, "ssh", ssh),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                return kexec_distro.daily_left(vm)
+
+        self.assertEqual(left("", 0), "")
+        self.assertEqual(left("/proc/7/mountinfo", 0), "/proc/7/mountinfo")
+        for read, lost in ((2, False), (0, True)):
+            with self.assertRaises(kexec_distro.CellFailed):
+                left("", read, lost)
+
     def test_a_held_volume_must_be_loud_and_name_the_commands(self) -> None:
         page = kexec_distro.DAILY_PAGE.read_text(encoding="utf-8")
         line = kexec_distro.daily_line(page, "/dev/vdb", "check")
@@ -648,6 +679,9 @@ class WindowTest(unittest.TestCase):
         sample = "/var/log/sysstat/sa25"
         self.assertIn(sample, kexec_distro.setup_verdict({sample})[0])
         self.assertEqual(kexec_distro.changed(before, before), set())
+        for lists in (("", ""), (before, "")):
+            with self.assertRaisesRegex(kexec_distro.CellFailed, "is empty"):
+                kexec_distro.changed(*lists)
 
     def test_the_session_writes_nothing_and_is_measured(self) -> None:
         self.assertEqual(kexec_distro.session_verdict(0, "1.0 Linux version"), [])
@@ -828,13 +862,22 @@ class KnownOpenTest(unittest.TestCase):
 
 class CloneControlTest(unittest.TestCase):
     def test_the_control_holds_a_device_event(self) -> None:
-        vm = Commands("1")
+        # The first word is the clock's before the times are set back.
+        probe = kexec_distro.atimes().PROBE
+        vm = Commands(f"1\n{probe}")
         times = kexec_distro.Times(vm)
-        self.assertEqual(times.control(), {"1"})
+        self.assertEqual(times.control(), {"1", probe})
+        self.assertEqual(times.wrong, [])
         event = [i for i, line in enumerate(vm.ran) if "udevadm trigger" in line]
         self.assertEqual(len(event), 1, vm.ran)
         self.assertIn("awk", vm.ran[event[0] + 1], "listed right after it")
         self.assertIn("nsenter", vm.ran[event[0]], "without access times")
+
+    def test_a_blind_list_is_no_clone_that_reads_nothing(self) -> None:
+        times = kexec_distro.Times(Commands(""))
+        self.assertEqual(times.stamped(), set())
+        [wrong] = times.wrong
+        self.assertIn("do not show the read of", wrong)
 
     def test_the_entrys_device_events_are_told_with_its_steps(self) -> None:
         vm = Commands()
@@ -855,6 +898,26 @@ class CloneControlTest(unittest.TestCase):
             self.assertNotIn("old", out.getvalue())
             self.assertNotIn("other", out.getvalue())
             self.assertEqual("the list is blind" in out.getvalue(), blind)
+
+    def test_a_log_that_was_not_read_is_no_log_without_a_denial(self) -> None:
+        denial = "echo 'audit: AVC avc:  denied  { read } for'"
+        for dmesg, journal, clean in (
+            ("echo a", "echo b", True),
+            (denial, "echo b", False),
+            ("echo a", denial, False),
+            (":", "echo b", False),
+            ("echo a", ":", False),
+            ("return 1", "echo b", False),
+            ("echo a", "echo cut; return 1", False),
+        ):
+            script = f"dmesg() {{ {dmesg}; }}; journalctl() {{ {journal}; }}; "
+            with self.subTest(dmesg=dmesg, journal=journal):
+                done = subprocess.run(
+                    ["bash", "-c", script + kexec_distro.NO_DENIAL],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(done.returncode == 0, clean)
 
     def test_a_denial_of_the_entry_is_told_from_the_cells_own(self) -> None:
         line = (

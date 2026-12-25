@@ -1398,8 +1398,10 @@ def snapshot(text: str) -> dict[str, str]:
 
 def changed(before: str, after: str) -> set[str]:
     """The paths added, removed or with another time between two
-    snapshots."""
+    snapshots. Two that list nothing would differ in nothing."""
     a, b = snapshot(before), snapshot(after)
+    if not a or not b:
+        raise CellFailed("a list of the decoy's files is empty")
     return {path for path in a.keys() | b.keys() if a.get(path) != b.get(path)}
 
 
@@ -1492,6 +1494,12 @@ MARKER = "/devices/virtual/mem/null"
 CARD_READS = ("/ifupdown-hotplug", "/dash", "/ifdown", "/ifup", "/interfaces")
 #: How the log shows one of SELinux's denials.
 AVC = "avc:  denied"
+#: Succeeds when the kernel log and the journal were read and hold no denial.
+NO_DENIAL = (
+    'kernel=$(dmesg) && journal=$(journalctl -b -o cat) && [ -n "$kernel" ] && '
+    '[ -n "$journal" ] && '
+    "! printf '%s\\n' \"$kernel\" \"$journal\" | grep 'avc: *denied'"
+)
 #: Shows them on the serial console up to the power-off or the kexec, and
 #: makes one: no policy lets a shell's program start in the kernel's domain.
 SHOW_DENIALS = (
@@ -1654,10 +1662,13 @@ class Times:
         log(f"access times: device events during init --clone: {told}")
 
     def stamped(self) -> set[str]:
-        """What was stamped since [`age`], listed on the running decoy."""
+        """What was stamped since [`age`], listed on the running decoy. The
+        probe's read is, or the list is blind."""
         at = self.at
-        out = self.vm.must(at.quiet(at.CHANGED))
-        return set(out.splitlines())
+        found = set(self.vm.must(at.quiet(at.CHANGED)).splitlines())
+        if at.PROBE not in found:
+            self.wrong.append(f"the access times do not show the read of {at.PROBE}")
+        return found
 
     def on_the_drive(self, begun: int) -> set[str]:
         """The same, read from the drive once QEMU ended."""
@@ -2506,7 +2517,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         # audit log on the decoy's disk (activate refuses an active auditd):
         # denials then reach the kernel log and the journal.
         vm.must('test "$(getenforce)" = Enforcing')
-        vm.must("! { dmesg; journalctl -b -o cat; } | grep 'avc: *denied'")
+        vm.must(NO_DENIAL)
         vm.must(
             "systemctl mask auditd && auditctl --signal stop && "
             "for i in $(seq 30); do pgrep -x auditd || break; sleep 1; done; "
@@ -2964,11 +2975,14 @@ def daily_refused(output: str) -> None:
 
 
 def daily_left(vm: VM) -> str:
-    """What of the volume is open or mounted, in any mount namespace."""
-    return vm.ssh(
+    """What of the volume is open or mounted, in any mount namespace. Processes
+    come and go during the search, so its own status says nothing. The last
+    command does: a decoy that could not be asked has not closed the volume."""
+    return vm.must(
         "ls /dev/mapper/data 2>/dev/null; "
-        "grep -l '/dev/mapper/data' /proc/[0-9]*/mountinfo 2>/dev/null"
-    ).stdout
+        "grep -l '/dev/mapper/data' /proc/[0-9]*/mountinfo 2>/dev/null; "
+        "grep -q . /proc/1/mountinfo"
+    )
 
 
 def daily_held(vm: VM, work: Path) -> None:
