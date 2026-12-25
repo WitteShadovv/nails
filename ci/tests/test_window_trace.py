@@ -14,6 +14,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -744,6 +745,47 @@ class TraceTest(unittest.TestCase):
             with self.subTest(script):
                 nested = self.trace.operator(script)
                 self.assertEqual(shell_problems(nested) != [], held)
+
+
+class WalkTest(unittest.TestCase):
+    """The aging of the decoy's disk (window_trace_walk.py)."""
+
+    def test_an_immutable_entry_is_aged_and_locked_again(self) -> None:
+        walk = load(MODULE.with_name("window_trace_walk.py"))
+        utime = os.utime
+        for flags, failed in ((walk.LOCKED | 0x80000, False), (0x80000, True)):
+            now = [flags]
+
+            def ioctl(_: int, call: int, arg: bytes, now: list[int] = now) -> bytes:
+                if call == walk.SETFLAGS:
+                    now[0] = int.from_bytes(arg[:4], sys.byteorder)
+                return now[0].to_bytes(8, sys.byteorder)
+
+            def locked(
+                path: Any,
+                *,
+                ns: tuple[int, int],
+                now: list[int] = now,
+                failed: bool = failed,
+                **more: Any,
+            ) -> None:
+                if failed or now[0] & walk.LOCKED:
+                    raise PermissionError(path)
+                utime(path, ns=ns, **more)
+
+            with tempfile.TemporaryDirectory() as top, self.subTest(flags=flags):
+                entry = os.path.join(top, "empty")
+                os.mkdir(entry)
+                listed = [(entry, os.stat(entry))]
+                with (
+                    mock.patch.object(walk.fcntl, "ioctl", ioctl),
+                    mock.patch.object(walk.os, "utime", locked),
+                    mock.patch.object(walk, "entries_of", return_value=listed),
+                ):
+                    aged = walk.age(86400, [top])
+                self.assertEqual(aged["failed"], [entry] if failed else [])
+                self.assertEqual(now, [flags])
+                self.assertEqual(os.stat(entry).st_atime_ns == aged["to"], not failed)
 
 
 class ScriptTest(unittest.TestCase):

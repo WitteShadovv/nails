@@ -24,15 +24,21 @@ object to the file it is given.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
+import struct
 import sys
 import time
 from collections.abc import Iterator
 
 #: Filesystems that keep access times to the nanosecond.
 DISK_FSTYPES = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs"})
+#: The kernel's calls for a file's attributes (linux/fs.h), and those that keep
+#: anybody from setting its times: chattr's ``i`` and ``a``.
+GETFLAGS, SETFLAGS = 0x80086601, 0x40086602
+LOCKED = 0x10 | 0x20
 
 
 def unescape(field: str) -> str:
@@ -145,6 +151,31 @@ def entries_of(tops: list[str]) -> Iterator[tuple[str, os.stat_result]]:
         yield from walk(top, targets - {top})
 
 
+def set_times(path: str, mode: int, times: tuple[int, int]) -> None:
+    """Set the access and modification time of ``path``. An immutable one, as
+    NixOS makes ``/var/empty``, is unlocked for it and locked again: a read
+    dates it like any other."""
+    try:
+        os.utime(path, ns=times, follow_symlinks=False)
+        return
+    except PermissionError:
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+            raise
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        kept = fcntl.ioctl(fd, GETFLAGS, bytes(8))
+        (flags,) = struct.unpack_from("i", kept)
+        if not flags & LOCKED:
+            raise PermissionError(f"{path} takes no times and is not locked")
+        fcntl.ioctl(fd, SETFLAGS, struct.pack("ii", flags & ~LOCKED, 0))
+        try:
+            os.utime(fd, ns=times)
+        finally:
+            fcntl.ioctl(fd, SETFLAGS, kept)
+    finally:
+        os.close(fd)
+
+
 def age(seconds: int, tops: list[str]) -> dict[str, object]:
     """Age every entry (see the module docs). The whole walk comes first, so
     that a listing of a directory after its aging cannot update its access
@@ -155,7 +186,7 @@ def age(seconds: int, tops: list[str]) -> dict[str, object]:
     failed: list[str] = []
     for path, st in list(entries_of(tops)):
         try:
-            os.utime(path, ns=(when, st.st_mtime_ns), follow_symlinks=False)
+            set_times(path, st.st_mode, (when, st.st_mtime_ns))
             count += 1
         except FileNotFoundError:
             # Deleted since the walk: no phase can read it.
