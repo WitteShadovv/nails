@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -223,6 +224,11 @@ class StubMachine:
             return 0, f"tried 9 attached {readable} pipes {readable}\n"
         if "exit-race" in command:
             return 0, f"starts 9 refused 9 taken {self.taken[' 65534 ' in command]}\n"
+        if "pgrep -u testuser -f" in command and "|| true" in command:
+            konsoles = sum("setsid konsole" in c for c in self.commands)
+            return 0, "\n".join(str(7000 + n) for n in range(konsoles))
+        if "/.cache -type f -newermt" in command:
+            return 0, "/home/testuser/.cache/plasma_theme_default.kcache\n"
         if "pgrep -u testuser -x" in command:
             return 0, f"{NEUTRAL_PID}\n"
         if "journalctl -n 1" in command:
@@ -662,6 +668,37 @@ class TraceTest(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, why),
             ):
                 self.trace.phase("control", self.trace.control_action)
+
+    def warm(self, caches: Iterable[str]) -> int:
+        """How many ordinary windows open before the shader cache, as each
+        leaves it, counts as settled."""
+        listed = iter(caches)
+        with (
+            mock.patch.object(self.trace, "_open_neutral", return_value="7") as opened,
+            mock.patch.object(self.trace, "_close_neutral"),
+            mock.patch.object(self.machine, "succeed", lambda _command: next(listed)),
+        ):
+            self.trace.warm_shaders()
+        return int(opened.call_count)
+
+    def test_ordinary_windows_open_until_the_shader_cache_stays(self) -> None:
+        self.assertEqual(self.warm(["a"] * 20), 6)
+        # The closing effect came with the sixth window only.
+        self.assertEqual(self.warm(["a"] * 5 + ["a b"] * 15), 7)
+
+    def test_a_second_konsole_opens_and_closes_beside_the_first(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "no second Konsole"):
+            self.trace.second_konsole()
+        # The one that failed counts as the first now.
+        self.assertEqual(
+            self.trace.second_konsole(),
+            ["/home/testuser/.cache/plasma_theme_default.kcache"],
+        )
+        self.assertIn("kill 7001", self.machine.commands)
+
+    def test_a_shader_cache_that_never_settles_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "after 20 windows"):
+            self.warm(str(n) for n in range(30))
 
     def test_what_the_helper_says_on_a_bus_fails_the_verdict(self) -> None:
         said = BUS + (

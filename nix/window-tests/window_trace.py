@@ -134,6 +134,17 @@ KONSOLE_READS = frozenset(
 )
 #: How long what the aging woke (indexers, watchers) gets to settle.
 SETTLE_SECONDS = 30
+#: How often the ordinary window opens and closes before the phases, at least
+#: and at most. The desktop compiles what it draws an opening and a closing
+#: window with at the first of each and keeps it in Mesa's cache on the disk.
+#: A busy machine skips a closing window's effect now and then, which leaves
+#: that to a later one, in whichever phase it falls.
+WARM_ROUNDS = 6
+WARM_LIMIT = 20
+#: What the wait after each takes, for the effect and the cache's writer.
+WARM_SECONDS = 4
+#: How long the second Konsole before the phases stays open.
+KONSOLE_SECONDS = 10
 #: Plasma's setting for the windows open at a logout, "On login, launch apps
 #: that were open": its place, and the one value with which a logout saves
 #: them, Plasma's own default (plasma-workspace, startkde/plasma-shutdown).
@@ -896,6 +907,53 @@ class Trace:
         self.machine.succeed(f"kill {pid}")
         self.machine.wait_until_fails(f"kill -0 {pid}", timeout=60)
 
+    def warm_shaders(self) -> None:
+        """Open and close the ordinary window until the desktop's shader cache
+        stays as it is. What NAILS' window alone makes the desktop compile
+        still shows in its phase."""
+        if not self.neutral:
+            return
+        cache = (
+            f"find /home/{self.user}/.cache -path '*mesa_shader_cache*' -type f"
+            " -printf '%p %s %T@\\n' 2>/dev/null | sort"
+        )
+        before = None
+        for rounds in range(1, WARM_LIMIT + 1):
+            self._close_neutral(self._open_neutral())
+            time.sleep(WARM_SECONDS)
+            now = self.machine.succeed(self.quiet(cache))
+            if rounds >= WARM_ROUNDS and now == before:
+                print(f"FINDING: the shader cache is settled after {rounds} windows")
+                return
+            before = now
+        raise AssertionError(
+            f"the desktop writes its shader cache after {WARM_LIMIT} windows"
+        )
+
+    def _konsoles(self) -> set[str]:
+        """The process ids of the operator's Konsoles."""
+        command = f"pgrep -u {self.user} -f '[k]onsole' || true"
+        return set(self.machine.succeed(self.quiet(command)).split())
+
+    def second_konsole(self) -> list[str]:
+        """Open a Konsole beside the one that is open, close it, and return
+        what this changed below the operator's cache folder. On Plasma the
+        window has Konsole's name, so the task bar groups it with an open
+        Konsole, as it does a second one."""
+        m = self.machine
+        there = self._konsoles()
+        since = self.now_ns()
+        self._open_konsole()
+        time.sleep(KONSOLE_SECONDS)
+        new = " ".join(sorted(self._konsoles() - there))
+        assert there and new, f"no second Konsole: {there}, {new!r}"
+        m.succeed(f"kill {new}")
+        m.wait_until_fails(f"kill -0 {new}", timeout=60)
+        time.sleep(WARM_SECONDS)
+        since_s = f"{since // 10**9}.{since % 10**9:09d}"
+        changed = f"find /home/{self.user}/.cache -type f -newermt @{since_s}"
+        return sorted(m.succeed(self.quiet(changed)).split())
+
     def phase(
         self, label: str, action: Callable[[str | None], dict[str, Any]]
     ) -> dict[str, Any]:
@@ -1312,6 +1370,12 @@ class Trace:
             "control2": self.control_action,
             "unfocused": self.unfocused_action,
         }
+        self.warm_shaders()
+        if self.focus == "kde":
+            # Twice: what Plasma draws at the first one only, and every time.
+            seconds = [self.second_konsole() for _ in range(2)]
+            self.report["second_konsole"] = seconds
+            print(f"FINDING: a second Konsole changes at first, then: {seconds}")
         for label in labels:
             action = actions[label]
             self._running(label)
