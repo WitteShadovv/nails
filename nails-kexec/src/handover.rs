@@ -32,10 +32,12 @@
 //! `activate` and its guard were killed.
 //!
 //! `activate` tells the first unit's program of its power-off with a SIGUSR1
-//! right before it asks logind ([`arm`]). A small window stays: when
-//! `activate` ends between that signal and the call, and the guard with it, a
-//! later power-off by somebody else still ends in the kexec. So does one after
-//! logind took the call and then dropped it with no guard left.
+//! right before it asks logind ([`arm`]). The program forgets that once the
+//! guard's own limit has passed with no shutdown under way ([`told`]). A small
+//! window stays until then. When `activate` is killed between the signal and
+//! the call, or logind drops the call, a power-off by somebody else ends in the
+//! kexec. A guard that lives does not prevent it: it sees the system stopping
+//! and leaves.
 //!
 //! The units start before the final load ([`start`]): a systemd that takes
 //! them not refuses the entry with nothing loaded. The first unit's life
@@ -49,7 +51,8 @@
 use crate::checks::{LIST_UNITS, listed};
 use crate::manager::{self, Manager};
 use crate::power::{self, Real};
-use nails_enter::{load, memfd, netdma};
+use nails_enter::guard::ARM_WITHIN;
+use nails_enter::{load, logind, memfd, netdma};
 use nails_sys::proc::ProcessHandle;
 use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
@@ -251,7 +254,10 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Held> {
     let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)
         .ok_or_else(|| io::Error::other("systemd did not say which units it holds"))?;
     let own = std::process::id().to_string();
-    let tool = systemctl.to_str().ok_or_else(|| io::Error::other("systemctl's path"))?;
+    let path = |tool: &Path| tool.to_str().map(String::from);
+    let (Some(ctl), Some(bus)) = (path(systemctl), path(busctl)) else {
+        return Err(io::Error::other("a tool's path is no text"));
+    };
     // Through this process's own link: the copy in RAM has no other path.
     let program = format!("/proc/{own}/exe");
     if memfd::running_from_memfd()? {
@@ -259,7 +265,7 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Held> {
         crate::selinux::label_as(copy.as_fd(), busctl)
             .map_err(|e| io::Error::other(format!("its program got no label: {e}")))?;
     }
-    let args = start_args(&names, &program, &["copy", VERB, &own, tool], &before(&held));
+    let args = start_args(&names, &program, &["copy", VERB, &own, &ctl, &bus], &before(&held));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if tools::run(busctl, &args, TOOL_BUDGET) != Outcome::Done {
         return Err(io::Error::other("systemd did not take it"));
@@ -298,7 +304,9 @@ fn main_pid(said: &str) -> Option<u32> {
 }
 
 /// Tell the first unit's program that the next power-off is the entry's.
-/// `false` when it did not get that: the kexec would not come.
+/// `false` when it is gone: the kexec would not come. One that has just ended
+/// takes the signal until systemd has seen its end, so `true` is no proof that
+/// it runs. The power-off then stays a power-off, as after any bad end of it.
 pub fn arm(held: &Held) -> bool {
     held.program.signal(rustix::process::Signal::USR1)
 }
@@ -375,6 +383,47 @@ pub fn stopped(armed: bool, jobs: Option<&str>, loaded: &io::Result<bool>) -> St
     }
 }
 
+/// What the program knows of the entry's power-off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// Nothing, or no longer: any power-off is somebody else's.
+    Nothing,
+    /// `activate` announced it ([`arm`]), this long after the program's start.
+    At(Duration),
+    /// It is under way: the system was stopping when the program asked.
+    Stopping,
+}
+
+/// What the program knows `now`, after `was`, with a new signal read or not
+/// (`signal`). An announcement as old as the guard's limit ([`ARM_WITHIN`])
+/// counts on only while a shutdown is under way: once systemd's `state` says
+/// that the system is stopping, for as long as that takes. A delay inhibitor
+/// can hold the shutdown up before that, for longer than the limit where the
+/// settings allow it. Then `logind` still says that it prepares one, and the
+/// question comes again a limit later. With no shutdown under way, or no
+/// answer, the announcement is forgotten.
+pub fn told(
+    was: Told,
+    signal: bool,
+    now: Duration,
+    state: impl FnOnce() -> Option<String>,
+    logind: impl FnOnce() -> Option<bool>,
+) -> Told {
+    match was {
+        _ if signal => Told::At(now),
+        Told::At(then) if now.saturating_sub(then) >= ARM_WITHIN => {
+            if state().as_deref().map(str::trim) == Some("stopping") {
+                Told::Stopping
+            } else if logind() == Some(true) {
+                Told::At(now)
+            } else {
+                Told::Nothing
+            }
+        }
+        _ => was,
+    }
+}
+
 /// What the program does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
@@ -405,12 +454,13 @@ fn report_in(socket: &std::ffi::OsStr) -> io::Result<()> {
     sender.send_to(b"READY=1", socket).map(drop)
 }
 
-/// The first unit's program: wait for the unit's stop, stop systemd-udevd, let
-/// every network function go, and end well. Every other end is an error, after which
-/// systemd leaves the second unit alone. `entry` is `activate`'s process
-/// number and `systemctl` the tool `activate` found. It never gets `busctl`,
-/// since the message bus may stop before it does.
-pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
+/// The first unit's program: wait for the unit's stop, then [`stop`]. Every
+/// other end is an error, after which systemd leaves the second unit alone.
+/// `entry` is `activate`'s process number, `systemctl` and `busctl` the tools
+/// `activate` found. Only the question to logind goes over the message bus,
+/// which may stop before the unit does: nobody asks it once systemd says that
+/// the system is stopping ([`told`]).
+pub fn run(entry: &str, systemctl: &Path, busctl: &Path) -> io::Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGPIPE, SIGTERM, SIGUSR1};
     // systemd counts an end by one of these four as a good one.
     for signal in [SIGHUP, SIGINT, SIGPIPE] {
@@ -418,21 +468,36 @@ pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
     }
     let term = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(SIGTERM, Arc::clone(&term))?;
-    let armed = Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(SIGUSR1, Arc::clone(&armed))?;
+    let signal = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(SIGUSR1, Arc::clone(&signal))?;
     let entry = entry.parse().ok().and_then(ProcessHandle::open);
     let entry = entry.ok_or_else(|| io::Error::other("the entry has ended"))?;
     let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
     report_in(&std::env::var_os("NOTIFY_SOCKET").ok_or_else(|| io::Error::other("no unit"))?)?;
+    let state = || tools::run_output_any_status(systemctl, &["is-system-running"], TOOL_BUDGET);
+    let start = Instant::now();
+    let mut knows = Told::Nothing;
     loop {
-        match next(term.load(Ordering::SeqCst), entry.is_alive(), loaded) {
+        let step = next(term.load(Ordering::SeqCst), entry.is_alive(), loaded);
+        // Read after the SIGTERM, which the entry's power-off brings only after
+        // the signal.
+        let new = signal.swap(false, Ordering::SeqCst);
+        let preparing = || logind::preparing_for_shutdown(busctl);
+        knows = told(knows, new, start.elapsed(), state, preparing);
+        match step {
             Next::Wait => std::thread::sleep(POLL),
             Next::Leave => return Err(io::Error::other("the entry has ended")),
-            Next::Stop => break,
+            Next::Stop => return stop(systemctl, knows != Told::Nothing, &loaded()),
         }
     }
+}
+
+/// The stop of the first unit's program: stop systemd-udevd, let every network
+/// function go, and end well, or what [`stopped`] says instead. It gets no
+/// `busctl`, since the message bus may be gone.
+fn stop(systemctl: &Path, armed: bool, loaded: &io::Result<bool>) -> io::Result<()> {
     let jobs = tools::run_output(systemctl, &LIST_JOBS, TOOL_BUDGET);
-    match stopped(armed.load(Ordering::SeqCst), jobs.as_deref(), &loaded()) {
+    match stopped(armed, jobs.as_deref(), loaded) {
         Stopped::LetGo => {
             quiet(systemctl, Path::new(manager::SOCKET))?;
             netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)

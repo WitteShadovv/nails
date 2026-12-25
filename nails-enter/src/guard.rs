@@ -67,8 +67,9 @@
 //!   ended, leaves the image unwatched: the shutdown still boots it, but a
 //!   shutdown cancelled or failed after logind took the call, or a call
 //!   whose outcome is unknown, then leaves it loaded. While the first unit
-//!   of nails-kexec's `handover` runs, a later restart powers off and a
-//!   later power-off boots it. Without that unit a later restart boots it.
+//!   of nails-kexec's `handover` runs, a later restart powers off. So does a
+//!   later power-off, but one within [`ARM_WITHIN`] of the call boots it.
+//!   Without that unit a later restart boots it.
 //! - One kill that takes the program and the guard together after the load (a
 //!   kill of their control group, as systemd-oomd or `systemctl kill` sends):
 //!   one act, not two faults. The image stays loaded. That unit was not told of

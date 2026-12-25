@@ -1318,10 +1318,13 @@ lid on GNOME, with a dock present.
   `nails-init`'s power-off (above). `activate --cancel` or `emergency` powers off. A
   later `activate` refuses and says so.
 - The guard killed after `activate`'s last look at it, and a power-off that then comes
-  to nothing. The kernel stays loaded, as above. Here `activate` has already told the
-  unit of its power-off, so an ordinary power-off later still ends in the restart into
-  the loaded kernel. The same holds when `activate` and the guard are killed in the
-  moment between that and the call to logind.
+  to nothing. The kernel stays loaded, as above.
+- A power-off by somebody else in the 30 seconds after `activate` announced its own to
+  the first unit, when `activate`'s never came. That takes a kill of `activate` between
+  the announcement and the call to logind, or a logind that drops the call. The computer
+  then restarts into the loaded kernel, even with a live guard: it takes that shutdown
+  for the entry's and ends. After the 30 seconds the first unit asks whether a shutdown
+  is under way, and forgets the announcement when none is.
 - What the 15 minutes cannot see. An old kernel looks fresh when somebody sets the
   hardware clock back before the restart, with root on the running system or in the
   firmware's setup. So does one whose clock stands or runs slow after `activate` formed

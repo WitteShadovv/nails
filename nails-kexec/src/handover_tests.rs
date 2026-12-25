@@ -43,12 +43,13 @@ fn the_first_unit_stops_after_every_early_manager_of_a_card() {
 fn the_call_starts_the_first_unit_and_holds_the_second() {
     let names = Units::of(0x2a);
     assert_eq!(names.first, "run-0000002a.service");
-    let args = start_args(&names, "/proc/7/exe", &["copy", VERB, "7", "/s"], &["shutdown.target"]);
+    let args =
+        start_args(&names, "/proc/7/exe", &["copy", VERB, "7", "/s", "/b"], &["shutdown.target"]);
     let said = args.join(" ");
     let call = "call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
                 org.freedesktop.systemd1.Manager StartTransientUnit ssa(sv)a(sa(sv)) ";
     let first = "run-0000002a.service fail 9 Type s notify \
-                 ExecStart a(sasb) 1 /proc/7/exe 4 copy let-go 7 /s false \
+                 ExecStart a(sasb) 1 /proc/7/exe 5 copy let-go 7 /s /b false \
                  TimeoutStartUSec t 5000000 TimeoutStopUSec t 20000000 \
                  CollectMode s inactive-or-failed DefaultDependencies b false \
                  Conflicts as 1 shutdown.target Before as 1 shutdown.target \
@@ -143,6 +144,47 @@ fn only_a_power_off_with_a_kernel_loaded_lets_the_network_go() {
         assert_eq!(stopped(armed, jobs, &unread()), Stopped::PowerOff, "{what}");
         assert_eq!(stopped(armed, jobs, &Ok(false)), Stopped::Fail, "{what}: nothing is loaded");
     }
+}
+
+/// An announcement counts for the guard's limit with no question asked. Then
+/// it is kept while a shutdown is under way, and forgotten when none is or when
+/// nobody answers.
+#[test]
+fn an_announcement_is_forgotten_after_the_guards_limit_unless_a_shutdown_is_under_way() {
+    let at = Duration::from_secs(7);
+    let none = || -> Option<bool> { panic!("logind is not asked") };
+    let young = at + ARM_WITHIN - Duration::from_millis(1);
+    for now in [at, young] {
+        let kept = told(Told::At(at), false, now, || panic!("systemd is not asked"), none);
+        assert_eq!(kept, Told::At(at), "{now:?}");
+    }
+    let old = at + ARM_WITHIN;
+    let says = |state: Option<&str>| state.map(String::from);
+    let ask = |state, logind| told(Told::At(at), false, old, || says(state), || logind);
+    assert_eq!(ask(Some("running\n"), Some(false)), Told::Nothing);
+    assert_eq!(ask(Some("degraded\n"), None), Told::Nothing, "no answer of logind");
+    assert_eq!(ask(None, None), Told::Nothing, "no answer at all");
+    assert_eq!(told(Told::At(at), false, old, || says(Some("stopping\n")), none), Told::Stopping);
+    // A delay inhibitor holds the entry's shutdown for longer than the limit.
+    assert_eq!(ask(Some("running\n"), Some(true)), Told::At(old));
+    assert_eq!(ask(None, Some(true)), Told::At(old));
+}
+
+/// A system that was stopping is not asked again, however long that takes, and
+/// a program that was told nothing asks nobody. A new signal counts anew after
+/// one that was forgotten.
+#[test]
+fn a_stopping_system_keeps_the_announcement_and_a_new_signal_counts_anew() {
+    let quiet = |was, signal, now| {
+        told(was, signal, now, || panic!("systemd is not asked"), || panic!("nor is logind"))
+    };
+    let later = ARM_WITHIN * 100;
+    assert_eq!(quiet(Told::Stopping, false, later), Told::Stopping);
+    assert_eq!(quiet(Told::Nothing, false, later), Told::Nothing);
+    assert_eq!(quiet(Told::Nothing, true, later), Told::At(later));
+    let young = later + ARM_WITHIN / 2;
+    assert_eq!(quiet(Told::At(later), false, young), Told::At(later), "a whole limit of its own");
+    assert_eq!(quiet(Told::At(later), true, young), Told::At(young));
 }
 
 #[test]
