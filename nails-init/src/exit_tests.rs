@@ -140,6 +140,15 @@ fn a_sync_that_returns_is_not_waited_for_longer() {
     assert!(started.elapsed() < SYNC_WAIT, "{:?}", started.elapsed());
 }
 
+/// A driver that hangs in its shutdown holds the power-off up for good: the
+/// restart comes at the limit, whatever stopped nails-init.
+#[test]
+fn a_power_off_that_hangs_restarts_the_computer_at_the_limit() {
+    let fake = Fake::hung();
+    let log = halts(&fake, || power_off(&fake, Why::NoDisk));
+    assert_eq!(log, ["say nails-init: stop 6", "sleep 10000ms", "sync", "halt", "restart"]);
+}
+
 #[test]
 fn module_lines_and_self_test_rows_carry_their_own_number() {
     assert_eq!(Why::Module(12).to_string(), "4.12");

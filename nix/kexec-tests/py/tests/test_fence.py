@@ -448,6 +448,15 @@ class EndTest(unittest.TestCase):
         self.assertIn("tmpfs", text)
         self.assertIn("dport 2049 drop", text)
 
+    def test_the_stuck_driver_has_a_cache_to_flush_before_it_stops_answering(
+        self,
+    ) -> None:
+        steps = list(fence.STUCK_DRIVER)
+        (cache,) = [i for i, step in enumerate(steps) if "write back" in step]
+        silent = [i for i, step in enumerate(steps) if fence.SCSI_DEBUG in step]
+        self.assertEqual(len(silent), 2)
+        self.assertLess(cache, min(silent))
+
     def test_only_a_sync_that_did_not_return_proves_the_hang(self) -> None:
         self.assertTrue(fence.hung("Dirty: 16384 kB\nWriteback: 0 kB\nhung\n"))
         self.assertFalse(fence.hung("Dirty: 0 kB\nreturned\n"))

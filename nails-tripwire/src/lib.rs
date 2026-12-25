@@ -102,7 +102,12 @@ pub const SHUTDOWN: &str = "systemd-shutdow";
 /// The tripwire's unit, in `/run/systemd/system.control`.
 pub const UNIT: &str = "nails-tripwire.service";
 
-/// [`UNIT`]'s text.
+/// [`UNIT`]'s text. A power-off that hangs restarts the computer after its
+/// limit (`nails_fence::limit`), so systemd's SIGKILL may come only after
+/// that. `TimeoutAbortSec` is for the watchdog, whose SIGABRT comes five
+/// seconds into such a power-off, since the pings have stopped by then.
+/// `TimeoutStopSec` is for an alarm before `READY=1`: systemd stops a start
+/// that takes ten seconds. The process ignores both signals.
 pub const UNIT_TEXT: &str = "[Unit]
 Description=Hidden disk write watch
 DefaultDependencies=no
@@ -116,6 +121,8 @@ NotifyAccess=main
 ExecStart=/usr/local/sbin/nails-init tripwire
 WatchdogSec=5
 TimeoutStartSec=10s
+TimeoutStopSec=40s
+TimeoutAbortSec=40s
 Restart=no
 StandardError=journal+console
 ";
@@ -301,10 +308,8 @@ pub fn stat(text: &str) -> io::Result<Counters> {
 
 /// The writes in flight of an `inflight` line: reads, then writes.
 pub fn writes_in_flight(text: &str) -> io::Result<u64> {
-    match numbers(text)?.as_slice() {
-        [_, writes] => Ok(*writes),
-        _ => Err(malformed()),
-    }
+    let [_, writes] = numbers(text)?[..] else { return Err(malformed()) };
+    Ok(writes)
 }
 
 /// The counters nails-init kept before the hidden root mounted.

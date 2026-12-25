@@ -113,6 +113,20 @@ BREACH_POWER_OFF = 3.0
 #: The tripwire's alarm line, and the alarm a breach must give (an excess).
 TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
 BREACH_ALARM = "5"
+#: The alarm of :data:`nails_kexec.attacks.TRIPWIRE_END` (a disk's I/O is not
+#: counted).
+UNCOUNTED_ALARM = "2"
+#: The kernel's line for the last resort of a power-off that hangs, ``b`` in
+#: ``/proc/sysrq-trigger``. No other restart of these cells says it.
+LAST_RESORT = "sysrq: Resetting"
+#: How long it waits, in seconds (nails-fence's ``LIMIT``). A cell's
+#: ``within`` holds the other end.
+LAST_RESORT_AFTER = 30.0
+#: The lines of the kernel's log that time such an end. A passing cell keeps
+#: them beside its verdict, with the seconds the end took.
+HUNG_END = re.compile(
+    r"shutdown\[1\]: Sending |Synchronizing SCSI cache|" + re.escape(LAST_RESORT)
+)
 #: The start of every line of systemd-shutdown in the kernel's log.
 SHUTDOWN = re.compile(r"shutdown\[1\]: ")
 #: systemd-shutdown's line in the kernel's log once each process has had its
@@ -164,6 +178,20 @@ SYNC_CONTROL = (
     "sleep 2; grep -E '^(Dirty|Writeback):' /proc/meminfo; "
     "sync </dev/null >/dev/null 2>&1 & p=$!; sleep 5; "
     "if kill -0 $p 2>/dev/null; then echo hung; else echo returned; fi"
+)
+#: A disk whose driver hangs in its shutdown: scsi_debug with a write cache,
+#: which leaves every command unanswered from here on. The kernel flushes that
+#: cache on its way to a power-off, waits a minute for the answer and tries
+#: again. No node of the disk is made, and nothing reads it.
+SCSI_DEBUG = "/sys/bus/pseudo/drivers/scsi_debug"
+STUCK_DRIVER = (
+    "modprobe sd_mod",
+    "modprobe scsi_debug dev_size_mb=8",
+    "for i in $(seq 60); do grep -qs 'write back' "
+    "/sys/class/scsi_disk/*/cache_type && exit 0; sleep 1; done; exit 1",
+    "udevadm settle",
+    f"echo 4 > {SCSI_DEBUG}/opts",
+    f"echo 1 > {SCSI_DEBUG}/every_nth",
 )
 
 
@@ -721,7 +749,12 @@ def _end(
     machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run: Run
 ) -> None:
     """End the session with the cell's end row and wait for the power-off, up
-    to which the tripwire may give no alarm."""
+    to which the tripwire may give no alarm but the one of its own end row. With
+    a driver that hangs it is a restart, which the kernel must have been asked
+    for by the last resort."""
+    if cell.stuck_driver:
+        for command in STUCK_DRIVER:
+            machine.succeed(command)
     end = attacks.by_name(cell.end_row)
     if end.argv[0] == attacks.CHORD:
         for failure in keyboard(machine, qmp, cell.keyboard):
@@ -729,6 +762,7 @@ def _end(
     if end.name in QUICK:
         for failure in QUICK[end.name](machine, qmp):
             run.fail(failure)
+    asked = time.monotonic()
     if end.argv[0] == attacks.CHORD:
         chord(qmp)
         time.sleep(CHORD_GAP)
@@ -740,6 +774,21 @@ def _end(
             check_return=False,
         )
     window.wait_for_power_off(qmp, timeout=power_off_bound(cell))
+    took = time.monotonic() - asked
+    if cell.stuck_driver:
+        lines = after_power_off(machine, whole=True).splitlines()
+        shown = [line.strip() for line in lines if HUNG_END.search(line)]
+        for line in (f"the restart came {took:.1f} s after the end", *shown):
+            machine.log(f"{bitmaps.MARK}: {cell.name}: {line}")
+        if took < LAST_RESORT_AFTER:
+            run.fail(f"stuck driver: the restart came after {took:.1f} s, too early")
+        if not any(LAST_RESORT in line for line in lines):
+            run.fail(f"stuck driver: the kernel's log has no {LAST_RESORT!r}")
+    if end.name == attacks.TRIPWIRE_END:
+        alarms = tripwire_alarms(after_power_off(machine, whole=True))
+        if alarms != [UNCOUNTED_ALARM]:
+            run.fail(f"tripwire: its end gave {alarms}, not [{UNCOUNTED_ALARM!r}]")
+        return
     direct = end.name in attacks.DIRECT
     for failure in no_alarm(machine, "a session with no breach", direct=direct):
         run.fail(failure)

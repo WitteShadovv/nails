@@ -80,6 +80,8 @@ DECOY_DOWN_PHASE = "decoy-down"
 DECOY_UP_PHASE = "decoy-up"
 #: QEMU's reason for a guest power-off.
 GUEST_SHUTDOWN = "guest-shutdown"
+#: QEMU's reason for a restart, which only a power-off that hangs may end in.
+GUEST_RESET = "guest-reset"
 #: The end of a run that must halt in a kernel panic, which the harness saw.
 PANIC = "panic"
 

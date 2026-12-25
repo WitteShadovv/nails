@@ -559,6 +559,19 @@
       "within": 6,
       "kexec": true,
       "keyboard": "usb-late"
+    },
+    "kexec-fence-e26": {
+      "like": "kexec-fence-f1",
+      "end": "end-emergency",
+      "stuck_driver": true,
+      "within": 40,
+      "kexec": true
+    },
+    "kexec-fence-e28": {
+      "like": "kexec-fence-f1",
+      "end": "end-tripwire",
+      "stuck_driver": true,
+      "within": 42
     }
   },
   "flows": {
