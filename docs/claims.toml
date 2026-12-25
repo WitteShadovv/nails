@@ -572,6 +572,14 @@ kind = "rust-test"
 proof = ["nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere", "nails-kexec/src/firmware_tests.rs::facts_are_read_from_the_raw_table", "nails-kexec/src/activate_tests.rs::the_firmware_is_judged_before_the_question_and_the_close"]
 
 [[claim]]
+id = "kx-setup-checks-first"
+doc = "docs/kexec-preview.md"
+anchor = "What `activate` would refuse the decoy or the computer for refuses here too (`init-not-ready`"
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_ahead_tests.rs::a_refusal_of_every_kind_stops_the_set_up_with_the_lines_of_check", "nails-kexec/src/readiness_ahead_tests.rs::both_set_ups_check_first", "nails-kexec/src/init_nixos_tests.rs::init_checks_this_system_and_the_computer_before_any_nix_run"]
+note = "The cell kexec-clone-d13-checks runs init --clone on a decoy with every fault."
+
+[[claim]]
 id = "kx-setup-warns-to-accept"
 doc = "docs/kexec-preview.md"
 anchor = "both warn of what `activate` will refuse until the volume's settings file"
@@ -1138,9 +1146,9 @@ note = "The size is an estimate from the source's blocks with a margin; the file
 [[claim]]
 id = "kx3-clone-lockdown-before-the-copy"
 doc = "docs/kexec-preview.md"
-anchor = "Before the copy, `init --clone` refuses a system when the configurations of all its kernels fail this check"
+anchor = "Before the copy, `init --clone` makes this check for the newest kernel installed here, which the copy starts"
 kind = "rust-test"
-proof = ["nails-kexec/src/kconfig_tests.rs::a_system_none_of_whose_kernels_can_lock_down_is_refused_before_the_copy", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
+proof = ["nails-kexec/src/kconfig_tests.rs::a_kernel_that_cannot_lock_down_is_refused_before_the_copy", "nails-kexec/src/readiness_ahead_tests.rs::the_newest_installed_kernel_is_judged", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
 note = "Without a quiet view of the running system the early check is left out, and the check of the finished copy decides."
 
 [[claim]]
@@ -1252,6 +1260,14 @@ doc = "docs/decoy-requirements.md"
 anchor = "`terminal-recorded` refuses I/O logging and recorders before anything else is printed."
 kind = "rust-test"
 proof = ["nails-kexec/src/recorded_tests.rs::sudos_settings_refuse_for_the_user_they_record", "nails-kexec/src/recorded_tests.rs::a_recorder_anywhere_above_refuses_and_a_script_of_that_name_does_not", "nails-kexec/src/recorded_tests.rs::it_is_asked_before_the_verbs_first_word"]
+
+[[claim]]
+id = "dr-set-up-refuses-a-journal"
+doc = "docs/decoy-requirements.md"
+anchor = "`init` and `init --clone` refuse while the journal is on the disk (`log-journal`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_ahead_tests.rs::a_refusal_of_every_kind_stops_the_set_up_with_the_lines_of_check", "nails-kexec/src/readiness_ahead_tests.rs::the_text_names_the_logs_only_where_one_refused"]
+note = "The cell kexec-clone-d13-checks shows it for init --clone on a decoy with a persistent journal."
 
 [[claim]]
 id = "dr-installer-crypttab-lines"

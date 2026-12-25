@@ -13,6 +13,13 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Changed
+
+- `init` and `init --clone` check the decoy and the computer before they ask for a password or copy
+  anything. Where `activate` would refuse them, they stop with `init-not-ready` and print the lines
+  and fixes of `check`. The text says what to delete when this system's logs already hold the
+  commands. The clone judges the newest installed kernel, even when an older one runs.
+
 ### Fixed
 
 - `init --clone` refuses a system without a normal account before it copies anything

@@ -438,14 +438,15 @@ fn a_disk_swap_refuses_and_none_or_zram_passes() {
     let header = "Filename\tType\tSize\tUsed\tPriority\n";
     let fs = nails_core::MockFilesystem::new();
     fs.mock_add_file("/proc/swaps", header);
-    assert!(swap_on(&fs).is_ok(), "no swap");
+    let swap = |fs| SwapCheck.run(fs).expect("the check runs");
+    assert!(!swap(&fs).is_fail(), "no swap");
     let fs = nails_core::MockFilesystem::new();
     fs.mock_add_file("/proc/swaps", &format!("{header}/swapfile\tfile\t1048572\t0\t-2\n"));
-    assert_eq!(swap_on(&fs).err().map(|r| r.id), Some("kept-check"), "a swap file");
+    assert!(swap(&fs).is_fail(), "a swap file");
     let fs = nails_core::MockFilesystem::new();
     fs.mock_add_file("/proc/swaps", &format!("{header}/dev/zram0\tpartition\t4194300\t0\t100\n"));
     fs.mock_add_file("/sys/block/zram0/backing_dev", "none\n");
-    assert!(swap_on(&fs).is_ok(), "zram without a disk");
+    assert!(!swap(&fs).is_fail(), "zram without a disk");
 }
 
 /// A system on `nvme0n1p3` whose dm-crypt mapping `data`, on the partition
@@ -504,12 +505,11 @@ fn a_file_system_this_system_mounts_by_its_fstab_is_not_set_up_as_a_volume() {
     let root = "/dev/nvme0n1p3 / ext4 defaults 0 1\n";
     let linux = "0fc63daf-8483-4772-8e79-3d69d8477de4";
     let free = system_with_a_crypt_mount(root, linux);
-    assert!(not_this_systems(&free, Path::new("/mnt/data")).is_ok(), "a volume of its own");
+    let entries = || BackendEntriesCheck::new("/mnt/data".into());
+    assert!(!entries().run(&free).expect("the check runs").is_fail(), "a volume of its own");
     let line = format!("{root}/dev/mapper/data /home ext4 defaults 0 2\n");
     let own = system_with_a_crypt_mount(&line, linux);
-    let refusal = not_this_systems(&own, Path::new("/mnt/data")).expect_err("its own");
-    assert_eq!(refusal.id, "kept-check");
-    assert!(refusal.text.contains("backend-entries"), "{}", refusal.text);
+    assert!(entries().run(&own).expect("the check runs").is_fail(), "its own");
 }
 
 #[test]

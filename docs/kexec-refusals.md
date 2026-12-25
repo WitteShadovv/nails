@@ -35,6 +35,22 @@ earlier refusal. After a `crypt-` or `stack-` refusal, `init-missing` or
 The window's "Enter by Restart"
 page shows the same identifiers with the remedy for each.
 
+`init` and `init --clone` first run the part of `check` that needs no system on the
+volume. That is everything about the decoy, the computer and the disk. They print what
+warns or refuses and stop with `init-not-ready` before they ask for or copy anything. A
+copy starts the newest kernel installed on the decoy, or the running one under lockdown, so
+`init --clone` judges that kernel too. On NixOS the volume's kernel is only built by `init`,
+and `check` judges it afterwards. Some refusals are only about the moment of the entry. At
+`init` they are warnings:
+
+- `clock`
+- `shutdown-blockers`
+- `storage-attached`
+- `unattended-upgrade-run`
+- `unit`
+- `volume-busy`
+- `watch-mark`
+
 Some fixes change a file on the volume, such as its NixOS configuration or its settings
 file. Do not open those with an editor on the decoy, whose disk would keep their names. The
 install guide says how to change [the configuration](kexec-install.md#the-volumes-system) and
@@ -242,6 +258,7 @@ or `update`. Those never stop an entry.
 | `init-link-taken` | Something other than this program or its link is at `<mount>/nails`. | For the engine of a release before 0.4.0 see the [migration guide](migration.md). Move anything else aside. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
+| `init-not-ready` | `activate` would refuse this decoy or this computer. The lines above it name each refusal. Nothing was asked or copied and the volume is as it was. | Do what each `fix:` line says and run it again. Before you close the terminal, type `unset HISTFILE` in bash or zsh, so that its history file does not get these commands. If a `log-` line refused, the decoy's logs hold the unlock, the mount and this command. [Delete them](#how-a-refusal-reads) after the restart and before you unlock the volume again. |
 | `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`, or one that is a link or missing on this system. | Change what the text names. Change the configuration [without an editor on the decoy](#how-a-refusal-reads). |
 | `init-password` | A password was not taken because it opens an account of the decoy, the two differ or none was read. | Choose one that opens no account of this computer and type it twice the same. |
 | `init-source` | The source is not one `init` takes, this system has no Nix, or the path of the volume's mount point has unusual characters. | Give `<flake directory>#<configuration>`. On Debian, Ubuntu, Fedora and Arch run `init --clone`. Mount the volume at a plain path such as `/run/data`. |
@@ -320,7 +337,7 @@ or `update`. Those never stop an entry.
 | `kexec-target` | `poweroff.target` or `systemd-poweroff.service` is masked or missing. | Unmask both. |
 | `kexec-unload` | The kernel of the trial load did not unload. It holds no key. | Save your work, then `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | `load-kexec` | kexec-tools loads a kernel of its own at shutdown (`LOAD_KEXEC`). | Turn it off in `/etc/default/kexec` and its service. |
-| `systemd-version` | The decoy runs a systemd older than 254, or systemd did not tell its version. `init` refuses it too. | Use a release with systemd 254 or newer. |
+| `systemd-version` | The decoy runs a systemd older than 254, or systemd did not tell its version. | Use a release with systemd 254 or newer. |
 | `watchdog` | A watchdog stays armed across the restart. | Remove the setting the text names and restart. |
 | `hardware-watchdog` | A hardware watchdog runs, or does not show whether it runs. | Set `RuntimeWatchdogSec=off`, stop its program or disable the watchdog in the firmware. |
 
@@ -362,7 +379,7 @@ or `update`. Those never stop an entry.
 | `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
 | `kernel-init` | The volume's system has no init to start. | If the volume holds no system yet, run `init`. Emptying a volume erases its files. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
-| `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module. In a finished copy, if the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one there. |
+| `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install a kernel that starts the module as the newest one. In a finished copy, if the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one there. |
 | `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system. Under lockdown you can also start the decoy on a kernel the copy has. |
 | `kernel-none` | No kernel with an image and a module index is on the volume. If the text says `the running kernel`, the decoy lacks them for its own kernel, which the entry boots under Secure Boot or lockdown. | For the running kernel, restart the decoy into its installed kernel. If the volume holds no system yet, run `init --clone`, or `init` on NixOS. Otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one that builds `pci-stub` in. |

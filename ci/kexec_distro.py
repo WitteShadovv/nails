@@ -331,7 +331,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "data": "20G",
     },
     # The cloud image's 6.8 kernel keeps pci_stub in linux-modules-extra,
-    # and activate refuses a kernel with no stub (module-missing).
+    # and the clone refuses a kernel with no stub (module-missing).
     "kexec-clone-u2404": {
         "image": NOBLE,
         "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
@@ -356,10 +356,10 @@ DISTROS: dict[str, dict[str, object]] = {
     # The decoy's kernel is updated after the clone (Ubuntu 24.04's HWE
     # kernel, a newer release), and the decoy restarts into it: in lockdown
     # the hidden system must boot that kernel, and the copy has no modules
-    # for it.
+    # for it. The clone refuses a kernel with no pci_stub, as above.
     "kexec-clone-u2404-upgrade": {
         "image": NOBLE,
-        "packages": UBUNTU_PACKAGES,
+        "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
         "secure_boot": True,
         "upgrade": "apt-get -q install -y linux-generic-hwe-24.04",
@@ -1762,10 +1762,11 @@ def wait_shutdown(qmp: Qmp, seconds: int) -> None:
 
 
 #: Setting the access times back moves every file's change time, by which the
-#: entry tells whether apt's configuration changed after the shutdown helper
-#: started, and it refuses. With this setting it need not tell. So the aged row
-#: does not cover that look at the change times; kexec-clone-d13-posture and
-#: kexec-clone-d13-chord enter from a stock Debian, without the setting.
+#: clone and the entry tell whether apt's configuration changed after the
+#: shutdown helper started, and they refuse. With this setting they need not
+#: tell. So the aged row does not cover that look at the change times;
+#: kexec-clone-d13-posture and kexec-clone-d13-chord clone and enter from a
+#: stock Debian, without the setting.
 #: Ageing before the boot, or restarting the helper after it, would cover less:
 #: both read files again that a read of the entry's would then not show on.
 APT_SAYS_NO = """set -e; [ ! -d /etc/apt/apt.conf.d ] ||
@@ -1776,8 +1777,6 @@ def ordinary_power_off(vm: VM, qmp: Qmp, times: Times) -> tuple[Qmp, set[str]]:
     """Close the volume of the aged decoy, power it off as usual and start it
     again: the new QMP connection, and what that stamped."""
     shown = len(vm.lines)
-    # Before the control, which then reads the file as the session does.
-    vm.must(APT_SAYS_NO)
     times.hold()
     times.show_devices()
     begun = times.age()
@@ -2659,6 +2658,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         return str(aged.at.quiet(script)) if aged else script
 
     if aged:
+        # Before the control, which then reads the file as the clone does.
+        vm.must(APT_SAYS_NO)
         aged.hold()
         clone = aged.at.watched(clone)
         idle = aged.control()

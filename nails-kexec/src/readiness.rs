@@ -28,6 +28,9 @@
 //! - the entry journal is read, and the line `activate` appends is not
 //!   written: a volume mounted read-only or full refuses instead.
 //!
+//! `init` and `init --clone` run the rows that need no system on the volume
+//! first of all ([`before_init`]).
+//!
 //! The report fails closed: a check that refused, and one that was not
 //! made because an earlier one refused, both mean "not ready".
 
@@ -167,23 +170,7 @@ impl Report {
     /// where `--kernel` names one: the ready line names the `activate` that
     /// takes the kernel checked.
     pub fn render(&self, wanted: Option<&str>) -> String {
-        let mut out = String::new();
-        for line in &self.0 {
-            let mark = match line.mark {
-                Mark::Ready => "ready",
-                Mark::Warning => "warning",
-                Mark::Refused => "refused",
-                Mark::Skipped => "skipped",
-            };
-            out.push_str(&format!("{mark:<8} {}: {}\n", line.id, line.text));
-            if let Some(fix) = &line.remedy {
-                let fix = match fix {
-                    Fix::Own(text) => text.shown(),
-                    Fix::Kept(text) => text,
-                };
-                out.push_str(&format!("{:<8} fix: {fix}\n", ""));
-            }
-        }
+        let mut out: String = self.0.iter().map(line_text).collect();
         let count = |mark| self.0.iter().filter(|line| line.mark == mark).count();
         if self.is_ready() {
             let option = wanted
@@ -202,12 +189,34 @@ impl Report {
     }
 }
 
+/// `line` as the operator reads it, and its fix on a line of its own.
+fn line_text(line: &Line) -> String {
+    let mark = match line.mark {
+        Mark::Ready => "ready",
+        Mark::Warning => "warning",
+        Mark::Refused => "refused",
+        Mark::Skipped => "skipped",
+    };
+    let mut out = format!("{mark:<8} {}: {}\n", line.id, line.text);
+    if let Some(fix) = &line.remedy {
+        let fix = match fix {
+            Fix::Own(text) => text.shown(),
+            Fix::Kept(text) => text,
+        };
+        out.push_str(&format!("{:<8} fix: {fix}\n", ""));
+    }
+    out
+}
+
 /// The fix under a refusal of `id` that `activate` and the other
 /// verbs print, as the report has one: none where the refusal is the
-/// operator's own answer or signal, says what to do itself after the close,
-/// or was printed with its fixes before.
+/// operator's own answer or signal, says what to do itself, or was printed
+/// with its fixes before.
 fn fix_line(id: &str) -> Option<Text> {
-    let own = matches!(id, "not-confirmed" | "cancelled" | "end" | "cancel" | "kept-check");
+    let own = matches!(
+        id,
+        "not-confirmed" | "cancelled" | "end" | "cancel" | "kept-check" | "init-not-ready"
+    );
     let fix = remedy(id);
     (!own && fix != remedy("")).then_some(fix)
 }
@@ -524,10 +533,8 @@ fn crashes(report: &mut Report) {
     }
 }
 
-/// The checks of this computer and the volume's disk that need no system on
-/// the volume, in `activate`'s order. None needs another's answer, so each is
-/// made and shown: one run, before the first `init` too, tells everything the
-/// hardware refuses.
+/// The checks of this computer and of the settings for it that need no system
+/// on the volume, in `activate`'s order.
 fn computer_checks(
     report: &mut Report,
     sys: &Sysfs,
@@ -535,6 +542,20 @@ fn computer_checks(
     root: &File,
     root_dir: &Path,
 ) {
+    hardware(report, sys, disk);
+    // Last, so that the lines to add stand near the report's end.
+    match activate::to_accept(sys, (disk, partition), root) {
+        Ok((_, accepts)) => {
+            report.accepts(&accepts, root_dir);
+        }
+        Err(refusal) => report.refused(&refusal),
+    }
+}
+
+/// The checks of the hardware around the volume's `disk`. None needs another's
+/// answer, so each is made and shown: one run, before the first `init` too,
+/// tells everything the hardware refuses.
+fn hardware(report: &mut Report, sys: &Sysfs, disk: nails_fence::sysfs::DevNum) {
     let attached = attached::check(sys, disk);
     report.step("storage-attached", "no other disk or stick is attached", attached);
     let guarded = nails_enter::drive::hardware_dir(sys, disk)
@@ -543,13 +564,23 @@ fn computer_checks(
     report.step("iommu-off", "the IOMMU guards the disk", guarded);
     let display = gpu::check(&sys.root).and_then(|()| activate::nvidia(&sys.root).map(drop));
     report.step("display", "the display can start again warm", display);
-    // Last, so that the lines to add stand near the report's end.
-    match activate::to_accept(sys, (disk, partition), root) {
-        Ok((_, accepts)) => {
-            report.accepts(&accepts, root_dir);
-        }
-        Err(refusal) => report.refused(&refusal),
-    }
+}
+
+/// The crypt stack of the volume on `dev`.
+fn stack_of(sys: &Sysfs, dev: nails_fence::sysfs::DevNum) -> Result<stack::Stack, Refusal> {
+    let ctl = sys::open_control().map_err(unreadable("the device-mapper control"))?;
+    let table = |dev| nails_fence::dm::table(&ctl, dev);
+    // Named, not refreshed: the same refusal `activate` gives when the
+    // refresh does not happen.
+    stack::refresh(&stack::keyring_layers(sys, table, dev)?, |_| Ok(false))?;
+    stack::read(sys, table, dev)
+}
+
+/// Whether the volume's range on the disk lies on whole blocks.
+fn close_align(report: &mut Report, sys: &Sysfs, stack: &stack::Stack) -> Result<(), Refusal> {
+    close::check_alignment(sys, stack.disk, stack.range.start)?;
+    report.ready("close-align", "the volume's range lies on whole blocks");
+    Ok(())
 }
 
 /// The checks of the volume's stack, its disk and its kernel, in
@@ -564,12 +595,7 @@ fn volume_checks(
     cancel: &Cancel,
 ) -> Result<(), Refusal> {
     let sys = Sysfs { root: PathBuf::from("/sys") };
-    let ctl = sys::open_control().map_err(unreadable("the device-mapper control"))?;
-    let table = |dev| nails_fence::dm::table(&ctl, dev);
-    // Named, not refreshed: the same refusal `activate` gives when the
-    // refresh does not happen.
-    stack::refresh(&stack::keyring_layers(&sys, table, dev)?, |_| Ok(false))?;
-    let stack = stack::read(&sys, table, dev)?;
+    let stack = stack_of(&sys, dev)?;
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
     computer_checks(report, &sys, (stack.disk, stack.range.partition), &root, root_dir);
@@ -600,8 +626,13 @@ fn volume_checks(
         }
         (_, notes) => notes.iter().for_each(|note| report.warn("identity", note)),
     }
-    let mut found =
-        activate::resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
+    let mut found = activate::resolve(
+        view.as_ref().unwrap_or(&root),
+        &sys,
+        &k.modules,
+        &stack.layers,
+        stack.disk,
+    )?;
     drop(view);
     report.ready("modules", &format!("{} modules found", found.files.len()));
     if let Some(line) = clock {
@@ -618,8 +649,7 @@ fn volume_checks(
     cancel.checkpoint()?;
     trial(report, || load::dry_run(&k.image, &ram_disk, &cmdline))?;
     cancel.checkpoint()?;
-    close::check_alignment(&sys, stack.disk, stack.range.start)?;
-    report.ready("close-align", "the volume's range lies on whole blocks");
+    close_align(report, &sys, &stack)?;
     journal_checks(report, &root, &k.release)?;
     platform::check_posture(
         rustix::fd::AsFd::as_fd(&root),
@@ -714,6 +744,27 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
             return report;
         }
     };
+    let Some(init) = this_system(&mut report, origin, &volume) else {
+        report.skipped("stack, disk and kernel", "init-missing");
+        return report;
+    };
+    let checked = volume_checks(&mut report, &volume.root, volume.dev, &init, wanted, &cancel);
+    if let Err(refusal) = checked {
+        report.refused(&refusal);
+        report.skipped("the checks after it", refusal.id);
+        return report;
+    }
+    let ready = tools::find(None, "busctl")
+        .ok_or_else(|| Refusal::new("tools", "no busctl"))
+        .and_then(|busctl| activate::ready(&busctl, tools::find(None, "systemctl").as_deref()));
+    report.step("shutdown-blockers", "logind would take the power-off", ready);
+    report
+}
+
+/// The checks that need no system on `volume` and no look at its disk: where
+/// the program at `origin` runs, this system, its firmware and its crash
+/// stores. Answers the start program beside this one.
+fn this_system(report: &mut Report, origin: &Path, volume: &volume::Volume) -> Option<Vec<u8>> {
     report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root));
     let init =
         volume::init_beside(origin).and_then(|init| initrd::check_init(&init).map(|()| init));
@@ -729,7 +780,7 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
         Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
         Err(refusal) => report.refused(&refusal),
     }
-    journal_room(&mut report, &volume.root);
+    journal_room(report, &volume.root);
     // The window before the entry, judged as `activate` judges it with the
     // kexec facts.
     match crate::pre_entry::target(&volume.root, volume.dev).and_then(crate::pre_entry::check) {
@@ -754,23 +805,13 @@ pub fn run(origin: &Path, wanted: Option<&str>) -> Report {
         Some(note) => report.warn("battery", note),
         None => report.ready("battery", "the computer does not run on its battery"),
     }
-    crashes(&mut report);
-    let Some(init) = init else {
-        report.skipped("stack, disk and kernel", "init-missing");
-        return report;
-    };
-    let checked = volume_checks(&mut report, &volume.root, volume.dev, &init, wanted, &cancel);
-    if let Err(refusal) = checked {
-        report.refused(&refusal);
-        report.skipped("the checks after it", refusal.id);
-        return report;
-    }
-    let ready = tools::find(None, "busctl")
-        .ok_or_else(|| Refusal::new("tools", "no busctl"))
-        .and_then(|busctl| activate::ready(&busctl, tools::find(None, "systemctl").as_deref()));
-    report.step("shutdown-blockers", "logind would take the power-off", ready);
-    report
+    crashes(report);
+    init
 }
+
+#[path = "readiness_ahead.rs"]
+mod ahead;
+pub(crate) use ahead::before_init;
 
 #[cfg(test)]
 #[path = "readiness_tests.rs"]

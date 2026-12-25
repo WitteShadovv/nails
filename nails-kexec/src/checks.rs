@@ -184,34 +184,6 @@ pub fn registry(
     registry
 }
 
-/// The `swap` check alone, as [`registry`] runs it, on the system `fs`
-/// reads: `init --clone` makes it before it asks for a password, which
-/// chpasswd holds in memory a disk swap could take.
-pub fn swap_on<F: Filesystem>(fs: &F) -> Result<(), Refusal> {
-    let result = match SwapCheck.run(fs) {
-        Ok(result) => result,
-        Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
-    };
-    report(&[("swap".to_string(), result)])
-}
-
-/// The `backend-entries` and `backend-partition-type` checks alone, as
-/// [`registry`] runs them, for the volume at `root` on the system `fs`
-/// reads: `init` makes them before it writes, since a file system this
-/// system mounts by a line or by its partition's type is this system's own.
-pub fn not_this_systems<F: Filesystem>(fs: &F, root: &Path) -> Result<(), Refusal> {
-    let entries = BackendEntriesCheck::new(root.to_path_buf()).run(fs);
-    let kind = BackendPartitionTypeCheck::new(root.to_path_buf()).run(fs);
-    let result = |found: nails_core::Result<CheckResult>| match found {
-        Ok(result) => result,
-        Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
-    };
-    report(&[
-        ("backend-entries".to_string(), result(entries)),
-        ("backend-partition-type".to_string(), result(kind)),
-    ])
-}
-
 /// The check run before the copy, for the volume at `root` and the
 /// directories of the caller's `PATH`.
 pub fn before_copy(root: &Path) -> CheckResult {
@@ -479,7 +451,7 @@ pub fn systemd_version(busctl: Option<&Path>) -> Result<(), Refusal> {
 }
 
 /// [`systemd_version`] with this system's `busctl`: `activate` and `check`
-/// make it with the kexec facts, `init` before it writes or asks.
+/// make it with the kexec facts, `init` too, before it writes or asks.
 pub fn systemd_here() -> Result<(), Refusal> {
     systemd_version(tools::find(None, "busctl").as_deref())
 }

@@ -458,6 +458,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-link-taken",
     "init-missing",
     "init-namespace",
+    "init-not-ready",
     "init-option",
     "init-password",
     "init-source",
