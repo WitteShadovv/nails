@@ -29,6 +29,18 @@ fn every_mount_of_the_files_own_file_system_is_named() {
     );
 }
 
+/// One mount of the file system left, wherever it is, still holds it. A
+/// table that reads as empty is no proof that none is left.
+#[test]
+fn a_mount_of_the_file_system_that_is_left_is_seen() {
+    let held = held(&table(), Path::new("/mnt/data/nails")).unwrap();
+    assert!(held.is_in(&table()).unwrap());
+    let mut mounts = table();
+    mounts.retain(|mount| mount.dev != "253:0");
+    assert!(!held.is_in(&mounts).unwrap());
+    assert!(held.is_in(&[]).is_err());
+}
+
 /// A program on the system's own disk has no volume to let go of, and the
 /// root is never taken away, wherever else that disk is mounted.
 #[test]

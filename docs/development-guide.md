@@ -57,7 +57,8 @@ skipping, on a host without user namespaces (see
 image-based, since the platform gate they pass reads both from the host. On
 any other host they skip with a message, under `just kernel-tests` too.
 
-Two tests in `privileged_mounts.rs` need real root. Both bind loop devices, which only root of the initial namespace may.
+Three tests in `privileged_mounts.rs` need real root. One starts a program in place of the volume it came from.
+The other two bind loop devices, which only root of the initial namespace may.
 One reads the loop driver's record of the file behind one: on a tmpfs, and on a
 btrfs filesystem the test makes with `mkfs.btrfs` (btrfs-progs), which must be
 on `PATH`. The other mounts such a btrfs filesystem `relatime` and checks
@@ -110,8 +111,8 @@ RUSTC_BOOTSTRAP=1 cargo test --workspace -- -Z unstable-options --shuffle
 
 ## Running the root-only mount tests
 
-The two root-only tests of `privileged_mounts.rs` mount real filesystems and need
-`CAP_SYS_ADMIN` in the initial user namespace: they bind loop
+The three root-only tests of `privileged_mounts.rs` mount real filesystems and need
+`CAP_SYS_ADMIN` in the initial user namespace. Two of them bind loop
 devices and need `mkfs.btrfs` on `PATH` and `/dev/fuse` (see
 [Test tiers](#test-tiers)). They run inside a
 private mount namespace, which keeps every mount invisible to

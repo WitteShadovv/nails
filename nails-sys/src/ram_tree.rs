@@ -148,6 +148,8 @@ pub fn reading(of: impl AsFd) -> io::Result<File> {
 /// The mounts of the file system that holds a file, in one mount table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
+    /// The file system's device, `major:minor`, as a mount table names it.
+    pub dev: String,
     /// Where the mount that holds the file is.
     pub at: PathBuf,
     /// Every mount point of that file system, the last mounted first.
@@ -176,9 +178,28 @@ pub fn held(mounts: &[MountEntry], file: &Path) -> Option<Held> {
         return None;
     }
     Some(Held {
+        dev: own.dev.clone(),
         at: own.mount_point.clone(),
         points,
     })
+}
+
+impl Held {
+    /// Whether a mount of the file system is still in the mount table of the
+    /// process `pid`, which [`spawn_in_place_of`] started. One stays where
+    /// another file system is mounted over it or over a directory above it:
+    /// its path then leads to that one. A table with no mount is no answer.
+    pub fn stays_in(&self, pid: u32) -> io::Result<bool> {
+        let table = format!("/proc/{pid}/mountinfo");
+        self.is_in(&crate::mountinfo::read_mountinfo_at(Path::new(&table))?)
+    }
+
+    fn is_in(&self, mounts: &[MountEntry]) -> io::Result<bool> {
+        if mounts.is_empty() {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        Ok(mounts.iter().any(|mount| mount.dev == self.dev))
+    }
 }
 
 /// `move_mount(2)`, by its number, the same on every architecture.
@@ -189,7 +210,9 @@ const MOVE_MOUNT_F_EMPTY_PATH: libc::c_uint = 0x4;
 /// Start the child `command` makes as
 /// [`spawn_without_access_times`] does, and in its namespace take away every
 /// mount of `held` and mount `tree` where the file's own mount was. Nothing of this
-/// shows outside the namespace. A step that fails fails the spawn.
+/// shows outside the namespace. A step that fails fails the spawn. A mount
+/// that another one covers is not found by its path and stays: ask
+/// [`Held::stays_in`] once the child runs.
 ///
 /// The caller must be root ([`crate::noatime::may_spawn_without_access_times`]):
 /// anyone else gets an error and no child. Add it before a hook that drops

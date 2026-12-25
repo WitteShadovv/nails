@@ -135,20 +135,48 @@ pub(super) fn start(
         .stderr(Stdio::null());
     // Before the drop: making the namespace needs root. On the decoy nothing
     // the window reads moves an access time.
-    match window.home {
-        Home::Shared => {}
-        Home::Quiet => nails_sys::noatime::spawn_without_access_times(&mut child),
+    let volume = match window.home {
+        Home::Shared => None,
+        Home::Quiet => {
+            nails_sys::noatime::spawn_without_access_times(&mut child);
+            None
+        }
         Home::InRam(held, tree) => {
             nails_sys::ram_tree::spawn_in_place_of(&mut child, &held, tree)?;
+            Some(held)
         }
-    }
+    };
     drop_before_exec(&mut child, window.account);
     // The command holds the window's end until it is dropped here, whether
     // the start succeeded or not.
     let started = child.spawn();
     drop(child);
-    let window = started?;
+    let mut window = started?;
+    if let Some(why) = volume.and_then(|volume| keeps(&mut window, &volume)) {
+        let _ = window.kill();
+        let _ = window.wait();
+        return Err(std::io::Error::other(why));
+    }
     Ok((helper.id(), window))
+}
+
+/// Why `window` may not run: it still sees a mount of `volume`, which could
+/// then not be closed while the window is open. One that has ended already
+/// sees none, and the launcher tells how it ended.
+fn keeps(window: &mut std::process::Child, volume: &nails_sys::ram_tree::Held) -> Option<String> {
+    let why = match volume.stays_in(window.id()) {
+        Ok(false) => return None,
+        Ok(true) => format!(
+            "another file system is mounted over the volume at {}, so the window would keep \
+             the volume in use. Unmount that one first (findmnt lists it)",
+            volume.at.display()
+        ),
+        Err(error) => format!("its mounts cannot be read: {error}"),
+    };
+    match window.try_wait() {
+        Ok(Some(_)) => None,
+        _ => Some(why),
+    }
 }
 
 #[cfg(test)]
