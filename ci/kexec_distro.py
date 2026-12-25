@@ -513,6 +513,13 @@ AUDIT_SENDERS = (
     "END { exit !n }' /proc/net/netlink"
 )
 
+#: Start snapd so that it stays. With no snap installed it ends by itself after
+#: five seconds (snapd's overlord/standby/standby.go), and a slow clone looks
+#: for it later than that.
+SNAPD_STAYS = (
+    "systemctl set-environment SNAPD_STANDBY_WAIT=1h && systemctl restart snapd.service"
+)
+
 #: What the local network sees of the running system, one ``id-key=value``
 #: line each, on the decoy and in the clone alike.
 IDENTITY = r"""nic=
@@ -2499,11 +2506,15 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     if spec.get("ubuntu"):
         # A running snapd holds its state: the clone refuses and names the
         # way to stop it, then copies once it is stopped.
-        vm.must("systemctl start snapd.service")
+        vm.must(SNAPD_STAYS)
         busy = vm.ssh(f"cd / && {MNT}/nails init --clone", 300, stdin="")
         if busy.returncode == 0 or "(clone-busy)" not in busy.stdout + busy.stderr:
             raise CellFailed(f"the clone did not refuse a running snapd: {busy}")
-        vm.must("systemctl stop snapd.socket snapd.service")
+        vm.must(
+            "systemctl unset-environment SNAPD_STANDBY_WAIT && "
+            "systemctl is-active -q snapd.service && "
+            "systemctl stop snapd.socket snapd.service"
+        )
     # No periodic job of the decoy's own may write inside the setup window.
     vm.must(quiet_command())
     vm.must(still_active_command())
