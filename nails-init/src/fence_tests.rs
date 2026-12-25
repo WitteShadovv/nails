@@ -246,15 +246,29 @@ fn each_row_of_the_self_test_fails_alone() {
     }
 }
 
+/// A kernel without EFI variables says ENODEV or, where efivarfs is built in,
+/// EOPNOTSUPP. A mount that works fails the row, and one that failed for
+/// another reason proves nothing.
 #[test]
-fn an_efi_variable_store_that_mounts_fails_the_self_test() {
-    let fake = Fake::new();
-    std::fs::create_dir_all(at(&fake, mounts::NAILS)).unwrap();
-    fake.disks();
-    fake.put("/proc/devices", crate::tests_fake::registered());
-    fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
-    let (hidden, d0, root) = fenced(&fake);
-    assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(6)));
+fn only_a_kernel_without_efi_variables_passes_the_efivarfs_row() {
+    let judged = |answer: Option<i32>| {
+        let fake = Fake::new();
+        std::fs::create_dir_all(at(&fake, mounts::NAILS)).unwrap();
+        fake.disks();
+        fake.put("/proc/devices", crate::tests_fake::registered());
+        fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
+        if let Some(errno) = answer {
+            fake.fail_with("mount efivarfs", errno);
+        }
+        let (hidden, d0, root) = fenced(&fake);
+        self_test(&fake, &hidden, d0, root)
+    };
+    for errno in [libc::ENODEV, libc::EOPNOTSUPP] {
+        assert_eq!(judged(Some(errno)), Ok(()), "{errno}");
+    }
+    for answer in [None, Some(libc::EPERM), Some(libc::EBUSY), Some(libc::ENOMEM)] {
+        assert_eq!(judged(answer), Err(Why::Probe(6)), "{answer:?}");
+    }
 }
 
 #[test]
