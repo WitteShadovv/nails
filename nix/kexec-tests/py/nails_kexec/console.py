@@ -68,5 +68,11 @@ def after_power_off(machine: Any, start: int = 0) -> str:
         if LAST.search(read()):
             break
         time.sleep(PAUSE)
+    else:
+        # What the caller finds to be absent may only not have arrived.
+        machine.log(
+            f"kexec console: no last word of the kernel within {LAST_WAIT:.0f} s, "
+            "so the lines before it may be missing too"
+        )
     time.sleep(PAUSE)
     return read()

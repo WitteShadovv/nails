@@ -437,10 +437,12 @@ in
   # scripts, unit-tested, linted and typed with no VM. It imports the block-write oracle's core from
   # nix/e2e-tests/py, so that package is an input too, read and never
   # changed, and its configuration writer is checked against nails-fence's
-  # golden file and its table of crypt parameters taken and refused.
+  # golden file and its table of crypt parameters taken and refused. The
+  # hold of the decoy's shutdown runs as flow-decoy.nix has it.
   kexec-helpers = lint "kexec-helpers" {
     files = fs.unions [
       ./kexec-tests/py
+      ./kexec-tests/flow-decoy.nix
       ./kexec-tests/layout.json
       ./kexec-tests/cells.json
       ./kexec-tests/hidden-system.nix

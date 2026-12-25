@@ -13,9 +13,10 @@
 # waits until the host, which has cut the window there, answers. A
 # power-off or reboot is not held. A hook that waits too long is ended by
 # systemd-shutdown after 90 s, and the host fails a run whose hold it never
-# answered. For the session cell, sshd with a public test key for root (RFC
-# 9500's, as NixOS's own tests use), which nothing starts at boot: only that
-# cell starts it, to log in to the decoy itself.
+# answered. The hook says when it took the answer, and the host fails an entry
+# whose console lacks that word. For the session cell, sshd with a public test
+# key for root (RFC 9500's, as NixOS's own tests use), which nothing starts at
+# boot: only that cell starts it, to log in to the decoy itself.
 {
   pkgs,
   nixpkgs,
@@ -44,11 +45,14 @@ let
     exec 3<>/dev/ttyS0
     while ${pkgs.coreutils}/bin/timeout --foreground 0.2 ${pkgs.coreutils}/bin/head -n 1 <&3 >/dev/null; do :; done
     ${pkgs.util-linux}/bin/dmesg | ${pkgs.gnugrep}/bin/grep -F 'kexec-flow: ' >&3 || :
-    while :; do
+    # The shell reads the answer itself, since its read keeps what came before
+    # its second was over. timeout around head ends with 124 at that moment even
+    # when head has just printed the answer, and the release was lost.
+    said=
+    until [[ $said == *kexec-flow-release* ]]; do
       echo 'kexec-flow hold' >&3
-      if line=$(${pkgs.coreutils}/bin/timeout --foreground 1 ${pkgs.coreutils}/bin/head -n 1 <&3); then
-        case "$line" in *kexec-flow-release*) break ;; esac
-      fi
+      IFS= read -r -t 1 -u 3 part || :
+      said+=$part
     done
     echo 'kexec-flow released' >&3
   '';
