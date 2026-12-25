@@ -36,10 +36,11 @@ judges the time from the reboot to the kexec and what the decoy's journal
 says about the session (:mod:`session`).
 
 Before the entry, in its first boot, every flow cell with an entry runs
-``activate`` four ways that must stop with the volume open: answered
+``activate`` five ways that must stop with the volume open: answered
 ``no`` (:func:`_declined`), straight from the test driver's shell, which runs
 in a service (:func:`_unscoped`), with no IOMMU in sight
-(:func:`_no_iommu`), and with signals at its question (:func:`_signalled`).
+(:func:`_no_iommu`), in a mount namespace of its own (:func:`_elsewhere`), and
+with signals at its question (:func:`_signalled`).
 
 The power-off cell (``off``, :func:`run_off`) runs a boot per row with no
 control, no hold, no hidden system and no cold boot, each ending in the
@@ -110,6 +111,8 @@ PASSPHRASE = "kexec-harness-test"
 MNT = "/mnt/volume"
 #: The volume's own program, as the entry runs it.
 ACTIVATE = f"{MNT}/usr/local/sbin/nails activate"
+#: Where the kernel lists the IOMMU's units.
+IOMMU = "/sys/class/iommu"
 #: The volume's settings file the harness writes, as a shell word.
 SETTINGS = "'# written by the harness\\n'"
 #: The same for a LUKS volume, which keeps its header on the disk:
@@ -859,26 +862,52 @@ def _unscoped(machine: Any) -> list[str]:
     return failures
 
 
-def _no_iommu(machine: Any) -> list[str]:
-    """Run the entry answered yes in a mount namespace whose
-    ``/sys/class/iommu`` is an empty tmpfs, as on a decoy without an IOMMU:
-    it must refuse with ``iommu-off`` before it loads a kernel, the volume
-    still mounted. Without the refusal the entry would go on to the restart
-    and the cell would break off."""
-    hidden = "mount -t tmpfs none /sys/class/iommu && exec " + ACTIVATE
-    command = _scoped(f"unshare -m sh -c {shlex.quote(hidden)}")
-    status, out = machine.execute(f"printf 'yes\\n' | {command} 2>&1")
-    machine.log(f"kexec flow: the entry without an IOMMU said: {out.strip()}")
+def _refused(machine: Any, name: str, refusal: str, command: str) -> list[str]:
+    """Run ``command``, the entry answered yes: it must refuse with
+    ``refusal`` before it loads a kernel, the volume still mounted. Without
+    the refusal the entry would go on to the restart and the cell would break
+    off."""
+    status, out = machine.execute(f"printf 'yes\\n' | {_scoped(command)} 2>&1")
+    machine.log(f"kexec flow: {name} said: {out.strip()}")
     failures = []
-    if status == 0 or "(iommu-off)" not in out:
-        said = out.strip()[-400:]
-        failures.append(f"the entry without an IOMMU ended {status}: {said}")
+    if status == 0 or f"({refusal})" not in out:
+        failures.append(f"{name} ended {status}: {out.strip()[-400:]}")
     loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
     if loaded != "0":
-        failures.append(f"the entry without an IOMMU left kexec_loaded at {loaded}")
+        failures.append(f"{name} left kexec_loaded at {loaded}")
     if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
-        failures.append("the entry without an IOMMU did not leave the volume mounted")
+        failures.append(f"{name} did not leave the volume mounted")
     return failures
+
+
+def _no_iommu(machine: Any) -> list[str]:
+    """Run the entry while ``/sys/class/iommu`` is an empty tmpfs, as on a
+    decoy without an IOMMU. The tmpfs lies in the machine's own mount
+    namespace, since the entry refuses a volume that is open in another one
+    before it looks for the IOMMU (:func:`_elsewhere`). It goes again whatever
+    the entry did, and the units must be in sight for the entry that follows."""
+    machine.succeed(f"mount -t tmpfs none {IOMMU}")
+    try:
+        failures = _refused(
+            machine, "the entry without an IOMMU", "iommu-off", ACTIVATE
+        )
+    finally:
+        machine.succeed(f"umount {IOMMU}")
+    if not machine.succeed(f"ls -A {IOMMU}").strip():
+        failures.append(f"no IOMMU is back in {IOMMU} after the entry without one")
+    return failures
+
+
+def _elsewhere(machine: Any) -> list[str]:
+    """Run the entry in a mount namespace of its own while the volume is
+    mounted in the machine's, as when the desktop opened it too: it must
+    refuse with ``mount-elsewhere``."""
+    return _refused(
+        machine,
+        "the entry in a namespace of its own",
+        "mount-elsewhere",
+        f"unshare -m {ACTIVATE}",
+    )
 
 
 def _visible(machine: Any, stack: str) -> list[str]:
@@ -1208,6 +1237,7 @@ def _run(
             _declined(machine)
             + _unscoped(machine)
             + _no_iommu(machine)
+            + _elsewhere(machine)
             + _visible(machine, inputs.stack)
             + _signalled(machine)
         )
