@@ -21,6 +21,9 @@ of this changelog for that version becomes the release notes word for word, and
 - `init --clone` looks at the password hash method in `/etc/login.defs`, the SELinux configuration
   and `setfiles` before it copies. A system it cannot finish is refused at once and not after the
   whole copy, which left a volume that needed a new file system.
+- `check` and `activate` ask logind a second time when it does not answer. A busy computer was
+  refused as if a program blocked the shutdown. A logind that stays silent has a refusal of its own
+  now (`logind-silent`).
 
 ## [0.4.0-rc.1]
 

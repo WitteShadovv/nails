@@ -386,6 +386,9 @@ pub fn remedy(id: &str) -> Text {
                 "close the program that holds the shutdown back, or wait until the shutdown or sleep is over"
             )
         }
+        "logind-silent" => terminal!(
+            "wait a moment and try again: this computer may be busy. If logind stays silent, restart the computer"
+        ),
         _ => record_remedy(id)
             .or_else(|| system_remedy(id))
             .unwrap_or(terminal!("read the text above: it says what stands in the way")),

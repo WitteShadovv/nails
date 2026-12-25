@@ -265,6 +265,15 @@ pub fn report(results: &[(String, CheckResult)]) -> Result<(), Refusal> {
 pub const WITHHELD: [&str; 6] =
     ["other system", "hidden", "protected", "written", "nails", "decoy"];
 
+/// What a logind that answered neither time is told as.
+pub const SILENT: &str = "logind did not answer, asked twice";
+
+/// `ask` logind, and once more where it does not answer: on a busy computer
+/// the first answer can come too late.
+pub fn twice<T>(ask: impl Fn() -> Option<T>) -> Option<T> {
+    ask().or_else(ask)
+}
+
 /// logind's shutdown blockers, by the `busctl` found.
 struct Blockers(Option<PathBuf>);
 
@@ -276,9 +285,17 @@ impl<F: Filesystem> PreFlightCheck<F> for Blockers {
         "No program blocks a shutdown"
     }
     fn run(&self, _fs: &F) -> nails_core::Result<CheckResult> {
-        let blockers = self.0.as_deref().and_then(nails_enter::logind::blockers);
-        Ok(match blockers {
-            None => CheckResult::fail("logind does not answer, so the restart could not be asked"),
+        let Some(busctl) = &self.0 else {
+            return Ok(CheckResult::fail_with(
+                "busctl was not found, so logind could not be asked",
+                "busctl is a part of systemd: reinstall systemd, then try again",
+            ));
+        };
+        Ok(match twice(|| nails_enter::logind::blockers(busctl)) {
+            None => CheckResult::fail_with(
+                SILENT,
+                "wait a moment and try again; if it stays silent, restart this computer",
+            ),
             Some(names) if names.is_empty() => {
                 CheckResult::Pass("nothing blocks a shutdown".into())
             }

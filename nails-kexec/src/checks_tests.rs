@@ -379,8 +379,13 @@ fn a_program_that_blocks_a_shutdown_fails_the_check() {
     let blocked = blockers_with(apt);
     assert!(blocked.is_fail());
     assert!(blocked.message().contains("apt"), "{}", blocked.message());
-    let unanswered = PreFlightCheck::<RealFilesystem>::run(&Blockers(None), &RealFilesystem);
-    assert!(unanswered.expect("the check ran").is_fail(), "no busctl");
+    let unasked = PreFlightCheck::<RealFilesystem>::run(&Blockers(None), &RealFilesystem)
+        .expect("the check ran");
+    assert!(unasked.is_fail() && unasked.message().contains("busctl was not found"));
+    assert!(!unasked.message().contains(SILENT), "nothing was asked");
+    let silent = blockers_with("no answer");
+    assert!(silent.is_fail() && silent.message().contains(SILENT), "{}", silent.message());
+    assert!(silent.remediation().is_some_and(|fix| fix.contains("try again")));
 }
 
 fn dog(state: Option<&str>) -> Watchdog {
