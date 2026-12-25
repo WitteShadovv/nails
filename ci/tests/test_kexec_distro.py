@@ -718,6 +718,8 @@ class WindowTest(unittest.TestCase):
             self.assertIn(path, wrong[0])
         self.assertNotIn("/var/log/wtmp", wrong[0])
         self.assertEqual(kexec_distro.setup_verdict({"/var/log/wtmp"}), [])
+        # The volume is mounted in /run, so no folder for it is left on the disk.
+        self.assertIn("/mnt/data", kexec_distro.setup_verdict({"/mnt/data"})[0])
         # Every Ubuntu cell is rid of sysstat before the window opens.
         sample = "/var/log/sysstat/sa25"
         self.assertIn(sample, kexec_distro.setup_verdict({sample})[0])
