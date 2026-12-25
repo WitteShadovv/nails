@@ -1262,11 +1262,9 @@ fn the_terminal_loses_its_echo_and_signal_keys_alone() {
 
 /// A `chpasswd` that keeps its arguments and its input beside itself.
 fn fake_chpasswd(dir: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let program = dir.join("chpasswd");
     let text = "#!/bin/sh\necho \"$@\" > \"$0.args\"\nwhile IFS= read -r line; do echo \"$line\"; done > \"$0.input\"\n";
-    std::fs::write(&program, text).expect("write");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    nails_sys::test_support::write_executable(&program, text, 0o755);
     program.to_string_lossy().into_owned()
 }
 
@@ -1800,11 +1798,9 @@ fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
 /// A signal ends a copy that would go on for long, and both tars with it.
 #[test]
 fn a_signal_stops_the_copy() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("a directory");
     let slow = dir.path().join("tar");
-    std::fs::write(&slow, "#!/bin/sh\nexec sleep 600\n").expect("write");
-    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    nails_sys::test_support::write_executable(&slow, "#!/bin/sh\nexec sleep 600\n", 0o755);
     let cancel = crate::Cancel::default();
     cancel.set();
     let begun = std::time::Instant::now();

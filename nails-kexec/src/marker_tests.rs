@@ -80,12 +80,9 @@ fn no_text_or_name_says_what_wrote_it() {
 /// A fake dconf that writes `db` to the database it is given.
 fn fake_dconf(dir: &Path, code: u8) -> String {
     let path = dir.join("dconf");
-    std::fs::write(
-        &path,
-        format!("#!/bin/sh\n[ \"$1\" = compile ] || exit 9\nprintf db > \"$2\"\nexit {code}\n"),
-    )
-    .expect("write");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let script =
+        format!("#!/bin/sh\n[ \"$1\" = compile ] || exit 9\nprintf db > \"$2\"\nexit {code}\n");
+    nails_sys::test_support::write_executable(&path, script, 0o755);
     path.to_string_lossy().into_owned()
 }
 

@@ -585,8 +585,7 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
         root = root.display()
     );
     let nix = bin.join("nix");
-    std::fs::write(&nix, script).unwrap();
-    std::fs::set_permissions(&nix, std::fs::Permissions::from_mode(0o755)).unwrap();
+    nails_sys::test_support::write_executable(&nix, script, 0o755);
     Fake { _dir: dir, root, shadow, bin, log }
 }
 
@@ -1240,7 +1239,7 @@ mod kernel_tests {
             let script = std::fs::read_to_string(&fake_nix).unwrap();
             let writes = "mkdir -p \"$NIX_STATE_DIR/db\" && : > \"$NIX_STATE_DIR/db/db.sqlite\" && : > ./ran\n";
             let script = script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{writes}"), 1);
-            std::fs::write(&fake_nix, script).unwrap();
+            nails_sys::test_support::write_executable(&fake_nix, script, 0o755);
             for program in ["nails-kexec", "nails-init"] {
                 std::fs::remove_file(f.root.join(program)).unwrap();
             }
