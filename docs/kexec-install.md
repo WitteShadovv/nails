@@ -108,12 +108,13 @@ with nothing else between (`stack-not-crypt`). It can't be in a container file o
 software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`).
 
 Make it once, on another computer or a live system. Never make it on the decoy, where
-that leaves traces ([why](operator-guide.md#where-setup-happens)). With LUKS2:
+that leaves traces ([why](operator-guide.md#where-setup-happens)). These commands use
+LUKS2 and erase everything on `/dev/sdX2`:
 
 ```bash
-sudo cryptsetup luksFormat --type luks2 /dev/sdX2   # erases /dev/sdX2
+sudo cryptsetup luksFormat --type luks2 /dev/sdX2
 sudo cryptsetup open /dev/sdX2 data
-sudo mkfs.ext4 /dev/mapper/data                     # erases the volume
+sudo mkfs.ext4 /dev/mapper/data
 sudo mkdir -p /mnt/data
 sudo mount /dev/mapper/data /mnt/data
 ```
@@ -470,11 +471,15 @@ needs this:
 
 ```bash
 sudo systemctl mask --now syslog.socket rsyslog.service
-sudo systemctl disable --now apport.service          # crash reporter
-sudo systemctl mask apport-coredump-hook@.service    # where systemd-coredump is installed
-sudo systemctl disable --now kdump-tools             # where installed; armed by default from 24.10
-sudo apt purge plocate                               # where installed
+sudo systemctl disable --now apport.service
+sudo systemctl mask apport-coredump-hook@.service
+sudo systemctl disable --now kdump-tools
+sudo apt purge -y plocate
 ```
+
+It turns off rsyslog, the crash reporter apport and the kernel's crash dumps, and it removes
+plocate. Not every release has all of them. An error about a unit that does not exist is
+fine.
 
 The Debian block turns off Ubuntu's swap file `/swap.img` too. Leave out its last two lines
 if there is no `/etc/initramfs-tools`.
@@ -560,15 +565,21 @@ SELinux configuration it cannot read for certain (`selinux`).
 
 ## Arch
 
+First add `intel_iommu=on amd_iommu=force_isolation erst_disable` to the kernel command
+line. This turns the IOMMU on and the ACPI ERST crash store off. With GRUB:
+
 ```bash
-sudo pacman -S --needed cryptsetup
-# IOMMU with GRUB. With another boot loader, add both words to its kernel
-# options (systemd-boot: the options line of the entry in loader/entries).
-sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on amd_iommu=force_isolation /' /etc/default/grub
-# ACPI ERST off, where /sys/firmware/acpi/tables/ERST exists
-sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&erst_disable /' /etc/default/grub
+sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on amd_iommu=force_isolation erst_disable /' /etc/default/grub
 sudo grub-mkconfig -o /boot/grub/grub.cfg
-# journal in RAM, core dumps off
+```
+
+With another boot loader, add the words to its kernel options. For systemd-boot that is the
+`options` line of the entry in `loader/entries`.
+
+Then install cryptsetup, move the journal into RAM and turn core dumps off:
+
+```bash
+sudo pacman -S --needed --noconfirm cryptsetup
 sudo mkdir -p /etc/systemd/journald.conf.d /etc/systemd/coredump.conf.d
 printf '[Journal]\nStorage=volatile\n' |
   sudo tee /etc/systemd/journald.conf.d/50-volatile.conf
@@ -702,11 +713,16 @@ stays dark, wait about ten minutes and then hold the power button. Wait two hour
 `activate` said that an update or an SELinux relabel is waiting
 ([why](operator-guide.md#the-first-entry)).
 
-Inside the session, `/nails` is the program:
+Inside the session, `/nails` is the program. This is an orderly power-off:
 
 ```bash
-sudo /nails deactivate   # orderly power-off
-sudo /nails emergency    # power off at once
+sudo /nails deactivate
+```
+
+This powers the computer off at once:
+
+```bash
+sudo /nails emergency
 ```
 
 The session ends only in a power-off, and the next power-on starts the decoy.
@@ -748,11 +764,13 @@ is loaded.
     sudo install -m0755 new/nails new/nails-init usr/local/sbin/
     sudo install -m0755 new/nails-init usr/lib/systemd/system-shutdown/nails-power-off
     sudo ln -sfn usr/local/sbin/nails nails
-    sudo rm -f usr/local/sbin/nails-kexec   # the name of an earlier preview
-    cd /                                    # leave it, or it cannot be closed
+    sudo rm -f usr/local/sbin/nails-kexec
+    cd /
     ```
 
-    No VM test covers this. Run `check` afterwards.
+    `nails-kexec` is the program's name in an earlier preview. The last line leaves the
+    volume, because it can't be closed while a shell is in it. No VM test covers this. Run
+    `check` afterwards.
   - If you use the window, unpack `gui/` of the same release again too, as
     [Installing the window](gui.md#installing-the-window) says. `nails` refuses a window
     of another release.

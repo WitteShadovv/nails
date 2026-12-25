@@ -142,11 +142,12 @@ Then run `activate` once more and log in.
 
 ### Removable media
 
-A disk plugged in during the session stays closed until you open it:
+A disk plugged in during the session stays closed until you open it. The first command
+lists each disk and its identity. The second opens one:
 
 ```bash
-sudo /nails media              # lists each disk and its identity
-sudo /nails unfence <identity> # opens one
+sudo /nails media
+sudo /nails unfence <identity>
 ```
 
 Only a USB disk or an SD card that showed up after the start can be opened.
@@ -235,12 +236,12 @@ was not shut down cleanly:
 
 ```bash
 sudo blockdev --setro /dev/sdb /dev/sdb2
-sudo mount -o ro,noload /dev/sdb2 /mnt/decoy      # ext4
+sudo mount -o ro,noload /dev/sdb2 /mnt/decoy
 sudo ./nails verify --offline --root /mnt/decoy --examiner --disk /dev/sdb
 ```
 
-Use `ro,rescue=nologreplay` and the system's `subvol=` for btrfs, and
-`ro,norecovery` for XFS and f2fs. If the decoy is encrypted, open it with
+`ro,noload` is for ext4. Use `ro,rescue=nologreplay` and the system's `subvol=` for
+btrfs, and `ro,norecovery` for XFS and f2fs. If the decoy is encrypted, open it with
 `cryptsetup open --readonly` and mount the mapping.
 
 `--deep` also searches the shell histories, the temporary directories and the

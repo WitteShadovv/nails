@@ -84,12 +84,12 @@ history can be recovered.
 
 1. Unlock the volume and mount it at `/mnt/data`.
 2. Move the old program and its window out of the way and put the new programs in
-   place:
+   place. Leave out the line with `gui` if you did not install the window:
 
    ```bash
    sudo mkdir /mnt/data/old
    sudo mv /mnt/data/nails /mnt/data/old/
-   sudo mv /mnt/data/gui /mnt/data/old/      # if you had the window
+   sudo mv /mnt/data/gui /mnt/data/old/
    sudo install -m0755 nails nails-init /mnt/data/
    ```
 

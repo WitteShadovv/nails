@@ -50,28 +50,50 @@ or a live system such as [Tails](install-from-tails.md).
 
 ## Quick start
 
-Prepare the computer and the decoy first. The volume is unlocked and mounted at
-`/mnt/data`. Turn the shell's history off (`set +o history` in bash).
+[Installing NAILS](kexec-install.md) has every step. This is the short form. Prepare the
+computer and the decoy first.
 
-```bash
-# once, on another computer or a live system, with the volume mounted there:
-release=nails-<version>-x86_64-unknown-linux-musl   # the verified archive
-sudo tar -xzf $release.tar.gz -C /mnt/data --strip-components=1 $release/nails $release/nails-init
+1. On another computer or a live system, mount the volume at `/mnt/data` and unpack the
+   [verified](verify-release.md) archive onto it:
 
-# the rest on the decoy
+   ```bash
+   release=nails-<version>-x86_64-unknown-linux-musl
+   sudo tar -xzf $release.tar.gz -C /mnt/data --strip-components=1 $release/nails $release/nails-init
+   ```
 
-# once, to put a system on the volume:
-sudo /mnt/data/nails init /mnt/data/nixos#laptop    # NixOS: a flake kept on the volume
-sudo /mnt/data/nails init --clone                   # the others: copy this system
+2. On the decoy, turn the shell's history off (`set +o history` in bash). Unlock the volume
+   and mount it at `/mnt/data`. Then copy your system onto it once:
 
-sudo /mnt/data/nails check                          # fix what it refuses, repeat
-sudo /mnt/data/nails activate                       # the decoy shuts down
+   ```bash
+   sudo /mnt/data/nails init --clone
+   ```
 
-# in the hidden session:
-sudo /nails deactivate                              # the computer powers off
-```
+   On NixOS give `init` a flake kept on the volume instead:
 
-A LUKS volume also needs one line in its
+   ```bash
+   sudo /mnt/data/nails init /mnt/data/nixos#laptop
+   ```
+
+3. Run `check`, fix what it refuses and repeat until it refuses nothing:
+
+   ```bash
+   sudo /mnt/data/nails check
+   ```
+
+4. Start the hidden session. The decoy shuts down:
+
+   ```bash
+   sudo /mnt/data/nails activate
+   ```
+
+5. End the session. The computer powers off:
+
+   ```bash
+   sudo /nails deactivate
+   ```
+
+For a LUKS volume `init --clone` asks whether you accept the visible header. On NixOS add
+the line that `init` prints to the volume's
 [settings file](configuration.md#the-volumes-settings-file).
 
 ## The session lifecycle
