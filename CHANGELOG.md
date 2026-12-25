@@ -36,6 +36,9 @@ of this changelog for that version becomes the release notes word for word, and
   `dconf` program get one.
 - `init` refuses a volume that is mounted read-only before it asks for a password or copies anything
   and names the command that makes it writable.
+- `check` and `activate` refuse a volume whose system would change the session's units, for example
+  with `/etc/systemd/system/service.d`, and name the path (`platform`). Such a session was powered
+  off after the decoy had shut down, and nothing said why.
 
 ## [0.4.0-rc.1]
 

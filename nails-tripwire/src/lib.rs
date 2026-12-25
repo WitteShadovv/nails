@@ -156,6 +156,40 @@ pub const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer
     tuned-ppd.service power-profiles-daemon.service snap.auto-cpufreq.service.service \
     asus-shutdown.service";
 
+/// The unit of the quick endings' listener.
+pub const ENDINGS: &str = "nails-endings.service";
+
+/// The reboot-like targets, each a copy of `poweroff.target` in the session.
+pub const TARGETS: [&str; 5] =
+    ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
+
+/// The paths in the hidden root at which nails-init stops, because what lies
+/// there would change the posture, each without its leading `/`. `check` and
+/// `activate` refuse the same ones before the volume closes.
+///
+/// `/etc/systemd/system.control` outranks the posture's units in `/run`: it
+/// may hold none of them, no drop-in directory of one and no
+/// `local-fs.target.wants`. No unit directory may hold a drop-in directory of
+/// the tripwire's or the listener's unit (`nails-.service.d` counts for
+/// both), nor the administrator's (`/etc` and `/usr/local`) a `service.d`.
+/// Distributions ship a `service.d` in their own directories (Fedora's
+/// `10-timeout-abort.conf`), so that one is a named limit.
+pub fn overrides() -> Vec<String> {
+    let control = "etc/systemd/system.control";
+    let own = ["poweroff.target", UNIT, ENDINGS];
+    let units = TARGETS.into_iter().chain(MASKS.split_whitespace()).chain(own).map(String::from);
+    let units = units.chain(TMPFS.split_whitespace().map(mount_unit));
+    let mut paths: Vec<String> =
+        units.flat_map(|unit| ["", ".d"].map(|end| format!("{control}/{unit}{end}"))).collect();
+    paths.push(format!("{control}/local-fs.target.wants"));
+    for dir in UNIT_DIRS.split_whitespace().filter(|dir| !dir.starts_with("/run/")) {
+        let admin = dir.starts_with("/etc/") || dir.starts_with("/usr/local/");
+        let names = [UNIT, ENDINGS, "nails-.service"].into_iter().chain(admin.then_some("service"));
+        paths.extend(names.map(|name| format!("{}/{name}.d", dir.trim_start_matches('/'))));
+    }
+    paths
+}
+
 /// The NixOS system profile's `/etc`, the one the hidden system boots: the
 /// root's `/etc` is what its last boot left, and a root that never booted
 /// has none.
@@ -250,13 +284,15 @@ fn malformed() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "a malformed counter line")
 }
 
+/// The numbers of a line, separated by blanks.
+fn numbers(text: &str) -> io::Result<Vec<u64>> {
+    text.split_whitespace().map(|field| field.parse().map_err(|_| malformed())).collect()
+}
+
 /// The counters of a `stat` line. Every field must be a number and all
 /// [`STAT_FIELDS`] must be there: a missing one is an error, never 0.
 pub fn stat(text: &str) -> io::Result<Counters> {
-    let fields: Vec<u64> = text
-        .split_whitespace()
-        .map(|f| f.parse().map_err(|_| malformed()))
-        .collect::<Result<_, _>>()?;
+    let fields = numbers(text)?;
     match (fields.len(), fields.get(6), fields.get(13)) {
         (STAT_FIELDS, Some(&written), Some(&discarded)) => Ok(Counters { written, discarded }),
         _ => Err(malformed()),
@@ -265,11 +301,7 @@ pub fn stat(text: &str) -> io::Result<Counters> {
 
 /// The writes in flight of an `inflight` line: reads, then writes.
 pub fn writes_in_flight(text: &str) -> io::Result<u64> {
-    let fields: Vec<u64> = text
-        .split_whitespace()
-        .map(|f| f.parse().map_err(|_| malformed()))
-        .collect::<Result<_, _>>()?;
-    match fields.as_slice() {
+    match numbers(text)?.as_slice() {
         [_, writes] => Ok(*writes),
         _ => Err(malformed()),
     }
@@ -435,10 +467,8 @@ pub const UNIT_DIRS: &str = "/etc/systemd/system /run/systemd/system /run/system
 pub fn overridden(w: &impl Watch) -> io::Result<bool> {
     for dir in UNIT_DIRS.split_whitespace() {
         let path = w.root().join(dir.trim_start_matches('/')).join(format!("{UNIT}.d"));
-        match std::fs::symlink_metadata(path) {
-            Ok(_) => return Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        if effects::optional(std::fs::symlink_metadata(path))?.is_some() {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -510,8 +540,7 @@ pub fn shutting_down(w: &impl Watch) -> bool {
 /// The end: `now`, and reads after it, each judged, until a clean one, for
 /// at most [`LAST_WAIT`].
 fn last(sys: &Sysfs, base: &Baseline, mut seen: Seen, mut now: Sample) -> Result<(), Alarm> {
-    let tries = LAST_WAIT.as_millis() / LAST_PAUSE.as_millis();
-    for _ in 0..tries {
+    for _ in 0..LAST_WAIT.as_millis() / LAST_PAUSE.as_millis() {
         if now.clean(base) {
             return Ok(());
         }
@@ -579,4 +608,4 @@ mod proofs;
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]
-pub(crate) mod tests;
+mod tests;
