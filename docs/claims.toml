@@ -379,6 +379,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/checks_tests.rs::each_kexec_fact_refuses_with_its_own_id", "nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell", "nails-kexec/src/activate_tests.rs::a_clock_that_does_not_read_refuses_and_names_a_program_that_holds_it"]
 
 [[claim]]
+id = "kx-crash-stores-read-again"
+doc = "docs/kexec-preview.md"
+anchor = "Both times it also reads the crash stores again and refuses if one is no longer muted."
+kind = "rust-test"
+proof = ["nails-kexec/src/again_tests.rs::a_dump_size_that_came_back_refuses_and_is_not_set_again", "nails-kexec/src/again_tests.rs::a_backend_or_an_oops_that_came_since_refuses", "nails-kexec/src/again_tests.rs::activate_asks_again_before_and_after_the_close"]
+
+[[claim]]
 id = "kx-clock-second-reading"
 doc = "docs/kexec-preview.md"
 anchor = "Right before the keys are formed it reads the clock a second time and refuses in any of these cases: - The clock does not read"

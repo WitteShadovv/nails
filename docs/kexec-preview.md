@@ -926,7 +926,8 @@ before the keys are formed. Before its question it refuses any of these:
 
 It asks logind again right after the answer, while the volume is still open, and once
 more after the close, before the keys are formed. It asks for a program that blocks a
-shutdown and for a shutdown or a sleep that is under way.
+shutdown and for a shutdown or a sleep that is under way. Both times it also reads the
+crash stores again and refuses if one is no longer muted. A mount of pstore can do that.
 
 Right before the keys are formed it reads the clock a second time and refuses in any of
 these cases:

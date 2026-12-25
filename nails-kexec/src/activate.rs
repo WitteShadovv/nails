@@ -13,8 +13,8 @@ use crate::waiting::{UPDATE_NOTE, update_waiting};
 use crate::wiped::Wiped;
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, battery, drives, firmware, guard, handover, header, identity, iommu, journal,
-    network, offer, platform, pre_entry, report, settings, volume,
+    Cancel, Refusal, again, battery, drives, firmware, guard, handover, header, identity, iommu,
+    journal, network, offer, platform, pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -1008,9 +1008,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     }
     confirm(&decoy, &listed, &MODPROBE_DIRS, update)?;
     cancel.checkpoint()?;
-    // The operator may have taken a while to answer: ask logind again while
-    // the volume is still open.
-    ready(&busctl, systemctl.as_deref())?;
+    // The operator may have taken a while to answer: ask logind again, and
+    // the crash stores, while the volume is still open.
+    again::ask(&busctl, systemctl.as_deref())?;
     // A disk plugged in, a window opened on the volume, or a mount of it by
     // the desktop, while the operator read the question.
     attached::check(&sys, stack.disk)?;
@@ -1033,7 +1033,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         // Asked again with the volume closed. The keys stay in this process's
         // own memory until the load, so each refusal here leaves the decoy
         // running.
-        ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
+        again::ask(&busctl, systemctl.as_deref()).map_err(|refusal| {
             let text = format!("{}; {}", refusal.text, finish::REOPEN);
             Refusal::new(refusal.id, text)
         })?;

@@ -294,8 +294,9 @@ fn read_only(path: &Path) {
 
 #[test]
 fn a_read_only_switch_that_already_reads_y_is_muted_without_a_write() {
-    // Fedora's kernel (CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE=y) shows the
-    // switch 0444 and already Y: a write fails, but nothing is left to do.
+    // A kernel built with CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE, as Fedora's
+    // is, starts the switch at Y. Where it is also read-only a write would
+    // fail, but nothing is left to do.
     let switch = "module/efi_pstore/parameters/pstore_disable";
     let dir = tree(&[(switch, "Y\n")]);
     read_only(&dir.path().join(switch));
@@ -311,8 +312,8 @@ const CONSOLE: &str = "module/ramoops/parameters/console_size";
 
 #[test]
 fn a_switch_without_a_write_bit_is_left_and_the_backend_decides() {
-    // Linux 6.18.69 and 7.3.10 on: 0444, and N unless the module was loaded
-    // switched off, also where efi_pstore never registered.
+    // From Linux 6.12.123, 6.18.69 and 7.3.10 on: 0444, and N unless the
+    // module was loaded switched off, also where efi_pstore never registered.
     let judged = |backend: &str, console: Option<&str>| {
         let mut files = vec![(SWITCH, "N\n"), (SIZE, "0\n"), (BACKEND, backend)];
         files.extend(console.map(|size| (CONSOLE, size)));
