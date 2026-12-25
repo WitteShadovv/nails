@@ -13,6 +13,7 @@ use nails_base::crypttab::parse_crypttab;
 use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
 use rustix::fs::FileType;
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
@@ -54,11 +55,13 @@ fn read_text(path: &Path, limit: u64) -> std::io::Result<(String, bool)> {
 /// there and goes to `not_checked` for the rest.
 fn read_decoy(
     root: &Path,
-    rel: &str,
+    rel: impl AsRef<Path>,
     purpose: &str,
     not_checked: &mut Vec<String>,
 ) -> Option<String> {
-    let Some(place) = in_root(root, rel) else {
+    let path = rel.as_ref();
+    let rel = path.display();
+    let Some(place) = in_root(root, path) else {
         not_checked.push(format!("{rel}, read for {purpose} ({NOT_RESOLVED})"));
         return None;
     };
@@ -77,7 +80,7 @@ fn read_decoy(
     if place == root.join("dev/null") {
         return None;
     }
-    let found = in_root_entry(root, rel).map(|entry| nomount::file_type(&entry, false));
+    let found = in_root_entry(root, path).map(|entry| nomount::file_type(&entry, false));
     // Below a folder this user may not search, say. Below a file nothing is.
     if let Some(Err(error)) = &found
         && error.kind() != ErrorKind::NotADirectory
@@ -529,39 +532,33 @@ pub(super) fn containers(root: &Path, options: &ExaminerOptions) -> Containers {
     }
 }
 
-/// The homes to read history from: /root, every passwd home below /home, the
-/// home of every other account that [`login_account`] takes, and every folder
-/// of /home.
-fn homes(root: &Path, not_checked: &mut Vec<String>) -> Vec<String> {
-    let mut homes = vec!["/root".to_string()];
-    if let Some(passwd) = read_decoy(
-        root,
-        "/etc/passwd",
-        "the homes whose history is read",
-        not_checked,
-    ) {
-        for line in passwd.lines() {
-            let below_home = line.split(':').nth(5);
-            let home = below_home
-                .filter(|home| home.starts_with("/home/"))
-                .or_else(|| Some(login_account(line)?.1).filter(|home| home.starts_with('/')));
-            if let Some(home) = home
-                && !homes.iter().any(|h| h == home)
-            {
-                homes.push(home.to_string());
-            }
-        }
-    }
+/// The homes to read history from, as the decoy names them: /root, every
+/// passwd home below /home, the home of every other account that
+/// [`login_account`] takes, and every folder of /home. Two of them can name
+/// one folder, as /home/alice and /var/home/alice do where /home is a link to
+/// var/home.
+fn homes(root: &Path, not_checked: &mut Vec<String>) -> Vec<PathBuf> {
+    const PURPOSE: &str = "the homes whose history is read";
+    let mut homes = vec![PathBuf::from("/root")];
+    let passwd = read_decoy(root, "/etc/passwd", PURPOSE, not_checked).unwrap_or_default();
+    homes.extend(passwd.lines().filter_map(|line| {
+        let below_home = line.split(':').nth(5);
+        below_home
+            .filter(|home| home.starts_with("/home/"))
+            .or_else(|| Some(login_account(line)?.1).filter(|home| home.starts_with('/')))
+            .map(PathBuf::from)
+    }));
     if let Some(home) = in_root(root, "/home")
         && let Ok(entries) = read_dir_noatime(&home)
     {
-        for entry in entries {
-            let home = format!("/home/{}", entry.name.to_string_lossy());
-            if !homes.contains(&home) {
-                homes.push(home);
-            }
-        }
+        homes.extend(
+            entries
+                .into_iter()
+                .map(|entry| Path::new("/home").join(entry.name)),
+        );
     }
+    let mut seen = BTreeSet::new();
+    homes.retain(|home| seen.insert(home.clone()));
     homes
 }
 
@@ -593,14 +590,20 @@ pub(super) fn history(
                     .any(|word| word.to_lowercase().ends_with(suffix))
             })
     };
+    let mut read = BTreeSet::new();
     for home in homes(root, not_checked) {
         // Each file of a home that does not resolve inside the root would
         // say so: the home says it once.
-        if in_root(root, &home).is_none() {
+        let Some(place) = in_root(root, &home) else {
+            let home = home.display();
             not_checked.push(format!("{home}, read for {PURPOSE} ({NOT_RESOLVED})"));
             continue;
+        };
+        // One folder under two names is one home.
+        if !read.insert(place) {
+            continue;
         }
-        let recent = format!("{home}/.local/share/recently-used.xbel");
+        let recent = home.join(".local/share/recently-used.xbel");
         if let Some(text) = read_decoy(root, &recent, PURPOSE, not_checked) {
             for line in text.lines().filter(|line| line.contains("href=")) {
                 if names_container(line) {
@@ -612,14 +615,14 @@ pub(super) fn history(
                     out.push(finding(
                         "container-history",
                         Severity::Warn,
-                        recent.clone(),
+                        recent.display().to_string(),
                         format!("recently used: {href}"),
                     ));
                 }
             }
         }
         for name in ["History.xml", "Favorite Volumes.xml"] {
-            let rel = format!("{home}/.config/VeraCrypt/{name}");
+            let rel = home.join(".config/VeraCrypt").join(name);
             if let Some(text) = read_decoy(root, &rel, PURPOSE, not_checked) {
                 let volumes: Vec<&str> = text
                     .split("<volume")
@@ -631,7 +634,7 @@ pub(super) fn history(
                     out.push(finding(
                         "container-history",
                         Severity::Warn,
-                        rel.clone(),
+                        rel.display().to_string(),
                         format!("VeraCrypt volume: {}", volume.trim()),
                     ));
                 }
@@ -642,7 +645,7 @@ pub(super) fn history(
             ".zsh_history",
             ".local/share/fish/fish_history",
         ] {
-            let rel = format!("{home}/{name}");
+            let rel = home.join(name);
             if let Some(text) = read_decoy(root, &rel, PURPOSE, not_checked) {
                 for line in text.lines() {
                     let lower = line.to_lowercase();
@@ -652,7 +655,7 @@ pub(super) fn history(
                         out.push(finding(
                             "container-history",
                             Severity::Warn,
-                            rel.clone(),
+                            rel.display().to_string(),
                             format!("command: {}", line.trim()),
                         ));
                     }
