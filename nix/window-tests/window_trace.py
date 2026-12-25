@@ -148,7 +148,8 @@ LATE_TIMER = re.compile(r"hrtimer: interrupt took [0-9]+ ns")
 #: The programs of the decoy a phase runs with access times on, beside su and
 #: sudo.
 OWN_PROGRAMS = ("setsid", "pgrep", "pkill")
-#: How long what the aging woke (indexers, watchers) gets to settle, at least.
+#: How long the desktop settles outside the phases, after a session began or
+#: the shader cache was aged.
 SETTLE_SECONDS = 30
 #: How long after a full minute what the desktop does at each one is done.
 #: Plasma's reminders read the machine's id then, for example.
@@ -1070,8 +1071,11 @@ class Trace:
         )
         # What the aging woke settles before the reference. A full minute is in
         # it: what reads a file at each one has read it by now in every phase.
-        turn = 60 - self.now_ns() / 10**9 % 60
-        time.sleep(max(SETTLE_SECONDS, turn + MINUTE_SECONDS))
+        # So has gvfs's metadata daemon written. It does so 60 s after a program
+        # told it of a change (WRITEOUT_TIMEOUT_SECS in its meta-daemon.c), to a
+        # journal with a new random name each time. On Fedora's GNOME that was
+        # 60 s after every aging, which fell into each phase, the controls' too.
+        time.sleep(60 + MINUTE_SECONDS)
         # Only the first read after the aging dates a file. Which phase showed
         # the libraries of the test's own programs, which each one loads, hung
         # on whether another program had read them by now. Now they have been

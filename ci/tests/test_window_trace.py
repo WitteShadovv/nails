@@ -937,19 +937,14 @@ class TraceTest(unittest.TestCase):
 
     def test_a_full_minute_passes_between_the_aging_and_the_reference(self) -> None:
         self.trace.login()
-        for second, waited in ((0.0, 65.0), (20.0, 45.0), (36.0, 30), (59.0, 30)):
-            with (
-                self.subTest(second=second),
-                mock.patch.object(
-                    self.trace,
-                    "now_ns",
-                    return_value=(28_333_333 * 60 + int(second)) * 10**9,
-                ),
-                mock.patch.object(self.module.time, "sleep") as slept,
-                mock.patch.object(self.module.time, "monotonic", return_value=0.0),
-            ):
-                self.trace.phase("control", lambda _: {})
-                self.assertEqual(slept.mock_calls[0].args[0], waited)
+        with (
+            mock.patch.object(self.module.time, "sleep") as slept,
+            mock.patch.object(self.module.time, "monotonic", return_value=0.0),
+        ):
+            self.trace.phase("control", lambda _: {})
+        # Wherever in the minute it begins, 5 s are left after the full one.
+        # gvfs's metadata daemon writes 60 s after the aging.
+        self.assertEqual(slept.mock_calls[0].args[0], 65)
 
     def test_every_window_stays_open_over_a_full_minute(self) -> None:
         def at(second: int) -> Any:

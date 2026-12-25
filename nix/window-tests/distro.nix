@@ -54,6 +54,7 @@ let
       focus = "gnome";
       background = [
         "[a]brtd"
+        "[g]nome-software"
         "[e]volution-source-registry"
         "[l]ocalsearch"
       ];
