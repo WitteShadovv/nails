@@ -894,8 +894,15 @@ id = "kx3-clone-late-refusals-leave-volume"
 doc = "docs/kexec-preview.md"
 anchor = "Some refusals come only after the copy and leave a written volume, which the next run refuses as not empty"
 kind = "rust-test"
-proof = ["nails-kexec/src/clone_tests.rs::passwords_need_the_copy_s_strong_hash_method", "nails-kexec/src/selinux_tests.rs::relabel_reads_the_copy_s_rule", "nails-kexec/src/clone_tests.rs::the_copy_s_kernel_must_start_the_lockdown_module", "nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone"]
+proof = ["nails-kexec/src/clone_tests.rs::passwords_need_the_copy_s_strong_hash_method", "nails-kexec/src/selinux_tests.rs::relabel_refuses_without_setfiles_or_when_it_fails", "nails-kexec/src/clone_tests.rs::the_copy_s_kernel_must_start_the_lockdown_module", "nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone"]
 note = "Each piece is tested apart; no test runs a refused clone and then a second run on the same volume."
+
+[[claim]]
+id = "kx3-clone-unfinishable-refused-first"
+doc = "docs/kexec-preview.md"
+anchor = "It also refuses a system whose copy it could not finish"
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_ahead_tests.rs::a_login_defs_the_copy_could_not_use_is_refused_before_it", "nails-kexec/src/selinux_tests.rs::a_system_whose_copy_could_not_be_labelled_is_refused_before_it", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
 
 [[claim]]
 id = "kx3-clone-selinux-relabel"

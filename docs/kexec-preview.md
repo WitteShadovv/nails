@@ -496,15 +496,21 @@ It stays in that buffer during the copy. Some refusals come only after the copy 
 leave a written volume, which the next run refuses as not empty. They are for:
 
 - a package manager that ran during the copy
-- a `login.defs` without a hash method it takes
-- a copy whose SELinux configuration it cannot read for certain
 - a kernel of the copy without a lockdown module that starts (`kernel-lockdown-lsm`)
+- a `setfiles` or `chpasswd` that fails on the copy
 
 Before it asks for the password, `init --clone` refuses a volume without room for the
-copy (`init-space`). It also says when the volume's partition starts with a LUKS or
-BitLocker header and what that shows. On a terminal it asks whether you accept it.
-Only `yes` adds `accept-visible-header` to the copy's settings, and any other answer
-stops with nothing copied. Without a terminal it asks nothing and accepts nothing.
+copy (`init-space`). It also refuses a system whose copy it could not finish:
+
+- a `login.defs` without a hash method it takes (`clone-password`)
+- an SELinux configuration it cannot read for certain, or one that is on where
+  `setfiles` is missing (`selinux`)
+
+It looks at both again in the finished copy. It also says when the volume's
+partition starts with a LUKS or BitLocker header and what that shows. On a terminal
+it asks whether you accept it. Only `yes` adds `accept-visible-header` to the copy's
+settings, and any other answer stops with nothing copied. Without a terminal it asks
+nothing and accepts nothing.
 
 `nails-init` goes to `/usr/local/sbin`. As the power-off hook it also goes to
 `/usr/lib/systemd/system-shutdown`, the directory systemd-shutdown runs on these

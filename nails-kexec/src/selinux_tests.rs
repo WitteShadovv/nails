@@ -388,6 +388,33 @@ fn relabel_refuses_without_setfiles_or_when_it_fails() {
     assert!(refused.text.contains("is missing"), "{}", refused.text);
 }
 
+/// The running system is judged by the rule its copy is: what would refuse
+/// the finished copy refuses before it, and what needs no labels passes.
+#[test]
+fn a_system_whose_copy_could_not_be_labelled_is_refused_before_it() {
+    let early = |root: &tempfile::TempDir, setfiles: Option<PathBuf>| {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let top = rustix::fs::open(root.path(), flags, Perm::empty()).expect("open");
+        before_copy_with(&top, || setfiles)
+    };
+    let there = || Some(PathBuf::from("/usr/sbin/setfiles"));
+    assert_eq!(early(&root_with(Some(FEDORA), true), there()), Ok(()));
+    let none = tempfile::tempdir().expect("a temporary directory");
+    for unlabelled in [none, root_with(Some("SELINUX=disabled\n"), false)] {
+        assert_eq!(early(&unlabelled, None), Ok(()), "no setfiles is asked for");
+    }
+    for (root, setfiles, why) in [
+        (root_with(Some(FEDORA), true), None, "no setfiles"),
+        (root_with(Some(FEDORA), false), there(), "is missing"),
+        (root_with(Some("SELINUX=maybe\n"), true), there(), "an unknown mode"),
+    ] {
+        let refusal = early(&root, setfiles).expect_err(why);
+        assert_eq!(refusal.id, "selinux");
+        assert!(refusal.text.contains(why), "{}", refusal.text);
+        assert!(refusal.text.ends_with("nothing was copied"), "{}", refusal.text);
+    }
+}
+
 #[test]
 fn without_selinux_the_domain_is_left_alone() {
     let dir = tempfile::tempdir().expect("a temporary directory");
