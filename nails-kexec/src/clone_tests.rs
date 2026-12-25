@@ -1901,7 +1901,7 @@ fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
     let copy = at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)");
     for step in [
         "crate::checks::swap_on(&nails_core::RealFilesystem)?;",
-        "ahead::lockdown()?;",
+        "ahead::finishable()?;",
         "ahead::someone(",
         "ahead::fits(&root, &found)?;",
         "ahead::header_question(kind, person, say, crate::activate::answer)?;",
