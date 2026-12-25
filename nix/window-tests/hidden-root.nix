@@ -5,13 +5,13 @@
 # otherwise: the trace test reads the decoy disk alone. Every name is neutral
 # ("data", "blk").
 {
-  # Shell that creates and mounts the hidden root at /mnt/data. Idempotent: when
+  # Shell that creates and mounts the hidden root at /run/data. Idempotent: when
   # the root is still mounted it is reused as is, never re-formatted; after a
   # session's power-off it is gone and a fresh one is made.
   setupHiddenRoot = ''
     set -eu
 
-    mountpoint=/mnt/data
+    mountpoint=/run/data
     store=/run/blk
     backing="$store/data.img"
 
