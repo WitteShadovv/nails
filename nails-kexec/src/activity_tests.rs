@@ -7,24 +7,26 @@ use std::os::unix::fs::{MetadataExt, symlink};
 
 /// A record of each collector as its package writes it, and the directory and
 /// a command its refusal names.
-const RECORDS: [(&str, &str, &str); 7] = [
+const RECORDS: [(&str, &str, &str); 9] = [
     ("var/log/sysstat/sa25", "/var/log/sysstat", "sudo apt purge sysstat"),
     ("var/log/sysstat/sar24", "/var/log/sysstat", "sudo apt purge sysstat"),
     ("var/log/sa/sa25", "/var/log/sa", "sudo dnf remove sysstat"),
     ("var/log/sa/sa20261225", "/var/log/sa", "services.sysstat.enable = false"),
     ("var/log/pcp/pmlogger/box/20261225.10.00.index", "/var/log/pcp/pmlogger", "purge pcp"),
     ("var/lib/collectd/rrd/box/disk-dm-3/disk_ops.rrd", "/var/lib/collectd/rrd", "collectd-core"),
+    ("var/lib/collectd/rrd/box/df-hidden/df_complex.rrd", "/var/lib/collectd/rrd", "collectd-core"),
     ("var/lib/munin/lan/box-diskstats_iops-dm_3-rdio-g.rrd", "/var/lib/munin", "munin-node"),
+    ("var/lib/munin/lan/box-iostat-dm_3_read-c.rrd", "/var/lib/munin", "munin-node"),
 ];
 
-/// What the same packages keep there that dates no disk.
+/// What the same packages keep there that is no record.
 const OTHERS: [&str; 8] = [
     "var/log/sysstat/notes",
     "var/log/sa/sample",
     "var/log/pcp/pmlogger/box/pmlogger.log",
     "var/log/pcp/pmlogger/.NeedRewrite",
-    "var/lib/collectd/rrd/box/cpu-0/cpu-idle.rrd",
-    "var/lib/munin/lan/box-load-load-g.rrd",
+    "var/lib/collectd/rrd/box/cpu-0/notes",
+    "var/lib/munin/lan/state-lan-box.storable",
     "var/lib/munin/limits",
     "var/log/dpkg.log",
 ];
