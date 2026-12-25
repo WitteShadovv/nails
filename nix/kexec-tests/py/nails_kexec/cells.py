@@ -26,7 +26,7 @@ from typing import Any
 
 from . import attacks, unplug
 from .layout import Extent, Layout
-from .verdict import GUEST_SHUTDOWN, PANIC, Expect
+from .verdict import GUEST_RESET, GUEST_SHUTDOWN, PANIC, Expect
 
 #: The file beside this package's directory that holds the cells.
 CELLS = Path(__file__).resolve().parent.parent.parent / "cells.json"
@@ -168,6 +168,10 @@ class Cell:
     #: longer than a session without a login may last, and whose own restart
     #: ends the session: the tripwire must let it finish.
     update: bool = False
+    #: Whether a driver hangs in its shutdown at the end (scsi_debug, whose
+    #: disk answers no command any more), so that the kernel's power-off does
+    #: not return: the computer must restart instead.
+    stuck_driver: bool = False
 
     @property
     def hidden(self) -> Drive | None:
@@ -251,6 +255,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             _drives(raw["drives"]) if "drives" in raw else like.drives,
             False,
             frozenset(),
+            end=GUEST_RESET if raw.get("stuck_driver") else GUEST_SHUTDOWN,
             end_row=str(raw["end"]),
             cpu=like.cpu,
             jobs=bool(raw.get("jobs", False)),
@@ -259,6 +264,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             dirty=bool(raw.get("dirty", False)),
             unplug=str(raw.get("unplug", "")),
             update=bool(raw.get("update", False)),
+            stuck_driver=bool(raw.get("stuck_driver", False)),
         )
     lane = Lane(
         str(payload["cmdline"]),

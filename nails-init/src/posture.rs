@@ -10,7 +10,10 @@
 //! Every reboot-like target is a copy of `poweroff.target`, and every
 //! power-off job, `poweroff.target`'s own included, powers off by force
 //! after 30 s, so an orderly end that hangs still ends soon; a unit that
-//! will not stop is killed after 10 s. Sleep and hibernation are off, no
+//! will not stop is killed after 10 s. The tripwire, the quick endings'
+//! listener and `nails refence` get 40 s: they power off themselves, and
+//! have to live until the limit of a power-off that hangs
+//! (`nails_fence::limit`). Sleep and hibernation are off, no
 //! hardware watchdog runs during the session or resets a shutdown that
 //! hangs, Ctrl+Alt+Del powers off, a crash of systemd itself powers off
 //! instead of freezing with no init, and kexec stays disabled. A kernel
@@ -116,7 +119,8 @@ JobTimeoutAction=poweroff-force
 /// signal from counting as the unit's failure, which would power off at an
 /// unplug, and `ExecStopPost` runs the `refence` the stop skipped. A
 /// `refence` that fails powers off itself, and one that fails at the stop
-/// fails the unit, which powers off.
+/// fails the unit, which powers off. Its stop may take 40 seconds, longer
+/// than the limit after which that power-off restarts the computer.
 ///
 /// The second rule is for a disk on USB (usb-storage, its `ums-*` sub-drivers
 /// or uas), which takes no stop at the power-off unless sd manages its
@@ -146,6 +150,7 @@ RemainAfterExit=yes
 ExecReload=-/usr/local/sbin/nails refence
 ExecStop=/usr/local/sbin/nails refence
 ExecStopPost=/usr/local/sbin/nails refence
+TimeoutStopSec=40s
 ",
 );
 
@@ -157,7 +162,7 @@ pub const ENDINGS_UNIT: (&str, &str) = (
     "nails-endings.service",
     "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
      SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails listen\n\
-     Restart=no\nStandardOutput=null\nStandardError=journal\n",
+     Restart=no\nStandardOutput=null\nStandardError=journal\nTimeoutStopSec=40s\n",
 );
 
 /// The drop-ins, each `zz-nails.conf` in its directory below `/run`, so it

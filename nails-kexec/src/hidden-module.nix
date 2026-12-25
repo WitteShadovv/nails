@@ -353,6 +353,8 @@ in
               Restart = lib.mkForce "no";
               StandardOutput = lib.mkForce "null";
               StandardError = lib.mkForce "journal";
+              # Longer than the limit of a power-off that hangs.
+              TimeoutStopSec = lib.mkForce "40s";
             };
           };
         }

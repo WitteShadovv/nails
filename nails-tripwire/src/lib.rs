@@ -102,7 +102,12 @@ pub const SHUTDOWN: &str = "systemd-shutdow";
 /// The tripwire's unit, in `/run/systemd/system.control`.
 pub const UNIT: &str = "nails-tripwire.service";
 
-/// [`UNIT`]'s text.
+/// [`UNIT`]'s text. A power-off that hangs restarts the computer after its
+/// limit (`nails_fence::limit`), so systemd's SIGKILL may come only after
+/// that. `TimeoutAbortSec` is for the watchdog, whose SIGABRT comes five
+/// seconds into such a power-off, since the pings have stopped by then.
+/// `TimeoutStopSec` is for an alarm before `READY=1`: systemd stops a start
+/// that takes ten seconds. The process ignores both signals.
 pub const UNIT_TEXT: &str = "[Unit]
 Description=Hidden disk write watch
 DefaultDependencies=no
@@ -116,6 +121,8 @@ NotifyAccess=main
 ExecStart=/usr/local/sbin/nails-init tripwire
 WatchdogSec=5
 TimeoutStartSec=10s
+TimeoutStopSec=40s
+TimeoutAbortSec=40s
 Restart=no
 StandardError=journal+console
 ";
@@ -250,13 +257,15 @@ fn malformed() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "a malformed counter line")
 }
 
+/// The numbers of a counter line. A word that is no number is an error.
+fn numbers(text: &str) -> io::Result<Vec<u64>> {
+    text.split_whitespace().map(|f| f.parse().map_err(|_| malformed())).collect()
+}
+
 /// The counters of a `stat` line. Every field must be a number and all
 /// [`STAT_FIELDS`] must be there: a missing one is an error, never 0.
 pub fn stat(text: &str) -> io::Result<Counters> {
-    let fields: Vec<u64> = text
-        .split_whitespace()
-        .map(|f| f.parse().map_err(|_| malformed()))
-        .collect::<Result<_, _>>()?;
+    let fields = numbers(text)?;
     match (fields.len(), fields.get(6), fields.get(13)) {
         (STAT_FIELDS, Some(&written), Some(&discarded)) => Ok(Counters { written, discarded }),
         _ => Err(malformed()),
@@ -265,10 +274,7 @@ pub fn stat(text: &str) -> io::Result<Counters> {
 
 /// The writes in flight of an `inflight` line: reads, then writes.
 pub fn writes_in_flight(text: &str) -> io::Result<u64> {
-    let fields: Vec<u64> = text
-        .split_whitespace()
-        .map(|f| f.parse().map_err(|_| malformed()))
-        .collect::<Result<_, _>>()?;
+    let fields = numbers(text)?;
     match fields.as_slice() {
         [_, writes] => Ok(*writes),
         _ => Err(malformed()),

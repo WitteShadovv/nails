@@ -27,10 +27,9 @@
 //! - **Emergency** (the window's Emergency control, whatever finish it
 //!   names) runs `emergency`, which powers off at once, and powers off
 //!   itself if that returns at all.
-//! - The helper's own power-off ([`Seam::power_off`]) gives `sync()` at
-//!   most one second, then asks the kernel to power off. Only if that too
-//!   returns does the answer say so; the window then powers off its own way
-//!   and names the power button.
+//! - The helper's own power-off ([`Seam::power_off`]) is `emergency`'s,
+//!   made by the helper itself. Only if that too returns does the answer say
+//!   so; the window then powers off its own way and names the power button.
 //!
 //! A decoy-side operation (`activate`, its cancel, `init`) is refused in
 //! such a session.
@@ -109,21 +108,7 @@ impl Seam for Real {
 
     #[cfg(not(test))]
     fn power_off(&self) {
-        let (done, synced) = std::sync::mpsc::channel();
-        let started = std::thread::Builder::new()
-            .name("sync".to_string())
-            .spawn(move || {
-                nix::unistd::sync();
-                match done.send(()) {
-                    Ok(()) | Err(_) => {}
-                }
-            });
-        if started.is_ok() {
-            match synced.recv_timeout(Duration::from_secs(1)) {
-                Ok(()) | Err(_) => {}
-            }
-        }
-        let Err(error) = nix::sys::reboot::reboot(nix::sys::reboot::RebootMode::RB_POWER_OFF);
+        let error = nails_kexec::power::panic_off(&nails_kexec::power::Real);
         tracing::error!(%error, "the kernel refused the power-off");
     }
 

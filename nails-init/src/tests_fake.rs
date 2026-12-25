@@ -4,9 +4,10 @@
 //! The tests' side of the seam: a kernel that records each act in a log and
 //! makes none, over a temporary directory that stands for the RAM disk.
 
-use crate::exit::{Kernel, SyncJob};
+use crate::exit::{Kernel, SYNC_WAIT};
 use nails_fence::conf::{Conf, Crypt, Disk, MATCH};
 use nails_fence::dm::{self, Secret};
+use nails_fence::limit::{self, Job, LIMIT, Limited};
 use nails_fence::program::{DEV_BLOCK, DEV_CHAR, Policy, Verdict};
 use nails_fence::rtc::RtcTime;
 use nails_fence::sys::{DM_HEADER, DmBuf};
@@ -16,7 +17,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 /// What happens after a wait, given its number from 1.
@@ -74,6 +75,10 @@ pub(crate) struct Fake {
     exit_on_halt: bool,
     /// Whether a sync never returns, as on a dead mount.
     stuck_sync: bool,
+    /// Whether a power-off never returns, as with a hung driver.
+    hung: bool,
+    /// What the restart of the last resort sends.
+    restarted: (mpsc::Sender<()>, Mutex<mpsc::Receiver<()>>),
 }
 
 impl Fake {
@@ -87,6 +92,7 @@ impl Fake {
         let (mapped, policy, kexec) = (Mutex::default(), Mutex::default(), Mutex::new(libc::EPERM));
         let fds = Mutex::new(vec![(false, dev(5, 1)); 3]);
         let clock = Mutex::new(Ok(reading(2026, 1, 1, 0, 0, 30)));
+        let (restarted, restarts) = mpsc::channel();
         Self {
             dir,
             log,
@@ -103,12 +109,19 @@ impl Fake {
             clock,
             exit_on_halt: false,
             stuck_sync: false,
+            hung: false,
+            restarted: (restarted, Mutex::new(restarts)),
         }
     }
 
     /// A fake whose sync never returns.
     pub(crate) fn stuck() -> Self {
         Self { stuck_sync: true, ..Self::new() }
+    }
+
+    /// A fake whose power-off hangs.
+    pub(crate) fn hung() -> Self {
+        Self { hung: true, ..Self::new() }
     }
 
     /// A fake whose halt prints the log to stdout and exits with status 0,
@@ -352,7 +365,7 @@ impl Kernel for Fake {
         self.act(format!("say {line}"));
     }
 
-    fn sync(&self) -> SyncJob {
+    fn sync(&self) -> Job {
         self.act("sync".to_string());
         if self.stuck_sync {
             Box::new(|| {
@@ -365,8 +378,20 @@ impl Kernel for Fake {
         }
     }
 
+    fn limit(&self) -> Limited {
+        let limit = if self.hung { SYNC_WAIT } else { LIMIT };
+        let restarted = self.restarted.0.clone();
+        limit::after(limit, Box::new(move || restarted.send(()).unwrap()))
+    }
+
     fn halt(&self) -> ! {
         self.act("halt".to_string());
+        if self.hung {
+            // Only the restart ends a power-off that hangs.
+            let restarts = self.restarted.1.lock().unwrap();
+            restarts.recv_timeout(Duration::from_secs(20)).expect("no restart");
+            self.act("restart".to_string());
+        }
         if self.exit_on_halt {
             for line in self.log() {
                 println!("{line}");

@@ -94,7 +94,7 @@ fn golden() -> BTreeMap<String, String> {
         format!("{control}/nails-endings.service"),
         "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
          SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails listen\n\
-         Restart=no\nStandardOutput=null\nStandardError=journal\n"
+         Restart=no\nStandardOutput=null\nStandardError=journal\nTimeoutStopSec=40s\n"
             .to_string(),
     );
     files.insert(
@@ -139,7 +139,8 @@ fn golden() -> BTreeMap<String, String> {
          [Service]\nType=oneshot\nRemainAfterExit=yes\n\
          ExecReload=-/usr/local/sbin/nails refence\n\
          ExecStop=/usr/local/sbin/nails refence\n\
-         ExecStopPost=/usr/local/sbin/nails refence\n"
+         ExecStopPost=/usr/local/sbin/nails refence\n\
+         TimeoutStopSec=40s\n"
             .to_string(),
     );
     files
@@ -323,12 +324,33 @@ fn the_endings_unit_is_the_modules() {
         ("Restart", "no"),
         ("StandardOutput", "null"),
         ("StandardError", "journal"),
+        ("TimeoutStopSec", "40s"),
     ] {
         assert!(text.contains(&format!("\n{key}={value}\n")), "{key}");
         assert!(module.contains(&format!("{key} = lib.mkForce \"{value}\";")), "{key}");
     }
     assert!(text.contains("\nDefaultDependencies=no\n"));
     assert!(module.contains("DefaultDependencies = lib.mkForce false;"));
+}
+
+/// A power-off that hangs restarts the computer from a thread of the program
+/// that asked for it, so systemd may send its SIGKILL only after the limit.
+/// It waits `TimeoutStopSec` after a stop and `TimeoutAbortSec` after a
+/// watchdog's SIGABRT, and only the tripwire has a watchdog. The ten seconds
+/// more are for what that program does before its power-off begins.
+#[test]
+fn systemd_kills_no_unit_that_powers_off_before_the_limit() {
+    let least = nails_fence::limit::LIMIT + std::time::Duration::from_secs(10);
+    for (text, key) in [
+        (crate::tripwire::UNIT_TEXT, "TimeoutAbortSec="),
+        (crate::tripwire::UNIT_TEXT, "TimeoutStopSec="),
+        (REFENCE_UNIT.1, "TimeoutStopSec="),
+        (ENDINGS_UNIT.1, "TimeoutStopSec="),
+    ] {
+        let value = text.lines().find_map(|line| line.strip_prefix(key));
+        let seconds = value.and_then(|v| v.strip_suffix('s')).expect(key).parse().unwrap();
+        assert!(std::time::Duration::from_secs(seconds) >= least, "{key} in {text}");
+    }
 }
 
 #[test]

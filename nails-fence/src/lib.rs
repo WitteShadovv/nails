@@ -6,8 +6,8 @@
 //! The kernel interfaces of the kexec entry, shared by the entry on the decoy
 //! and by `nails-init`, the PID 1 of the RAM disk the entry boots: the
 //! device-mapper, block and bpf calls, the device program, the hidden
-//! kernel's command line, the hardware clock's reading and the
-//! configuration format the two hand over.
+//! kernel's command line, the hardware clock's reading, the limits of a
+//! power-off and the configuration format the two hand over.
 //!
 //! What a session keeps off the decoy's disks is in `docs/threat-model.md`.
 //! Nothing here is a claim about it.
@@ -42,6 +42,7 @@
 //! | `modules.builtin` and `modules.dep` of the hidden kernel's module tree | [`providers`] | depmod's formats, documented in depmod(8) and modules.dep(5), unchanged for decades; tested on excerpts of the five families' kernels |
 //! | `open(2)` of a device node failing with `EPERM` where the device program denies it, `mknod(2)` in a tmpfs | [`probe`] | stable ABI: the device cgroup's answer since cgroup v1 |
 //! | `/sys/dev/block/<major>:<minor>` and `/sys/class/block`: `dev`, `ro`, `size`, `start`, `partition`, `device` | [`sysfs`] | stable ABI (`Documentation/ABI/stable/sysfs-block`) |
+//! | `b` in `/proc/sysrq-trigger`, `mlockall(2)` | [`limit`] | documented in `Documentation/admin-guide/sysrq.rst`; that the file asks neither `kernel.sysrq` nor lockdown was read in the source of Linux 6.12 and 6.19 |
 
 #![cfg_attr(test, allow(unsafe_code))]
 #![cfg_attr(
@@ -61,6 +62,7 @@ pub mod cmdline;
 pub mod conf;
 pub mod devices;
 pub mod dm;
+pub mod limit;
 pub mod probe;
 pub mod program;
 pub mod providers;
