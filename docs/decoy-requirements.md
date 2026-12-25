@@ -236,10 +236,11 @@ Type every command that names the volume in a shell that keeps no history:
 - zsh: `unset HISTFILE`
 - fish: start one with `fish --private`, with a space before it
 
-Do it before the first such command. `activate` kills the decoy's interactive
-shells right before the restart, so a shell that saves its history only when
-it ends does not write the last commands. That does not help with a shell that
-writes each command as it runs:
+Do it before the first such command, and again in a root shell from `su` or
+`sudo -i`. `activate` kills the decoy's interactive shells right before the
+restart, so a shell that saves its history only when it ends does not write the
+last commands. That does not help with a shell that writes each command as it
+runs:
 
 - zsh with `INC_APPEND_HISTORY`, `SHARE_HISTORY` or `INC_APPEND_HISTORY_TIME`
   (NixOS and Oh My Zsh turn `SHARE_HISTORY` on)
