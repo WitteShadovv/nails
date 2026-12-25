@@ -11,6 +11,10 @@ A guest that works can leave the driver waiting too. QEMU drops what the guest's
 shell says while the driver's socket is full. Where that is the end of a line the
 driver waits for it for ever. So the shell is asked for one more line first,
 which tells such a lost answer from a guest that stands still.
+
+What QEMU drops from the middle of an answer mostly leaves no error, only a
+hole. It drops nothing before the socket holds about 100 kB, which is 75 kB of
+an answer. So :func:`whole` refuses a longer answer than :data:`ANSWER_BYTES`.
 """
 
 from __future__ import annotations
@@ -31,10 +35,35 @@ STATE = 10.0
 CALLS = 6
 #: The driver's call that waits for the end of a line from the guest's shell.
 ANSWER = "_next_newline_closed_block_from_shell"
+#: How much one answer of the guest may hold. What is longer goes to a file in
+#: the guest and is fetched in pieces.
+ANSWER_BYTES = 48 * 1024
 
 
 class LimitPassed(Exception):
     """A boot or a step took longer than its limit and was ended."""
+
+
+class AnswerTooLong(Exception):
+    """An answer of the guest is so long that a part of it may be lost."""
+
+
+def whole(machine: Any) -> Any:
+    """``machine``, whose every command from now on raises for an answer that
+    may have a hole. The driver's other calls go through ``execute`` too."""
+    run = machine.execute
+
+    def execute(command: str, *args: Any, **kwargs: Any) -> tuple[int, str]:
+        status, said = run(command, *args, **kwargs)
+        if (size := len(said.encode())) > ANSWER_BYTES:
+            raise AnswerTooLong(
+                f"an answer of {size} bytes, of which the console may have lost"
+                f" some, to: {command[:200]}"
+            )
+        return status, said
+
+    machine.execute = execute
+    return machine
 
 
 class Limit:

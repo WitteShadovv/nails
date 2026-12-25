@@ -58,6 +58,7 @@ from . import attacks, bitmaps, cells, sweep, unplug, usbguard, verdict
 from .console import after_power_off, unspliced
 from .layout import Layout
 from .layout import load as load_layout
+from .limit import whole
 
 #: The line nails-init prints right before it executes the hidden system.
 SWITCH = "nails-init: switch_root"
@@ -906,7 +907,7 @@ def run(
         ),
         name="hidden",
     )
-    machine.start()
+    whole(machine).start()
     qmp = bitmaps.DriverQmp(machine)
     window.start(qmp)
     outcome = Run()
