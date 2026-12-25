@@ -55,6 +55,8 @@ from .layout import load as load_layout
 SETUP = "setup"
 IDLE = "idle"
 DOWN = "down"
+#: Seconds the setup boot may take: it builds a whole hidden system.
+SETUP_LIMIT = 1800.0
 #: Where the operator's flake lies on the volume, and the configuration.
 OPERATOR = f"{flow.MNT}/nixos"
 SOURCE = f"{OPERATOR}#host"
@@ -394,7 +396,9 @@ def setup(
     """The setup boot; its drives, and its failures."""
     layout = load_layout(Path(inputs.layout))
     dump = work / "setup.pcap"
-    boot = flow._boot(create_machine, inputs, work, "setup", log, dump=dump)
+    boot = flow._boot(
+        create_machine, inputs, work, "setup", log, dump=dump, limit=SETUP_LIMIT
+    )
     machine = boot.machine
     failures: list[str] = []
     _prepare(machine, layout, init)

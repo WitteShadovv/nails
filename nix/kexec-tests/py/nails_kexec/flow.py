@@ -104,6 +104,7 @@ from . import (
 )
 from .console import after_power_off, unspliced
 from .layout import load as load_layout
+from .limit import BOOT, Limit, LimitPassed
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
 HOLD = "kexec-flow hold"
@@ -426,6 +427,7 @@ class Boot:
     window: bitmaps.Window
     machine: Any
     qmp: Any
+    limit: Limit
     nvme_disk: Path | None = None
     raid_disk: Path | None = None
     hidden_disk: Path | None = None
@@ -443,9 +445,11 @@ def _boot(
     crash: bool = False,
     after: Boot | None = None,
     dump: Path | None = None,
+    limit: float = BOOT,
 ) -> Boot:
     """Boot the decoy from the flow disk, or ``after`` an earlier boot from
-    its drives as that boot left them."""
+    its drives as that boot left them. The boot may take ``limit`` seconds until
+    :func:`_quit`."""
     disk = work / f"{name}.qcow2"
     variables = work / f"{name}-vars.fd"
     base = inputs.disk if after is None else str(after.disk)
@@ -509,8 +513,9 @@ def _boot(
         dump=dump,
     )
     machine = create_machine(command, name=name)
-    machine.start()
     qmp = bitmaps.DriverQmp(machine)
+    ends = Limit(name, machine, qmp, limit)
+    machine.start()
     window.start(qmp)
     return Boot(
         disk,
@@ -518,6 +523,7 @@ def _boot(
         window,
         machine,
         qmp,
+        ends,
         nvme_disk,
         raid_disk,
         hidden_disk,
@@ -526,12 +532,14 @@ def _boot(
 
 
 def _quit(boot: Boot) -> None:
+    """End QEMU. Raises when the boot's limit has done that already."""
     try:
         boot.machine.send_monitor_command("quit")
     except Exception:  # noqa: BLE001 - QEMU may be gone already
         if boot.machine.process is not None:
             boot.machine.process.terminate()
     boot.machine.wait_for_shutdown()
+    boot.limit.end()
 
 
 def _hidden_bytes(layout: Any) -> int:
@@ -1391,7 +1399,10 @@ def run_off(
     )
     failures: list[str] = []
     for name, row in rows:
-        failures += _off_row(create_machine, inputs, layout, work, log, name, row)
+        try:
+            failures += _off_row(create_machine, inputs, layout, work, log, name, row)
+        except LimitPassed as e:
+            failures.append(str(e))
     failures += _session_times(create_machine, inputs, layout, work, log)
     failures += _crash_rows(create_machine, inputs, layout, work, log)
     for failure in failures:
@@ -1956,7 +1967,12 @@ def _crash_rows(
     """The failures of the crash without the mute and of the one with it."""
     failures: list[str] = []
     for name, muted in (("crash-control", False), ("crash-muted", True)):
-        failures += _crash_row(create_machine, inputs, layout, work, log, name, muted)
+        try:
+            failures += _crash_row(
+                create_machine, inputs, layout, work, log, name, muted
+            )
+        except LimitPassed as e:
+            failures.append(str(e))
     return failures
 
 
@@ -2267,6 +2283,7 @@ def _cold_boot(
         inputs, entry.disk, entry.variables, None, None, paused=False
     )
     machine = create_machine(command, name="cold")
+    ends = Limit("cold", machine, bitmaps.DriverQmp(machine))
     machine.start()
     try:
         machine.wait_for_unit("multi-user.target")
@@ -2274,8 +2291,11 @@ def _cold_boot(
             "dmesg | grep -c 'recovery complete' || true"
         ).strip()
     finally:
-        machine.send_monitor_command("quit")
-        machine.wait_for_shutdown()
+        try:
+            machine.send_monitor_command("quit")
+            machine.wait_for_shutdown()
+        finally:
+            ends.end()
     if recovered != "0":
         return ["the decoy's cold boot recovered its root's journal"]
     return []
