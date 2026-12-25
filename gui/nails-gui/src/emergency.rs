@@ -21,15 +21,20 @@
 //!    helper did not end the session in time: there is no helper, the
 //!    request could not be written within the [grace](Fallback::grace) of
 //!    the press, or the window still runs a grace after the request was
-//!    written. The engine's hot path ends every process of the hidden
-//!    session, the window included, the helper's parent through pkexec as
-//!    much as the launcher's, so a window
-//!    still running then means the helper did not act on the request within
-//!    the grace: it was still on another request (a verify or a scan can
-//!    take minutes). It is `systemctl
-//!    poweroff`, which asks logind as a desktop's own Power Off does: the
-//!    orderly power-off, slower than the engine's, but it needs neither root
-//!    nor the helper.
+//!    written and no power-off has begun. The engine's hot path ends every
+//!    process of the hidden session, the window included, the helper's
+//!    parent through pkexec as much as the launcher's, so a window still
+//!    running then means the helper did not act on the request within the
+//!    grace: it was still on another request (a verify or a scan can take
+//!    minutes). It is `systemctl poweroff`, which asks logind as a desktop's
+//!    own Power Off does: the orderly power-off, slower than the engine's,
+//!    but it needs neither root nor the helper.
+//!
+//!    A power-off that has begun ([`POWER_OFF_BEGUN`]) and hangs in the
+//!    kernel restarts the computer after its limit. systemd's power-off
+//!    beside it would end the program that holds that limit, and hang too.
+//!    So the window then waits until the limit is over
+//!    ([`Fallback::begun_limit`]).
 //! 3. **The power button**, which the page names from the start: holding it
 //!    switches the computer off, as on any computer.
 //!
@@ -54,6 +59,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use nails_api::kexec_session::{self, POWER_OFF_BEGUN};
 use nails_api::protocol::{EmergencyArgs, Op, PROTOCOL_VERSION, Request};
 
 /// The id of the window's emergency request. The client numbers its own
@@ -66,7 +72,7 @@ pub const EMERGENCY_ID: u64 = 0;
 pub const HELPER_GRACE: Duration = Duration::from_secs(3);
 
 /// How long `systemctl poweroff` may take before it is given up on.
-pub const POWER_OFF_LIMIT: Duration = Duration::from_secs(10);
+pub const SYSTEMCTL_LIMIT: Duration = Duration::from_secs(10);
 
 /// How often the emergency looks again at a lock or a pipe that was busy.
 const POLL: Duration = Duration::from_millis(10);
@@ -101,6 +107,10 @@ pub struct Fallback {
     pub grace: Duration,
     /// How long the program may run.
     pub limit: Duration,
+    /// The file that is there once a power-off has begun.
+    pub begun: PathBuf,
+    /// How long that power-off is left alone.
+    pub begun_limit: Duration,
 }
 
 impl Fallback {
@@ -117,7 +127,9 @@ impl Fallback {
             program,
             args: vec!["poweroff".into(), "--no-ask-password".into()],
             grace: HELPER_GRACE,
-            limit: POWER_OFF_LIMIT,
+            limit: SYSTEMCTL_LIMIT,
+            begun: POWER_OFF_BEGUN.into(),
+            begun_limit: kexec_session::POWER_OFF_BEGUN_WAIT,
         }
     }
 }
@@ -245,13 +257,14 @@ fn run(shared: &Shared, fallback: &Fallback, report: &dyn Fn(Outcome)) {
     let deadline = Instant::now() + fallback.grace;
     if ask_helper(shared, deadline) {
         report(Outcome::HelperAsked);
-        // The engine's emergency enqueues the power action and ends every
-        // program of the session, this window included, whether the
-        // launcher started it or it started its helper through pkexec. A
-        // window still here a grace after the request means the helper did
-        // not run it within the grace: the window asks for the power-off
-        // itself.
+        // The engine's emergency powers off, which ends this window with
+        // everything else. A window still here a grace after the request
+        // means that the helper did not run it within the grace, or that
+        // the power-off hangs.
         std::thread::sleep(fallback.grace);
+    }
+    if fallback.begun.exists() {
+        std::thread::sleep(fallback.begun_limit);
     }
     report(if power_off(fallback) {
         Outcome::PowerOffAsked

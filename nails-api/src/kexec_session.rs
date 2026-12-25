@@ -14,6 +14,19 @@
 //! unexpected reads as no: a page of the session's is offered, and run, only
 //! where both reads say yes.
 
+use std::time::Duration;
+
+/// The file in the tmpfs `/run` that is there once a power-off of `nails` has
+/// begun: its limit runs (`nails_fence::limit`), so the computer is off or
+/// restarts by the end of it. A power-off that returned an error takes the
+/// file away again.
+pub const POWER_OFF_BEGUN: &str = "/run/nails-power-off";
+
+/// How long the window leaves a power-off that has begun alone. It is longer
+/// than that limit: systemd's power-off beside it would end the program that
+/// holds the limit.
+pub const POWER_OFF_BEGUN_WAIT: Duration = Duration::from_secs(35);
+
 /// The device-mapper name of the session's root.
 pub const ROOT_NAME: &str = "nails-root";
 

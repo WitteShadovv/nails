@@ -391,11 +391,14 @@ ends powers this computer off. If the status cannot be read, the heading says so
 The Emergency control shows at the top of every page from the start. Press and hold it until
 the bar is full and release it. Or press Enter on it twice. It never asks a question.
 
-Emergency only powers off. There is no restart and no return to the decoy, because a restart can
-leave the volume's keys in memory for whoever starts the computer next. The helper runs `nails emergency`, which powers off at once with
+Emergency only powers off. There is no button for a restart or a return to the decoy, because a
+restart can leave the volume's keys in memory for whoever starts the computer next. Only a
+power-off that hangs restarts the computer, after about 30 seconds. Turn it off then.
+
+The helper runs `nails emergency`, which powers off at once with
 no orderly shutdown. If the helper cannot act within a short time, the window runs
-`systemctl poweroff` itself. If the screen is not dark within 3 seconds, hold the power
-button.
+`systemctl poweroff` itself. A power-off that has begun gets 35 seconds before the window does
+that. If the screen is not dark within 3 seconds, hold the power button.
 
 ### End Session
 
