@@ -34,18 +34,19 @@ use super::Refusal;
 /// fonts and services around the same desktop differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Admitted {
-    /// The whole `XDG_CURRENT_DESKTOP` value (`GNOME`, `KDE`).
+    /// The whole `XDG_CURRENT_DESKTOP` value (`GNOME`, `KDE`, `ubuntu:GNOME`).
     pub(super) desktop: &'static str,
-    /// The os-release `ID` (`nixos`, `debian`, `fedora`).
+    /// The os-release `ID` (`nixos`, `debian`, `fedora`, `ubuntu`).
     pub(super) distribution: &'static str,
-    /// The whole os-release `VERSION_ID` (`13`, `44`, `26.11`).
+    /// The whole os-release `VERSION_ID` (`13`, `44`, `26.04`, `26.11`).
     pub(super) release: &'static str,
     /// The GitHub Actions runs in which all of its trace test's cells passed,
     /// all of one commit.
     pub(super) runs: &'static [&'static str],
 }
 
-/// The run that admitted the desktops below: every window test on one commit.
+/// The run that admitted the desktops that name it: every window test on one
+/// commit.
 const TESTED_IN: &[&str] = &["51762713717"];
 
 /// The desktops whose trace test has passed on the decoy, each where it
@@ -76,6 +77,12 @@ pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[
         runs: TESTED_IN,
     },
     Admitted {
+        desktop: "GNOME",
+        distribution: "fedora",
+        release: "44",
+        runs: &["51802119483", "51807061511"],
+    },
+    Admitted {
         desktop: "KDE",
         distribution: "fedora",
         release: "44",
@@ -92,6 +99,12 @@ pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[
         distribution: "nixos",
         release: "26.11",
         runs: TESTED_IN,
+    },
+    Admitted {
+        desktop: "ubuntu:GNOME",
+        distribution: "ubuntu",
+        release: "26.04",
+        runs: &["51805946737"],
     },
 ];
 

@@ -323,8 +323,8 @@ it. Turn off automatic mounting in the desktop's settings. Unlock with
 You can enter without the window, with `activate` in a terminal. The desktop
 sees the window, so [the window](gui.md#on-the-decoy) asks more of the decoy:
 
-- GNOME on Debian 13 or NixOS 26.11, or KDE Plasma on Fedora 44 or NixOS 26.11.
-  These passed the [trace test](gui.md#the-trace-test).
+- GNOME on Debian 13, Fedora 44, NixOS 26.11 or Ubuntu 26.04, or KDE Plasma on
+  Fedora 44 or NixOS 26.11. These passed the [trace test](gui.md#the-trace-test).
 - A Wayland session, no swap on a disk, and no journal, syslog or audit log on a
   disk. See the [whole list](gui.md#on-the-decoy).
 - No program you added that records windows, commands or the clipboard. The

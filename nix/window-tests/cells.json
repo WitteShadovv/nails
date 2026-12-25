@@ -13,7 +13,7 @@
     "desktop": "GNOME",
     "distribution": "fedora",
     "release": "44",
-    "admitted": false
+    "admitted": true
   },
   "window-trace-fedora-44-gnome-attach": {
     "part": "attach",
@@ -61,7 +61,7 @@
     "desktop": "ubuntu:GNOME",
     "distribution": "ubuntu",
     "release": "26.04",
-    "admitted": false
+    "admitted": true
   },
   "window-trace-ubuntu-26-04-gnome-attach": {
     "part": "attach",
