@@ -246,7 +246,7 @@ fn at_a_terminal_the_answer_is_not_shown_and_the_terminal_is_set_back() {
     let before = tcgetattr(&slave).unwrap().local_modes;
     let watch = rustix::fd::OwnedFd::from(slave.try_clone().unwrap());
     let typing = type_when_quiet(master, watch, b"s3cret\n");
-    let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "").unwrap();
+    let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "", &Stop::default()).unwrap();
     assert_eq!(read.bytes(), b"s3cret");
     let (shown, _user, seen) = typing.join().unwrap();
     // While it read: exactly the modes of password entry.
@@ -270,7 +270,7 @@ fn ctrl_c_at_a_terminal_cancels_and_sets_the_terminal_back() {
     let before = tcgetattr(&slave).unwrap().local_modes;
     let watch = rustix::fd::OwnedFd::from(slave.try_clone().unwrap());
     let typing = type_when_quiet(master, watch, b"half\x03typed after\n");
-    let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "");
+    let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "", &Stop::default());
     assert_eq!(read.err().unwrap().kind(), io::ErrorKind::Interrupted);
     let (_, _user, _) = typing.join().unwrap();
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
@@ -279,6 +279,39 @@ fn ctrl_c_at_a_terminal_cancels_and_sets_the_terminal_back() {
     let mut rest = [0u8; 64];
     let left = rustix::io::read(&slave, &mut rest);
     assert!(matches!(left, Err(rustix::io::Errno::AGAIN)), "{left:?}");
+}
+
+/// SIGTERM while a password is typed: the program goes on until the terminal
+/// echoes again. A signal outside the prompt ends it at once, as before.
+#[test]
+fn a_sigterm_at_the_prompt_sets_the_terminal_back() {
+    let output = crate::tests_child::child("password::tests::child_gets_a_sigterm", "");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("test result: ok. 1 passed"), "{output:?}");
+}
+
+#[test]
+#[ignore = "a_sigterm_at_the_prompt_sets_the_terminal_back runs it in a child"]
+fn child_gets_a_sigterm() {
+    use rustix::termios::{LocalModes, tcgetattr};
+    if !crate::tests_child::is_child() {
+        return;
+    }
+    let (_user, slave) = terminal();
+    let before = tcgetattr(&slave).unwrap().local_modes;
+    let stop = Stop::install().unwrap();
+    let watch = slave.try_clone().unwrap();
+    let killer = std::thread::spawn(move || {
+        while tcgetattr(&watch).unwrap().local_modes.contains(LocalModes::ECHO) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let pid = rustix::process::getpid();
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    });
+    let read = stop.noted(|| ask_on(rustix::fd::AsFd::as_fd(&slave), "", &stop));
+    assert_eq!(read.err().unwrap().to_string(), "stopped by a signal");
+    killer.join().unwrap();
+    assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
 
 #[test]

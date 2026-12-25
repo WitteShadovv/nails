@@ -927,19 +927,24 @@ fn passwords(
     volume: &Top,
     accounts: &[String],
     sys: &System,
+    stop: &Stop,
 ) -> Result<Vec<(String, String)>, Refusal> {
     use crate::password;
     let shadow = password::read_shadow(&sys.shadow)?;
     password::comparable(&shadow)?;
-    let unread = |e: io::Error| Refusal::new("init-password", format!("no password read: {e}"));
+    let ask = |prompt: String| {
+        let read = (sys.ask)(&prompt, stop);
+        if stop.is_set() {
+            return Err(Refusal::new("cancelled", "stopped by a signal; nothing was built"));
+        }
+        read.map_err(|e| Refusal::new("init-password", format!("no password read: {e}")))
+    };
     let mut hashes = Vec::new();
     for name in accounts {
         let mut tries = 0;
         let hash = loop {
-            let first = (sys.ask)(&format!("the new system's own password for {name}: "))
-                .map_err(unread)?;
-            let second =
-                (sys.ask)(&format!("the same password for {name} again: ")).map_err(unread)?;
+            let first = ask(format!("the new system's own password for {name}: "))?;
+            let second = ask(format!("the same password for {name} again: "))?;
             tries += 1;
             match password::accept(name, &first, &second, &shadow) {
                 Ok(()) => break password::hash(&first)?,
@@ -1008,7 +1013,7 @@ fn init_on(
     let listing = nix.command(program, &nix.accounts_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
-    let hashes = passwords(&volume, &accounts, sys)?;
+    let hashes = passwords(&volume, &accounts, sys, stop)?;
     say("1/3 Checking the configuration");
     let check = nix.command(program, &nix.eval_args(), path.clone());
     let listed = finished(nix_run::run(check, stop), "init-evaluate", "cannot evaluate")?;

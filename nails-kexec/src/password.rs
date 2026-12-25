@@ -13,6 +13,7 @@
 //! the hash is made, in the memory `init` has locked and kept out of dumps.
 
 use crate::Refusal;
+use crate::nix_run::Stop;
 use std::io;
 use std::path::Path;
 
@@ -166,21 +167,22 @@ pub fn read_shadow(path: &Path) -> Result<String, Refusal> {
     text.map_err(|e| refused(format!("cannot read {}: {e}", path.display())))
 }
 
-/// How a password is read after a prompt.
-pub type Ask = dyn Fn(&str) -> io::Result<Secret>;
+/// How a password is read after a prompt, until a signal sets the flag.
+pub type Ask = dyn Fn(&str, &Stop) -> io::Result<Secret>;
 
 /// Read one line from standard input after `prompt` on standard error
 /// ([`ask_on`]).
-pub fn ask(prompt: &str) -> io::Result<Secret> {
-    ask_on(rustix::stdio::stdin(), prompt)
+pub fn ask(prompt: &str, stop: &Stop) -> io::Result<Secret> {
+    stop.noted(|| ask_on(rustix::stdio::stdin(), prompt, stop))
 }
 
 /// Read one line from `input` after `prompt` on standard error. Where
 /// `input` is a terminal, without its echo and with Ctrl+C read as a byte
 /// that cancels, so that the terminal is always set back as it was. At most
 /// [`MAX`] bytes, read one at a time into a buffer that never grows, so no
-/// copy of the clear text is left behind.
-pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Secret> {
+/// copy of the clear text is left behind. A signal that sets `stop` ends the
+/// wait, and the terminal is set back then too.
+pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str, stop: &Stop) -> io::Result<Secret> {
     use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
     use std::io::Write;
     let saved = tcgetattr(input).ok();
@@ -192,7 +194,10 @@ pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Sec
     match write!(io::stderr(), "{prompt}") {
         Ok(()) | Err(_) => {}
     }
-    let read = read_line(|byte| rustix::io::read(input, byte).map_err(io::Error::from));
+    let read = read_line(|byte| {
+        typed(input, stop)?;
+        Ok(rustix::io::read(input, byte)?)
+    });
     if let Some(saved) = &saved {
         tcsetattr(input, OptionalActions::Flush, saved)?;
         match writeln!(io::stderr()) {
@@ -200,6 +205,20 @@ pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Sec
         }
     }
     read
+}
+
+/// Wait until `input` has something to read, or fail once `stop` is set.
+fn typed(input: rustix::fd::BorrowedFd<'_>, stop: &Stop) -> io::Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let tick = Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+    while !stop.is_set() {
+        match poll(&mut [PollFd::new(&input, PollFlags::IN)], Some(&tick)) {
+            Ok(0) | Err(rustix::io::Errno::INTR) => {}
+            Ok(_) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::Interrupted, "stopped by a signal"))
 }
 
 /// The byte a terminal gives for Ctrl+C without its signal.

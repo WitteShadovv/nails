@@ -620,7 +620,7 @@ impl Fake {
             ))),
             space: Box::new(|_| Ok(Space { free: 20_000_000_000, total: 100_000_000_000 })),
             every: EVERY,
-            ask: Box::new(|_| Ok(crate::password::Secret::new(b"hidden".to_vec()))),
+            ask: Box::new(|_, _| Ok(crate::password::Secret::new(b"hidden".to_vec()))),
             shadow: self.shadow.clone(),
         }
     }
@@ -957,7 +957,7 @@ fn init_writes_each_accounts_hash_and_lists_them_before_the_check() {
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut sys = f.system();
     let seen = asked.clone();
-    sys.ask = Box::new(move |prompt| {
+    sys.ask = Box::new(move |prompt, _| {
         seen.borrow_mut().push(prompt.to_string());
         Ok(crate::password::Secret::new(b"hidden".to_vec()))
     });
@@ -992,7 +992,7 @@ fn init_refuses_the_decoys_password_a_mismatch_and_no_answer_before_any_build() 
         let f = fake("end\\n", true);
         let mut sys = f.system();
         let queue = std::cell::RefCell::new(given.iter().map(|a| a.to_vec()).collect::<Vec<_>>());
-        sys.ask = Box::new(move |_| {
+        sys.ask = Box::new(move |_, _| {
             let mut queue = queue.borrow_mut();
             if queue.is_empty() {
                 return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
@@ -1036,11 +1036,11 @@ fn a_second_init_on_the_volume_is_refused_until_the_first_ends() {
     let second = f.clone();
     let seen = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = seen.clone();
-    sys.ask = Box::new(move |_| {
+    sys.ask = Box::new(move |_, _| {
         let jobs = second.root.join(WRAPPER).join("jobs-list.nix");
         let before = std::fs::read(&jobs).unwrap();
         let mut other = second.system();
-        other.ask = Box::new(|_| Err(io::Error::from(io::ErrorKind::Interrupted)));
+        other.ask = Box::new(|_, _| Err(io::Error::from(io::ErrorKind::Interrupted)));
         let refused = second.run_on(&other).unwrap_err();
         assert_eq!(refused.id, "init-write", "{refused}");
         assert!(refused.text.contains("another `init`"), "{refused}");
@@ -1105,7 +1105,7 @@ fn a_refused_password_is_asked_again_and_nothing_is_written_until_all_are_taken(
     let mut sys = f.system();
     let count = std::rc::Rc::new(std::cell::Cell::new(0));
     let seen = count.clone();
-    sys.ask = Box::new(move |_| {
+    sys.ask = Box::new(move |_, _| {
         seen.set(seen.get() + 1);
         let answer: &[u8] = if seen.get() <= 2 { b"decoy-pass" } else { b"hidden" };
         Ok(crate::password::Secret::new(answer.to_vec()))
@@ -1118,7 +1118,7 @@ fn a_refused_password_is_asked_again_and_nothing_is_written_until_all_are_taken(
         let count = std::rc::Rc::new(std::cell::Cell::new(0u32));
         let seen = count.clone();
         // root's answers are refused `limit` times, op's never.
-        sys.ask = Box::new(move |_| {
+        sys.ask = Box::new(move |_, _| {
             seen.set(seen.get() + 1);
             let answer: &[u8] = if seen.get() <= 2 * limit { b"decoy-pass" } else { b"hidden" };
             Ok(crate::password::Secret::new(answer.to_vec()))
@@ -1143,7 +1143,7 @@ fn an_unreadable_decoy_hash_refuses_before_any_password_is_asked() {
     let f = fake("end\\n", true);
     std::fs::write(&f.shadow, "root:$1$abc$def:1::::::\n").unwrap();
     let mut sys = f.system();
-    sys.ask = Box::new(|_| panic!("asked for a password"));
+    sys.ask = Box::new(|_, _| panic!("asked for a password"));
     assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password");
 }
 
@@ -1224,6 +1224,18 @@ fn a_signal_stops_init_with_nix_before_anything_is_installed() {
     assert_eq!(f.run_on(&sys).unwrap_err().id, "signals");
 }
 
+#[test]
+fn a_signal_at_a_password_prompt_stops_init_before_the_build() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.ask = Box::new(|_, stop| {
+        stop.set();
+        Err(io::Error::from(io::ErrorKind::Interrupted))
+    });
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "cancelled");
+    assert!(!f.log().contains(" build "), "{}", f.log());
+}
+
 /// Real mounts in a user and mount namespace (the kernel lane).
 mod kernel_tests {
     use super::*;
@@ -1272,7 +1284,7 @@ mod kernel_tests {
             std::fs::write(f.root.join("nails-init"), b"init program").unwrap();
             let mut sys = f.system();
             let root = f.root.clone();
-            sys.ask = Box::new(move |_| {
+            sys.ask = Box::new(move |_, _| {
                 // The first ask unmounts; the later ones find no mount.
                 let _ = nix::mount::umount2(&root, nix::mount::MntFlags::MNT_DETACH);
                 Ok(crate::password::Secret::new(b"hidden".to_vec()))
