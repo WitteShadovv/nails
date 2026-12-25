@@ -491,4 +491,5 @@ because anyone can give the decoy a wallpaper of the same colour.
   database where the copy has `dconf`. KDE Plasma gets locked Kiosk settings and a wallpaper
   script where the copy has `plasmashell`.
 
-Other desktops get no marker yet.
+A copy with neither gets no marker yet, and `init --clone` says so. That is so for other desktops
+and for a GNOME without the `dconf` program.
