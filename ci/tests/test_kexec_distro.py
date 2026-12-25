@@ -270,6 +270,13 @@ class ProbeTest(unittest.TestCase):
         self.assertNotIn("kernel-console", chord)
         compile(kexec_distro.LID, "cell-lid", "exec")
         self.assertIn('log.write(f"<5>{LINE}\\n")', kexec_distro.LID)
+        # The probe waits for the helper before it says whether they did.
+        wait = (
+            "for i in $(seq 50); do\n      if [ -e /run/cell-lid-console ]; then break"
+        )
+        probe = kexec_distro.PROBE
+        self.assertIn(wait, probe)
+        self.assertLess(probe.index(wait), probe.index("out kernel-console=yes"))
         self.assertNotIn(
             "ending-alarm",
             kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy),

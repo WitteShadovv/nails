@@ -714,6 +714,12 @@ if [ -e /etc/cell-ending ]; then
     done
     out powerdevil-lock=$lock
     go=$lock
+    # The helper may only be starting when the desktop holds its lock already.
+    # It gives its console up after 5 seconds.
+    for i in $(seq 50); do
+      if [ -e /run/cell-lid-console ]; then break; fi
+      sleep 0.2
+    done
     if [ -e /run/cell-lid-console ]; then
       out kernel-console=yes
     else
