@@ -628,7 +628,7 @@ fn volume_checks(
     let dropped = crate::words::dropped(&decoy, &listed, &MODPROBE_DIRS)
         .map_err(unreadable("the modprobe settings"))?;
     if dropped.is_empty() {
-        report.ready("start-settings", "every start setting carries over");
+        report.ready("start-settings", "the session misses no start setting of this system");
     } else {
         let note = format!("the next start does not carry: {}", dropped.join(" "));
         report.warn("start-settings", &note);

@@ -1113,8 +1113,11 @@ parameters:
 
 Any other value (a quoted one too) is dropped. A built-in driver reads them from the
 command line, `nails-init` passes them to the modules it loads, and modprobe reads them
-for a later load. `activate` lists every other word it drops before it asks. The
-keyboard driver's (`i8042.debug`, `i8042.unmask_kbd_data`) are among them.
+for a later load. `check` warns about the words it drops (`start-settings`), and
+`activate` lists them before it asks. The keyboard driver's (`i8042.debug`,
+`i8042.unmask_kbd_data`) are among them. Left out of the list are the words NAILS sets
+itself and those that only the decoy's own start needs, such as `BOOT_IMAGE=`, `root=`,
+`resume=`, `rd.luks.uuid=` and `splash`.
 It also keeps the words that choose how udev names the network cards. These are
 `net.ifnames` (alone or with a yes or no), `biosdevname` (`0` or `1`) and
 `net.naming_scheme`.

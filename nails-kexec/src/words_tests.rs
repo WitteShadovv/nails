@@ -9,14 +9,80 @@ fn only_output_and_storage_driver_words_are_carried() {
                 nvme_core.default_ps_max_latency_us=0 mitigations=off i8042.debug=1 \
                 usb-storage.quirks=\"152d:0578:u\"";
     let dropped = [
-        "BOOT_IMAGE=/k",
-        "init=/nix/store/x/init",
         "console=ttyS0,115200 (a serial line, which another machine can record)",
         "mitigations=off",
         "i8042.debug=1",
         "usb-storage.quirks=\"152d:0578:u\"",
     ];
     assert_eq!(dropped_words(line), dropped);
+}
+
+/// Command lines of default installs, some with the words the guide adds:
+/// Fedora Workstation, Debian, Arch, NixOS (without its `lsm=`, below), Ubuntu
+/// with kdump-tools, Arch on an encrypted disk, and Fedora on LVM.
+const DEFAULTS: [&str; 7] = [
+    "BOOT_IMAGE=(hd0,msdos2)/vmlinuz-6.19.10-300.fc44.x86_64 \
+     root=UUID=d5044671-80d8-4a79-99c1-4030eac675a2 ro rootflags=subvol=root \
+     rd.luks.uuid=luks-d87d47c5-1747-4e20-a72e-a49b49b86c45 rhgb quiet intel_iommu=on \
+     amd_iommu=force_isolation erst_disable",
+    "BOOT_IMAGE=/vmlinuz-6.12.63+deb13-amd64 root=/dev/mapper/debian--vg-root ro quiet \
+     intel_iommu=on erst_disable console=tty0 loglevel=7",
+    "BOOT_IMAGE=/boot/vmlinuz-linux root=UUID=d5044671-80d8-4a79-99c1-4030eac675a2 rw \
+     net.ifnames=0 rootflags=compress=zstd:1 console=tty0 init_on_free=1",
+    "initrd=\\EFI\\nixos\\initrd.efi init=/nix/store/kszx0-nixos-system-decoy-26.11/init \
+     root=fstab loglevel=4 intel_iommu=on",
+    "BOOT_IMAGE=/vmlinuz-6.17.0-8-generic root=/dev/mapper/ubuntu--vg-ubuntu--lv ro quiet \
+     splash crashkernel=2G-4G:320M,4G-32G:512M,32G-64G:1024M,64G-128G:2048M,128G-:4096M \
+     vt.handoff=7",
+    "BOOT_IMAGE=/vmlinuz-linux cryptdevice=UUID=d5044671-80d8-4a79-99c1-4030eac675a2:root \
+     root=/dev/mapper/root rootfstype=ext4 rw loglevel=3 quiet",
+    "BOOT_IMAGE=/vmlinuz root=/dev/mapper/fedora-root ro rd.lvm.lv=fedora/root \
+     rd.luks.options=discard rd.md=0 resume=/dev/mapper/fedora-swap resume_offset=2048",
+];
+
+#[test]
+fn a_default_install_has_no_word_the_session_misses() {
+    for line in DEFAULTS {
+        assert_eq!(dropped_words(line), Vec::<String>::new(), "{line}");
+    }
+}
+
+/// NixOS names the security modules to start. The session's kernel starts with
+/// its own list, so AppArmor would be off there: the word stays listed.
+#[test]
+fn the_list_of_security_modules_is_listed() {
+    let line = "init=/nix/store/x/init root=fstab loglevel=4 lsm=landlock,yama,bpf";
+    assert_eq!(dropped_words(line), ["lsm=landlock,yama,bpf"]);
+}
+
+/// A word for the hardware, or one whose value is not the constant's, is
+/// listed on every one of those lines, and so is a name that only begins
+/// like one of the system's own.
+#[test]
+fn a_word_the_session_could_miss_is_listed_beside_the_systems_own() {
+    let missed = [
+        "i915.enable_psr=0",
+        "nvidia-drm.modeset=1",
+        "amdgpu.dcdebugmask=0x10",
+        "mem_sleep_default=deep",
+        "pcie_aspm=off",
+        "acpi_osi=Linux",
+        "intel_iommu=igfx_off",
+        "amd_iommu=pt",
+        "iommu=soft",
+        "rd.driver.blacklist=nouveau",
+        "modprobe.blacklist=nouveau",
+        "rootless",
+        "luksx=1",
+        "rd.luksx.uuid=1",
+        "initrd_x=1",
+    ];
+    for line in DEFAULTS {
+        for word in missed {
+            assert_eq!(dropped_words(&format!("{line} {word}")), [word], "{line}");
+            assert_eq!(dropped_words(&format!("{word} {line}")), [word], "{line}");
+        }
+    }
 }
 
 #[test]

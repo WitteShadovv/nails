@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the entry does not carry over from the running system's start
-//! settings, listed before the operator confirms: every word of its kernel
-//! command line but those that only select output or are carried (a
+//! settings, listed before the operator confirms: the words of its kernel
+//! command line, and every `options` line of its modprobe settings for a
+//! module the RAM disk loads. The next kernel boots with its own constant
+//! command line and the modules' defaults, so a setting the disk, its
+//! drivers, the graphics or sleep need there would be missing.
+//!
+//! Not listed are the words that only select output or are carried (a
 //! storage driver's parameter or how the network cards are named,
-//! `nails_fence::cmdline::CARRIED`), and every `options`
-//! line of its modprobe settings for a module the RAM disk loads. The next
-//! kernel boots with its own constant command line and the modules'
-//! defaults, so a setting the disk or its drivers need there would be
-//! missing.
+//! `nails_fence::cmdline::CARRIED`), those the constant holds itself, and
+//! those that only this system's own start has a use for ([`OWN`]).
 
 use nails_sys::decoy;
 use std::io;
@@ -30,10 +32,61 @@ pub const SYSCTL_DIRS: [&str; 4] =
 /// What is said of a serial console, which the next kernel does not get.
 pub const SERIAL: &str = "(a serial line, which another machine can record)";
 
-/// The words of the command line `cmdline` the next kernel does not get.
+/// The words that only the running system's own start has a use for, by name.
+/// The next start finds its volume and its `init` by itself, and nobody can
+/// act on a missing one. Listed at every start, they would hide a word that
+/// matters. Any other word stays listed, a graphics or sleep setting for one.
+pub const OWN: [&str; 21] = [
+    // The boot loader's: the kernel and the RAM disk it loaded.
+    "BOOT_IMAGE",
+    "initrd",
+    // This system's root file system, how it is mounted and what starts on it.
+    "root",
+    "rootflags",
+    "rootfstype",
+    "rootdelay",
+    "rootwait",
+    "ro",
+    "rw",
+    "init",
+    "ostree",
+    // The encrypted device it lies on, for the RAM disks of Arch and Debian.
+    "cryptdevice",
+    "cryptkey",
+    "cryptopts",
+    // Its hibernation image. The next start never hibernates.
+    "resume",
+    "resume_offset",
+    "noresume",
+    // Its splash screen.
+    "rhgb",
+    "splash",
+    "vt.handoff",
+    // Memory for its crash dumps. The next start makes none.
+    "crashkernel",
+];
+
+/// The families of [`OWN`], a name alone or with a dot after it: the devices
+/// that dracut and systemd open or assemble for this system's root.
+pub const OWN_FAMILIES: [&str; 5] = ["rd.luks", "rd.lvm", "rd.md", "rd.dm", "luks"];
+
+/// Whether `word` is one of [`OWN`] or of [`OWN_FAMILIES`].
+fn is_own(word: &str) -> bool {
+    let name = word.split_once('=').map_or(word, |(name, _)| name);
+    let of = |family: &&str| {
+        name.strip_prefix(*family).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    OWN.contains(&name) || OWN_FAMILIES.iter().any(of)
+}
+
+/// The words of the command line `cmdline` the next kernel does not get and
+/// its session could miss.
 pub fn dropped_words(cmdline: &str) -> Vec<String> {
-    use nails_fence::cmdline::{is_carried, is_output};
-    let dropped = cmdline.split_ascii_whitespace().filter(|word| !is_carried(word));
+    use nails_fence::cmdline::{HIDDEN, is_carried, is_output};
+    let set = |word: &str| HIDDEN.split(' ').any(|own| own == word);
+    let dropped = cmdline
+        .split_ascii_whitespace()
+        .filter(|word| !is_carried(word) && !set(word) && !is_own(word));
     // An output word is dropped only when it is a serial console's.
     let said = |word: &str| if is_output(word) { format!("{word} {SERIAL}") } else { word.into() };
     dropped.map(said).collect()
@@ -91,8 +144,9 @@ pub fn module_names(paths: &[String]) -> Vec<String> {
     paths.iter().filter_map(name).collect()
 }
 
-/// The start settings of this system the next start does not carry: the
-/// command line's words `decoy` drops and the modprobe options of
+/// The start settings of this system the next start does not carry and its
+/// session could miss: the words of the command line `decoy`
+/// ([`dropped_words`]) and the modprobe options of
 /// `modules` in `dirs` ([`MODPROBE_DIRS`]).
 pub fn dropped(decoy: &str, modules: &[String], dirs: &[&str]) -> io::Result<Vec<String>> {
     let options = options_in(dirs, &module_names(modules))?;
