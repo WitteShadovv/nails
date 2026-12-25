@@ -38,10 +38,12 @@ A run that must end in the decoy's own power-off from its decoy-down phase
 (:func:`judge_power_off`): QEMU ends with ``guest-shutdown``, the unmap
 counters hold, and no canary token is on any drive. What the decoy wrote
 before that power-off is not judged: it is the decoy's own emergency end, a
-power-off with no unmount, and the preview claims nothing about it.
+power-off with no unmount, and the preview claims nothing about it. The
+expiry cell's restarted row gives a control, an ordinary power-off of the
+same decoy, and is judged by rule 3 as well.
 
 A run in which the decoy restarts as usual into an image an entry left
-loaded (the expiry cell's rows, ``rebooted``) has the decoy's two phases
+loaded (the expiry cell's other rows, ``rebooted``) has the decoy's two phases
 before the strict one and is judged by every rule but rule 3: its
 decoy-down phase is the decoy's own restart, which the entry no longer
 drives, and there is no control run to hold it to.
@@ -193,10 +195,13 @@ def judge(
     return verdict
 
 
-def judge_power_off(reads: Reads, canaries: Canaries | None) -> Verdict:
+def judge_power_off(
+    reads: Reads, canaries: Canaries | None, decoy_down: DecoyDown | None = None
+) -> Verdict:
     """The verdict of a run that ends in the decoy's own power-off from its
     decoy-down phase: the phases are the decoy's two and every drive was
-    read in each, and rules 5 to 7 hold, with ``guest-shutdown`` the end."""
+    read in each, and rules 5 to 7 hold, with ``guest-shutdown`` the end. So
+    does rule 3 when the run has a control (``decoy_down``)."""
     verdict = Verdict(errors=list(reads.errors))
     phases = [DECOY_UP_PHASE, DECOY_DOWN_PHASE]
     if reads.phases != phases:
@@ -205,6 +210,8 @@ def judge_power_off(reads: Reads, canaries: Canaries | None) -> Verdict:
         for phase in reads.phases:
             if (drive, phase) not in reads.ranges:
                 verdict.errors.append(f"{drive}: the {phase} phase was not read")
+    if decoy_down is not None:
+        _rule_decoy_down(reads, decoy_down, verdict)
     if reads.end != GUEST_SHUTDOWN:
         verdict.findings.append(
             f"QEMU ended with {reads.end or 'no shutdown'}, not {GUEST_SHUTDOWN}"

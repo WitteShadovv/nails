@@ -4,8 +4,8 @@
 //! The guard: a process of its own, started from the same memory
 //! copy of the program before the final load and holding no key, that
 //! powers the machine off when a kernel is loaded and the shutdown that
-//! kexecs into it is not under way. An image left loaded would turn any
-//! later reboot into an entry, and its RAM disk holds the keys. The guard
+//! kexecs into it is not under way. An image left loaded can turn a
+//! later shutdown into an entry, and its RAM disk holds the keys. The guard
 //! does not unload it and go on: the kernel frees an image's memory as it
 //! is, so an unload would leave the keys in the free memory of a system
 //! that keeps running, and only a power-off ends that. The program loads
@@ -66,7 +66,9 @@
 //!   the kernel's OOM killer), or that root stops once the program has
 //!   ended, leaves the image unwatched: the shutdown still boots it, but a
 //!   shutdown cancelled or failed after logind took the call, or a call
-//!   whose outcome is unknown, then leaves it loaded for a later reboot. So
+//!   whose outcome is unknown, then leaves it loaded. While the first unit
+//!   of nails-kexec's `handover` runs, a later restart powers off and a
+//!   later power-off boots it. Without that unit a later restart boots it. So
 //!   does one kill that takes the program and the guard together after the
 //!   load (a kill of their control group, as systemd-oomd or `systemctl
 //!   kill` sends): one act, not two faults. A

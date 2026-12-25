@@ -40,7 +40,7 @@ From those it judges each run:
 
 Every flow cell's entry, the session cell's among them, also times the
 guard's budget (:func:`guard_to_reboot`). An unarmed guard stops at
-its first look that begins ten seconds or more after its start and sees no
+its first look that begins thirty seconds or more after its start and sees no
 shutdown, and with the kernel loaded it powers the decoy off, so
 ``activate`` must ask for the reboot well inside that: a
 watch marks the guard's start (``guard``), and the time from there to

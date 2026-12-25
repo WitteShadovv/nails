@@ -6,7 +6,8 @@
 # with the decoy's test key. A cell marked `init` is init-nixos.nix's. A cell
 # marked `off` instead boots the decoy once per row, each ending in the decoy's
 # own power-off, and a cell marked `expiry` once per row, each restarting the
-# decoy as usual into an image the entry left loaded.
+# decoy as usual with an image loaded that the entry left, after a boot that
+# powers off as usual.
 {
   pkgs,
   lane,

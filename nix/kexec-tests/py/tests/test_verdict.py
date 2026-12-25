@@ -384,6 +384,16 @@ class PowerOffTest(unittest.TestCase):
         self.assertTrue(found.passed, found)
         self.assertEqual((found.findings, found.errors), ([], []))
 
+    def test_a_control_bounds_what_the_decoy_wrote(self) -> None:
+        ordinary = frozenset({"a", "b"})
+        within = verdict.DecoyDown("flow", frozenset({"a"}), ordinary)
+        found = verdict.judge_power_off(self.reads(), self.canaries(), within)
+        self.assertTrue(found.passed, found)
+        beyond = verdict.DecoyDown("flow", frozenset({"a", "c"}), ordinary)
+        found = verdict.judge_power_off(self.reads(), self.canaries(), beyond)
+        self.assertEqual(len(found.findings), 1, found)
+        self.assertIn("beyond the control run: c", found.findings[0])
+
     def test_the_end_must_be_the_guests_power_off(self) -> None:
         for end in ("guest-reset", "panic", "host-qmp-quit", None):
             with self.subTest(end=end):

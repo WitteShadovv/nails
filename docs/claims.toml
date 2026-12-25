@@ -171,6 +171,7 @@ doc = "docs/threat-model.md"
 anchor = "`nails-init` powers off when the loaded kernel is more than 15 minutes old by the hardware clock"
 kind = "kexec-cell"
 proof = ["kexec-fence-w10", "kexec-flow-x1"]
+note = "In kexec-flow-x1 the first unit of the restart is killed too. While it runs, an ordinary restart powers off and does not reach nails-init."
 
 [[claim]]
 id = "tm-session-command-line"
