@@ -170,6 +170,7 @@ pub struct ProcessCommand {
     search_path: Option<OsString>,
     allowed_in_test_runtime: bool,
     timeout: Option<Duration>,
+    ends_with_nails: bool,
     account: Option<Account>,
 }
 
@@ -184,6 +185,7 @@ impl ProcessCommand {
             search_path: None,
             allowed_in_test_runtime: false,
             timeout: None,
+            ends_with_nails: false,
             account: None,
         }
     }
@@ -283,6 +285,16 @@ impl ProcessCommand {
     /// [`SYSTEMCTL_PROBE_BUDGET`]) are the intended arguments.
     pub fn deadline(mut self, budget: Duration) -> Self {
         self.timeout = Some(budget);
+        self
+    }
+
+    /// Has the kernel kill the child when nails ends before it, however it ends.
+    ///
+    /// Use it only for a program that changes nothing. The child would
+    /// otherwise keep its copy of the mounts, the volume's too, until its own
+    /// end. Only the child gets the signal, no process it started.
+    pub fn end_with_nails(mut self) -> Self {
+        self.ends_with_nails = true;
         self
     }
 
@@ -442,7 +454,33 @@ fn base_command(executable: &Path, command: &ProcessCommand) -> std::process::Co
     if let Some(account) = command.account {
         account::drop_before_exec(&mut child, account);
     }
+    // Last, since a change of the account clears the signal.
+    if command.ends_with_nails {
+        kill_with_parent(&mut child);
+    }
     child
+}
+
+/// Have the kernel send the child SIGKILL when the thread that started it
+/// ends. That thread waits for the child, so it ends only with nails.
+#[allow(unsafe_code)]
+fn kill_with_parent(child: &mut std::process::Command) {
+    let parent = rustix::process::getpid();
+    // SAFETY: the closure runs in the child between fork and exec. It makes
+    // only the prctl(2) and getppid(2) system calls and allocates nothing (the
+    // error is a constant kind).
+    unsafe {
+        child.pre_exec(move || {
+            let kill = Some(rustix::process::Signal::KILL);
+            rustix::process::set_parent_process_death_signal(kill)?;
+            // The parent may have ended before the line above: then nothing
+            // would ever send the signal.
+            if rustix::process::getppid() != Some(parent) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Reset a child's `oom_score_adj` to the neutral `0` before it execs.

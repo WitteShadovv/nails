@@ -54,13 +54,20 @@ pub struct JournalctlReader;
 
 impl JournalReader for JournalctlReader {
     fn grep(&self, needle: &str) -> Result<JournalHits> {
-        let command = ProcessCommand::tool("journalctl")
-            .args(grep_args(needle))
-            .deadline(JOURNAL_GREP_DEADLINE);
+        let command = search(needle);
         // It exits non-zero when nothing matched, so its exit says nothing.
         let (_, stdout, stderr) = RealProcessRunner.run_text(&command)?;
         Ok(hits_of(&stdout, &stderr))
     }
+}
+
+/// The `journalctl` run that searches for `needle`. It ends with nails, whose
+/// window can close in the middle of a scan.
+fn search(needle: &str) -> ProcessCommand {
+    ProcessCommand::tool("journalctl")
+        .args(grep_args(needle))
+        .deadline(JOURNAL_GREP_DEADLINE)
+        .end_with_nails()
 }
 
 /// The arguments that make `journalctl` search for `needle`.
@@ -190,6 +197,12 @@ mod tests {
         assert_eq!(escape_pcre("nails.toml"), "nails\\.toml");
         assert_eq!(escape_pcre("/mnt/hidden"), "/mnt/hidden");
         assert_eq!(escape_pcre("a+b*c?"), "a\\+b\\*c\\?");
+    }
+
+    #[test]
+    fn a_search_ends_with_nails() {
+        let command = search("nails");
+        assert_eq!(command, command.clone().end_with_nails());
     }
 
     /// An account that may not read the system journal searches its own
