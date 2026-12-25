@@ -80,7 +80,7 @@ pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[
         desktop: "GNOME",
         distribution: "fedora",
         release: "44",
-        runs: &["51802119483", "51807061511"],
+        runs: &["51820799904", "51837880939"],
     },
     Admitted {
         desktop: "KDE",
@@ -104,7 +104,7 @@ pub(super) const ADMITTED_DESKTOPS: &[Admitted] = &[
         desktop: "ubuntu:GNOME",
         distribution: "ubuntu",
         release: "26.04",
-        runs: &["51805946737"],
+        runs: &["51820799904", "51837880939"],
     },
 ];
 
