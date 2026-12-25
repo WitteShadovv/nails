@@ -45,6 +45,10 @@ The Debian 13 cell also sets every access time of the decoy back three days
 and compares them around ``init --clone`` and, on the drive, after the session
 with those an ordinary power-off leaves ([`Times`]).
 
+Ubuntu's images run sysstat's collector, which saves the disks' counters
+every ten minutes: ``check`` refuses it in one cell until its remedy is
+followed (:func:`collector`), and every other cell follows that first.
+
 The Ubuntu cells also make the clone refuse a running snapd first, enter
 with snapd running as on every day, and judge AppArmor, the network
 netplan configures and the decoy's SSH host key in the copy. The Secure
@@ -338,6 +342,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
+        "collector": True,
         "daily": True,
     },
     "kexec-clone-u2604-sb": {
@@ -414,6 +419,8 @@ SPEC_KEYS = {
     "moved",
     # What must hold before the ordinary power-off and before the entry.
     "running",
+    # The image's sysstat stays on until `check` has refused it.
+    "collector",
 }
 
 #: Where the project's desktop test images are published
@@ -893,6 +900,51 @@ def quiet_command() -> str:
     )
 
 
+def purge(*packages: str) -> str:
+    """Purge each of ``packages`` that is installed, with its records. A
+    family without dpkg has none."""
+    return (
+        f"set -e; for p in {' '.join(packages)}; do "
+        'if dpkg-query -W "$p" >/dev/null 2>&1; then '
+        'DEBIAN_FRONTEND=noninteractive apt-get -q purge -y "$p"; fi; done'
+    )
+
+
+def collector_wrong(before: str, after: str) -> list[str]:
+    """What ``check``'s two reports get wrong about sysstat's collector: with
+    it on, ``log-accounting`` refuses by its record and names the way to be
+    rid of it; without it, nothing refuses by that name."""
+
+    def refused(output: str) -> list[kexec_decoy.Line]:
+        lines = kexec_decoy.report(output).get("log-accounting", [])
+        return [line for line in lines if line.mark == "refused"]
+
+    first = refused(before)
+    named = [line for line in first if "(/var/log/sysstat/sa" in line.text]
+    wrong = []
+    if not named:
+        wrong.append(f"check does not refuse sysstat's records: {first}")
+    for command in ("sudo apt purge sysstat", "sudo rm -rf /var/log/sysstat"):
+        if named and command not in named[0].text:
+            wrong.append(f"check does not name {command!r}: {named[0].text!r}")
+    if "pre-entry" not in kexec_decoy.report(after):
+        wrong.append(f"check did not judge the decoy after the purge: {after}")
+    if left := refused(after):
+        wrong.append(f"check still refuses with sysstat purged: {left}")
+    return wrong
+
+
+def collector(vm: VM) -> None:
+    """``check`` refuses the image's sysstat, and no longer once the operator
+    did what it says. The volume is open and no system is on it yet."""
+    before = kexec_decoy.program(vm, MNT, "check")
+    vm.must(purge("sysstat") + "; rm -rf /var/log/sysstat")
+    after = kexec_decoy.program(vm, MNT, "check")
+    log("check with sysstat on", before)
+    if wrong := collector_wrong(before, after):
+        raise CellFailed("; ".join(wrong))
+
+
 def still_active_command() -> str:
     """Print each unit of [`PERIODIC`] that is not masked or still runs, and
     fail if there is one."""
@@ -1335,10 +1387,6 @@ IDLE_EXIT = re.compile(
 )
 
 
-#: Ubuntu's activity records, which sysstat's timer writes every ten minutes.
-SYSSTAT = re.compile(r"^/var/log/sysstat/sa[0-9]{2}$")
-
-
 def snapshot(text: str) -> dict[str, str]:
     """A snapshot's entries: each path and its two times."""
     out: dict[str, str] = {}
@@ -1362,7 +1410,6 @@ def setup_verdict(paths: set[str]) -> list[str]:
     idle = {path for path in paths if IDLE_EXIT.match(path)}
     if idle:
         idle.add("/var/tmp")
-    idle |= {path for path in paths if SYSSTAT.match(path)}
     left = sorted(path for path in paths if path not in ALLOWED and path not in idle)
     if left:
         return [f"init --clone changed on the decoy: {', '.join(left[:20])}"]
@@ -2469,11 +2516,10 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     # no core dumps on disk (docs/decoy-requirements.md), set before the
     # volume is made. Ubuntu's cloud images run rsyslog (socket-activated):
     # stopped and masked, socket first; and apport, whose disable sets
-    # kernel.core_pattern back to core. Debian's have neither. plocate, where
-    # installed, is purged (locate-database).
+    # kernel.core_pattern back to core. Debian's have neither. plocate and
+    # sysstat, where installed, are purged (locate-database, log-accounting).
+    vm.must(purge("plocate", *([] if spec.get("collector") else ["sysstat"])))
     vm.must(
-        "if dpkg-query -W plocate >/dev/null 2>&1; then "
-        "DEBIAN_FRONTEND=noninteractive apt-get -q purge -y plocate; fi; "
         "systemctl disable --now apport.service >/dev/null 2>&1; "
         "if grep -q apport /proc/sys/kernel/core_pattern; then exit 1; fi; "
         "set -e; mkdir -p /etc/systemd/coredump.conf.d; "
@@ -2526,6 +2572,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     )
     vm.put(archive.read_bytes(), f"{MNT}/release.tar.gz")
     vm.must(unpack_command(archive.name))
+    if spec.get("collector"):
+        collector(vm)
     if spec.get("ubuntu"):
         # A running snapd holds its state: the clone refuses and names the
         # way to stop it, then copies once it is stopped.
