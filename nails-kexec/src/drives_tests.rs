@@ -44,6 +44,25 @@ fn every_logging_drive_needs_its_own_line_and_one_refusal_names_them_all() {
     assert!(check(&all, &["S3".to_string(), "S1".to_string()]).is_ok());
 }
 
+/// A serial number may hold blanks inside. The line the refusal prints must
+/// lift it, or that computer could never be entered.
+#[test]
+fn the_line_for_a_serial_with_blanks_inside_is_accepted() {
+    let dir = class(&[("nvme0", "pcie")]);
+    let found = drives(dir.path(), |_| Ok(page(" AB  12 3", "Some  Drive", 0x10))).expect("read");
+    let [line]: [String; 1] = lines(&found, &[]).try_into().expect("one line");
+    assert_eq!(line, "accept-drive-log AB 12 3");
+    let refused = check(&found, &[]).expect_err("not accepted");
+    assert!(refused.text.contains(&format!("`{line}`")), "{}", refused.text);
+    for written in [line, "  accept-drive-log  AB  12 3 ".to_string()] {
+        let settings = crate::settings::read(&format!("{written}\nnetwork tor\n")).expect("read");
+        assert_eq!(settings.serials, ["AB 12 3"], "{written}");
+        assert_eq!(check(&found, &settings.serials), Ok(()), "{written}");
+    }
+    let other = crate::settings::read("accept-drive-log AB 12\n").expect("read");
+    assert_eq!(check(&found, &other.serials).expect_err("another drive").id, "drive-log");
+}
+
 /// A `/sys/class/nvme` with these controllers and their transports.
 fn class(controllers: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a directory");

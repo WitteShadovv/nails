@@ -6,8 +6,8 @@
 //! line refuses, so an older version never ignores a setting it does not
 //! read:
 //!
-//! - `accept-drive-log <serial>`: the drive with that serial number may keep
-//!   its persistent event log ([`crate::drives`]);
+//! - `accept-drive-log <serial>`: the drive with that serial number, which may
+//!   hold blanks, may keep its persistent event log ([`crate::drives`]);
 //! - `accept-controller-log <uuid>`: the computer with that system UUID may
 //!   have a management controller that logs its power
 //!   ([`crate::firmware::management`]);
@@ -80,7 +80,9 @@ pub fn read(text: &str) -> Result<Settings, Refusal> {
         text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
         match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
-            ["accept-drive-log", serial] => settings.serials.push((*serial).to_string()),
+            ["accept-drive-log", serial @ ..] if !serial.is_empty() => {
+                settings.serials.push(serial.join(" "));
+            }
             ["accept-controller-log", uuid] => {
                 settings.controllers.push(uuid.to_ascii_lowercase());
             }

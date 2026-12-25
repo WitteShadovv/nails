@@ -12,7 +12,6 @@ fn the_settings_accept_by_serial_and_refuse_any_other_line() {
     assert_eq!(read("").expect("read"), Settings::default());
     for bad in [
         "accept-drive-log",
-        "accept-drive-log S1 S2",
         "accept-drive-logs S1",
         "accept-controller-log",
         "accept-controller-log a b",
