@@ -55,6 +55,7 @@ fn var_lib() -> Vec<(String, Kind)> {
         ("cloud", Dir),
         ("dpkg", Dir),
         ("private", Dir),
+        ("selinux", Dir),
         ("shells.state", Other),
         ("sss", Dir),
         ("systemd", Dir),
@@ -66,7 +67,16 @@ fn the_plan_copies_the_allowlist_and_only_the_skeleton_of_the_rest() {
     let plan = plan(&debian_root(), &var(), &var_lib(), &[]);
     assert_eq!(
         plan.trees,
-        ["boot", "etc", "usr", "var/lib/apt", "var/lib/cloud", "var/lib/dpkg", "var/lib/systemd"]
+        [
+            "boot",
+            "etc",
+            "usr",
+            "var/lib/apt",
+            "var/lib/cloud",
+            "var/lib/dpkg",
+            "var/lib/selinux",
+            "var/lib/systemd",
+        ]
     );
     let alone = [
         "bin",

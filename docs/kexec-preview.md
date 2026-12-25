@@ -449,6 +449,7 @@ The state directories are those of:
 - flatpak and snapd
 - polkit
 - colord
+- SELinux, the modules an update of the policy is built from
 - cloud-init, so it does not run again as on a new machine, with new SSH host keys
 - systemd, without its random seed, coredumps and pstore
 

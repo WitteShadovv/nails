@@ -84,10 +84,11 @@ use std::process::{Command, Stdio};
 /// databases (dpkg's and apt's, pacman's), the network (NetworkManager's,
 /// iwd's Wi-Fi networks, dhcpcd's DUID), Bluetooth pairings, accounts,
 /// display managers (`gdm3` is Debian's name, `gdm` Arch's), flatpak,
-/// snapd, cloud-init's (whose instance state keeps it from running again as
+/// snapd, the modules an update of the SELinux policy is built from,
+/// cloud-init's (whose instance state keeps it from running again as
 /// on a new machine, with new SSH host keys) and systemd's (whose random
 /// seed, coredumps and pstore files are left out, [`EXCLUDED`]).
-pub const VAR_LIB: [&str; 19] = [
+pub const VAR_LIB: [&str; 20] = [
     "dpkg",
     "apt",
     "pacman",
@@ -107,6 +108,7 @@ pub const VAR_LIB: [&str; 19] = [
     "systemd",
     "polkit-1",
     "colord",
+    "selinux",
 ];
 
 /// What `--with` may add.
