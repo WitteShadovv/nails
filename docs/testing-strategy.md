@@ -228,7 +228,7 @@ its mutant, and that mutant must still be equivalent.
 ## Model checking
 
 [Kani](https://model-checking.github.io/kani/) proves a few pure invariants of
-nails-fence for every input within the bounds a proof states,
+nails-fence and nails-tripwire for every input within the bounds a proof states,
 where a test checks the inputs it names. The proofs sit next to the code they
 check, in `proofs.rs` or `*_proofs.rs` files that only `cargo kani` compiles
 (`#[cfg(kani)]`), so the build, the tests and the coverage figure leave them
@@ -257,6 +257,38 @@ cover marks then goes unchecked.
   data and one on a whole disk. That `stack::place` feeds it the bottom layer's
   offset, in 512-byte sectors, with the right partition is held by tests, not
   proved.
+- **The session's rules**, in `nails-fence/src/program_proofs.rs`. The proofs take the numbers
+  the kernel gives its drivers as open and ask the rules about any device. A block device
+  opens only when it is a loop device, zram, the session's root or a device opened with
+  `nails unfence`. That is proven with and without zram, for the root and up to three opened
+  devices. A character device is denied exactly when it is in the table. That is proven with
+  all twelve drivers of the table registered and two TPM devices.
+- **The device program**, in the same file. The proofs compile the rules and run the program
+  for any device and any access. They do that for three sessions: the root alone, the root
+  with zram and one opened device, and three drivers of the table with two TPM devices. The
+  lists of other sessions are held by a property test over random rules and by a sweep over
+  the `/proc/devices` of each family's kernels (`nails-fence/src/program_tests.rs`). The
+  program runs in the same interpreter that the tests use. That Linux runs it the same way is
+  held by the VM tests. Three functions are replaced in these proofs: the text of an error, a
+  byte search of the standard library, and the conversion of a number. The last one has a
+  proof of its own. That a number it refuses gives no program is a test.
+- **The tripwire's rule**, in `nails-tripwire/src/judge_proofs.rs`. For any counters, a sample
+  with no write of the volume under way passes only when the disk wrote exactly as many
+  sectors as the volume's mapping. With writes under way the difference is at most what they
+  can explain. That proof goes up to 255 writes at once and requests of 64 MiB.
+
+Two tests go through every case of a small set in the same spirit.
+
+- `nails-init/src/faults_tests.rs` runs the whole start-up of one configuration on a simulated
+  kernel, with one fault at a time. Each call to the kernel fails with each of seven errors.
+  Each file the run finds is missing, empty and garbage. Each file and directory it makes
+  finds its place taken. A run that still reaches the switch must leave the same device rules
+  and the same files as a run without a fault, and the test names every such fault. A fault
+  that needs another configuration, such as a volume on a whole disk, is not in it.
+- `the_check_accepts_no_line_one_edit_away` in `nails-fence/src/cmdline_tests.rs` changes the
+  right kernel command line in one place. It puts in, takes out and replaces each printable
+  character and the tab, and it leaves out, doubles and moves each word. The check accepts
+  only the lines whose words are still the right ones.
 
 Kani is not in the development shell, and its setup needs rustup, which
 installs the nightly toolchain the Kani release was built against. On NixOS
