@@ -663,77 +663,84 @@ fn gone(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))
 }
 
-/// Whether the `stat` in `dir` shows an ended task (zombie or dead); `None`
-/// where that `stat` is gone.
-fn ended(dir: &Path) -> io::Result<Option<bool>> {
-    match std::fs::read_to_string(dir.join("stat")) {
-        Err(e) if gone(&e) => Ok(None),
-        Err(e) => Err(e),
-        Ok(stat) => Ok(Some(
-            stat.rsplit_once(')')
-                .and_then(|(_, rest)| rest.trim_start().chars().next())
-                .is_some_and(|state| matches!(state, 'Z' | 'X' | 'x')),
-        )),
-    }
-}
+/// The flag of a task that the kernel is ending. It is set before the task's
+/// files and mounts are let go, so alone it does not say that they are.
+const PF_EXITING: u64 = 0x4;
 
-/// What an `EINVAL` from the mount table of the process in `dir`
-/// (`/proc/<pid>`) means.
+/// How far a task has ended.
 #[derive(Debug, PartialEq, Eq)]
-enum Ending {
-    /// The process ended: every task of it is a zombie, dead or gone.
-    Gone,
-    /// The leader ended but this task of it still runs and holds the
-    /// mounts: its own mount table is read instead.
-    Task(PathBuf),
-    /// The leader still runs: the `EINVAL` is no end, and stays a refusal.
-    Live,
+enum Life {
+    Runs,
+    /// The kernel is ending it. Its state is still the one of a task that
+    /// runs, also after its mounts are gone.
+    Leaves,
+    /// A zombie, or dead.
+    Ended,
 }
 
-/// Why the mount table of the process in `dir` failed with `EINVAL`: an
-/// exiting process has dropped its namespaces, and so has a leader that
-/// ended (`pthread_exit`) while other threads of it run on.
-fn ending(dir: &Path) -> io::Result<Ending> {
-    match ended(dir)? {
-        None => return Ok(Ending::Gone),
-        Some(false) => return Ok(Ending::Live),
-        Some(true) => {}
-    }
-    let tasks = match std::fs::read_dir(dir.join("task")) {
-        Err(e) if gone(&e) => return Ok(Ending::Gone),
-        tasks => tasks?,
+/// How far the task in `dir` has ended, by its `stat`; `None` where that
+/// `stat` is gone. Only the state and the flags are read: the kernel prints
+/// -1 for the group and the session of a task it is just taking away, which
+/// [`nails_sys::proc::parse_stat`] takes for no `stat`.
+fn life(dir: &Path) -> io::Result<Option<Life>> {
+    let stat = match std::fs::read(dir.join("stat")) {
+        Err(e) if gone(&e) => return Ok(None),
+        stat => stat?,
     };
-    for task in tasks {
-        let task = task?.path();
-        if ended(&task)? == Some(false) {
-            return Ok(Ending::Task(task));
-        }
-    }
-    Ok(Ending::Gone)
+    let stat = String::from_utf8_lossy(&stat);
+    let mut fields = stat.rsplit_once(')').map_or("", |(_, rest)| rest).split_ascii_whitespace();
+    let (state, flags) = (fields.next(), fields.nth(5).and_then(|flags| flags.parse::<u64>().ok()));
+    Ok(Some(match state {
+        Some("Z" | "X" | "x") => Life::Ended,
+        _ if flags.is_some_and(|flags| flags & PF_EXITING != 0) => Life::Leaves,
+        _ => Life::Runs,
+    }))
 }
 
-/// The mount table of the process in `dir` (`/proc/<pid>`), read with
-/// `read`; `None` when the process ended. On `EINVAL` from a leader that
-/// ended while a thread of it runs, that thread's table.
-fn table(
+/// The mount table of the one task in `dir`, read with `read`; `None` when it
+/// has none any more. The kernel answers `EINVAL` for a task that let its
+/// mounts go, which only an ending one does: from a task that runs it stays a
+/// refusal.
+fn task_table(
     dir: &Path,
     read: impl Fn(&Path) -> io::Result<Vec<MountEntry>>,
 ) -> Result<Option<Vec<MountEntry>>, Refusal> {
     let at = dir.join("mountinfo");
     match read(&at) {
         Err(e) if gone(&e) => Ok(None),
-        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
-            match ending(dir).map_err(unreadable(dir.join("task").display()))? {
-                Ending::Gone => Ok(None),
-                Ending::Live => Err(unreadable(at.display())(e)),
-                Ending::Task(task) => {
-                    let at = task.join("mountinfo");
-                    read(&at).map(Some).map_err(unreadable(at.display()))
-                }
-            }
+        Err(e)
+            if e.raw_os_error() == Some(libc::EINVAL)
+                && life(dir).map_err(unreadable(dir.join("stat").display()))?
+                    != Some(Life::Runs) =>
+        {
+            Ok(None)
         }
         entries => entries.map(Some).map_err(unreadable(at.display())),
     }
+}
+
+/// The mount table of the process in `dir` (`/proc/<pid>`), read with
+/// `read`; `None` when the process ended. A leader can end (`pthread_exit`)
+/// while another thread of it runs on and holds the mounts: then it is that
+/// thread's table.
+fn table(
+    dir: &Path,
+    read: impl Fn(&Path) -> io::Result<Vec<MountEntry>>,
+) -> Result<Option<Vec<MountEntry>>, Refusal> {
+    if let Some(entries) = task_table(dir, &read)? {
+        return Ok(Some(entries));
+    }
+    let tasks = match std::fs::read_dir(dir.join("task")) {
+        Err(e) if gone(&e) => return Ok(None),
+        tasks => tasks.map_err(unreadable(dir.join("task").display()))?,
+    };
+    for task in tasks {
+        let task = task.map_err(unreadable(dir.join("task").display()))?.path();
+        if let Some(entries) = task_table(&task, &read)? {
+            return Ok(Some(entries));
+        }
+    }
+    Ok(None)
 }
 
 /// The open files of every task of the process in `dir` (`/proc/<pid>`),
@@ -754,7 +761,14 @@ fn task_fds(dir: &Path) -> Result<Option<Vec<Fd>>, Refusal> {
             Err(e) if gone(&e) => continue,
             // An ended task released its files when it exited, and the
             // kernel shows its fd list to root alone, if at all.
-            Err(_) if ended(&task).map_err(unreadable(task.display()))? != Some(false) => continue,
+            Err(_)
+                if matches!(
+                    life(&task).map_err(unreadable(task.display()))?,
+                    None | Some(Life::Ended)
+                ) =>
+            {
+                continue;
+            }
             entries => entries.map_err(unreadable(task.join("fd").display()))?,
         };
         for entry in entries {
