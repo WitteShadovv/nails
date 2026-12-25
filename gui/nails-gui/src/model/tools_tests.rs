@@ -338,14 +338,18 @@ fn more_findings_than_fit_are_counted_with_the_command_that_lists_them() {
     model.toggled(true);
     model.edited_more(0, "/dev/sdb");
     model.action();
-    model.apply(answered(
-        Kind::Verify,
-        11,
-        many_findings("verify-image-examiner", 400),
-    ));
-    assert_eq!(
-        left_out(&model)[0].1,
-        line("verify --offline --root '/mnt/my decoy' --examiner --disk /dev/sdb")
+    let mut envelope = many_findings("verify-image-examiner", 400);
+    envelope["data"]["examiner"]["not_checked"] = vec!["an area"; 400].into();
+    model.apply(answered(Kind::Verify, 11, envelope));
+    let command = line("verify --offline --root '/mnt/my decoy' --examiner --disk /dev/sdb");
+    let left_out = left_out(&model);
+    assert!(
+        left_out.contains(&("400 more are not shown.".to_string(), command.clone())),
+        "what the examiner's view did not check: {left_out:?}"
+    );
+    assert!(
+        left_out.iter().all(|(_, fix)| *fix == command),
+        "{left_out:?}"
     );
 }
 

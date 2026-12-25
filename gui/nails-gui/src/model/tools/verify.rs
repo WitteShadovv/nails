@@ -500,8 +500,7 @@ fn examiner_groups(examiner: &ExaminerView, command: &str) -> Vec<crate::model::
                 )
             })
             .collect(),
-        // Its report for a person leaves these out.
-        &format!("{command} --json"),
+        command,
     ));
     groups
 }
