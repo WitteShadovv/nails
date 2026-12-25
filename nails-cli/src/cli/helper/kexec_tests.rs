@@ -415,6 +415,30 @@ fn a_run_keeps_its_head_its_tail_and_every_refusal() {
     assert!(lines.len() <= HEAD_LINES + TAIL_LINES + MIDDLE_REFUSALS + 1);
 }
 
+/// Lines as long as they come, of characters that JSON makes six bytes long,
+/// still leave an answer that fits a frame of the window.
+#[test]
+fn the_kept_lines_never_take_more_than_their_bytes() {
+    let mut kept = super::Kept::default();
+    let long = "\u{1}".repeat(MAX_LINE);
+    kept.push("the first".into());
+    for _ in 0..400 {
+        kept.push(long.clone());
+        kept.push(format!("{} (init-build)", "x".repeat(MAX_LINE)));
+    }
+    kept.push("the last (init-install)".into());
+    let lines = kept.into_lines();
+    let sent = serde_json::to_string(&lines).unwrap().len();
+    assert!(sent > HEAD_BYTES + TAIL_BYTES, "{sent}");
+    assert!(
+        sent < HEAD_BYTES + TAIL_BYTES + MIDDLE_BYTES + 100,
+        "{sent}"
+    );
+    assert_eq!(lines[0], "the first");
+    assert_eq!(lines.last().unwrap(), "the last (init-install)");
+    assert!(lines.iter().any(|line| line.ends_with("lines left out")));
+}
+
 /// A sink that counts lines.
 struct Count(usize);
 

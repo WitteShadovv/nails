@@ -433,6 +433,19 @@ const TAIL_LINES: usize = 5_000;
 /// they carry a refusal identifier.
 const MIDDLE_REFUSALS: usize = 1_000;
 
+/// The most bytes the head, the tail and the refusals between them may take
+/// in the answer, 6 MiB together: the window ends its session at a frame
+/// longer than 8 MiB.
+const HEAD_BYTES: usize = 2 << 20;
+const TAIL_BYTES: usize = 3 << 20;
+const MIDDLE_BYTES: usize = 1 << 20;
+
+/// The bytes `line` takes in the answer: as JSON, whose escapes make a
+/// control character six bytes long, and the comma after it.
+fn sent_bytes(line: &str) -> usize {
+    serde_json::to_string(line).map_or(6 * line.len() + 3, |json| json.len() + 1)
+}
+
 /// Whether `line` ends like a refusal of `nails-kexec`, `<text> (<id>)`.
 pub(crate) fn has_refusal_id(line: &str) -> bool {
     line.strip_suffix(')')
@@ -447,29 +460,45 @@ pub(crate) fn has_refusal_id(line: &str) -> bool {
 
 /// The lines a run keeps for its answer: the first [`HEAD_LINES`], the last
 /// [`TAIL_LINES`], and from between them every line that carries a refusal
-/// identifier, up to [`MIDDLE_REFUSALS`]; a marker says how many were left
-/// out. However much a build prints, the answer stays far below the
+/// identifier, up to [`MIDDLE_REFUSALS`], each part no longer than its share
+/// of bytes ([`HEAD_BYTES`]); a marker says how many were left
+/// out. However much a build prints, the answer stays below the
 /// window's frame limit, and its end, where a refusal stands, is kept.
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
     head: Vec<String>,
+    head_bytes: usize,
+    /// A line did not fit the head any more: every later one goes to the tail.
+    head_full: bool,
     tail: std::collections::VecDeque<String>,
+    tail_bytes: usize,
     middle: Vec<String>,
+    middle_bytes: usize,
     left_out: usize,
 }
 
 impl Kept {
     /// Keep `line`.
     pub(crate) fn push(&mut self, line: String) {
-        if self.head.len() < HEAD_LINES {
+        let bytes = sent_bytes(&line);
+        self.head_full |= self.head.len() >= HEAD_LINES || self.head_bytes + bytes > HEAD_BYTES;
+        if !self.head_full {
+            self.head_bytes += bytes;
             self.head.push(line);
             return;
         }
+        self.tail_bytes += bytes;
         self.tail.push_back(line);
-        if self.tail.len() > TAIL_LINES
+        while (self.tail.len() > TAIL_LINES || self.tail_bytes > TAIL_BYTES)
             && let Some(out) = self.tail.pop_front()
         {
-            if has_refusal_id(&out) && self.middle.len() < MIDDLE_REFUSALS {
+            let bytes = sent_bytes(&out);
+            self.tail_bytes -= bytes;
+            if has_refusal_id(&out)
+                && self.middle.len() < MIDDLE_REFUSALS
+                && self.middle_bytes + bytes <= MIDDLE_BYTES
+            {
+                self.middle_bytes += bytes;
                 self.middle.push(out);
             } else {
                 self.left_out += 1;
