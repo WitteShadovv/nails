@@ -9,10 +9,11 @@
 //! packages of Debian, Ubuntu and Fedora set, a sample holds the counters of
 //! every disk, a mapped one's too. One taken while the volume is open shows a
 //! disk more: its number, what was read and written, and when. Arch's package
-//! and NixOS's service save no disks unless told to. PCP's pmlogger, collectd
-//! and munin keep such records as well, some by the mapping's name. They are
-//! here because Debian's and Ubuntu's packages turn them on (Fedora's does
-//! for PCP).
+//! and NixOS's service save the totals alone unless told otherwise, which
+//! still date what the disks did. PCP's pmlogger, collectd and munin keep such
+//! records as well, some by the mapping's name or where it is mounted, in more
+//! than one kind of record: any of theirs counts. They are here because
+//! Debian's and Ubuntu's packages turn them on (Fedora's does for PCP).
 //!
 //! The fact is a record that changed since this system started, whoever
 //! wrote it. A unit would not tell: Ubuntu's timer also runs where
@@ -75,14 +76,14 @@ const COLLECTORS: [Collector; 5] = [
         name: "collectd",
         dir: "var/lib/collectd/rrd",
         depth: 2,
-        record: |path| path.contains("/disk-"),
+        record: |path| path.ends_with(".rrd"),
         remove: "sudo apt purge collectd collectd-core on Debian and Ubuntu",
     },
     Collector {
         name: "munin",
         dir: "var/lib/munin",
         depth: 1,
-        record: |path| path.contains("-diskstats"),
+        record: |path| path.ends_with(".rrd"),
         remove: "sudo apt purge munin munin-node on Debian and Ubuntu",
     },
 ];
@@ -127,9 +128,9 @@ fn refusal(collector: &Collector, file: &Path) -> Refusal {
     Refusal::new(
         "log-accounting",
         format!(
-            "{name} keeps dated records of this computer's activity on a disk ({}), and an open \
-             volume can show there as one disk more; remove it ({remove}), delete the records it \
-             kept (sudo rm -rf /{dir}), since they can show every earlier opening of the volume, \
+            "{name} keeps dated records of this computer's activity on a disk ({}), which can \
+             show when the volume was open; remove it ({remove}), delete the records it kept \
+             (sudo rm -rf /{dir}), since they can show every earlier opening of the volume too, \
              {LATER}. On an SSD deleted data can stay readable",
             file.escape_debug()
         ),

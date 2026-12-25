@@ -109,7 +109,7 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
   terminal that sudo or another program records (`terminal-recorded`). Each refusal names its fix,
   and the two hardware ones the line that accepts them. On battery, `activate` warns first.
 - They also refuse a program that saves the disks' counters with the time (`log-accounting`). A
-  sample taken while the volume is open shows one more disk. sysstat does this on every default
+  sample taken while the volume is open can show one more disk. sysstat does this on every default
   Ubuntu. Remove it and delete `/var/log/sysstat`, because its old records can show each earlier
   opening of the volume.
 - `check` warns while logs from before are on the decoy's disk (`old-records`). A logger you turn off

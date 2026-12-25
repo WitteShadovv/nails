@@ -33,7 +33,7 @@ afterwards.
 | A journal kept on disk | `decoy-persistence`, `log-journal` | It records `activate` with the volume's path, and the shutdown. |
 | A syslog daemon (rsyslog, syslog-ng) or an audit daemon | `decoy-persistence`, `log-syslog`, `log-audit` | It records the same in files of its own. |
 | Process accounting (`acct`, `psacct`), or atop's daemon with its lists on a disk | `log-accounting` | It writes a dated record of each program that ends. That includes those `activate` starts. |
-| A program that has saved the disks' counters since the start: sysstat's collector, PCP's pmlogger, collectd or munin | `log-accounting` | A sample taken while the volume is open shows one more disk, with its reads, its writes and the time. The old records can show every earlier opening. A default Ubuntu has sysstat on. |
+| A program that has saved the disks' counters since the start: sysstat's collector, PCP's pmlogger, collectd or munin | `log-accounting` | A sample taken while the volume is open can show one more disk, with its reads, its writes and the time. The old records can show every earlier opening. A default Ubuntu has sysstat on. |
 | sudo's I/O logging, or a recorder such as `script` or tlog | `terminal-recorded` | It stores what NAILS prints on the disk. |
 | tuned that writes its own log file | `decoy-persistence` | It logs its stop, which dates the entry. |
 | kdump armed, or a crash kernel loaded | `decoy-persistence`, `crash-kernel` | A crash would write memory to a disk, and the volume's key with it. |
