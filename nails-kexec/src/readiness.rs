@@ -11,9 +11,10 @@
 //! The checks are `activate`'s own functions, called in `activate`'s order
 //! ([`run`]); the four acts among them are left out or read instead:
 //!
-//! - the crash stores are read, not muted: the report judges them as the
-//!   mute would leave them ([`as_muted`]), and a mute that would fail shows
-//!   only in `activate`;
+//! - the crash stores are read, not muted: the report opens what the mute
+//!   would set and lets go of it, and judges the stores as the mute would
+//!   leave them ([`as_muted`]). Whether pstore takes the value shows only in
+//!   `activate`, which reads it back before its question;
 //! - a running abrt is named, not stopped;
 //! - a crypt layer whose key is in the kernel keyring is named, not
 //!   refreshed, and the checks that read the stack are then not made;
@@ -479,24 +480,32 @@ fn system_remedy(id: &str) -> Option<Text> {
 
 /// The crash stores' facts `store` as `activate`'s mute leaves them, with the
 /// kernel's taint flags `tainted`: pstore's dump size 0 and the firmware's
-/// store off, where they exist. The rest is judged as read.
+/// store off, where they exist and the kernel lets the store be switched off.
+/// The rest is judged as read.
 pub fn as_muted(store: crash_store::Facts, tainted: String) -> crashlog::Facts {
     let store = crash_store::Facts {
         kmsg_bytes: store.backend.as_ref().map(|_| "0".to_string()),
-        efi_disable: store.efi_disable.map(|_| "Y".to_string()),
+        efi_disable: store.efi_disable.map(|now| if store.efi_fixed { now } else { "Y".into() }),
         ..store
     };
     crashlog::Facts { store, tainted }
 }
 
+/// The crash stores below the sysfs and procfs `sys` and `proc`, judged as the
+/// mute would leave them, with `activate`'s refusal where it could not begin.
+pub(crate) fn judge_stores(sys: &Path, proc: &Path) -> Result<Option<&'static str>, Refusal> {
+    let now = crashlog::trial(sys, proc).map_err(|e| crashlog::not_muted(&e))?;
+    crashlog::judge(&as_muted(now.store, now.tainted))
+}
+
 /// The crash stores and reporters, read and not changed.
 fn crashes(report: &mut Report) {
-    let facts = crash_store::read(Path::new("/sys"), Path::new("/proc"))
-        .map_err(unreadable("the crash stores"))
-        .and_then(|store| Ok(as_muted(store, activate::read("/proc/sys/kernel/tainted")?)));
-    match facts.and_then(|facts| crashlog::judge(&facts)) {
+    match judge_stores(Path::new("/sys"), Path::new("/proc")) {
         Ok(Some(note)) => report.warn("crash-collector", note),
-        Ok(None) => report.ready("crash-collector", "no crash store keeps a record once muted"),
+        Ok(None) => report.ready(
+            "crash-collector",
+            "the crash stores can be reached, and none keeps a record once muted",
+        ),
         Err(refusal) => report.refused(&refusal),
     }
     let found = tools::find(None, "systemctl")

@@ -383,9 +383,7 @@ fn mute_crashes() -> Result<(), Refusal> {
 /// The crash stores below the sysfs and procfs `sys` and `proc` muted, and
 /// the facts read back judged.
 fn mute_stores(sys: &Path, proc: &Path) -> Result<(), Refusal> {
-    let facts = crashlog::mute(sys, proc).map_err(|e| {
-        Refusal::new("crash-collector", format!("the crash store did not take the mute: {e}"))
-    })?;
+    let facts = crashlog::mute(sys, proc).map_err(|e| crashlog::not_muted(&e))?;
     if let Some(note) = crashlog::judge(&facts)? {
         say(note);
     }

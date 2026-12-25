@@ -132,7 +132,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/selinux.rs": (3, VOLUME),
     "nails-kexec/src/volume.rs": (2, VOLUME),
     "nails-kexec/src/volume_files.rs": (3, VOLUME),
-    "nails-sys/src/crash_store.rs": (3, KERNEL),
+    "nails-sys/src/crash_store.rs": (4, KERNEL),
     "nails-sys/src/decoy.rs": (6, "the reader itself"),
     "nails-sys/src/in_root.rs": (4, "behind the kept copy, and /proc/self/fd"),
     "nails-sys/src/loop_device.rs": (1, KERNEL),

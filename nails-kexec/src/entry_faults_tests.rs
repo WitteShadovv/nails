@@ -543,11 +543,14 @@ fn a_crash_store_that_does_not_take_the_mute_refuses() {
     let switch = sys.path().join("module/efi_pstore/parameters/pstore_disable");
     std::fs::create_dir_all(switch.parent().expect("a parent")).expect("mkdir");
     if !rustix::process::geteuid().is_root() {
-        // The switch reads N and takes no write: EACCES.
+        // The switch reads N and takes no write from this process, though its
+        // mode has a write bit: EACCES. `check` refuses with the same words.
         std::fs::write(&switch, "N\n").expect("write");
-        std::fs::set_permissions(&switch, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+        std::fs::set_permissions(&switch, std::fs::Permissions::from_mode(0o464)).expect("chmod");
         let refusal = mute_stores(sys.path(), proc.path()).expect_err("EACCES");
         assert_eq!(refusal.id, "crash-collector");
+        let report = crate::readiness::judge_stores(sys.path(), proc.path()).expect_err("EACCES");
+        assert_eq!((report.id, &report.text), (refusal.id, &refusal.text));
         let eacces = io::Error::from_raw_os_error(libc::EACCES).to_string();
         assert!(refusal.text.contains(&eacces), "{refusal}");
         std::fs::remove_file(&switch).expect("remove");
