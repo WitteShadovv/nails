@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import json
 import os
+import re
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
-from nails_kexec import atimes
+from nails_kexec import atimes, limit
 from nails_kexec.bitmaps import MARK
 
 CONTROL = {atimes.PROBE, "/nix/store/x/bin/nsenter"}
@@ -64,7 +70,10 @@ class FakeMachine:
     def execute(self, command: str, timeout: int | None = None) -> tuple[int, str]:
         if atimes.READERS in command.replace("'\"'\"'", "'"):
             self.ran.append(command)
-            return self.read, self.trace
+            return self.read, "" if self.read else f"/run/r {len(self.trace)}\n"
+        if piece := re.search(r"dd if=/run/r bs=(\d+) skip=(\d+) ", command):
+            size, at = int(piece[1]), int(piece[2])
+            return 0, self.trace[at * size :][:size]
         return 0, self.said
 
     def wait_until_succeeds(self, command: str, timeout: int) -> None:
@@ -72,6 +81,71 @@ class FakeMachine:
 
     def log(self, text: str) -> None:
         self.logged.append(text)
+
+
+class Console:
+    """A decoy whose shell runs here, with its files in ``tmp``. An answer takes
+    the way of a real one: the kernel writes 2 kB at a time and QEMU drops what the
+    driver's socket does not take. This driver is as slow as one can be: it reads
+    once all is said."""
+
+    def __init__(self, tmp: str) -> None:
+        self.tmp = tmp
+        base = Path(tmp, "instances/kexec-atimes")
+        base.mkdir(parents=True)
+        self.trace, self.on = base / "trace", base / "tracing_on"
+        self.trace.write_text("# a header\nan event\n")
+        self.on.write_text("1\n")
+        self.swaps = {
+            atimes.TRACING: tmp,
+            "/run/kexec-atimes/": f"{tmp}/",
+            f"-k 5 {atimes.READ_LIMIT} ": "-k 5 1 ",
+            f"-lt {atimes.READ_WAIT} ": "-lt 5 ",
+        }
+        self.logged: list[str] = []
+
+    def execute(self, command: str, timeout: int | None = None) -> tuple[int, str]:
+        for old, new in self.swaps.items():
+            command = command.replace(old, new)
+        # The pipe closes only once nothing holds it, as the driver's.
+        done = subprocess.run(
+            ["sh", "-c", command], capture_output=True, check=False, timeout=30
+        )
+        answer = base64.b64encode(done.stdout)
+        parts = [answer[at : at + 2048] for at in range(0, len(answer), 2048)]
+        qemu, driver = socket.socketpair()
+        with qemu, driver:
+            qemu.setblocking(False)
+            for part in [*parts, b"\n"]:
+                with contextlib.suppress(BlockingIOError):
+                    qemu.send(part)
+            driver.settimeout(1)
+            said = b""
+            while not said.endswith(b"\n"):
+                said += driver.recv(4096)
+        return done.returncode, base64.b64decode(said).decode()
+
+    def log(self, text: str) -> None:
+        self.logged.append(text)
+
+
+class Dead(FakeMachine):
+    """A decoy that answers nothing until QEMU is killed."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.process = mock.Mock()
+        self.gone = threading.Event()
+        self.process.kill = self.gone.set
+        self.qmp_client = None
+
+    def succeed(self, *commands: str, timeout: int | None = None) -> str:
+        if not self.gone.wait(20):
+            raise AssertionError("nothing ended the wait")
+        raise BrokenPipeError("the guest is gone")
+
+    def execute(self, command: str, timeout: int | None = None) -> tuple[int, str]:
+        return 0, self.succeed(command)
 
 
 def scan(machine: FakeMachine) -> list[str]:
@@ -228,77 +302,85 @@ class AtimesTest(unittest.TestCase):
         self.assertEqual(lines[-1], "2 more lines that are not whole")
 
     def test_the_record_stops_for_its_read_and_runs_again_after(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp, "instances/kexec-atimes")
-            base.mkdir(parents=True)
-            trace, on = base / "trace", base / "tracing_on"
-            trace.write_text("# a header\nan event\n")
-            on.write_text("1\n")
-
-            def run(script: str) -> str:
-                script = script.replace(atimes.TRACING, tmp)
-                script = script.replace("/run/kexec-atimes/", f"{tmp}/")
-                script = script.replace(f"-k 5 {atimes.READ_LIMIT} ", "-k 5 1 ")
-                script = script.replace(f"-lt {atimes.READ_WAIT} ", "-lt 5 ")
-                return subprocess.run(
-                    ["sh", "-c", script], check=True, capture_output=True, text=True
-                ).stdout
-
-            self.assertEqual(run(atimes.READERS), "an event\n")
-            self.assertEqual(on.read_text(), "0\n")
-            run(atimes.FORGET)
-            self.assertEqual((trace.read_text(), on.read_text()), ("\n", "1\n"))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(atimes, "quiet", str),
+        ):
+            console = Console(tmp)
+            self.assertEqual(atimes.record(console), ("an event\n", True))
+            self.assertEqual(console.on.read_text(), "0\n")
+            console.execute(atimes.FORGET)
+            left = console.trace.read_text(), console.on.read_text()
+            self.assertEqual(left, ("\n", "1\n"))
+            self.assertEqual(console.logged, [])
             # Longer than what is kept, and one that never comes to its end.
-            trace.write_text("an event\n" * (atimes.READ_BYTES // 8))
-            self.assertEqual(len(run(atimes.READERS)), atimes.READ_BYTES)
-            trace.unlink()
-            os.mkfifo(trace)
-            self.assertEqual(run(atimes.READERS), f"{atimes.ENDED} 124\n")
+            console.trace.write_text("an event\n" * 10_000)
+            console.swaps[f"head -c {atimes.READ_BYTES} "] = "head -c 80000 "
+            with mock.patch.object(atimes, "READ_BYTES", 80_000):
+                trace, whole = atimes.record(console)
+            self.assertEqual((len(trace), whole), (80_000, False))
+            console.trace.unlink()
+            os.mkfifo(console.trace)
+            ended = f"{atimes.ENDED} 124\n", False
+            self.assertEqual(atimes.record(console), ended)
             self.assertEqual(sorted(os.listdir(tmp)), ["instances"])
 
-    def test_a_read_that_no_signal_ends_holds_nothing_up(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp, "instances/kexec-atimes")
-            base.mkdir(parents=True)
-            trace, on = base / "trace", base / "tracing_on"
-            trace.write_text("an event\n")
-            # Stands for the read: it ends long after the test gave up on it.
-            stands = f"echo $$ > {tmp}/pid; exec sleep 60"
+    def test_a_driver_that_reads_late_loses_nothing_of_a_long_record(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(atimes, "quiet", str),
+        ):
+            console = Console(tmp)
+            events = "".join(f"event {n}\n" for n in range(80_000))
+            console.trace.write_text(events)
+            self.assertEqual(atimes.record(console), (events, True))
+            self.assertEqual(console.logged, [])
 
-            def run(script: str) -> tuple[str, float]:
-                script = script.replace(atimes.TRACING, tmp)
-                script = script.replace("/run/kexec-atimes/", f"{tmp}/")
-                script = script.replace(
-                    f"timeout -k 5 {atimes.READ_LIMIT} sed", f"sh -c '{stands}' sed"
-                )
-                script = script.replace(f"-lt {atimes.READ_WAIT} ", "-lt 2 ")
+    def test_a_record_that_arrives_in_part_is_said(self) -> None:
+        machine = FakeMachine([])
+        answers = [(0, f"/run/r {atimes.PIECE + 9}\n"), (0, "ab"), (1, ""), (0, "")]
+        with mock.patch.object(machine, "execute", side_effect=answers):
+            self.assertEqual(atimes.record(machine), ("ab", False))
+        size = atimes.PIECE + 9
+        self.assertIn(f"{size - 2} of the trace's {size} bytes", machine.logged[-1])
+
+    def test_what_no_signal_ends_holds_nothing_up_and_is_named(self) -> None:
+        # Each stands for a call that never returns from the kernel.
+        read = f"timeout -k 5 {atimes.READ_LIMIT} sed", "sh -c 'sleep 60; :' sed"
+        stop = f"echo 0 > {atimes.TRACE}/tracing_on", "sleep 60"
+        for old, new in (read, stop):
+            with (
+                self.subTest(old=old),
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(atimes, "quiet", str),
+            ):
+                console = Console(tmp)
+                console.swaps = {old: new, **console.swaps}
+                console.swaps[f"-lt {atimes.READ_WAIT} "] = "-lt 2 "
                 began = time.monotonic()
-                # The pipe closes only once nothing holds it, as the driver's.
-                done = subprocess.run(
-                    ["sh", "-c", script], check=True, capture_output=True, text=True
-                )
-                return done.stdout, time.monotonic() - began
-
-            try:
-                for _ in range(2):
-                    said, took = run(atimes.READERS)
-                    self.assertEqual(said, f"{atimes.ENDED} nothing\n")
-                    self.assertLess(took, 30)
+                self.assertEqual(atimes.record(console), ("", False))
+                said = console.logged[-1]
+                for pid in re.findall(r"-(\d+) State:", said):
+                    os.kill(int(pid), signal.SIGKILL)
+                self.assertLess(time.monotonic() - began, 30)
+                self.assertRegex(said, rf"{atimes.ENDED} nothing: .*sleep-\d+ State: S")
                 # The record is left alone from then on.
-                on.write_text("0\n")
-                run(atimes.FORGET)
-                self.assertEqual(
-                    (trace.read_text(), on.read_text()), ("an event\n", "0\n")
-                )
-            finally:
-                os.kill(int(Path(tmp, "pid").read_text()), signal.SIGKILL)
-                # What started the read writes one last file once it ends. The
-                # folder must not go before that.
-                for _ in range(300):
-                    if ended := list(Path(tmp).glob("record.*.whole")):
-                        break
-                    time.sleep(0.1)
-            self.assertEqual(len(ended), 1)
+                on = console.on.read_text()
+                self.assertEqual(atimes.record(console), ("", False))
+                self.assertIn(f"{atimes.ENDED} nothing before", console.logged[-1])
+                console.execute(atimes.FORGET)
+                self.assertIn("an event", console.trace.read_text())
+                self.assertEqual(console.on.read_text(), on)
+
+    def test_a_guest_that_answers_nothing_is_ended_and_the_step_named(self) -> None:
+        with mock.patch.object(atimes, "HOST_WAIT", 0.1):
+            said = "the access-time trace read took over 0 s and was ended"
+            with self.assertRaisesRegex(limit.LimitPassed, said):
+                atimes.record(Dead())
+            with self.assertRaisesRegex(
+                limit.LimitPassed, "the access-time trace reset"
+            ):
+                atimes.stamped(Dead(), "control 1", lambda: None)
 
     def test_a_reader_is_named_by_its_unit_or_by_who_started_it(self) -> None:
         self.assertEqual(

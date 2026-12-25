@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import threading
 import unittest
 from typing import Any
@@ -55,7 +56,65 @@ class Qmp:
         return {"status": self.status}
 
 
+class Shell(Machine):
+    """A guest whose shell never ended the line the driver waits for. It takes
+    the next line only when it is ``idle``."""
+
+    def __init__(self, idle: bool) -> None:
+        super().__init__()
+        self.idle = idle
+        self.shell, self.guest = socket.socketpair()
+        self.guest.sendall(b"YW4gYW5zd2Vy")
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while line := self.guest.recv(4096):
+            if self.idle and line == b"echo\n":
+                self.guest.sendall(b"\n")
+
+    def _next_newline_closed_block_from_shell(self) -> str:
+        said = b""
+        while not said.endswith(b"\n") and (more := self.shell.recv(4096)):
+            said += more
+        return said.decode()
+
+    def succeed(self, _: str) -> str:
+        said = self._next_newline_closed_block_from_shell()
+        assert self.process is not None
+        self.process.gone.wait(20)
+        return said
+
+
 class LimitTest(unittest.TestCase):
+    def test_a_lost_answer_is_told_from_a_guest_that_stands_still(self) -> None:
+        idle = (
+            "its shell took one more line: the end of its last answer was lost, "
+            "or the command ended only now"
+        )
+        for machine, words in (
+            (Shell(idle=True), idle),
+            (Shell(idle=False), "its shell did not answer"),
+        ):
+            with self.subTest(words=words), machine.shell, machine.guest:
+                assert machine.process is not None
+                kill = machine.process.kill
+
+                def killed(machine: Shell = machine, kill: Any = kill) -> None:
+                    kill()
+                    machine.guest.shutdown(socket.SHUT_RDWR)
+
+                with (
+                    mock.patch.object(limit, "STATE", 0.5),
+                    mock.patch.object(machine.process, "kill", killed),
+                ):
+                    ends = limit.Limit("trace", machine, Qmp("running"), 0.2, "read")
+                    machine.succeed("true")
+                    with self.assertRaises(limit.LimitPassed) as passed:
+                        ends.end()
+                said = str(passed.exception)
+                self.assertTrue(said.startswith("the trace read took over"), said)
+                self.assertTrue(said.endswith(f"was running, {words}"), said)
+
     def test_a_wait_without_an_end_is_ended_and_named(self) -> None:
         machine = Machine()
         ends = limit.Limit("killed", machine, Qmp(), 0.2)

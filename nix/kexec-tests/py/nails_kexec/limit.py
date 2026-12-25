@@ -1,4 +1,4 @@
-"""A time limit for one boot, kept on the host.
+"""A time limit for one boot or one step of it, kept on the host.
 
 The test driver keeps the limit of a guest command inside the guest. The host
 waits for the answer without one, and so it does for the greeting of a new root
@@ -6,12 +6,18 @@ shell. A guest that is off answers nothing: the test would stand still until the
 driver's own limit, with no word of where. Here a timer on the host ends such a
 boot. It logs the guest's state and the step the test stands in, and it kills
 QEMU, which ends every such wait.
+
+A guest that works can leave the driver waiting too. QEMU drops what the guest's
+shell says while the driver's socket is full. Where that is the end of a line the
+driver waits for it for ever. So the shell is asked for one more line first,
+which tells such a lost answer from a guest that stands still.
 """
 
 from __future__ import annotations
 
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -23,20 +29,28 @@ BOOT = 900.0
 STATE = 10.0
 #: How many of the innermost calls the message names.
 CALLS = 6
+#: The driver's call that waits for the end of a line from the guest's shell.
+ANSWER = "_next_newline_closed_block_from_shell"
 
 
 class LimitPassed(Exception):
-    """A boot took longer than its limit and was ended."""
+    """A boot or a step took longer than its limit and was ended."""
 
 
 class Limit:
-    """The limit of the boot ``name`` of ``machine``, for the thread that makes
-    it. It runs from now on until :meth:`end`."""
+    """The limit of the boot ``name`` of ``machine``, or of another ``what`` of
+    that name, for the thread that makes it. It runs from now on until
+    :meth:`end`."""
 
     def __init__(
-        self, name: str, machine: Any, qmp: Any, seconds: float = BOOT
+        self,
+        name: str,
+        machine: Any,
+        qmp: Any,
+        seconds: float = BOOT,
+        what: str = "boot",
     ) -> None:
-        self.name = name
+        self.name = f"{name} {what}"
         self.machine = machine
         self.qmp = qmp
         self.seconds = seconds
@@ -47,16 +61,18 @@ class Limit:
         self._timer.start()
 
     def end(self) -> None:
-        """The boot is over: raise when it was the limit that ended it."""
+        """It is over: raise when it was the limit that ended it."""
         self._timer.cancel()
         self._timer.join()
         if self.passed is not None:
             raise LimitPassed(self.passed)
 
     def _pass(self) -> None:
+        step = self._step()
         self.passed = (
-            f"the {self.name} boot took over {self.seconds:.0f} s and was ended: "
-            f"the test stood in {self._step()}, the guest was {self._state()}"
+            f"the {self.name} took over {self.seconds:.0f} s and was ended: "
+            f"the test stood in {step}, the guest was {self._state()}"
+            f"{self._shell(step)}"
         )
         self.machine.log(f"kexec flow: {self.passed}")
         if self.machine.process is not None:
@@ -69,6 +85,28 @@ class Limit:
         return " > ".join(
             f"{call.name} ({Path(call.filename).name}:{call.lineno})" for call in calls
         )
+
+    def _shell(self, step: str) -> str:
+        """What the guest's shell does with one more line, when the test stood
+        in a wait for its answer. A shell that has said all it had to say
+        answers it, and that ends the wait."""
+        if ANSWER not in step:
+            return ""
+        # The innermost call moves with every piece of an answer.
+        waits = step.rpartition(" > ")[0]
+        try:
+            self.machine.shell.send(b"echo\n")
+        except Exception as e:  # noqa: BLE001 - whatever it is, the boot ends
+            return f", its shell was gone ({type(e).__name__}: {e})"
+        until = time.monotonic() + STATE
+        while time.monotonic() < until:
+            if self._step().rpartition(" > ")[0] != waits:
+                return (
+                    ", its shell took one more line: the end of its last answer"
+                    " was lost, or the command ended only now"
+                )
+            time.sleep(0.05)
+        return ", its shell did not answer"
 
     def _state(self) -> str:
         """QEMU's word for the guest, such as ``running`` or ``shutdown``. The
