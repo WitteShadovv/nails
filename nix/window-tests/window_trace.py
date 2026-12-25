@@ -966,6 +966,10 @@ class Trace:
         )
         # What the aging woke settles before the reference
         time.sleep(SETTLE_SECONDS)
+        # Only the first read after the aging dates a file. Which phase showed
+        # su's and sudo's libraries, which each one loads, hung on whether
+        # another program had read them by now. Now they have been read in all.
+        m.succeed(self.operator("sudo true; sleep 0"))
         cursor = m.succeed(
             self.quiet("journalctl -n 1 -o export | sed -n 's/^__CURSOR=//p'")
         ).strip()

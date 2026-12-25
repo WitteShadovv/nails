@@ -700,6 +700,15 @@ class TraceTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "after 20 windows"):
             self.warm(str(n) for n in range(30))
 
+    def test_every_phase_reads_its_own_programs_before_the_reference(self) -> None:
+        self.trace.login()
+        self.trace.phase("control", self.trace.control_action)
+        commands = self.machine.commands
+        aged = next(n for n, c in enumerate(commands) if " age " in c)
+        read = next(n for n, c in enumerate(commands) if "sudo true; sleep 0" in c)
+        cursor = next(n for n, c in enumerate(commands) if "journalctl -n 1" in c)
+        self.assertTrue(aged < read < cursor, (aged, read, cursor))
+
     def test_what_the_helper_says_on_a_bus_fails_the_verdict(self) -> None:
         said = BUS + (
             "method call time=1.3 sender=:1.6 -> destination=org.example serial=3 "
