@@ -102,7 +102,7 @@ let
       ];
   # A revision names a snap's content, which the store signs. These are the ones
   # the channels had on 2026-12-25, with the bases and the shared content first.
-  snaps = lib.concatMapStringsSep "\n    " (snap: "snap install ${snap}") [
+  snaps = lib.concatMapStringsSep "\n    " (snap: "from_store ${snap}") [
     "snapd --channel=latest/stable --revision=28332"
     "core24 --channel=latest/stable --revision=2322"
     "bare --channel=latest/stable --revision=5"
@@ -155,6 +155,14 @@ in
   # The console names each step, as a failure says only that one failed.
   ubuntu-26-04-gnome = ''
     set -eux
+    from_store() {
+      for wait in 10 30 0; do
+        if snap install "$@"; then return; fi
+        sleep "$wait"
+      done
+      echo "The Snap Store failed: no $1 in three tries. The window was not tested."
+      exit 1
+    }
     rm /etc/netplan/99_config.yaml
     netplan generate
     systemctl restart NetworkManager.service
