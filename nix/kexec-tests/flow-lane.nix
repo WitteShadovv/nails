@@ -46,6 +46,7 @@ let
           raid = if flow.raid or false then "${disks.raid}/raid.qcow2" else "";
           hidden_bus = flow.hidden_bus or "";
           standby = flow.standby or false;
+          multipath = flow.multipath or false;
           hidden_disk =
             if flow ? hidden_bus then
               "${

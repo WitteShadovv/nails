@@ -131,6 +131,28 @@ fn a_device_with_a_bad_number_spoils_the_list() {
     assert!(sys.devices().is_err());
 }
 
+/// The path disk of an NVMe drive that native multipath took over has no
+/// number and is hidden. Its multipath disk is an ordinary entry.
+#[test]
+fn only_a_device_the_kernel_hides_may_lack_its_number() {
+    let (dir, sys) = sysfs();
+    let all = sys.devices().unwrap();
+    let path = dir.path().join("class/block/nvme1c1n1");
+    std::fs::create_dir(&path).unwrap();
+    assert!(sys.devices().is_err(), "no `hidden` file");
+    for (hidden, passes) in [("0\n", false), ("\n", false), ("1\n", true)] {
+        std::fs::write(path.join("hidden"), hidden).unwrap();
+        assert_eq!(sys.devices().is_ok(), passes, "{hidden:?}");
+    }
+    assert_eq!(sys.devices().unwrap(), all);
+    // One with a number is listed, whatever `hidden` says, or spoils the
+    // list when the number is bad.
+    std::fs::write(path.join("dev"), "259:7\n").unwrap();
+    assert_eq!(sys.devices().unwrap().last().unwrap().0, dev(259, 7));
+    std::fs::write(path.join("dev"), "none\n").unwrap();
+    assert!(sys.devices().is_err());
+}
+
 #[test]
 fn the_tpm_devices_are_read_from_both_classes_or_fail() {
     let dir = tempfile::tempdir().unwrap();

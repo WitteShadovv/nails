@@ -87,5 +87,6 @@ fn a_missing_section_or_a_bad_line_is_refused() {
 
 #[test]
 fn the_running_kernel_s_devices_read_with_mem_at_one() {
-    assert_eq!(read().unwrap().char_named("mem"), vec![1]);
+    let text = std::fs::read_to_string("/proc/devices").unwrap();
+    assert_eq!(parse(&text).unwrap().char_named("mem"), vec![1]);
 }
