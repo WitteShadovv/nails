@@ -58,6 +58,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import mmap
 import os
 import re
@@ -74,7 +75,7 @@ import window_screen
 AGE_SECONDS = 2 * 86400
 #: How long each phase lasts from its reference on, so that the three compare.
 PHASE_SECONDS = 150
-#: How long the window stays open once its page shows.
+#: How long the window stays open once its page shows, at least.
 OPEN_SECONDS = 30
 #: The bytes of a guest file read at once: base64 of it stays well below what
 #: the console holds for a driver that reads late.
@@ -138,6 +139,11 @@ KONSOLE_READS = frozenset(
 #: over only if the service said the same before the phases.
 DISK_SERVICE = "udisks2.service"
 DISK_CHECK = "Error performing housekeeping for drive "
+#: What the kernel says, once a boot at most, when a timer's interrupt ran so
+#: late that the next timer was due already. The first reason it names for that
+#: in a virtual machine is a host that did not let it run (hrtimer_interrupt,
+#: kernel/time/hrtimer.c). It says how long, and nothing of any program.
+LATE_TIMER = re.compile(r"hrtimer: interrupt took [0-9]+ ns")
 #: The programs of the decoy a phase runs with access times on, beside su and
 #: sudo.
 OWN_PROGRAMS = ("setsid", "pgrep", "pkill")
@@ -153,9 +159,10 @@ MINUTE_SECONDS = 5
 #: that to a later one, in whichever phase it falls.
 WARM_ROUNDS = 6
 WARM_LIMIT = 20
-#: How many of them, at least, first stay open over a full minute. The clock in
-#: the desktop's bar draws itself anew then, and with a window open the desktop
-#: compiles something more for it, at the first such minute only.
+#: How many of them, at least, first stay open over a full minute, and as many
+#: again with the focus. The clock in the desktop's bar draws itself anew then,
+#: and with a window open GNOME compiles something more for it, at the first
+#: such minute only, and once more for a window that has the focus.
 MINUTE_ROUNDS = 2
 #: What the wait after each takes, for the effect and the cache's writer.
 WARM_SECONDS = 4
@@ -380,6 +387,13 @@ def is_disk_check(entry: dict[str, Any]) -> bool:
     check."""
     said = str(entry.get("MESSAGE"))
     return entry.get("_SYSTEMD_UNIT") == DISK_SERVICE and said.startswith(DISK_CHECK)
+
+
+def is_late_timer(entry: dict[str, Any]) -> bool:
+    """Whether the journal entry is the kernel's own word on a late timer, and
+    nothing beside it."""
+    said = LATE_TIMER.fullmatch(str(entry.get("MESSAGE")))
+    return entry.get("_TRANSPORT") == "kernel" and said is not None
 
 
 def journal_key(entry: dict[str, Any]) -> str:
@@ -940,8 +954,9 @@ class Trace:
 
     def warm_shaders(self) -> None:
         """Open and close the ordinary window until the desktop's shader cache
-        stays as it is, first over full minutes, then quickly. What NAILS'
-        window alone makes the desktop compile still shows in its phase."""
+        stays as it is, first over full minutes, without the focus and with it,
+        then quickly. What NAILS' window alone makes the desktop compile still
+        shows in its phase."""
         if not self.neutral:
             return
         cache = self.quiet(
@@ -949,12 +964,17 @@ class Trace:
             " -printf '%p %s %T@\\n' 2>/dev/null | sort"
         )
         before = self.machine.succeed(cache)
-        for over_a_minute, least in ((True, MINUTE_ROUNDS), (False, WARM_ROUNDS)):
-            kind = "windows over a full minute" if over_a_minute else "windows"
+        for kind, least in (
+            ("windows over a full minute", MINUTE_ROUNDS),
+            ("windows with the focus over a full minute", MINUTE_ROUNDS),
+            ("windows", WARM_ROUNDS),
+        ):
             changed_by = []
             for rounds in range(1, WARM_LIMIT + 1):
                 pid = self._open_neutral()
-                if over_a_minute:
+                if pid is not None and "focus" in kind:
+                    self._focus(int(pid))
+                if "minute" in kind:
                     time.sleep(60 - self.now_ns() / 10**9 % 60 + WARM_SECONDS)
                 self._close_neutral(pid)
                 time.sleep(WARM_SECONDS)
@@ -1133,7 +1153,8 @@ class Trace:
         and the commands the window's start has its helper run
         (:attr:`start_commands`), as the operator types them. The ordinary
         window then gets the focus and the same keys the window
-        phase types, so what the focus and the keys cost lands here too."""
+        phase types, and stays open as long, so what the focus, the keys and a
+        full minute cost lands here too."""
         m = self.machine
         ran = {}
         for command in ("--version", *self.start_commands):
@@ -1147,7 +1168,7 @@ class Trace:
         # The ordinary command, as long as the window stays open.
         megabytes, milliseconds = LOAD
         m.succeed(
-            self.operator(f"sudo {self.load} {megabytes} {milliseconds} {OPEN_SECONDS}")
+            self.operator(f"sudo {self.load} {megabytes} {milliseconds} {self._stay()}")
         )
         return {command: {"exit": rc, "out": out} for command, (rc, out) in ran.items()}
 
@@ -1203,7 +1224,7 @@ class Trace:
             self._keyboard(UNFOCUSED_CANARY)
         # Looked up again each few seconds while the window is
         # open: a connection it makes later is attributed too.
-        for _ in range(OPEN_SECONDS // BUS_POLL_SECONDS):
+        for _ in range(math.ceil(self._stay() / BUS_POLL_SECONDS)):
             self._bus_names(bus_names, window_pid, helper_pid)
             time.sleep(BUS_POLL_SECONDS)
         self._bus_names(bus_names, window_pid, helper_pid)
@@ -1220,6 +1241,14 @@ class Trace:
             },
             "window_mountinfo": mounts,
         }
+
+    def _stay(self) -> int:
+        """How many seconds a window stays open from now on: long enough, and
+        over a full minute with what the desktop does then. Where that minute
+        falls differs from phase to phase, so without this it met NAILS' window
+        in one phase and no window at all in the others."""
+        turn = 60 - self.now_ns() / 10**9 % 60
+        return math.ceil(max(OPEN_SECONDS, turn + MINUTE_SECONDS))
 
     def _wait_for_page(self) -> None:
         """Wait until the decoy's page is read off the screen
@@ -1462,7 +1491,7 @@ class Trace:
         closed. The window's phase has a sudo too."""
         self.machine.succeed(self.operator("sudo true"))
         self._open_konsole()
-        time.sleep(OPEN_SECONDS)
+        time.sleep(self._stay())
         self._close_konsole()
         return {}
 
@@ -1669,6 +1698,8 @@ class Trace:
             if is_disk_check(e) and journal_key(e) in self.report["disk_checks_before"]
         }
         print(f"FINDING: the disk service's checks passed over: {sorted(repeated)}")
+        late = [e["MESSAGE"] for e in window["journal"] if is_late_timer(e)]
+        print(f"FINDING: the kernel's late timers passed over: {late}")
         only_journal = [
             {
                 "key": journal_key(e),
@@ -1679,6 +1710,7 @@ class Trace:
             }
             for e in window["journal"]
             if journal_key(e) not in background_journal | repeated
+            and not is_late_timer(e)
         ]
         # systemd's line on what the window's login scope used says no more
         # than the line on the controls' ordinary command, in its words (the

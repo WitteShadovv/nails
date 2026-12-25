@@ -716,6 +716,7 @@ class TraceTest(unittest.TestCase):
         with (
             mock.patch.object(self.trace, "_open_neutral", return_value="7") as opened,
             mock.patch.object(self.trace, "_close_neutral") as closed,
+            mock.patch.object(self.trace, "_focus") as focused,
             mock.patch.object(self.trace, "now_ns", return_value=1798185073 * 10**9),
             mock.patch.object(self.machine, "succeed", lambda _command: next(listed)),
             mock.patch.object(self.module.time, "sleep") as slept,
@@ -724,6 +725,7 @@ class TraceTest(unittest.TestCase):
             for name, of in (("open", opened), ("close", closed), ("sleep", slept)):
                 steps.attach_mock(of, name)
             self.trace.warm_shaders()
+        self.focused = focused.mock_calls
         held = [
             after.args[0]
             for step, after in itertools.pairwise(steps.mock_calls)
@@ -733,11 +735,16 @@ class TraceTest(unittest.TestCase):
 
     def test_ordinary_windows_open_until_the_shader_cache_stays(self) -> None:
         # 47 s to the full minute, and 4 s for what the bar's clock draws.
-        self.assertEqual(self.warm(["a"] * 40), (2 + 6, [51, 51]))
+        self.assertEqual(self.warm(["a"] * 40), (2 + 2 + 6, [51] * 4))
+        self.assertEqual(self.focused, [mock.call(7)] * 2)
         # The closing effect came with the sixth quick window only.
-        self.assertEqual(self.warm(["a"] * 8 + ["a b"] * 15), (2 + 7, [51, 51]))
+        self.assertEqual(self.warm(["a"] * 10 + ["a b"] * 15), (2 + 2 + 7, [51] * 4))
         # The second full minute still changed it.
-        self.assertEqual(self.warm(["a"] * 2 + ["a b"] * 20), (3 + 6, [51] * 3))
+        self.assertEqual(self.warm(["a"] * 2 + ["a b"] * 20), (3 + 2 + 6, [51] * 5))
+        self.assertEqual(self.focused, [mock.call(7)] * 2)
+        # And here the second one with the focus.
+        self.assertEqual(self.warm(["a"] * 4 + ["a b"] * 20), (2 + 3 + 6, [51] * 5))
+        self.assertEqual(self.focused, [mock.call(7)] * 3)
 
     def test_a_second_konsole_opens_and_closes_beside_the_first(self) -> None:
         with self.assertRaisesRegex(AssertionError, "no second Konsole"):
@@ -750,7 +757,11 @@ class TraceTest(unittest.TestCase):
         self.assertIn("kill 7001", self.machine.commands)
 
     def test_a_shader_cache_that_never_settles_fails(self) -> None:
-        for first, said in ((0, "20 windows over a full minute"), (3, "20 windows$")):
+        for first, said in (
+            (0, "20 windows over a full minute"),
+            (3, "20 windows with the focus over a full minute"),
+            (5, "20 windows$"),
+        ):
             with (
                 self.subTest(said=said),
                 self.assertRaisesRegex(AssertionError, f"after {said}"),
@@ -785,6 +796,46 @@ class TraceTest(unittest.TestCase):
             ):
                 self.trace.phase("control", lambda _: {})
                 self.assertEqual(slept.mock_calls[0].args[0], waited)
+
+    def test_every_window_stays_open_over_a_full_minute(self) -> None:
+        def at(second: int) -> Any:
+            now = (28_333_333 * 60 + second) * 10**9
+            return mock.patch.object(self.trace, "now_ns", return_value=now)
+
+        for second, stays in ((0, 65), (10, 55), (35, 30), (50, 30), (59, 30)):
+            with self.subTest(second=second), at(second):
+                self.assertEqual(self.trace._stay(), stays)
+        self.trace.login()
+        with at(10), mock.patch.object(self.module.time, "sleep") as slept:
+            self.trace.control_action("7")
+            self.assertRegex(self.machine.commands[-1], r" 200 1500 55\b")
+            slept.reset_mock()
+            self.trace.window_action(None)
+            polls = [c for c in slept.mock_calls if c == mock.call(3)]
+            self.assertGreaterEqual(3 * len(polls), 55)
+
+    def test_only_the_kernels_word_on_a_late_timer_is_passed_over(self) -> None:
+        late = "hrtimer: interrupt took 3225271 ns"
+        for message, transport, clean in (
+            (late, "kernel", True),
+            (late, "syslog", False),
+            (late, None, False),
+            (late + " in nails", "kernel", False),
+            ("nails: " + late, "kernel", False),
+            ("perf: interrupt took too long", "kernel", False),
+        ):
+            with self.subTest(message=message, transport=transport):
+                self.setUp()
+                said = {"SYSLOG_IDENTIFIER": "kernel", "MESSAGE": message}
+                if transport:
+                    said["_TRANSPORT"] = transport
+                self.machine.says = {"window": json.dumps(said) + "\n"}
+                self.run_all()
+                if clean:
+                    self.trace.verdict()
+                    continue
+                with self.assertRaisesRegex(AssertionError, "journal entries"):
+                    self.trace.verdict()
 
     def test_only_a_disk_check_said_before_the_phases_is_passed_over(self) -> None:
         def line(message: str, unit: str = "udisks2.service") -> str:
