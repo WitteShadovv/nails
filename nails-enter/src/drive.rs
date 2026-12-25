@@ -20,9 +20,10 @@ pub const SETTINGS: &str = "etc/nails/kexec.conf";
 /// What an NVMe controller says of itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drive {
-    /// Its model number, trimmed.
+    /// Its model number, its words with one blank between them.
     pub model: String,
-    /// Its serial number, trimmed.
+    /// Its serial number, its words with one blank between them, as the
+    /// settings are read.
     pub serial: String,
     /// Whether it keeps the persistent event log.
     pub event_log: bool,
@@ -36,7 +37,7 @@ pub fn parse_identify(page: &[u8]) -> Option<Drive> {
         let text = std::str::from_utf8(bytes)
             .ok()
             .filter(|t| t.bytes().all(|b| (0x20..0x7f).contains(&b)))?;
-        Some(text.trim().to_string())
+        Some(text.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
     };
     let serial = text(page.get(4..24)?).filter(|serial| !serial.is_empty())?;
     let model = text(page.get(24..64)?)?;
