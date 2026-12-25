@@ -204,7 +204,7 @@ FAULTS: tuple[Fault, ...] = (
         setup=f"stat -c '%Hr:%Lr' {DISK} > /sys/power/resume",
         check="swap",
         says="hibernation resume device is configured",
-        remedy="/sys/power/resume",
+        remedy="sudo tee /etc/initramfs-tools/conf.d/resume",
         undo="echo 0:0 > /sys/power/resume",
         row="swap-hibernation",
     ),
