@@ -36,6 +36,21 @@ pub fn with_there(from: &Path, plan: &Plan, with: &[String]) -> Result<(), Refus
     Err(Refusal::new("init-option", text))
 }
 
+/// Refuse a system whose `passwd` holds no normal account the copy gives a
+/// password: a session where root alone logs in is powered off after ten
+/// minutes (`nails-tripwire`'s arrival). With sssd's state copied (`with`) an
+/// account of its domain may log in, which `passwd` does not hold.
+pub fn someone(passwd: &str, with: &[String]) -> Result<(), Refusal> {
+    let normal = super::accounts(passwd).iter().any(|(_, uid, ..)| *uid != 0);
+    if normal || with.iter().any(|dir| dir == "/var/lib/sss") {
+        return Ok(());
+    }
+    let text = "this system has no normal account, and a session where only root logs in is \
+                powered off after ten minutes: make one first (sudo useradd -m <name>), then run \
+                this again; nothing was copied";
+    Err(Refusal::new("clone-source", text))
+}
+
 /// The bytes the entries of `list` (paths below `from`, each ended by a NUL)
 /// take on the disk, a file with several names counted once. One that is
 /// gone since the walk counts nothing.

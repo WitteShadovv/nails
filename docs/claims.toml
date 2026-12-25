@@ -684,7 +684,7 @@ id = "kx-clone-refuses-without-change"
 doc = "docs/kexec-preview.md"
 anchor = "`init --clone` refuses without changing anything in any of these cases: - The system is image-based"
 kind = "rust-test"
-proof = ["nails-kexec/src/clone_tests.rs::an_image_based_system_is_refused", "nails-kexec/src/clone_tests.rs::the_systems_own_lock_files_and_markers_are_asked", "nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone", "nails-kexec/src/clone_tests.rs::the_source_must_be_able_to_start_its_copy"]
+proof = ["nails-kexec/src/clone_tests.rs::an_image_based_system_is_refused", "nails-kexec/src/clone_tests.rs::the_systems_own_lock_files_and_markers_are_asked", "nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone", "nails-kexec/src/clone_tests.rs::the_source_must_be_able_to_start_its_copy", "nails-kexec/src/clone_ahead_tests.rs::a_system_where_only_root_logs_in_is_refused_before_the_copy"]
 note = "Image-based marks, locks and markers, a non-empty volume and the source checks are tested (held dpkg/rpm locks also in a_held_package_lock_refuses_by_the_kernels_answer, snapd in a_running_snapd_refuses_and_says_how_to_stop_it); untested on the clone path: the dm-crypt check (init_nixos::crypt_only, only fed a fake or dev 0) and the refusal at an idle automount point (an_automount_point_is_told_without_mounting_it makes no automount)."
 
 [[claim]]
