@@ -502,8 +502,8 @@ sudo apt install linux-modules-extra-$(uname -r)
 ```
 
 Without it `activate` refuses (`module-missing`). If the refusal names another module,
-install the distribution's extra modules package for that kernel. Ubuntu 26.04's kernel
-needs no extra package.
+install the distribution's extra modules package for that kernel. The 7.0 kernels of Ubuntu
+24.04 and 26.04 need no extra package. `uname -r` shows which one runs.
 
 Restart after the steps above and
 [delete the old logs](kexec-refusals.md#how-a-refusal-reads). rsyslog's files stay when it
@@ -579,16 +579,16 @@ SELinux configuration it cannot read for certain (`selinux`).
 ## Arch
 
 First add `intel_iommu=on amd_iommu=force_isolation erst_disable` to the kernel command
-line. This turns the IOMMU on and the ACPI ERST crash store off. Your boot loader decides
-where that line is. A default archinstall uses systemd-boot and keeps it in
-`/etc/kernel/cmdline`:
+line. This turns the IOMMU on and the ACPI ERST crash store off. If the file
+`/etc/kernel/cmdline` exists, the line is there. A default archinstall has that file, also
+when you chose GRUB in its menu:
 
 ```bash
 sudo sed -i 's/$/ intel_iommu=on amd_iommu=force_isolation erst_disable/' /etc/kernel/cmdline
 sudo mkinitcpio -P
 ```
 
-With GRUB:
+With GRUB and without that file:
 
 ```bash
 sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&intel_iommu=on amd_iommu=force_isolation erst_disable /' /etc/default/grub

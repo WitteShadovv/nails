@@ -4,17 +4,19 @@
 //! How the operator puts words on this system's kernel command line.
 
 /// What to do to add `words`, for every way a supported system sets its
-/// kernel command line.
+/// kernel command line. The first way that fits is the one: an Arch whose
+/// GRUB starts a unified kernel image has `/etc/default/grub` too, and what
+/// that says does nothing there.
 pub fn add(words: &[&str]) -> String {
     let line = words.join(" ");
     format!(
         "add {line} to the kernel command line, then restart: in a Nix configuration, \
-         boot.kernelParams = [ \"{}\" ]; and rebuild; with /etc/default/grub, add it to \
-         GRUB_CMDLINE_LINUX there, then run update-grub or grub-mkconfig -o \
-         /boot/grub/grub.cfg; with grubby, grubby --update-kernel=ALL --args=\"{line}\"; with \
-         /etc/kernel/cmdline, add it there, then build the boot image again (mkinitcpio -P or \
-         kernel-install add-all); with systemd-boot otherwise, add it to the options line of \
-         the boot entry",
+         boot.kernelParams = [ \"{}\" ]; and rebuild; with grubby, grubby --update-kernel=ALL \
+         --args=\"{line}\"; with /etc/kernel/cmdline, which Arch can have with GRUB too, add it \
+         there, then build the boot image again (mkinitcpio -P or kernel-install add-all); \
+         without that file and with /etc/default/grub, add it to GRUB_CMDLINE_LINUX there, then \
+         run update-grub or grub-mkconfig -o /boot/grub/grub.cfg; with systemd-boot otherwise, \
+         add it to the options line of the boot entry",
         words.join("\" \"")
     )
 }
@@ -47,5 +49,9 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+        assert!(
+            text.find("/etc/kernel/cmdline") < text.find("/etc/default/grub"),
+            "{text}"
+        );
     }
 }
