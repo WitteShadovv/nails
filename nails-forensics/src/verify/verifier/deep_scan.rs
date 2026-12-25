@@ -107,7 +107,7 @@ impl<F: Filesystem> Verifier<F> {
                 }
             }
             match self.read_lossy(&probe) {
-                Ok(content) if content.to_lowercase().contains("nails") => {
+                Ok((content, _)) if content.to_lowercase().contains("nails") => {
                     findings.push(
                         Finding::new(
                             Severity::Warn,
@@ -120,7 +120,12 @@ impl<F: Filesystem> Verifier<F> {
                         )),
                     );
                 }
-                Ok(_) => {}
+                Ok((_, true)) => findings.push(beyond_limit(&format!(
+                    "Could not tell whether the rest of the shell history {} contains nails \
+                     commands",
+                    path.display()
+                ))),
+                Ok((_, false)) => {}
                 Err(_) => {
                     findings.push(
                         Finding::new(
@@ -166,8 +171,8 @@ impl<F: Filesystem> Verifier<F> {
                         continue;
                     }
                 }
-                let content = match self.read_lossy(&probe) {
-                    Ok(content) => content,
+                let (content, more) = match self.read_lossy(&probe) {
+                    Ok(read) => read,
                     Err(error) => {
                         findings.push(untold(
                             Severity::Warn,
@@ -199,6 +204,12 @@ impl<F: Filesystem> Verifier<F> {
                             path.display()
                         )),
                     );
+                } else if more {
+                    findings.push(beyond_limit(&format!(
+                        "Could not tell whether the rest of the desktop recency file {} \
+                         references the hidden volume root",
+                        path.display()
+                    )));
                 }
             }
         }
@@ -302,6 +313,19 @@ fn not_resolved(what: &str, path: &Path) -> Finding {
         format!(
             "{what} not checked (it does not resolve inside the root): {}",
             path.display()
+        ),
+    )
+}
+
+/// What the deep scan says of a file that is longer than it reads, where the
+/// part it read answers nothing: it cannot tell what `subject` asks.
+fn beyond_limit(subject: &str) -> Finding {
+    Finding::new(
+        Severity::Warn,
+        "file",
+        format!(
+            "{subject}: verify reads the first {} MiB of a file",
+            TEXT_LIMIT >> 20
         ),
     )
 }

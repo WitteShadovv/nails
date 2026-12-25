@@ -1252,6 +1252,48 @@ fn a_range_of_a_file_is_read_without_its_access_time_or_a_link() {
     assert!(error.to_string().contains("Failed to read file"), "{error}");
 }
 
+/// The start of a file is read through a link and without a new access time.
+/// What is no regular file is an error at once: a FIFO would block the read,
+/// and `/dev/zero` has no end. `/dev/null` holds nothing.
+#[test]
+fn only_the_start_of_a_regular_file_is_read() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"0123456789").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_accessed(old))
+        .unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+
+    let real = RealFilesystem;
+    assert_eq!(
+        real.read_file_start(&link, 9).unwrap(),
+        (b"012345678".to_vec(), true)
+    );
+    assert_eq!(
+        real.read_file_start(&path, 10).unwrap(),
+        (b"0123456789".to_vec(), false)
+    );
+    assert_eq!(fs::metadata(&path).unwrap().atime(), 1_000_000_000);
+
+    let fifo = dir.path().join("fifo");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    for other in [fifo.as_path(), Path::new("/dev/zero"), dir.path()] {
+        let error = real.read_file_start(other, 9).unwrap_err();
+        assert!(
+            error.to_string().contains("not a regular file"),
+            "{other:?}: {error}"
+        );
+    }
+    let null = real.read_file_start(Path::new("/dev/null"), 9).unwrap();
+    assert_eq!(null, (Vec::new(), false));
+}
+
 #[test]
 fn the_kernel_says_a_plain_directory_is_no_mount_point() {
     let dir = tempfile::tempdir().unwrap();

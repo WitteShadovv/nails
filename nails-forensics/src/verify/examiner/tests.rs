@@ -860,3 +860,29 @@ fn a_file_that_cannot_be_looked_at_is_not_checked() {
         report.not_checked
     );
 }
+
+/// A FIFO in the place of a file the audit reads would hold it for good. It
+/// is not opened, and the report names it.
+#[test]
+fn a_fifo_does_not_hold_the_audit() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    let root = clean_root();
+    let files = ["/etc/crypttab", "/home/alice/.zsh_history"];
+    for rel in files {
+        let fifo = root.path().join(&rel[1..]);
+        mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    }
+    let report = examine(root.path(), &ExaminerOptions::default());
+    for rel in files {
+        let named = |line: &&String| {
+            line.starts_with(&format!("{rel}, read for "))
+                && line.ends_with(" (it could not be read: not a regular file)")
+        };
+        assert_eq!(
+            report.not_checked.iter().filter(named).count(),
+            1,
+            "{rel}: {:#?}",
+            report.not_checked
+        );
+    }
+}

@@ -78,6 +78,27 @@ pub(super) fn read_to_end_noatime(path: &Path) -> io::Result<Vec<u8>> {
     Ok(content)
 }
 
+/// The first `limit` bytes of the regular file at `path` without updating its
+/// access time, and whether it holds more; none for `/dev/null`. Anything
+/// else there is an error and is not opened: a FIFO would block the read, a
+/// device may have no end, and opening some devices does something.
+pub fn read_start_noatime(path: &Path, kind: OpenKind, limit: u64) -> io::Result<(Vec<u8>, bool)> {
+    use nails_sys::decoy;
+    use rustix::fs::{FileType, OFlags};
+
+    let follow = kind != OpenKind::FileNoFollow;
+    let there = nails_sys::nomount::look(path, follow)?;
+    let device = (there.stx_rdev_major, there.stx_rdev_minor);
+    if !decoy::holds_bytes(FileType::from_raw_mode(there.stx_mode.into()), device)? {
+        return Ok((Vec::new(), false));
+    }
+    let mut flags = decoy::READ | OFlags::CLOEXEC;
+    if !follow {
+        flags |= OFlags::NOFOLLOW;
+    }
+    decoy::read_start(open_flags_noatime(path, flags)?, limit)
+}
+
 /// One directory entry from [`read_dir_noatime`].
 #[derive(Debug, Clone)]
 pub struct NoatimeEntry {

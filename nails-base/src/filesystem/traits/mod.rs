@@ -437,6 +437,22 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
         self.read_file_content(path).map(String::into_bytes)
     }
 
+    /// Read the first `limit` bytes of the regular file at `path`, links
+    /// followed, and whether it holds more, without updating its access time
+    /// where the implementation reads a disk. `/dev/null` holds none. A FIFO,
+    /// a device or anything else there is an error, so the read neither blocks
+    /// nor goes on without end.
+    ///
+    /// The default reads the whole file with
+    /// [`read_file_bytes`](Self::read_file_bytes) and takes its start.
+    fn read_file_start(&self, path: &Path, limit: u64) -> Result<(Vec<u8>, bool)> {
+        let mut bytes = self.read_file_bytes(path)?;
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        let more = bytes.len() > limit;
+        bytes.truncate(limit);
+        Ok((bytes, more))
+    }
+
     /// Read `len` bytes from `offset` on of the file at `path`, which must
     /// not be a symbolic link, without updating its access time where the
     /// implementation reads a disk. Fewer bytes come back only where the file

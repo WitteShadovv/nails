@@ -4,7 +4,7 @@
 //! The examiner checks that read files on the mounted decoy root.
 
 use super::{ExaminerFinding, ExaminerOptions, NOT_RESOLVED, in_root, in_root_entry};
-use crate::filesystem::real::{OpenKind, open_noatime, read_dir_noatime};
+use crate::filesystem::real::{OpenKind, open_noatime, read_dir_noatime, read_start_noatime};
 use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
@@ -14,7 +14,7 @@ use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
 use rustix::fs::FileType;
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
@@ -37,17 +37,11 @@ const WALK_SKIP: &[&str] = &[
     "lib/firmware",
 ];
 
-/// Read at most `limit` bytes of a file without following a final symlink or
-/// touching its access time, and whether the file holds more.
-fn read_text(path: &Path, limit: u64) -> Option<(String, bool)> {
-    let file = File::from(open_noatime(path, OpenKind::FileNoFollow).ok()?);
-    let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    let more = bytes.len() as u64 > limit;
-    if more {
-        bytes.pop();
-    }
-    Some((String::from_utf8_lossy(&bytes).into_owned(), more))
+/// Read at most `limit` bytes of a regular file without following a final
+/// symlink or touching its access time, and whether the file holds more.
+fn read_text(path: &Path, limit: u64) -> std::io::Result<(String, bool)> {
+    let (bytes, more) = read_start_noatime(path, OpenKind::FileNoFollow, limit)?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), more))
 }
 
 /// The text of the decoy's file `rel`, read inside the root ([`in_root`])
@@ -68,15 +62,18 @@ fn read_decoy(
         not_checked.push(format!("{rel}, read for {purpose} ({NOT_RESOLVED})"));
         return None;
     };
-    if let Some((text, more)) = read_text(&place, TEXT_LIMIT) {
-        if more {
-            not_checked.push(format!(
-                "{rel} beyond its first {} MiB, read for {purpose}",
-                TEXT_LIMIT >> 20
-            ));
+    let error = match read_text(&place, TEXT_LIMIT) {
+        Ok((text, more)) => {
+            if more {
+                not_checked.push(format!(
+                    "{rel} beyond its first {} MiB, read for {purpose}",
+                    TEXT_LIMIT >> 20
+                ));
+            }
+            return Some(text);
         }
-        return Some(text);
-    }
+        Err(error) => error,
+    };
     if place == root.join("dev/null") {
         return None;
     }
@@ -96,7 +93,7 @@ fn read_decoy(
                 target.display()
             )
         } else {
-            "it could not be read".to_string()
+            format!("it could not be read: {error}")
         };
         not_checked.push(format!("{rel}, read for {purpose} ({why})"));
     }
@@ -242,7 +239,7 @@ pub(super) fn lvm_metadata(root: &Path) -> Vec<ExaminerFinding> {
         names.sort();
         for name in names {
             let file = path.join(&name);
-            let Some((text, _)) = read_text(&file, TEXT_LIMIT) else {
+            let Ok((text, _)) = read_text(&file, TEXT_LIMIT) else {
                 continue;
             };
             let vg = lvm_vg_name(&text).unwrap_or("?");

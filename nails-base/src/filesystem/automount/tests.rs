@@ -491,6 +491,9 @@ fn entering_calls() -> Vec<(&'static str, Call)> {
             fs.read_file_content(p).map(drop)
         }),
         ("read_file_bytes", |fs, p| fs.read_file_bytes(p).map(drop)),
+        ("read_file_start", |fs, p| {
+            fs.read_file_start(p, 1).map(drop)
+        }),
         ("read_file_range", |fs, p| {
             fs.read_file_range(p, 0, 1).map(drop)
         }),

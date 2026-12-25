@@ -1,0 +1,112 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the deep scan of an image reads in the homes, and what it says of a
+//! file it does not read to its end.
+
+use super::{TEXT_LIMIT, Verifier};
+use crate::RealFilesystem;
+use crate::verify::{Finding, Severity, StateFileStatus, VerifyResult};
+use rustix::fs::{CWD, FileType, Mode, mknodat};
+use std::path::{Path, PathBuf};
+
+const RECENT: &str = ".local/share/recently-used.xbel";
+
+/// An image whose `/etc/passwd` names alice, with her home and the folder of
+/// her recent-files list.
+fn image() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("etc")).unwrap();
+    std::fs::write(
+        root.path().join("etc/passwd"),
+        "alice:x:1000:100::/home/alice:/bin/bash\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(alice(root.path()).join(".local/share")).unwrap();
+    root
+}
+
+fn alice(root: &Path) -> PathBuf {
+    root.join("home/alice")
+}
+
+/// A deep scan of the image at `root` that knows the volume was at
+/// `/mnt/data`.
+fn scan(root: &Path) -> VerifyResult {
+    let config = crate::config::Config {
+        hidden_volume_root: PathBuf::from("/mnt/data"),
+        ..crate::config::Config::default()
+    };
+    Verifier::with_config(RealFilesystem, config, None, StateFileStatus::NotChecked)
+        .offline_under(root.to_path_buf())
+        .run(true)
+        .unwrap()
+}
+
+/// The finding whose message starts with `message`.
+fn finding<'a>(result: &'a VerifyResult, message: &str) -> &'a Finding {
+    result
+        .findings
+        .iter()
+        .find(|finding| finding.message.starts_with(message))
+        .unwrap_or_else(|| panic!("{message}: {:#?}", result.findings))
+}
+
+/// The owner of a home decides what lies there. A FIFO in a history's place
+/// would hold the scan for good, so it is not opened, and it is reported.
+#[test]
+fn a_fifo_in_a_home_does_not_hold_the_scan() {
+    let root = image();
+    for name in [".bash_history", RECENT] {
+        let fifo = alice(root.path()).join(name);
+        mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    }
+    let result = scan(root.path());
+    finding(
+        &result,
+        "History file exists (cannot read contents): /home/alice/.bash_history",
+    );
+    let recent = finding(
+        &result,
+        "Could not tell whether the desktop recency file \
+         /home/alice/.local/share/recently-used.xbel references the hidden volume root",
+    );
+    assert_eq!(recent.severity, Severity::Warn);
+}
+
+/// A file longer than the scan reads warns when the part it read names
+/// nothing, and is reported as any other when that part does.
+#[test]
+fn a_file_longer_than_the_scan_reads_is_said_so() {
+    let root = image();
+    let rest = [
+        "Could not tell whether the rest of the shell history /home/alice/.bash_history contains \
+         nails commands: verify reads the first 64 MiB of a file",
+        "Could not tell whether the rest of the desktop recency file \
+         /home/alice/.local/share/recently-used.xbel references the hidden volume root: verify \
+         reads the first 64 MiB of a file",
+    ];
+    let write = |start: &str, len: u64| {
+        for name in [".bash_history", RECENT] {
+            let path = alice(root.path()).join(name);
+            std::fs::write(&path, start).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_len(len).unwrap();
+        }
+    };
+    write("ls\n", TEXT_LIMIT + 1);
+    let result = scan(root.path());
+    for message in rest {
+        assert_eq!(finding(&result, message).severity, Severity::Warn);
+    }
+
+    write("ls\n", TEXT_LIMIT);
+    let result = scan(root.path());
+    assert!(result.findings.is_empty(), "{:#?}", result.findings);
+
+    write("nails verify file:///mnt/data/x\n", TEXT_LIMIT + 1);
+    let result = scan(root.path());
+    finding(&result, "Shell history contains nails commands");
+    finding(&result, "Desktop recency file references the hidden volume");
+    assert_eq!(result.findings.len(), 2, "{:#?}", result.findings);
+}

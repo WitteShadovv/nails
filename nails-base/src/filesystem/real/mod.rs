@@ -25,7 +25,9 @@ mod system_ops;
 /// Read-only, access-time-preserving opens and listings, shared with the
 /// forensic readers (`nails_forensics::forensic`) so every read of the decoy goes
 /// through the same `O_NOATIME` path.
-pub use noatime::{EntryType, NoatimeEntry, OpenKind, open_noatime, read_dir_noatime};
+pub use noatime::{
+    EntryType, NoatimeEntry, OpenKind, open_noatime, read_dir_noatime, read_start_noatime,
+};
 
 /// Shared with [`crate::filesystem::safe_path`] so the hidden-root atomic write
 /// reuses the same unpredictable, `O_EXCL`-guarded temp-name scheme as the
@@ -221,6 +223,10 @@ impl Filesystem for RealFilesystem {
 
     fn read_file_bytes(&self, path: &Path) -> Result<Vec<u8>> {
         file_ops::read_file_bytes(path)
+    }
+
+    fn read_file_start(&self, path: &Path, limit: u64) -> Result<(Vec<u8>, bool)> {
+        file_ops::read_file_start(path, limit)
     }
 
     fn read_file_range(&self, path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
