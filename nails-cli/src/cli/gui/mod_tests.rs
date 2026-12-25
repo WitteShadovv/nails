@@ -339,11 +339,27 @@ fn a_shell_older_than_the_session_does_not_name_its_desktop() {
 #[test]
 fn an_operator_in_the_windows_group_is_refused() {
     let of = |gid| TargetUser::for_test(1000, gid, "operator", "/home/operator", "/bin/sh");
-    let refused = refuse_window_group(of(WINDOW_GID)).unwrap_err();
+    let groups = |text: &str| Ok(text.as_bytes().to_vec());
+    let refused = refuse_window_group(of(WINDOW_GID), groups("")).unwrap_err();
     assert_eq!(refused.status, ExitStatus::Config);
     assert_eq!(refused.body.code, "operator_group");
     assert!(refused.body.message.contains("of operator is 65534"));
-    assert_eq!(refuse_window_group(of(100)).unwrap().gid, 100);
+    let others = "root:x:0:\noperator:x:100:\nnogroup:x:65534:operators,oper\n\
+                  wheel:x:10:operator\nbroken\n";
+    assert_eq!(
+        refuse_window_group(of(100), groups(others)).unwrap().gid,
+        100
+    );
+    // A member may enter the group with `newgrp` and no password.
+    for members in ["operator", "other,operator", "operator,other"] {
+        let listed = format!("{others}nobody:x:65534:{members}\n");
+        let refused = refuse_window_group(of(100), groups(&listed)).unwrap_err();
+        assert_eq!(refused.body.code, "operator_group");
+        assert!(refused.body.message.contains("is a member of the group"));
+    }
+    let unread = RealFilesystem.read_file_bytes(Path::new("/nonexistent/group"));
+    let refused = refuse_window_group(of(100), unread).unwrap_err();
+    assert!(refused.body.message.contains("/nonexistent/group"));
 }
 
 /// `init` moves the engine to `usr/local/sbin` of the volume and leaves a link

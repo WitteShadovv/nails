@@ -41,8 +41,9 @@ mod spawn;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use nails_core::RuntimeEnv;
+use nails_core::filesystem::Filesystem as _;
 use nails_core::target_user::TargetUser;
+use nails_core::{RealFilesystem, RuntimeEnv};
 use serde::Serialize;
 
 use crate::cli::output::envelope::{Envelope, EnvelopePrint, ErrorBody, report_error};
@@ -264,26 +265,59 @@ fn failed_at_start(
 fn operator(env: &RuntimeEnv, engine: &Path) -> Result<TargetUser, Refusal> {
     let operator = TargetUser::resolve_with(env)
         .map_err(|error| Refusal::new(ExitStatus::Config, "no_operator", error.to_string()))?;
-    refuse_window_group(refuse_root(operator, engine)?)
+    refuse_window_group(
+        refuse_root(operator, engine)?,
+        RealFilesystem.read_file_bytes(Path::new(GROUPS)),
+    )
 }
 
-/// `operator`, unless their account is in the window's group: the group
-/// keeps the operator's other programs from the window, and theirs would all
-/// be in it.
-fn refuse_window_group(operator: TargetUser) -> Result<TargetUser, Refusal> {
-    if operator.gid == WINDOW_GID {
-        return Err(Refusal::new(
-            ExitStatus::Config,
-            "operator_group",
-            format!(
-                "The window does not open: the main group of {} is {WINDOW_GID}, the group the \
-                 window runs in to keep your other programs from it. Give the account a main \
-                 group of its own (usermod -g) and log in again.",
-                operator.name
+/// The list of groups and their members.
+const GROUPS: &str = "/etc/group";
+
+/// `operator`, unless their account is in the window's group, as its main one
+/// or as a member by `groups` ([`GROUPS`]): the group keeps the operator's
+/// other programs from the window. A member can start one in it with
+/// `newgrp` and no password.
+fn refuse_window_group(
+    operator: TargetUser,
+    groups: nails_core::Result<Vec<u8>>,
+) -> Result<TargetUser, Refusal> {
+    let name = &operator.name;
+    let why = if operator.gid == WINDOW_GID {
+        format!(
+            "the main group of {name} is {WINDOW_GID}, the group the window runs in to keep \
+             your other programs from it. Give the account a main group of its own \
+             (usermod -g) and log in again."
+        )
+    } else {
+        match groups {
+            Ok(groups) if !lists_member(&String::from_utf8_lossy(&groups), name, WINDOW_GID) => {
+                return Ok(operator);
+            }
+            Ok(_) => format!(
+                "{name} is a member of the group {WINDOW_GID}, which the window runs in to keep \
+                 your other programs from it. Take the account out of that group and log in \
+                 again."
             ),
-        ));
-    }
-    Ok(operator)
+            Err(error) => format!("your groups are not known. {error}"),
+        }
+    };
+    Err(Refusal::new(
+        ExitStatus::Config,
+        "operator_group",
+        format!("The window does not open: {why}"),
+    ))
+}
+
+/// Whether `groups`, the text of [`GROUPS`], names `account` as a member of a
+/// group with the id `gid`.
+fn lists_member(groups: &str, account: &str, gid: u32) -> bool {
+    groups.lines().any(|line| {
+        let mut fields = line.split(':').skip(2);
+        let id = fields.next().and_then(|id| id.trim().parse::<u32>().ok());
+        let members = fields.next().unwrap_or_default();
+        id == Some(gid) && members.split(',').any(|member| member.trim() == account)
+    })
 }
 
 /// `operator`, unless it is root: the window runs as the account that asked
