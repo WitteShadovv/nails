@@ -503,6 +503,9 @@ class Trace:
     #: the background: an admission stands for such an installation, so the
     #: verdict fails where one of them did not run in the phases.
     background: list[str] = field(default_factory=list)
+    #: A command that starts the clock of the desktop's periodic work again
+    #: before each phase, so that none of it falls due within one.
+    before_phase: str = ""
     dbus_monitor: str = "dbus-monitor"
     #: What records who wrote what, up to the file it writes to.
     fatrace: str = "fatrace -t -t -f '+WD<>' -o"
@@ -1072,6 +1075,8 @@ class Trace:
         after it until the phase ends, and collect what moved."""
         m = self.machine
         self._workers_end()
+        if self.before_phase:
+            m.succeed(self.before_phase)
         m.succeed(
             self.quiet(f"{self.walk} age {AGE_SECONDS} {self.work}/{label}-aged.json")
         )
@@ -1532,11 +1537,12 @@ class Trace:
         )
 
     def _programs_in_use(self) -> set[str]:
-        """The programs GNOME Shell saved a use of."""
+        """The programs GNOME Shell saved a use of. The file is there once the
+        warm-up is saved, so one that is missing fails here."""
         if self.focus != "gnome":
             return set()
         said = self.machine.succeed(
-            self.quiet(f"cat /home/{self.user}/{SHELL_USE} 2>/dev/null || :")
+            self.quiet(f"cat /home/{self.user}/{SHELL_USE}")
         )
         return set(re.findall(r'<application id="([^"]*)"', said))
 
