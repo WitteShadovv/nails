@@ -52,11 +52,11 @@ EVERYTHING = {
 }
 
 # The filters each work job of ci.yml runs on, the || terms of the job's own
-# if:. A job that loses one is skipped on a change only that filter matches, and
-# gate passes the change untested: without testdata, for one, a change to a file
-# only the Rust tests read would skip the rust job. Each needs changes alone: a
-# job that also needs another is skipped whenever that one is, whatever its own
-# filters say.
+# if:, and none for a job without an if:, which runs on every change. A job that
+# loses one is skipped on a change only that filter matches, and gate passes the
+# change untested: without testdata, for one, a change to a file only the Rust
+# tests read would skip the rust job. Each needs changes alone: a job that also
+# needs another is skipped whenever that one is, whatever its own filters say.
 JOB_FILTERS = {
     "lint": ("rust", "fuzz", "side"),
     "rust": ("rust", "testdata"),
@@ -68,17 +68,8 @@ JOB_FILTERS = {
     "fence-kernel": ("rust",),
     "nix-build": ("rust", "nix", "side"),
     "lint-misc": ("nix", "workflows"),
-    "hooks": (
-        "rust",
-        "testdata",
-        "fuzz",
-        "side",
-        "deps",
-        "nix",
-        "workflows",
-        "docs",
-        "sbom",
-    ),
+    # Every change, whatever file it touches.
+    "hooks": (),
     "docs-check": ("docs",),
     "sbom": ("sbom",),
 }
@@ -567,6 +558,9 @@ class WorkflowTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(ci_needs(job), ["changes"])
                 condition = re.search(r"^ {4}if: (.+)$", ci_job(job), re.M)
+                if not filters:
+                    self.assertIsNone(condition)
+                    continue
                 if condition is None:
                     raise AssertionError(f"ci.yml's {job} job has no if:")
                 self.assertCountEqual(
@@ -676,7 +670,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_passes_when_the_filters_skipped_every_job(self) -> None:
-        # A change no filter matches, such as .gitmessage.
+        # A change no filter matches skips every job but hooks.
         filters = dict.fromkeys(changes.FILTERS, "false")
         result = self.run_gate(gate_needs(filters=filters, work="skipped"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
