@@ -119,6 +119,7 @@ pub mod installed;
 pub mod iommu;
 pub mod journal;
 pub mod kconfig;
+pub mod log_sockets;
 pub mod manager;
 pub mod marker;
 pub mod media;

@@ -264,7 +264,7 @@ check the advice.
 | `incremental-history-flush` | This is a warning. The shell writes or may write each command as it starts it. | Turn that option off for the shell you type into. |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
 | `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. | Turn it off for good. Delete the records it kept (`/var/log/account`, `/var/account`, `/var/log/atop`) because they date the programs that ran, `nails` too. Restart and unlock the volume only after that. |
-| `log-audit` | An audit daemon writes its records to a disk. | Turn it off, restart and delete the records it kept. Unlock the volume only after that. |
+| `log-audit` | An audit daemon runs, or a program that gets the audit records writes to a disk. | Turn it off, restart and delete the records it kept. Unlock the volume only after that. |
 | `log-journal` | The journal is kept on a disk. | Make it volatile, restart and delete the old journal. Unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. | Turn it and its socket off, restart and delete the files it kept. Unlock the volume only after that. |
 | `outer-volume` | This is a warning. A read-write outer volume of the same device is open. | Close the outer volume. |

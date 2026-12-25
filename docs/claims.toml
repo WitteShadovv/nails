@@ -1255,4 +1255,4 @@ id = "rm-logs-refused"
 doc = "README.md"
 anchor = "`activate` refuses a decoy whose journal, syslog or audit log is on a disk"
 kind = "rust-test"
-proof = ["nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_one_in_ram_does_not", "nails-kexec/src/pre_entry_tests.rs::a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal", "nails-kexec/src/pre_entry_tests.rs::an_audit_reader_that_writes_to_a_disk_refuses"]
+proof = ["nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_one_in_ram_does_not", "nails-kexec/src/pre_entry_tests.rs::a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal", "nails-kexec/src/pre_entry_tests.rs::an_audit_reader_that_writes_to_a_disk_refuses", "nails-kexec/src/pre_entry_tests.rs::an_audit_daemon_the_kernel_names_refuses_with_no_socket_in_sight"]

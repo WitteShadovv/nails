@@ -18,6 +18,7 @@
 // Tests look at their own temporary directories, never at the decoy.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod audit;
 pub mod cgroup;
 pub mod crash_store;
 pub mod decoy;
