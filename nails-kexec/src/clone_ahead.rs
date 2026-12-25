@@ -148,15 +148,27 @@ pub fn header_of(dev: nails_fence::sysfs::DevNum) -> Result<Option<&'static str>
     header::found(&sys, disk, partition, nails_enter::close::read_first)
 }
 
-/// Refuse a running system none of whose kernels a copy could start
-/// ([`crate::kconfig::before_copy`]). Without a quiet view of it the check of
-/// the finished copy decides alone.
-pub fn lockdown() -> Result<(), Refusal> {
+/// Refuse a running system whose finished copy would be refused: none of its
+/// kernels could start there ([`crate::kconfig::before_copy`]), no hash method
+/// for the passwords, or no way to label it ([`crate::selinux::before_copy`]).
+/// Without a quiet view of it the checks of the finished copy decide alone.
+pub fn finishable() -> Result<(), Refusal> {
     use rustix::fd::AsFd;
-    match nails_sys::noatime::quiet_copy(Path::new("/")) {
-        Some(view) => crate::kconfig::before_copy(view.as_fd()),
-        None => Ok(()),
-    }
+    let Some(view) = nails_sys::noatime::quiet_copy(Path::new("/")) else { return Ok(()) };
+    crate::kconfig::before_copy(view.as_fd())?;
+    hashable(Path::new("/etc/login.defs"))?;
+    crate::selinux::before_copy(&view)
+}
+
+/// Refuse a `login.defs` at `path` that [`super::encrypt_method`] refuses in
+/// the copy.
+fn hashable(path: &Path) -> Result<(), Refusal> {
+    let defs = nails_sys::decoy::read(path).map_err(|e| e.to_string());
+    let method = defs.and_then(|defs| super::encrypt_method(&String::from_utf8_lossy(&defs)));
+    method.map(drop).map_err(|why| {
+        let text = format!("{}: {why}; nothing was copied", path.display());
+        Refusal::new("clone-password", text)
+    })
 }
 
 /// Run `work`, and every `every` say how much it filled the volume at

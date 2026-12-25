@@ -855,7 +855,7 @@ fn init_by(
     check_source(Path::new("/"), &release, &plan)?;
     // Whatever can be known or asked is, before anything is copied: a copy
     // takes many minutes, and one that fails needs a new file system.
-    ahead::lockdown()?;
+    ahead::finishable()?;
     let passwd = nails_sys::decoy::read(Path::new("/etc/passwd"));
     ahead::someone(&String::from_utf8_lossy(&passwd.map_err(refused("clone-source"))?), with)?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;

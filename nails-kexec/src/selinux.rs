@@ -171,7 +171,7 @@ pub fn open(root: &OwnedFd, path: &Path, flags: OFlags) -> Result<Option<OwnedFd
     ) {
         Ok(fd) => Ok(Some(fd)),
         Err(rustix::io::Errno::NOENT) => Ok(None),
-        Err(e) => Err(refused(format!("cannot open {} in the copy: {e}", path.display()))),
+        Err(e) => Err(refused(format!("cannot open {}: {e}", path.display()))),
     }
 }
 
@@ -302,6 +302,25 @@ fn label_as_with(
     Ok(true)
 }
 
+/// Refuse before a copy the running system, open as `top`, that [`relabel`]
+/// would refuse in the copy: its SELinux configuration is the copy's, and its
+/// `setfiles` labels it.
+pub fn before_copy(top: &OwnedFd) -> Result<(), Refusal> {
+    before_copy_with(top, || nails_sys::tools::find(None, "setfiles"))
+}
+
+fn before_copy_with(top: &OwnedFd, find: impl FnOnce() -> Option<PathBuf>) -> Result<(), Refusal> {
+    let labelled = spec_in(top).and_then(|spec| spec.map(|_| setfiles(find)).transpose());
+    let early = |refusal: Refusal| refused(format!("{}; nothing was copied", refusal.text));
+    labelled.map(drop).map_err(early)
+}
+
+/// The `setfiles` that `find` names, for a copy that needs labels.
+fn setfiles(find: impl FnOnce() -> Option<PathBuf>) -> Result<PathBuf, Refusal> {
+    let text = "the copy uses SELinux and this system has no setfiles: install policycoreutils";
+    find().ok_or_else(|| refused(text.into()))
+}
+
 /// Label the copy at `root` before its first start, as its own policy
 /// says, with this system's `setfiles`; nothing when the copy has no
 /// SELinux or turns it off.
@@ -324,8 +343,7 @@ fn relabel_with(
     find: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<(), Refusal> {
     let Some(spec) = relabel_spec(root)? else { return Ok(()) };
-    let setfiles = find()
-        .ok_or_else(|| refused("the copy uses SELinux and this system has no setfiles".into()))?;
+    let setfiles = setfiles(find)?;
     let mut command = std::process::Command::new(&setfiles);
     command.args(setfiles_args(root, &spec, what)).stdin(std::process::Stdio::null()).env_clear();
     nails_sys::noatime::spawn_without_access_times(&mut command);
@@ -353,10 +371,16 @@ pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
         Perm::empty(),
     )
     .map_err(|e| refused(format!("cannot open {}: {e}", root.display())))?;
+    Ok(spec_in(&top)?.map(|spec| root.join(spec)))
+}
+
+/// [`relabel_spec`] of the system whose root directory is open as `top`, the
+/// path below it.
+fn spec_in(top: &OwnedFd) -> Result<Option<PathBuf>, Refusal> {
     let dir = Path::new("etc/selinux");
-    let Some(selinux) = open(&top, dir, OFlags::PATH | OFlags::DIRECTORY)? else { return Ok(None) };
+    let Some(selinux) = open(top, dir, OFlags::PATH | OFlags::DIRECTORY)? else { return Ok(None) };
     let config = dir.join("config");
-    let Some(found) = open(&top, &config, OFlags::PATH)? else {
+    let Some(found) = open(top, &config, OFlags::PATH)? else {
         // libselinux reads no config as disabled; a policy without one is a doubt.
         return match entries(&selinux, dir)?.into_iter().find(|(_, is_dir)| *is_dir) {
             None => Ok(None),
@@ -377,7 +401,7 @@ pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
         }
     };
     is_regular(&found)?;
-    let file = open(&top, &config, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOATIME)?
+    let file = open(top, &config, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOATIME)?
         .ok_or_else(|| refused(format!("{} went away", config.display())))?;
     is_regular(&file)?;
     let mut text = String::new();
@@ -389,14 +413,14 @@ pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
         return Ok(None);
     }
     let spec = spec_path(&config.policy);
-    if regular(&top, &spec)?.is_none() {
+    if regular(top, &spec)?.is_none() {
         return Err(refused(format!("{} is missing", spec.display())));
     }
     let files = spec.parent().unwrap_or(Path::new(""));
     for name in BESIDE {
-        regular(&top, &files.join(name))?;
+        regular(top, &files.join(name))?;
     }
-    Ok(Some(root.join(spec)))
+    Ok(Some(spec))
 }
 
 #[cfg(test)]
