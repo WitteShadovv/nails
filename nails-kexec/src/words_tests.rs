@@ -35,7 +35,7 @@ const DEFAULTS: [&str; 7] = [
      splash crashkernel=2G-4G:320M,4G-32G:512M,32G-64G:1024M,64G-128G:2048M,128G-:4096M \
      vt.handoff=7",
     "BOOT_IMAGE=/vmlinuz-linux cryptdevice=UUID=d5044671-80d8-4a79-99c1-4030eac675a2:root \
-     root=/dev/mapper/root rootfstype=ext4 rw loglevel=3 quiet",
+     root=/dev/mapper/root zswap.enabled=0 rootfstype=ext4 rw loglevel=3 quiet",
     "BOOT_IMAGE=/vmlinuz root=/dev/mapper/fedora-root ro rd.lvm.lv=fedora/root \
      rd.luks.options=discard rd.md=0 resume=/dev/mapper/fedora-swap resume_offset=2048",
 ];

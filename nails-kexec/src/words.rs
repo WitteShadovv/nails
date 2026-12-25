@@ -68,8 +68,12 @@ pub const OWN: [&str; 21] = [
 ];
 
 /// The families of [`OWN`], a name alone or with a dot after it: the devices
-/// that dracut and systemd open or assemble for this system's root.
-pub const OWN_FAMILIES: [&str; 5] = ["rd.luks", "rd.lvm", "rd.md", "rd.dm", "luks"];
+/// that dracut and systemd open or assemble for this system's root, and
+/// `zswap`. That is a compressed cache in memory in front of the swap.
+/// Installers with a zram swap turn it off, since both compress. A session
+/// with a zram swap may run both: that costs a little speed, and no page
+/// leaves the memory for it.
+pub const OWN_FAMILIES: [&str; 6] = ["rd.luks", "rd.lvm", "rd.md", "rd.dm", "luks", "zswap"];
 
 /// The security modules NixOS names on every install. The next kernel gets no
 /// `lsm=` and starts the ones of its own list (`CONFIG_LSM`). The kernel's
