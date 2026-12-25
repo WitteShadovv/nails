@@ -570,8 +570,11 @@ class Trace:
         """The guest's time, a tenth of a second ago. A file's times come from
         the kernel's coarse clock, which is up to one tick (4 ms at 250 Hz)
         behind the clock ``date`` reads: a read right after the reference
-        would carry a time before it."""
-        return int(self.machine.succeed("date +%s%N && sleep 0.1").strip())
+        would carry a time before it.
+
+        Without access times: Ubuntu's ``date`` lists every folder of time
+        zones, which dated those folders just before a phase or just within."""
+        return int(self.machine.succeed(self.quiet("date +%s%N && sleep 0.1")).strip())
 
     def operator(self, command: str) -> str:
         """``command`` as the operator types it in a terminal of the desktop."""
@@ -1541,9 +1544,7 @@ class Trace:
         warm-up is saved, so one that is missing fails here."""
         if self.focus != "gnome":
             return set()
-        said = self.machine.succeed(
-            self.quiet(f"cat /home/{self.user}/{SHELL_USE}")
-        )
+        said = self.machine.succeed(self.quiet(f"cat /home/{self.user}/{SHELL_USE}"))
         return set(re.findall(r'<application id="([^"]*)"', said))
 
     def run_phases(
