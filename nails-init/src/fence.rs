@@ -45,6 +45,15 @@ const CONSOLE: DevNum = DevNum { major: 5, minor: 1 };
 /// Loop's static major.
 const LOOP: u32 = 7;
 
+/// What the claim made and what it set read-only.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Claim {
+    /// The linear device over the hidden range.
+    pub d0: DevNum,
+    /// The whole disks that were there, the hidden one included.
+    pub disks: Vec<DevNum>,
+}
+
 /// Device-mapper over the seam.
 struct Dm<'a, K>(&'a K);
 
@@ -87,17 +96,16 @@ fn read_only(k: &impl Kernel, dev: DevNum) -> Result<(), Why> {
 }
 
 /// Claim the hidden range: invariant 6, then `d0` over exactly the range, then every
-/// whole disk present read-only, the hidden one included. `d0`'s number.
-pub fn claim(k: &impl Kernel, hidden: &Hidden) -> Result<DevNum, Why> {
+/// whole disk present read-only, the hidden one included.
+pub fn claim(k: &impl Kernel, hidden: &Hidden) -> Result<Claim, Why> {
     no_strays(k)?;
     let span = hidden.range.span();
     let params = Secret::new(format!("{} {}", hidden.disk, span.start).into_bytes());
     let linear = DmTarget { start: 0, len: span.len, kind: "linear".into(), params };
     let d0 = make(k, "d0", linear).map_err(|_| Why::Claim)?;
-    for disk in whole_disks(&sysfs(k)).map_err(|_| Why::ReadOnly)? {
-        read_only(k, disk)?;
-    }
-    Ok(d0)
+    let disks = whole_disks(&sysfs(k)).map_err(|_| Why::ReadOnly)?;
+    disks.iter().try_for_each(|disk| read_only(k, *disk))?;
+    Ok(Claim { d0, disks })
 }
 
 /// The crypt parameters with the device below put after the cipher, the
@@ -161,7 +169,7 @@ pub fn no_device_fds(k: &impl Kernel) -> bool {
 }
 
 /// The self-test, its rows numbered as [`Why::Probe`] names them.
-pub fn self_test(k: &impl Kernel, hidden: &Hidden, d0: DevNum, root: DevNum) -> Result<(), Why> {
+pub fn self_test(k: &impl Kernel, hidden: &Hidden, claim: &Claim, root: DevNum) -> Result<(), Why> {
     let (sys, majors) = (sysfs(k), majors(k).map_err(|_| Why::Probe(1))?);
     let zram = majors.block_named("zram");
     // 1. Every block device but the root, loop and zram is denied.
@@ -181,9 +189,14 @@ pub fn self_test(k: &impl Kernel, hidden: &Hidden, d0: DevNum, root: DevNum) -> 
     }
     // 3. The root opens.
     stop_if(node(k, true, root).and_then(|node| k.open(&node)).is_err(), Why::Probe(3))?;
-    // 4. Every whole disk and d0 are read-only.
-    let disks = whole_disks(&sys).map_err(|_| Why::Probe(4))?;
-    for dev in disks.into_iter().chain([d0]) {
+    // 4. The disks of the claim still present, the hidden one and d0 are
+    // read-only. A disk that came later has no such flag and needs none: the
+    // program denies every block device but the root's number, loop's major
+    // and zram's, which no disk gets, and row 1 opened the disk or tried to
+    // make its node.
+    let present = whole_disks(&sys).map_err(|_| Why::Probe(4))?;
+    let claimed = claim.disks.iter().filter(|disk| present.contains(disk));
+    for &dev in claimed.chain([&hidden.disk, &claim.d0]) {
         stop_if(!matches!(sys.number(dev, "ro"), Ok(1)), Why::Probe(4))?;
     }
     // 5. No kexec can load.

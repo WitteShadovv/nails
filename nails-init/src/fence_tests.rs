@@ -16,14 +16,14 @@ fn since(fake: &Fake, from: usize) -> Vec<String> {
     fake.log()[from..].to_vec()
 }
 
-/// A world fenced and ready for the self-test: the hidden disk, d0 and the
-/// root.
-fn fenced(fake: &Fake) -> (Hidden, DevNum, DevNum) {
+/// A world fenced and ready for the self-test: the hidden disk, the claim
+/// and the root.
+fn fenced(fake: &Fake) -> (Hidden, Claim, DevNum) {
     let hidden = hidden(fake);
-    let d0 = claim(fake, &hidden).unwrap();
-    let root = map(fake, &conf().crypt, &hidden, d0).unwrap();
+    let claim = claim(fake, &hidden).unwrap();
+    let root = map(fake, &conf().crypt, &hidden, claim.d0).unwrap();
     fence(fake, root).unwrap();
-    (hidden, d0, root)
+    (hidden, claim, root)
 }
 
 #[test]
@@ -31,7 +31,8 @@ fn the_claim_maps_d0_over_exactly_the_range_and_makes_every_disk_read_only() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
     let from = fake.log().len();
-    assert_eq!(claim(&fake, &hidden), Ok(dev(254, 0)));
+    let disks = vec![dev(11, 0), dev(253, 0), dev(253, 16)];
+    assert_eq!(claim(&fake, &hidden), Ok(Claim { d0: dev(254, 0), disks }));
     let read_only = [
         "mknod b11:0 run/nails/b11:0",
         "ro 11:0",
@@ -91,7 +92,7 @@ fn a_claim_that_fails_stops() {
 fn the_crypt_layer_maps_over_d0_as_the_root_with_its_key_sent_once() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     let from = fake.log().len();
     assert_eq!(map(&fake, &conf().crypt, &hidden, d0), Ok(dev(254, 1)));
     let table =
@@ -112,7 +113,7 @@ fn the_crypt_layer_maps_over_d0_as_the_root_with_its_key_sent_once() {
 fn layers_map_bottom_up_and_only_the_top_one_is_the_root() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     let layer = |cipher: &str| Crypt {
         start: 0,
         len: 2048,
@@ -135,7 +136,7 @@ fn layers_map_bottom_up_and_only_the_top_one_is_the_root() {
 fn a_layer_without_an_offset_or_no_layer_at_all_stops() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     assert_eq!(map(&fake, &[], &hidden, d0), Err(Why::Map));
     let short = Crypt {
         start: 0,
@@ -154,13 +155,13 @@ fn a_map_that_fails_stops() {
     ] {
         let fake = Fake::world();
         let hidden = hidden(&fake);
-        let d0 = claim(&fake, &hidden).unwrap();
+        let d0 = claim(&fake, &hidden).unwrap().d0;
         fake.fail(failing);
         assert_eq!(map(&fake, &conf().crypt, &hidden, d0), Err(why), "{failing}");
     }
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     std::fs::remove_file(sysfs(&fake).dir(dev(253, 0)).unwrap().join("queue/iostats")).unwrap();
     std::fs::remove_dir(sysfs(&fake).dir(dev(253, 0)).unwrap().join("queue")).unwrap();
     assert_eq!(map(&fake, &conf().crypt, &hidden, d0), Err(Why::Map));
@@ -170,7 +171,7 @@ fn a_map_that_fails_stops() {
 fn the_fence_makes_its_nodes_before_it_attaches() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     let root = map(&fake, &conf().crypt, &hidden, d0).unwrap();
     let from = fake.log().len();
     fence(&fake, root).unwrap();
@@ -187,7 +188,7 @@ fn a_fence_that_fails_stops() {
     for failing in ["attach", "mknod c21:0", "mknod b7:0"] {
         let fake = Fake::world();
         let hidden = hidden(&fake);
-        let d0 = claim(&fake, &hidden).unwrap();
+        let d0 = claim(&fake, &hidden).unwrap().d0;
         let root = map(&fake, &conf().crypt, &hidden, d0).unwrap();
         fake.fail(failing);
         assert_eq!(fence(&fake, root), Err(Why::Program), "{failing}");
@@ -197,9 +198,9 @@ fn a_fence_that_fails_stops() {
 #[test]
 fn the_self_test_passes_a_sound_fence_and_never_writes() {
     let fake = Fake::world();
-    let (hidden, d0, root) = fenced(&fake);
+    let (hidden, claim, root) = fenced(&fake);
     let from = fake.log().len();
-    self_test(&fake, &hidden, d0, root).unwrap();
+    self_test(&fake, &hidden, &claim, root).unwrap();
     let log = since(&fake, from);
     for act in &log {
         let probe = ["open ", "mknod ", "kexec", "mount efivarfs ", "fds"];
@@ -216,7 +217,7 @@ fn the_self_test_passes_a_sound_fence_and_never_writes() {
 #[test]
 fn each_row_of_the_self_test_fails_alone() {
     type Break = fn(&Fake);
-    let cases: [(Break, u8); 14] = [
+    let cases: [(Break, u8); 16] = [
         (|f| f.leak(dev(253, 16)), 1),
         (|f| f.leak(dev(253, 2)), 1),
         (|f| f.leak(dev(254, 0)), 1),
@@ -225,6 +226,8 @@ fn each_row_of_the_self_test_fails_alone() {
         (|f| f.leak(dev(244, 0)), 2),
         (|f| f.fail("open b254:1"), 3),
         (|f| std::fs::write(sysfs(f).dir(dev(253, 16)).unwrap().join("ro"), "0\n").unwrap(), 4),
+        (|f| std::fs::write(sysfs(f).dir(dev(253, 0)).unwrap().join("ro"), "0\n").unwrap(), 4),
+        (|f| std::fs::write(sysfs(f).dir(dev(254, 0)).unwrap().join("ro"), "0\n").unwrap(), 4),
         (|f| *f.kexec.lock().unwrap() = libc::EBADF, 5),
         (|f| f.put("/proc/sys/kernel/kexec_load_disabled", "0\n"), 5),
         (|f| f.put("/sys/module/pstore/parameters/backend", "efi_pstore\n"), 7),
@@ -240,9 +243,9 @@ fn each_row_of_the_self_test_fails_alone() {
     ];
     for (at, (broken, row)) in cases.into_iter().enumerate() {
         let fake = Fake::world();
-        let (hidden, d0, root) = fenced(&fake);
+        let (hidden, claim, root) = fenced(&fake);
         broken(&fake);
-        assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(row)), "case {at}");
+        assert_eq!(self_test(&fake, &hidden, &claim, root), Err(Why::Probe(row)), "case {at}");
     }
 }
 
@@ -253,40 +256,56 @@ fn an_efi_variable_store_that_mounts_fails_the_self_test() {
     fake.disks();
     fake.put("/proc/devices", crate::tests_fake::registered());
     fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
-    let (hidden, d0, root) = fenced(&fake);
-    assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(6)));
+    let (hidden, claim, root) = fenced(&fake);
+    assert_eq!(self_test(&fake, &hidden, &claim, root), Err(Why::Probe(6)));
 }
 
 #[test]
 fn a_pstore_set_to_none_or_absent_passes_and_any_backend_fails() {
     let fake = Fake::world();
-    let (hidden, d0, root) = fenced(&fake);
+    let (hidden, claim, root) = fenced(&fake);
     fake.put("/sys/module/pstore/parameters/backend", "none\n");
-    self_test(&fake, &hidden, d0, root).unwrap();
+    self_test(&fake, &hidden, &claim, root).unwrap();
     let fake = Fake::world();
-    let (hidden, d0, root) = fenced(&fake);
+    let (hidden, claim, root) = fenced(&fake);
     assert!(!at(&fake, "/sys/module/pstore").exists());
-    self_test(&fake, &hidden, d0, root).unwrap();
+    self_test(&fake, &hidden, &claim, root).unwrap();
     for backend in ["(null)\n", "ramoops\n", "efi_pstore\n", "\n"] {
         let fake = Fake::world();
-        let (hidden, d0, root) = fenced(&fake);
+        let (hidden, claim, root) = fenced(&fake);
         fake.put("/sys/module/pstore/parameters/backend", backend);
-        assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(7)), "{backend:?}");
+        assert_eq!(self_test(&fake, &hidden, &claim, root), Err(Why::Probe(7)), "{backend:?}");
     }
     let fake = Fake::world();
-    let (hidden, d0, root) = fenced(&fake);
+    let (hidden, claim, root) = fenced(&fake);
     std::fs::create_dir_all(at(&fake, "/sys/module/pstore/parameters/backend")).unwrap();
-    assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(7)));
+    assert_eq!(self_test(&fake, &hidden, &claim, root), Err(Why::Probe(7)));
 }
 
 #[test]
 fn a_device_that_came_after_the_fence_counts_as_denied_when_its_node_is() {
     let fake = Fake::world();
-    let (hidden, d0, root) = fenced(&fake);
+    let (hidden, claim, root) = fenced(&fake);
+    // A stick plugged in now: the claim did not make it read-only.
     fake.block("pci0/usb1/block/sda", dev(8, 0), 64, true, None);
-    std::fs::write(sysfs(&fake).dir(dev(8, 0)).unwrap().join("ro"), "1\n").unwrap();
-    self_test(&fake, &hidden, d0, root).unwrap();
+    assert_eq!(sysfs(&fake).number(dev(8, 0), "ro").unwrap(), 0);
+    self_test(&fake, &hidden, &claim, root).unwrap();
     assert!(fake.log().contains(&"mknod b8:0 run/nails/b8:0".to_string()));
+    fake.leak(dev(8, 0));
+    assert_eq!(self_test(&fake, &hidden, &claim, root), Err(Why::Probe(1)));
+}
+
+#[test]
+fn a_disk_of_the_claim_that_went_away_is_no_stop_but_the_hidden_one_is() {
+    for (name, disk, passes) in [("vdb", dev(253, 16), true), ("vda", dev(253, 0), false)] {
+        let fake = Fake::world();
+        let (hidden, claim, root) = fenced(&fake);
+        assert!(claim.disks.contains(&disk));
+        std::fs::remove_file(at(&fake, "/sys/class/block").join(name)).unwrap();
+        std::fs::remove_file(at(&fake, "/sys/dev/block").join(disk.to_string())).unwrap();
+        let want = if passes { Ok(()) } else { Err(Why::Probe(4)) };
+        assert_eq!(self_test(&fake, &hidden, &claim, root), want, "{name}");
+    }
 }
 
 #[test]
@@ -306,7 +325,7 @@ fn only_the_console_may_stay_open() {
 fn a_tpm_list_that_does_not_read_stops_the_fence() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     let root = map(&fake, &conf().crypt, &hidden, d0).unwrap();
     // A TPM whose number cannot be read.
     std::fs::create_dir_all(at(&fake, "/sys/class/tpm/tpm0")).unwrap();
@@ -317,7 +336,7 @@ fn a_tpm_list_that_does_not_read_stops_the_fence() {
 fn the_tpm_devices_sysfs_lists_reach_the_attached_policy() {
     let fake = Fake::world();
     let hidden = hidden(&fake);
-    let d0 = claim(&fake, &hidden).unwrap();
+    let d0 = claim(&fake, &hidden).unwrap().d0;
     let root = map(&fake, &conf().crypt, &hidden, d0).unwrap();
     fake.put("/sys/class/tpm/tpm7/dev", "254:7\n");
     fake.put("/sys/class/tpmrm/tpmrm7/dev", "250:65543\n");
