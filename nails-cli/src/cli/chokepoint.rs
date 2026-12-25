@@ -13,7 +13,8 @@ use crate::cli::output::envelope::{ErrorBody, error_envelope, print_envelope_lin
 /// binary that exits the process directly: the early dispatch of `emergency`
 /// and `transition` (which run before clap), a signal reported as a cancel
 /// under `--json` ([`crate::cli::interrupt`], from the envelope slot that
-/// prints it) and the test-harness subprocess entrypoints use it to end the
+/// prints it), a window's helper whose window closed during a scan on the
+/// decoy and the test-harness subprocess entrypoints use it to end the
 /// process with a code.
 pub(crate) fn exit_process(code: u8) -> ! {
     std::process::exit(i32::from(code));

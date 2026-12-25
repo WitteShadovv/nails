@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Watching the window's end of the pipe while an activation runs.
+//! Watching the window's end of the pipe while an activation or a scan runs.
 //!
 //! A window that dies, or closes its pipe, while its activation is still
 //! before the point of no return leaves nobody watching the switch, so the
@@ -11,6 +11,9 @@
 //! writes meanwhile waits for the session, which reads it once the activation
 //! has answered. After the point of no return a trip is never read: no
 //! checkpoint is left.
+//!
+//! A scan on the decoy has no checkpoints and changes nothing, so there the
+//! helper itself ends at the hangup (`Engine::end_with_the_window`).
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::Arc;
@@ -35,12 +38,17 @@ impl HangupWatch {
     /// cannot be watched: the activation then runs as the CLI's does,
     /// cancelled only by a signal.
     pub(crate) fn start(pipe: &OwnedFd, token: CancelToken) -> Option<Self> {
+        Self::start_with(pipe, move || token.cancel())
+    }
+
+    /// [`start`](Self::start), calling `gone` instead of tripping a token.
+    pub(crate) fn start_with(pipe: &OwnedFd, gone: impl Fn() + Send + 'static) -> Option<Self> {
         let mut looked = false;
         if watch(pipe.as_fd(), PollTimeout::ZERO, || {
             std::mem::replace(&mut looked, true)
         }) {
-            tracing::info!("the window has closed its pipe: cancelling the activation");
-            token.cancel();
+            tracing::info!("the window has closed its pipe");
+            gone();
         }
         let fd = match pipe.try_clone() {
             Ok(fd) => fd,
@@ -55,9 +63,12 @@ impl HangupWatch {
             .name("hangup-watch".to_string())
             .spawn(move || {
                 let interval = PollTimeout::from(STOP_POLL_MS);
-                if watch(fd.as_fd(), interval, || stopped.load(Ordering::SeqCst)) {
-                    tracing::info!("the window closed its pipe: cancelling the activation");
-                    token.cancel();
+                let stopped = || stopped.load(Ordering::SeqCst);
+                // Asked again after the hangup: a watch stopped meanwhile
+                // must not act on what runs next.
+                if watch(fd.as_fd(), interval, stopped) && !stopped() {
+                    tracing::info!("the window closed its pipe");
+                    gone();
                 }
             });
         if let Err(error) = spawned {

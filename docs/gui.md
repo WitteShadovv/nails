@@ -165,6 +165,10 @@ stick stays mounted in that copy until the window closes. Pulled out earlier, it
 is left unclean. The volume itself is not in that copy, so you can unmount and
 close it while the window is open.
 
+**Verify and Scan an Image keep every mounted disk in use** until they are done.
+Wait for the result before you unmount the volume or a stick. On the decoy you can
+also close the window, which ends the scan.
+
 **Plasma shows the window as Konsole.** At a logout, restart or power-off Plasma
 saves the name of every program with an open window, to start it again at the
 next login. So on Plasma the window carries Konsole's name (`org.kde.konsole`),
@@ -234,7 +238,8 @@ used. The window's share is in there, but the line names no program.
 
 The volume's system has no menu entry for the window yet. Open it from a
 terminal with `sudo /nails gui`. The window sees the system's own mounts there,
-so you can unmount a stick while the window is open.
+so you can unmount a stick while the window is open. During Verify or Scan an Image
+wait for the result first. Closing the window does not end the scan in a session.
 
 You can also start it as `<window> --engine <root>/nails`, as a menu entry
 would. It then asks pkexec to start the helper. Anywhere else this command opens

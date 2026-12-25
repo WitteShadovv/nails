@@ -361,3 +361,93 @@ fn a_verb_that_asks_all_the_same_reads_no_answer_and_ends() {
         "Go on? [Y/n] no answer (asked)"
     );
 }
+
+/// Closing the window in the middle of a scan ends the helper on the decoy,
+/// so that nothing keeps the volume in use. In a hidden session the helper
+/// stays for an Emergency that waits on its pipe. Each case runs in a child,
+/// since the helper's end is the end of its process.
+#[test]
+fn a_scan_ends_with_the_window_on_the_decoy_alone() {
+    const CASE: &str = "NAILS_HELPER_SCAN_CASE";
+    const NAME: &str = "cli::helper::ops::tests::a_scan_ends_with_the_window_on_the_decoy_alone";
+    if let Ok(case) = std::env::var(CASE) {
+        scan_without_a_window(&case);
+        return;
+    }
+    for (case, stays) in [
+        ("decoy verify", false),
+        ("decoy closed during verify", false),
+        ("decoy closed later", false),
+        ("session verify", true),
+        ("session closed during verify", true),
+        ("session closed later", true),
+    ] {
+        // An ended helper removes no scratch folder: this one holds them.
+        let scratch = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("TMPDIR", scratch.path())
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env(CASE, case)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{case}: {output:?}");
+        assert!(said.contains("the scan starts"), "{case}: {said}");
+        assert_eq!(said.contains("the helper stayed"), stays, "{case}: {said}");
+    }
+}
+
+/// The child's part: a scan whose window is gone before it starts, or goes
+/// while it runs.
+fn scan_without_a_window(case: &str) {
+    let (_dir, config) = scratch_config();
+    let image = tempfile::tempdir().unwrap();
+    std::fs::create_dir(image.path().join("etc")).unwrap();
+    let env = RuntimeEnv::default();
+    let (ours, window) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut engine = Engine::new(&env, Some(config.clone())).watching(ours.into());
+    engine.session = kexec_session::tests::Fake::new(case.starts_with("session"), &[]);
+    let limit = std::time::Duration::from_secs(if engine.session.in_session() { 1 } else { 30 });
+    println!("\nthe scan starts");
+    if case.ends_with("verify") {
+        if case.contains("during") {
+            close_during_verify(config, window, limit);
+        } else {
+            drop(window);
+        }
+        let args = nails_api::protocol::VerifyArgs {
+            offline: true,
+            root: Some(image.path().display().to_string()),
+            ..Default::default()
+        };
+        let (_, envelope) = result(engine.run(Op::Verify(args), events()));
+        assert_eq!(envelope["command"], "verify", "{envelope}");
+    } else {
+        let _watch = engine.end_with_the_window();
+        drop(window);
+        std::thread::sleep(limit);
+    }
+    println!("\nthe helper stayed");
+}
+
+/// Close `window` while the scan runs. The configuration becomes a FIFO, which
+/// opens for writing only once the scan reads it. The scan then waits in that
+/// read until `limit` after the window is gone.
+fn close_during_verify(
+    config: PathBuf,
+    window: std::os::unix::net::UnixStream,
+    limit: std::time::Duration,
+) {
+    let contents = std::fs::read(&config).unwrap();
+    std::fs::remove_file(&config).unwrap();
+    nix::unistd::mkfifo(&config, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    std::thread::spawn(move || {
+        let mut fifo = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&config)
+            .unwrap();
+        drop(window);
+        std::thread::sleep(limit);
+        std::io::Write::write_all(&mut fifo, &contents).unwrap();
+    });
+}
