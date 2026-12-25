@@ -85,6 +85,8 @@ BUS_POLL_SECONDS = 3
 #: many seconds that program tries.
 ATTACH_STARTS = 5
 ATTACH_SECONDS = 60
+#: How long after the login the desktop may take to start its portal.
+PORTAL_SECONDS = 180
 #: The group the launcher runs the window in (WINDOW_GID, nails-cli).
 WINDOW_GID = 65534
 #: How often exit_race.c starts the window's program in each group.
@@ -567,6 +569,17 @@ class Trace:
         readable and the launcher's judgement waived, where the same tries must
         succeed. It runs after the phases, which none of this touches."""
         m = self.machine
+        # The window asks the desktop's portal for its colours and does not
+        # start it. One that comes up between the window's starts and the
+        # control's would look like an answer to the window's group.
+        send = self.dbus_monitor.removesuffix("monitor") + "send"
+        m.wait_until_succeeds(
+            f"{self.as_user} {send} --session --print-reply"
+            " --dest=org.freedesktop.DBus /org/freedesktop/DBus"
+            " org.freedesktop.DBus.GetNameOwner"
+            " string:org.freedesktop.portal.Desktop",
+            timeout=PORTAL_SECONDS,
+        )
         m.succeed(
             "scope=/proc/sys/kernel/yama/ptrace_scope; "
             "if [ -e $scope ]; then echo 0 > $scope; fi"
@@ -752,7 +765,7 @@ class Trace:
 
     def _stop_monitors(self) -> None:
         names = "'dbus-monitor|fatrace|writes'"
-        self.machine.succeed(f"pkill -x {names}; true")
+        self.machine.succeed(f"pkill -x {names} || true")
         self.machine.wait_until_fails(f"pgrep -x {names}", timeout=60)
 
     def _acquired(self) -> list[str]:
@@ -780,7 +793,7 @@ class Trace:
         """End KDE's file workers. Each closes the file index's lock as it
         ends, which dates it, and an idle one ends by itself minutes later,
         in whichever phase that falls."""
-        self.machine.succeed("pkill kioworker; true")
+        self.machine.succeed("pkill kioworker || true")
         self.machine.wait_until_fails(
             self.quiet(
                 "for at in $(pgrep kioworker); do "
@@ -1508,7 +1521,7 @@ class Trace:
                 f"find {dirs} {CRASH_DIR} -type f -newer {since} 2>/dev/null; "
                 f"find / /home /root /var/tmp -xdev -type f -newer {since} "
                 r"\( -name 'core' -o -name 'core.*' -o -ipath '*drkonqi*' "
-                r"-o -ipath '*apport*' -o -ipath '*abrt*' \) 2>/dev/null; true"
+                r"-o -ipath '*apport*' -o -ipath '*abrt*' \) 2>/dev/null || true"
             )
         )
         lines = m.succeed(
@@ -1616,7 +1629,7 @@ class Trace:
         m.wait_until_fails(
             f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=120
         )
-        m.execute(f"loginctl terminate-user {self.user}; true")
+        m.execute(f"loginctl terminate-user {self.user} || true")
         m.wait_until_fails(f"pgrep -u {self.user} -x klipper", timeout=120)
         m.wait_until_fails(f"kill -0 {pid}", timeout=60)
 

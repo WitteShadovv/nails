@@ -111,6 +111,10 @@ def shell_problems(script: str, depth: int = 0) -> list[str]:
         for job in BACKGROUND.findall(re.sub(r"'[^']*'", "''", script))
         if re.search(r"&&|\|", job) or ">" not in job
     ]
+    # The driver runs a command under `set -e`, where a failing step ends it
+    # before the `true` that was to pass it over. A shell of its own does not.
+    if depth == 0 and re.search(r";\s*(true|:)\s*$", script):
+        problems.append(f"{script!r}: the driver stops before its last step")
     if depth > 4:
         return problems
     try:
@@ -686,6 +690,11 @@ class TraceTest(unittest.TestCase):
     def test_the_checker_finds_a_nested_script_that_does_not_parse(self) -> None:
         broken = "su u -c " + shlex.quote("cd; sh -c " + shlex.quote("x &; exit $?"))
         self.assertNotEqual(shell_problems(broken), [])
+
+    def test_the_checker_finds_a_step_that_is_not_passed_over(self) -> None:
+        self.assertNotEqual(shell_problems("pkill x; true"), [])
+        for script in ("pkill x || true", "sh -c 'pkill x; true'"):
+            self.assertEqual(shell_problems(script), [], script)
 
     def test_the_checker_finds_a_shell_that_keeps_the_drivers_output(self) -> None:
         quiet = "setsid x < /dev/null > /dev/null 2>&1 &"
