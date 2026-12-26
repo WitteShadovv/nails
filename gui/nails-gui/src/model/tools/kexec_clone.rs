@@ -130,27 +130,21 @@ impl KexecClone {
     }
 
     /// Take in the swap check's answer: the copy waiting on it goes when it
-    /// passed, and is dropped, its password wiped, when it did not.
+    /// passed, and is dropped, its password wiped, when it did not. Only the
+    /// exit code says that it passed.
     pub(crate) fn swap_answered(&mut self, answer: &Answer) -> Option<Ask> {
-        let lines = match envelope::read::<KexecRunData>(&answer.envelope, "kexec_swap_check") {
-            Ok(read) => read.data.map_or_else(
-                || {
-                    vec![
-                        error_of(&answer.envelope)
-                            .map_or_else(|| text::NO_RESULT.to_string(), |(_, message)| message),
-                    ]
-                },
-                |data| {
-                    if kexec_lines::passed(data.code) {
-                        Vec::new()
-                    } else {
-                        data.lines
-                    }
-                },
-            ),
-            Err(error) => vec![text::sentence(&error.0)],
-        };
-        let passed = lines.is_empty();
+        let (passed, lines) =
+            match envelope::read::<KexecRunData>(&answer.envelope, "kexec_swap_check") {
+                Ok(read) => read.data.map_or_else(
+                    || {
+                        let message = error_of(&answer.envelope)
+                            .map_or_else(|| text::NO_RESULT.to_string(), |(_, message)| message);
+                        (false, vec![message])
+                    },
+                    |data| (kexec_lines::passed(data.code), data.lines),
+                ),
+                Err(error) => (false, vec![text::sentence(&error.0)]),
+            };
         self.swap = Some(if passed { Ok(()) } else { Err(lines) });
         let awaiting = self.awaiting.take();
         if passed {
