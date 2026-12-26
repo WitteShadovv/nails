@@ -30,6 +30,9 @@ of this changelog for that version becomes the release notes word for word, and
 - When the start after `activate` cannot load a driver or does not find the volume, the number of
   the stop stays on the screen for ten seconds before the computer powers off. It was gone at once.
   The [preview guide](docs/kexec-preview.md#the-stop-numbers) lists the numbers.
+- The session stops at its start (26) when its own kernel leaves a device out of the IOMMU. Only the
+  decoy's kernel was checked, and a volume can hold another one. A volume that was copied from Ubuntu
+  is the common case, because Ubuntu's kernel leaves out many Intel graphics.
 
 ### Fixed
 

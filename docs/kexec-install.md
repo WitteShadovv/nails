@@ -96,6 +96,9 @@ parentheses is what it prints when one is missing.
   - `Passthrough IOMMU for integrated Intel IPU` is the camera. Turn it off in the
     firmware or use another distribution.
   - No line means that neither applies ([more](kexec-preview.md#how-the-entry-ends)).
+
+  If the volume keeps a kernel that leaves one of them out, the computer turns off at the
+  start of the session.
 - **ACPI ERST off** (`crash-collector`). Servers and some desktops have this table, and
   `ls /sys/firmware/acpi/tables/ERST` finds it. The kernel writes the record of a fatal
   machine check into it, so add `erst_disable` to the decoy's kernel command line. Each

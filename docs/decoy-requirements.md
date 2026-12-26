@@ -105,11 +105,12 @@ These are printed as warnings and do not stop the entry. Fix them all the same.
   7.4. From 7.4 on the kernel leaves AMD graphics out of the IOMMU whatever the
   word says. This was read in the kernel's source.
 - Linux 6.3 or newer as the volume's kernel (`kernel-too-old`).
-- A kernel that puts the Intel graphics and camera behind the IOMMU. Ubuntu's
-  leaves out many Intel graphics of the 6th, 7th and 10th generation and the
-  camera unit (IPU) of many Intel laptops. Every kernel leaves out the graphics
-  of the 5th generation. [The install guide](kexec-install.md#the-computer) says
-  how to look before you choose a distribution.
+- A kernel that puts the Intel graphics and camera behind the IOMMU, in the
+  decoy and in the volume. Ubuntu's leaves out many Intel graphics of the 6th,
+  7th and 10th generation and the camera unit (IPU) of many Intel laptops. Every
+  kernel leaves out the graphics of the 5th generation.
+  [The install guide](kexec-install.md#the-computer) says how to look before you
+  choose a distribution.
 - Graphics that start again warm. An NVIDIA GPU must not be the only one that
   drives the displays. There must be no AMD Raven, Raven2, Dali or Picasso APU.
 - No hardware watchdog left running and none kept armed across the restart.

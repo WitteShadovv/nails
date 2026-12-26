@@ -329,6 +329,14 @@ proof = ["nails-init/src/faults_tests.rs::whichever_call_fails_the_run_stops_or_
 note = "On the tests' simulated kernel, one configuration."
 
 [[claim]]
+id = "tm-session-iommu"
+doc = "docs/threat-model.md"
+anchor = "If it leaves a device out of the IOMMU, the computer turns off at the start of the session."
+kind = "kexec-cell"
+proof = ["kexec-fence-w13"]
+note = "The cell has no IOMMU at all. That a single device is enough is held by the unit tests in nails-init/src/steps_tests.rs."
+
+[[claim]]
 id = "tm-amd-graphics-kernel-refused"
 doc = "docs/threat-model.md"
 anchor = "so `activate` refuses such a kernel there, on the decoy and on the volume"
@@ -654,6 +662,14 @@ doc = "docs/kexec-preview.md"
 anchor = "A release that names no version refuses too, as does whatever of the computer does not read"
 kind = "rust-test"
 proof = ["nails-kexec/src/iommu_tests.rs::a_volume_s_release_that_names_no_version_is_refused_on_amd_graphics", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_is_refused_where_the_computer_does_not_read"]
+
+[[claim]]
+id = "kx-session-iommu"
+doc = "docs/kexec-preview.md"
+anchor = "If this kernel does not translate one of them, the start stops with [number 26](#the-stop-numbers) and the computer turns off"
+kind = "rust-test"
+proof = ["nails-init/src/steps_tests.rs::a_kernel_that_leaves_a_function_out_of_the_iommu_stops", "nails-init/src/steps_tests.rs::a_function_left_out_after_the_first_look_stops_before_any_disk_is_touched", "nails-init/src/steps_tests.rs::what_does_not_say_whether_a_function_is_guarded_stops", "nails-init/src/exit_tests.rs::every_reason_says_its_own_line_and_powers_off", "nails-kexec/src/iommu_tests.rs::nails_init_stops_no_computer_the_entry_accepts"]
+note = "In a VM: kexec-fence-w13, which has no IOMMU."
 
 [[claim]]
 id = "kx-unit-service-refused"

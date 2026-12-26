@@ -1237,8 +1237,8 @@ the text says that the kernel leaves this one out by its own choice and names wh
 The graphics need another distribution's kernel, or another computer where every kernel
 leaves them out. If `intel_iommu=igfx_off` is on the command line, the text says to remove
 that. Move the volume's system to the other distribution as well. A copy of an Ubuntu
-decoy keeps Ubuntu's kernel, and `activate` does not check the volume's kernel for these
-two rules.
+decoy keeps Ubuntu's kernel. `activate` does not look for these two rules in the volume's
+kernel, but on such a computer the session stops at its start (26, below).
 
 The session's own kernel starts with `intel_iommu=on`,
 `amd_iommu=force_isolation`, `iommu.passthrough=0` and `iommu.strict=1`. It
@@ -1279,6 +1279,16 @@ release that names no version refuses too, as does whatever of the computer does
 read. A kernel older than 7.4 passes. The text says what to do. Install a kernel older
 than 7.4 in the volume's system (6.18, 6.12 or any other up to 7.3). Where the volume
 starts the decoy's running kernel, start the decoy with such a kernel instead.
+
+`nails-init` then judges what the session's kernel really does. At the start it looks at
+every PCI function that can master the bus, by the same rule as `activate`. If this kernel
+does not translate one of them, the start stops with [number 26](#the-stop-numbers) and
+the computer turns off. This works with every distribution and every device, because it
+needs no list. It looks before it loads a driver, and again when it has found the volume's
+disk. A device that is just being added gets two seconds.
+
+Two limits are left. The drivers that are built into the kernel have run before the first
+look. A device that appears after the second one, such as one you plug in, is not judged.
 
 The next kernel writes to the screen only. A serial console on this system's
 command line (`console=ttyS0,115200n8`) is not carried over. Another machine, a VM's
@@ -1357,6 +1367,7 @@ not help, [report the number](../SUPPORT.md).
 | 23 | More than 15 minutes passed since `activate` prepared the start, or the hardware clock went back by more than a minute. | Run `activate` again. |
 | 24 | The volume's kernel is older than Linux 6.3. | `check` and `activate` refuse such a kernel (`kernel-too-old`). Install a newer one in the volume's system. |
 | 25 | The decoy's time zone could not be written to the volume. | Make sure the volume has free space and its `/etc/adjtime` is an ordinary file. |
+| 26 | The volume's kernel leaves a device out of the IOMMU. | Ubuntu's kernel does this to many Intel graphics, so use another distribution for the volume. With any other kernel, start the decoy on the same one and run `check`. It names the device and says what works. |
 
 ### The units of the restart
 

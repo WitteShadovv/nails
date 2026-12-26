@@ -184,6 +184,10 @@ log file and for core dumps kept on a disk.
 The IOMMU rule is about stale DMA: a device that the decoy's kernel set up and
 that still writes to memory after the restart. NAILS reads the state from the
 decoy's own kernel, so the rule does not help against a decoy kernel that lies.
+The session can run another kernel, so `nails-init` holds that one to the same rule.
+If it leaves a device out of the IOMMU, the computer turns off at the start of the session.
+Drivers built into that kernel have run by then, and a device that is added later is not
+judged ([more](kexec-preview.md#how-the-entry-ends)).
 
 `activate` refuses before the keys are formed what would stop the restart and
 can be known before. It judges the attached storage before its question and
@@ -464,6 +468,8 @@ These gaps are left:
   cloud images without one.
 - From Linux 7.4 on the kernel leaves AMD graphics out of the IOMMU, so `activate` refuses such
   a kernel there, on the decoy and on the volume. This was read in the kernel's source.
+- The stop for a device that the session's kernel leaves out of the IOMMU was tested in a
+  virtual machine without an IOMMU. Only unit tests cover a kernel that leaves out one device.
 - Nobody has measured whether an unbound NVIDIA GPU stays quiet through a session.
 - The nightly tests search the decoy's disk image with forensic tools after a session on two
   test decoys, a Debian 13 and a Fedora 44 cloud image. On Fedora's btrfs no timeline of the
