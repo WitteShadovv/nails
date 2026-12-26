@@ -20,6 +20,9 @@ const SAMPLE: usize = 64 << 10;
 const MAX_GAP_PROBES: u64 = 64;
 /// Share of samples that must read as random to report a region.
 const HIGH_SHARE: f64 = 0.75;
+/// The MBR types of an extended partition, whose logical ones the layout does
+/// not list ([`TableKind::Mbr`]).
+const EXTENDED: [&str; 3] = ["0x05", "0x0f", "0x85"];
 
 /// Mean entropy and the share of high-entropy samples over `[start, end)`.
 fn sample(source: &RawSource, start: u64, end: u64, count: usize) -> io::Result<(f64, f64)> {
@@ -73,12 +76,17 @@ fn header_finding(signature: Signature, location: String) -> Option<ExaminerFind
     Some(finding("luks-headers", location, evidence))
 }
 
-/// Audit the raw disk or image at `path`.
+/// Audit the raw disk or image at `path`. An extended partition is named in
+/// `not_checked`, since the logical partitions in it are not read.
 ///
 /// # Errors
 ///
 /// Fails when the source cannot be opened or read.
-pub(super) fn audit(path: &Path, options: &ExaminerOptions) -> io::Result<Vec<ExaminerFinding>> {
+pub(super) fn audit(
+    path: &Path,
+    options: &ExaminerOptions,
+    not_checked: &mut Vec<String>,
+) -> io::Result<Vec<ExaminerFinding>> {
     let source = RawSource::open(path)?;
     let layout = read_layout(&source)?;
     let mut out = Vec::new();
@@ -102,6 +110,14 @@ pub(super) fn audit(path: &Path, options: &ExaminerOptions) -> io::Result<Vec<Ex
     }
 
     for partition in &layout.partitions {
+        if layout.table == TableKind::Mbr && EXTENDED.contains(&partition.type_id.as_str()) {
+            not_checked.push(format!(
+                "the logical partitions inside partition {} of {} (name each one with --disk in a \
+                 run of its own)",
+                partition.number,
+                path.display()
+            ));
+        }
         let location = format!(
             "partition {} ({}..{}, type {})",
             partition.number,
