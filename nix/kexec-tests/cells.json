@@ -545,6 +545,20 @@
       "like": "kexec-fence-f1",
       "end": "end-reboot",
       "update": true
+    },
+    "kexec-fence-e24": {
+      "like": "kexec-fence-f1",
+      "end": "end-chord",
+      "within": 6,
+      "kexec": true,
+      "keyboard": "usb"
+    },
+    "kexec-fence-e25": {
+      "like": "kexec-fence-f1",
+      "end": "end-chord",
+      "within": 6,
+      "kexec": true,
+      "keyboard": "usb-late"
     }
   },
   "flows": {

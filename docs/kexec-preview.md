@@ -91,11 +91,13 @@ vendor and product id, the port, and the serial when the device has one of plain
 letters and digits. The rules go into `/var/lib/usbguard/nails-volume.conf`.
 
 Every other device is judged by your rules as before, whether present at the
-start or plugged in later. The daemon reads the volume's rules first and then
-your rule file. Where your NixOS has the `services.usbguard.ruleFolder` option,
-it also reads the files of your rule folder. Your files keep their usual order. A
-rule you add in the session with `usbguard append-rule` or `allow-device -p`
-still lands in your last rule file.
+start or plugged in later. That includes the keyboard. A USB keyboard without a
+rule types nothing in the session and Ctrl+Alt+Backspace does not work on it.
+The daemon reads the volume's rules first and then your rule file. Where your
+NixOS has the `services.usbguard.ruleFolder` option, it also reads the files of
+your rule folder. Your files keep their usual order. A rule you add in the
+session with `usbguard append-rule` or `allow-device -p` still lands in your
+last rule file.
 
 The module starts the daemon with NixOS's daemon settings and these two rule
 sources in place of NixOS's. The repository's checks compare the rest with
@@ -1823,8 +1825,8 @@ refuse. These cells run on NixOS only.
 - `kexec-clone-d13-chord` and `kexec-clone-f44-plasma-lid` are the quick
   endings on clones. Every clone cell asks that `nails-endings.service` runs,
   and these two end the session with it. The Debian cell sends
-  Ctrl+Alt+Backspace twice over QMP to the guest's PS/2 keyboard at a text
-  console.
+  Ctrl+Alt+Backspace twice over QMP to a USB keyboard at a text console. It is
+  the guest's only keyboard and stays plugged in through the entry.
 
   The Plasma cell boots the project's Fedora 44 KDE test image with its desktop logged in.
   It waits up to two minutes for PowerDevil to hold logind's `handle-lid-switch` lock and

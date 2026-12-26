@@ -295,7 +295,7 @@ class ProbeTest(unittest.TestCase):
         chord = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13-chord"], decoy)
         self.assertEqual(
             {k: chord[k] for k in ("ending-alarm", "keyboard", "ready-ending")},
-            {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""},
+            {"ending-alarm": "yes", "keyboard": "USB", "ready-ending": ""},
         )
         lid_spec = kexec_distro.DISTROS["kexec-clone-f44-plasma-lid"]
         self.assertEqual(lid_spec["desktop"], "fedora-44-kde")
@@ -322,6 +322,22 @@ class ProbeTest(unittest.TestCase):
         # The lid closes from its open start, a few seconds on.
         self.assertIn("emit(0)\nwhile not os.path.exists", kexec_distro.LID)
         self.assertIn("touch /run/cell-lid-close", kexec_distro.PROBE)
+
+    def test_the_chord_cell_needs_a_usb_keyboard(self) -> None:
+        found = re.search(r"awk -v RS= '([^']*)'", kexec_distro.PROBE)
+        assert found is not None
+        row = "Vendor=0001\nH: Handlers=kbd event1 \nB: KEY={}\nB: MSC=10\n\n"
+        keys = row.format("ff9f207ac14057ff febeffdfffefffff fffffffffffffffe")
+        button = "I: Bus=0019 " + row.format("8000 10000000000000 0")
+        for devices, there in (
+            (button + "I: Bus=0003 " + keys, True),
+            (button + "I: Bus=0011 " + keys, False),
+            (button + "I: Bus=0003 " + row.format("8000 10000000000000 0"), False),
+            (button, False),
+        ):
+            command = ["awk", "-v", "RS=", found[1]]
+            done = subprocess.run(command, input=devices, text=True, check=False)
+            self.assertEqual(done.returncode == 0, there, devices)
 
     def test_an_ending_must_be_the_listeners_power_off(self) -> None:
         lines = ["PROBE end", "PROBE ready-ending"]
