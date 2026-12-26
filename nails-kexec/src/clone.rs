@@ -853,8 +853,9 @@ fn init_by(
     // Whatever can be known or asked is, before anything is copied: a copy
     // takes many minutes, and one that fails needs a new file system.
     ahead::finishable()?;
-    let passwd = nails_sys::decoy::read(Path::new("/etc/passwd"));
-    ahead::someone(&String::from_utf8_lossy(&passwd.map_err(refused("clone-source"))?), with)?;
+    let passwd = nails_sys::decoy::read_text(Path::new("/etc/passwd"));
+    let passwd = passwd.map_err(refused("clone-source"))?;
+    ahead::someone(&passwd, with)?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
     say("looking at what to copy");
@@ -862,6 +863,7 @@ fn init_by(
     // After the walk, which refuses an automount point the copy would read;
     // the busy check looks at its own paths' directories the same way.
     check_idle(Path::new("/"))?;
+    ahead::shells(Path::new("/"), &found, &passwd, with)?.iter().for_each(|note| say(note));
     let need = ahead::fits(&root, &found)?;
     drop(found);
     let kind = ahead::header_of(volume.dev)?;

@@ -1891,6 +1891,7 @@ fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
         "crate::readiness::before_init(origin, &volume, true)?;",
         "ahead::finishable()?;",
         "ahead::someone(",
+        "ahead::shells(",
         "ahead::fits(&root, &found)?;",
         "ahead::header_question(kind, person, say, crate::activate::answer)?;",
         "new_password(&shadow, ask)?;",

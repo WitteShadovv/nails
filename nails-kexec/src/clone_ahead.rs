@@ -11,9 +11,11 @@ use crate::activate::say;
 use crate::header::{self, ACCEPT};
 use crate::init_nixos::{Space, progress, size, space};
 use nails_enter::drive::SETTINGS;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// Free space a copy leaves beside what it needs, at the least.
@@ -51,12 +53,95 @@ pub fn someone(passwd: &str, with: &[String]) -> Result<(), Refusal> {
     Err(Refusal::new("clone-source", text))
 }
 
+/// Whether the copy has a program at `path` as the copy will look it up. Each
+/// name on the way, those a link leads through too, has to be an entry of the
+/// walk below `from`, which are the `copied` ones: the target of a link that
+/// leads out of them is here and not there.
+fn in_copy(from: &Path, copied: &HashSet<&[u8]>, path: &Path) -> io::Result<bool> {
+    let names = |path: &Path| -> Vec<OsString> {
+        let kept = |part: &Component| matches!(part, Component::Normal(_) | Component::ParentDir);
+        path.components().filter(kept).map(|part| part.as_os_str().into()).rev().collect()
+    };
+    let (mut at, mut left, mut links) = (PathBuf::new(), names(path), 0);
+    while let Some(name) = left.pop() {
+        if name == ".." {
+            at.pop();
+            continue;
+        }
+        at.push(name);
+        if !copied.contains(at.as_os_str().as_bytes()) {
+            return Ok(false);
+        }
+        if look(&from.join(&at), false)?.link {
+            links += 1;
+            // As many as the kernel follows.
+            if links > 40 {
+                return Ok(false);
+            }
+            let to = nails_sys::decoy::read_link(&from.join(&at))?;
+            if to.is_absolute() {
+                at.clear();
+            } else {
+                at.pop();
+            }
+            left.extend(names(&to));
+        }
+    }
+    let end = look(&from.join(&at), false)?;
+    Ok(end.file && end.mode & 0o111 != 0)
+}
+
+/// Refuse a system none of whose normal accounts has a login shell in the copy
+/// of the walk's `list` below `from`: nobody but root could log in there, and
+/// such a session is powered off ([`someone`]). A note where only some lack it.
+pub fn shells(
+    from: &Path,
+    list: &[u8],
+    passwd: &str,
+    with: &[String],
+) -> Result<Option<String>, Refusal> {
+    let _quiet = nails_sys::decoy::quiet().map_err(refused("clone-source"))?;
+    let copied: HashSet<&[u8]> = list.split(|b| *b == 0).collect();
+    let mut usable = with.iter().any(|dir| dir == "/var/lib/sss");
+    let mut lacking = Vec::new();
+    for (name, ..) in super::accounts(passwd).iter().filter(|(_, uid, ..)| *uid != 0) {
+        let mut lines = passwd.lines().filter(|line| line.split(':').next() == Some(name));
+        let shell = lines.next().and_then(|line| line.rsplit(':').next());
+        // login(1) takes an empty field for this one.
+        let shell = shell.filter(|shell| !shell.is_empty()).unwrap_or("/bin/sh");
+        if in_copy(from, &copied, Path::new(shell)).map_err(refused("clone-source"))? {
+            usable = true;
+        } else {
+            lacking.push(format!("{} ({})", name.escape_debug(), shell.escape_debug()));
+        }
+    }
+    if lacking.is_empty() {
+        return Ok(None);
+    }
+    let lacking = lacking.join(", ");
+    if usable {
+        return Ok(Some(format!(
+            "note: the copy will not hold the login shell of {lacking}, so nobody can log in to that \
+             account there. {SHELLS}"
+        )));
+    }
+    let text = format!(
+        "no normal account of this system has a login shell that the copy will hold, so nobody \
+         could log in there: {lacking}; nothing was copied. {SHELLS}"
+    );
+    Err(Refusal::new("clone-source", text))
+}
+
+/// The ways out of a login shell the copy lacks.
+const SHELLS: &str = "Give the account a shell of the system first (sudo usermod -s /bin/bash \
+                      <name>). For a shell in /usr/local or /opt you can run this with --with \
+                      /usr/local or --with /opt instead";
+
 /// The bytes the entries of `list` (paths below `from`, each ended by a NUL)
 /// take on the disk, a file with several names counted once. One that is
 /// gone since the walk counts nothing.
 pub fn needed(from: &Path, list: &[u8]) -> io::Result<u64> {
     use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
-    use std::os::unix::ffi::OsStrExt;
     let flags = AtFlags::NO_AUTOMOUNT | AtFlags::SYMLINK_NOFOLLOW;
     let want = StatxFlags::BLOCKS | StatxFlags::INO | StatxFlags::NLINK;
     let (mut bytes, mut linked) = (0_u64, BTreeSet::new());

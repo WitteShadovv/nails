@@ -97,6 +97,81 @@ fn a_system_where_only_root_logs_in_is_refused_before_the_copy() {
     assert_eq!(someone(&normal, &[]), Ok(()));
 }
 
+/// A system with bash in `/usr/bin`, fish in `/usr/local/bin` and in a home,
+/// links to them, and what the walk of a copy without `--with` lists of it.
+fn system_with_shells() -> (tempfile::TempDir, Vec<u8>) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().expect("a directory");
+    let at = |path: &str| dir.path().join(path);
+    for path in ["usr/bin", "usr/local/bin", "etc", "home/op/bin"] {
+        std::fs::create_dir_all(at(path)).expect("mkdir");
+    }
+    for program in ["usr/bin/bash", "usr/local/bin/fish", "home/op/bin/fish"] {
+        std::fs::write(at(program), "").expect("write");
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(at(program), mode).expect("chmod");
+    }
+    std::fs::write(at("usr/bin/data"), "").expect("write");
+    for (to, link) in [
+        ("usr/bin", "bin"),
+        ("/etc/sh", "usr/bin/sh"),
+        ("../bin/bash", "etc/sh"),
+        ("/usr/local/bin/fish", "usr/bin/fish"),
+        ("loop", "usr/bin/loop"),
+    ] {
+        symlink(to, at(link)).expect("a link");
+    }
+    let (trees, alone) = (["etc", "usr"], ["bin", "home"]);
+    let plan =
+        Plan { trees: trees.map(String::from).into(), alone: alone.map(String::from).into() };
+    let list = super::super::walk(dir.path(), &plan).expect("walked");
+    (dir, list)
+}
+
+#[test]
+fn an_account_whose_shell_is_not_in_the_copy_is_told_before_the_copy() {
+    let (dir, list) = system_with_shells();
+    let passwd = |each: &[&str]| {
+        let line = |(n, shell): (usize, &&str)| format!("u{n}:x:{}:9::/home/u:{shell}\n", 1000 + n);
+        let normal: String = each.iter().enumerate().map(line).collect();
+        format!("root:x:0:0::/root:/bin/bash\n{normal}")
+    };
+    let ask = |each: &[&str], with: &[String]| shells(dir.path(), &list, &passwd(each), with);
+    // Through the links as the copy holds them, and login's own default.
+    for shell in ["/usr/bin/bash", "/bin/bash", "/bin/sh", "/usr/bin/../bin/sh", ""] {
+        assert_eq!(ask(&[shell], &[]), Ok(None), "{shell}");
+    }
+    for shell in [
+        "/usr/local/bin/fish",
+        "/usr/bin/fish",
+        "/home/op/bin/fish",
+        "/usr/bin/gone",
+        "/usr/bin/data",
+        "/usr/bin/loop",
+        "/usr/bin",
+    ] {
+        let refusal = ask(&[shell], &[]).expect_err(shell);
+        assert_eq!(refusal.id, "clone-source");
+        for part in [shell, "u0 (", "nothing was copied", "usermod -s", "--with /usr/local"] {
+            assert!(refusal.text.contains(part), "{}", refusal.text);
+        }
+        let note = ask(&[shell, "/bin/bash"], &[]).expect("one can log in").expect("a note");
+        assert!(note.contains(&format!("u0 ({shell})")) && !note.contains("u1"), "{note}");
+        let sss = ["/var/lib/sss".to_string()];
+        assert!(ask(&[shell], &sss).expect("a domain's account may").is_some());
+    }
+}
+
+#[test]
+fn a_shell_in_usr_local_is_fine_once_that_is_copied() {
+    let (dir, _) = system_with_shells();
+    let trees = ["etc", "usr", "usr/local"].map(String::from);
+    let plan = Plan { trees: trees.into(), alone: vec!["bin".into()] };
+    let list = super::super::walk(dir.path(), &plan).expect("walked");
+    let passwd = "op:x:1000:1000::/home/op:/usr/bin/fish\n";
+    assert_eq!(shells(dir.path(), &list, passwd, &["/usr/local".into()]), Ok(None));
+}
+
 #[test]
 fn a_login_defs_the_copy_could_not_use_is_refused_before_it() {
     let dir = tempfile::tempdir().expect("a directory");
