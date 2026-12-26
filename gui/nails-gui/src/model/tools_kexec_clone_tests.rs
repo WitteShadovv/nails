@@ -247,6 +247,39 @@ fn a_swap_check_that_fails_at_the_confirm_drops_the_copy() {
     assert!(model.page().more_fields.is_empty());
 }
 
+/// From the yes to the copy's end Back stays on the page, which shows how the
+/// copy went. When the swap check stops the copy, Back works again.
+#[test]
+fn back_does_not_leave_a_copy_that_was_confirmed() {
+    let secret = fixture_password("copy");
+    let begun = || {
+        let mut model = opened();
+        typed(&mut model, "", &secret, &secret);
+        model.action();
+        assert_eq!(model.answer(true), Some(Ask::KexecSwapCheck));
+        model
+    };
+    let here = |model: &Model| model.page().view == View::Tool(ToolKind::KexecClone);
+    let mut model = begun();
+    assert_eq!(model.back(), None);
+    assert!(here(&model), "left before the swap check answered");
+    let sent = model.apply(swap(true));
+    assert!(matches!(sent.as_slice(), [Ask::KexecClone(_)]), "{sent:?}");
+    model.back();
+    assert!(here(&model), "left before the copy ran");
+    model.apply(answered(
+        Kind::KexecClone,
+        json!({"schema_version": 2, "command": "kexec_clone", "ok": true,
+            "data": {"lines": ["done"], "code": 0}}),
+    ));
+    model.back();
+    assert!(!here(&model), "the copy is over");
+    let mut model = begun();
+    model.apply(swap(false));
+    model.back();
+    assert!(!here(&model), "no copy started");
+}
+
 /// Only exit code 0 passes the swap check. An answer with another code, or
 /// with none, takes no password even when it says nothing.
 #[test]
