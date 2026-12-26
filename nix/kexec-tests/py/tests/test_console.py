@@ -260,8 +260,12 @@ class StopTest(NoSleep):
             cell = next(c for c in LANE.cells.values() if c.end_row == row)
             window: Any = Window()
             run = fence.Run()
-            with mock.patch.dict(fence.QUICK, clear=True):
+            with (
+                mock.patch.dict(fence.QUICK, clear=True),
+                mock.patch.object(fence, "keyboard", return_value=[]) as keyboard,
+            ):
                 fence._end(Machine(text), window, mock.Mock(), cell, run)
+            self.assertEqual(keyboard.called, row == "end-chord")
             return run.failures
 
         ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}

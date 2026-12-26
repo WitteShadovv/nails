@@ -172,17 +172,17 @@ let
         boot.kernelPackages = kernelPackages;
         system.stateVersion = "26.05";
         networking.hostName = "hidden";
-        # USBGuard with one rule only, so every other device the rule set
+        # USBGuard with two rules only, so every other device the rule set
         # judges is blocked: the USB cells' volume disk lives only by the
-        # rule hidden-module.nix adds for it. The rule lets the fence cells'
-        # late USB decoy disk (serial "late", kexec-fence-f4) reach the
+        # rule hidden-module.nix adds for it. The first rule lets the fence
+        # cells' late USB decoy disk (serial "late", kexec-fence-f4) reach the
         # kernel, so the fence is what denies it there, not USBGuard. The
-        # rule file is NixOS's default, one the daemon may write, so the
-        # cells can check that a rule added over IPC lands in it
-        # (py/nails_kexec/usbguard.py).
+        # second lets in QEMU's USB keyboard (E24, E25). The rule file is
+        # NixOS's default, one the daemon may write, so the cells can check
+        # that a rule added over IPC lands in it (py/nails_kexec/usbguard.py).
         services.usbguard.enable = true;
         systemd.tmpfiles.rules = [
-          ''f /var/lib/usbguard/rules.conf 0600 root root - allow id 46f4:0001 serial "late"\n''
+          ''f /var/lib/usbguard/rules.conf 0600 root root - allow id 46f4:0001 serial "late"\nallow id 0627:0001\n''
         ];
         documentation.enable = false;
         nix.enable = false;

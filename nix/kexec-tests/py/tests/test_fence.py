@@ -502,6 +502,52 @@ class QuickEndingTest(unittest.TestCase):
         self.assertGreater(fence.CHORD_ALONE, 2.0)
         self.assertEqual(attacks.by_name("end-chord").argv, (attacks.CHORD,))
 
+    BUTTON = (
+        'I: Bus=0019 Vendor=0000 Product=0001 Version=0000\nN: Name="Power Button"\n'
+        "H: Handlers=kbd event1 \nB: EV=3\nB: KEY=8000 10000000000000 0\n\n"
+    )
+    KEYS = "B: KEY=ff9f207ac14057ff febeffdfffefffff fffffffffffffffe\nB: MSC=10\n\n"
+    USB = "I: Bus=0003 Vendor=0627\nH: Handlers=sysrq kbd event2 leds \n" + KEYS
+    PS2 = "I: Bus=0011 Vendor=0001\nH: Handlers=sysrq kbd event0 leds \n" + KEYS
+
+    class Guest(Machine):
+        """A guest whose devices are ``shown`` in turn, the last from then on."""
+
+        def __init__(self, *shown: str) -> None:
+            super().__init__({})
+            self.shown = list(shown)
+
+        def succeed(self, *commands: str) -> str:
+            assert commands == ("cat /proc/bus/input/devices",)
+            now = self.shown.pop(0) if len(self.shown) > 1 else self.shown[0]
+            return QuickEndingTest.BUTTON + now
+
+        def log(self, _: str) -> None:
+            pass
+
+    def test_a_keyboard_is_a_device_with_a_backspace_key(self) -> None:
+        self.assertEqual(fence.keyboards(self.BUTTON), [])
+        both = self.PS2 + self.BUTTON + self.USB
+        self.assertEqual(fence.keyboards(both), ["0011", "0003"])
+
+    def test_the_chord_needs_the_cells_own_keyboard_and_no_other(self) -> None:
+        def wrong(kind: str, *shown: str) -> list[str]:
+            return fence.keyboard(self.Guest(*shown), self.Qmp(), kind)
+
+        self.assertEqual(wrong("ps2", self.PS2), [])
+        self.assertEqual(wrong("usb", "", self.USB), [])
+        self.assertEqual(wrong("usb", ""), ["no USB keyboard in the session"])
+        self.assertEqual(wrong("usb", self.PS2), ["no USB keyboard in the session"])
+        self.assertEqual(wrong("ps2", ""), ["no PS/2 keyboard in the session"])
+        self.assertEqual(len(wrong("usb", self.PS2 + self.USB)), 1)
+        self.assertEqual(wrong("usb-late", "", self.USB), [])
+        self.assertEqual(len(wrong("usb-late", self.USB)), 1)
+        qmp = self.Qmp()
+        fence.keyboard(self.Guest("", self.USB), qmp, "usb-late")
+        self.assertEqual(
+            qmp.sent, [("device_add", {"driver": "usb-kbd", "bus": "kbd.0"})]
+        )
+
     def test_one_chord_that_ends_the_guest_fails_the_cell(self) -> None:
         qmp = self.Qmp()
         self.assertEqual(fence.prepare_chord(self.Machine({}), qmp), [])

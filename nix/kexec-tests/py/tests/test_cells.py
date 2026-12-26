@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 23)
+        self.assertEqual(kinds.count("end"), 25)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -287,6 +287,21 @@ class NewCellsTest(unittest.TestCase):
         for name, row in (("e17", "end-listener-kill"), ("e18", "end-listener-stop")):
             cell = lane.cells[f"kexec-fence-{name}"]
             self.assertEqual((cell.end_row, cell.within), (row, 6.0))
+
+    def test_the_usb_keyboards_are_the_only_ones(self) -> None:
+        lane = cells.load(LAYOUT)
+        for name, usb in (("e15", None), ("e24", True), ("e25", False)):
+            cell = lane.cells[f"kexec-fence-{name}"]
+            self.assertEqual((cell.end_row, cell.within), ("end-chord", 6.0))
+            command = cells.start_command(lane, cell, "q", "k", "i", {"hidden": "h"})
+            argv = shlex.split(command)
+            self.assertEqual("q35,accel=kvm:tcg,i8042=off" in argv, usb is not None)
+            self.assertEqual("qemu-xhci,id=kbd" in argv, usb is not None)
+            self.assertEqual("usb-kbd,bus=kbd.0" in argv, bool(usb))
+        raw = copy.deepcopy(RAW)
+        raw["ends"]["kexec-fence-e24"]["keyboard"] = "serial"
+        with self.assertRaisesRegex(ValueError, "keyboard"):
+            cells.parse(raw, LAYOUT)
 
     def test_a_bound_below_zero_is_refused(self) -> None:
         raw = copy.deepcopy(RAW)

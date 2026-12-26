@@ -1,6 +1,6 @@
 """USBGuard in the hidden session, for the cells whose volume is on USB.
 
-The hidden system runs USBGuard with one rule of its own (``hidden-system.nix``)
+The hidden system runs USBGuard with rules of its own (``hidden-system.nix``)
 and the hidden module adds the rule for the volume's disk. A cell whose
 volume lives through the session proves that rule only while the daemon
 runs, so the cell also asks the daemon: it must be active, its rule set must

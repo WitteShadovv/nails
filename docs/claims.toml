@@ -179,8 +179,8 @@ id = "tm-chord-and-lid"
 doc = "docs/threat-model.md"
 anchor = "Ctrl+Alt+Backspace pressed twice within two seconds and a lid that closes power off at once, on NixOS and on a cloned system alike"
 kind = "kexec-cell"
-proof = ["kexec-fence-e15", "kexec-fence-e16", "kexec-clone-d13-chord", "kexec-clone-f44-plasma-lid"]
-note = "E15 and E16 on NixOS; the chord on a Debian clone at a text console, the lid on a Fedora clone with KDE Plasma and logind's lid lock held."
+proof = ["kexec-fence-e15", "kexec-fence-e24", "kexec-fence-e25", "kexec-fence-e16", "kexec-clone-d13-chord", "kexec-clone-f44-plasma-lid"]
+note = "E15 and E16 on NixOS, the chord there also on a USB keyboard (E24) and on one plugged in during the session (E25). The chord on a Debian clone at a text console on a USB keyboard, the lid on a Fedora clone with KDE Plasma and logind's lid lock held."
 
 [[claim]]
 id = "tm-arrival-bound"

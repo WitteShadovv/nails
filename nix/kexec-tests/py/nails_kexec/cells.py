@@ -35,6 +35,9 @@ BUSES = ("virtio-blk", "nvme", "virtio-scsi", "sd", "usb", "sata")
 #: The processor models a cell boots on: QEMU's newest, or one with no
 #: AES-NI and no AVX.
 CPUS = ("max", "qemu64")
+#: A cell's one keyboard: q35's PS/2 one, a USB one, or a USB one plugged in
+#: during the session.
+KEYBOARDS = ("ps2", "usb", "usb-late")
 #: The kernels a cell boots.
 KERNELS = ("lts", "newest")
 #: The stops nails-init must take before the hidden system.
@@ -168,6 +171,8 @@ class Cell:
     #: longer than a session without a login may last, and whose own restart
     #: ends the session: the tripwire must let it finish.
     update: bool = False
+    #: The guest's one keyboard, of :data:`KEYBOARDS`.
+    keyboard: str = "ps2"
 
     @property
     def hidden(self) -> Drive | None:
@@ -259,6 +264,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             dirty=bool(raw.get("dirty", False)),
             unplug=str(raw.get("unplug", "")),
             update=bool(raw.get("update", False)),
+            keyboard=str(raw.get("keyboard", "ps2")),
         )
     lane = Lane(
         str(payload["cmdline"]),
@@ -283,6 +289,8 @@ def check(lane: Lane, layout: Layout) -> None:
             raise ValueError(f"{cell.name}: an unknown kernel or stack")
         if cell.cpu not in CPUS:
             raise ValueError(f"{cell.name}: an unknown processor {cell.cpu!r}")
+        if cell.keyboard not in KEYBOARDS:
+            raise ValueError(f"{cell.name}: an unknown keyboard {cell.keyboard!r}")
         ids = [d.id for d in cell.drives]
         if len(set(ids)) != len(ids) or not ids:
             raise ValueError(f"{cell.name}: drive ids must be there and differ")
@@ -469,7 +477,8 @@ def start_command(
     argv = [
         qemu,
         "-machine",
-        "q35,accel=kvm:tcg",
+        # Without the PS/2 controller QEMU's keys can only reach a USB keyboard.
+        "q35,accel=kvm:tcg" + ("" if cell.keyboard == "ps2" else ",i8042=off"),
         "-cpu",
         cell.cpu,
         "-m",
@@ -501,6 +510,10 @@ def start_command(
     if cell.unplug:
         for device in unplug.devices(cell.unplug):
             argv += ["-device", device]
+    if cell.keyboard != "ps2":
+        argv += ["-device", "qemu-xhci,id=kbd"]
+    if cell.keyboard == "usb":
+        argv += ["-device", "usb-kbd,bus=kbd.0"]
     return shlex.join(argv)
 
 

@@ -33,11 +33,12 @@ systemd-shutdown runs it), and QEMU ends by the hidden system's
 power-off.
 
 The two ending cells judge the session's quick endings on a clone: in
-``kexec-clone-d13-chord`` the host presses Ctrl+Alt+Backspace twice on the
-guest's PS/2 keyboard over QMP, in ``kexec-clone-f44-plasma-lid`` (the
-project's Fedora 44 KDE Plasma test image, its desktop logged in) a uinput
-lid switch closes while PowerDevil holds logind's lid lock. Each must
-power off within seconds through ``nails listen`` (no
+``kexec-clone-d13-chord`` the host presses Ctrl+Alt+Backspace twice over QMP
+on the guest's only keyboard, a USB one that is plugged in from the start, in
+``kexec-clone-f44-plasma-lid`` (the project's Fedora 44 KDE Plasma test image,
+its desktop logged in) a uinput lid switch closes while PowerDevil holds
+logind's lid lock. Each must power off within seconds through
+``nails listen`` (no
 systemd-shutdown), clearing the wake alarm the probe set. Every cell asks
 that the listener runs.
 
@@ -780,10 +781,16 @@ if [ -e /etc/cell-ending ]; then
     out powerdevil-cores=$(coredumpctl list --no-legend 2>/dev/null | grep -c powerde)
     journalctl -b -o cat --no-pager 2>/dev/null | grep -i powerde | tail -n 15 |
       while read -r line; do out powerdevil-log="$line"; done
-  elif grep -q '^H: Handlers=.*kbd.*event' /proc/bus/input/devices; then
-    out keyboard=yes
   else
-    out keyboard=no
+    # The one USB device (bus 0003) with a full row of keys. The ACPI buttons
+    # have a kbd handler too.
+    keyboard='no USB keyboard in the session'
+    for i in $(seq 30); do
+      if awk -v RS= '/Bus=0003/ && /KEY=[^\n]*fffe\n/ { n++ } END { exit n != 1 }' \
+        /proc/bus/input/devices; then keyboard=USB; break; fi
+      sleep 1
+    done
+    out keyboard=$keyboard
   fi
   # The listener reads the input directory again each second.
   sleep 2
@@ -988,8 +995,10 @@ class VM:
         disk: str = "16G",
         data: str = "12G",
         pvpanic: bool = False,
+        usb_keyboard: bool = False,
     ) -> None:
         self.work = work
+        self.usb_keyboard = usb_keyboard
         self.pvpanic = pvpanic
         self.secure_boot = secure_boot
         self.memory = memory
@@ -1061,7 +1070,8 @@ class VM:
         args = [
             "qemu-system-x86_64",
             "-machine",
-            "q35,smm=on,accel=kvm" if self.secure_boot else "q35,accel=kvm",
+            ("q35,smm=on,accel=kvm" if self.secure_boot else "q35,accel=kvm")
+            + (",i8042=off" if self.usb_keyboard else ""),
             "-cpu",
             "host",
             "-m",
@@ -1105,6 +1115,9 @@ class VM:
         if self.pvpanic:
             # Last, so no other device's PCI slot moves.
             args += ["-device", "pvpanic", "-device", "pvpanic-pci"]
+        if self.usb_keyboard:
+            # The only keyboard, as the machine has no PS/2 controller.
+            args += ["-device", "qemu-xhci,id=kbd", "-device", "usb-kbd,bus=kbd.0"]
         env = None
         if clock:
             args += ["-rtc", "base=localtime"]
@@ -2024,7 +2037,7 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     if spec.get("ending") == "chord":
-        out |= {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""}
+        out |= {"ending-alarm": "yes", "keyboard": "USB", "ready-ending": ""}
     if spec.get("ending") == "lid":
         out |= {
             "ending-alarm": "yes",
@@ -2484,6 +2497,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         str(spec.get("disk", "16G")),
         str(spec.get("data", "12G")),
         bool(spec.get("pvpanic")),
+        spec.get("ending") == "chord",
     )
     vm.start()
     qmp = Qmp(work / "qmp.sock")

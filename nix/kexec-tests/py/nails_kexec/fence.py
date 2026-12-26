@@ -723,6 +723,9 @@ def _end(
     """End the session with the cell's end row and wait for the power-off, up
     to which the tripwire may give no alarm."""
     end = attacks.by_name(cell.end_row)
+    if end.argv[0] == attacks.CHORD:
+        for failure in keyboard(machine, qmp, cell.keyboard):
+            run.fail(failure)
     if end.name in QUICK:
         for failure in QUICK[end.name](machine, qmp):
             run.fail(failure)
@@ -859,12 +862,57 @@ def _listening(machine: Any) -> None:
     machine.wait_until_succeeds("systemctl is-active nails-endings.service", timeout=60)
 
 
-def prepare_chord(machine: Any, qmp: Any) -> list[str]:
-    """The listener runs on a keyboard, and one chord alone ends nothing."""
-    _listening(machine)
-    machine.wait_until_succeeds(
-        "grep -q '^H: Handlers=.*kbd.*event' /proc/bus/input/devices", timeout=60
+def keyboards(devices: str) -> list[str]:
+    """The bus of each input device in ``/proc/bus/input/devices`` that has a
+    Backspace key: ``0011`` for PS/2, ``0003`` for USB. The ACPI buttons have a
+    ``kbd`` handler too, but no such key."""
+    found = []
+    for device in devices.split("\n\n"):
+        bus = re.search(r"^I: Bus=(\w+)", device, re.MULTILINE)
+        keys = re.search(r"^B: KEY=.*?(\w+) *$", device, re.MULTILINE)
+        if bus and keys and int(keys[1], 16) >> 14 & 1:
+            found.append(bus[1])
+    return found
+
+
+#: How long a keyboard may take to appear, in seconds.
+KEYBOARD_WAIT = 30
+
+
+def keyboard(machine: Any, qmp: Any, kind: str) -> list[str]:
+    """What is wrong with the session's keyboards: the cell's own, ``kind`` of
+    :data:`nails_kexec.cells.KEYBOARDS`, must be there and no other. A
+    ``usb-late`` one is plugged in here, where there was none."""
+
+    def shown() -> list[str]:
+        return keyboards(machine.succeed("cat /proc/bus/input/devices"))
+
+    failures: list[str] = []
+    if kind == "usb-late":
+        if before := shown():
+            failures.append(f"a keyboard before one was plugged in: buses {before}")
+        plug = {"driver": "usb-kbd", "bus": "kbd.0"}
+        unplug.ask(qmp, failures.append, "device_add", plug)
+    name, bus = ("PS/2", "0011") if kind == "ps2" else ("USB", "0003")
+    found: list[str] = []
+    for _ in range(KEYBOARD_WAIT):
+        found = shown()
+        if found == [bus]:
+            return failures
+        time.sleep(1)
+    _, usb = machine.execute(
+        "grep -s . /sys/bus/usb/devices/*/product /sys/bus/usb/devices/*/authorized",
+        check_return=False,
     )
+    machine.log(f"kexec USB devices: {usb.strip()}")
+    if bus not in found:
+        return [*failures, f"no {name} keyboard in the session"]
+    return [*failures, f"not one {name} keyboard in the session: buses {found}"]
+
+
+def prepare_chord(machine: Any, qmp: Any) -> list[str]:
+    """The listener runs, and one chord alone ends nothing."""
+    _listening(machine)
     time.sleep(LISTENER_RESCAN)
     chord(qmp)
     time.sleep(CHORD_ALONE)
