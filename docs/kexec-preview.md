@@ -907,12 +907,13 @@ clock:
 - reads more than a minute earlier
 - does not read at all
 
-Its one line on the screen names only the stop's number. So a restart into a kernel an
-entry left loaded, more than 15 minutes after `activate` formed it, ends in that
-power-off and not in the volume's system. Both readings come from the hardware clock
-(the RTC) and neither from the system clock. A hardware clock kept in local time, as
-on a computer that also starts Windows, therefore counts as one kept in UTC. The 15
-minutes are fixed in `nails-init`, and nothing read when it runs changes them.
+Its one line on the screen names only [the stop's number](#the-stop-numbers). So a
+restart into a kernel an entry left loaded, more than 15 minutes after `activate` formed
+it, ends in that power-off and not in the volume's system. Both readings come from the
+hardware clock (the RTC) and neither from the system clock. A hardware clock kept in
+local time, as on a computer that also starts Windows, therefore counts as one kept in
+UTC. The 15 minutes are fixed in `nails-init`, and nothing read when it runs changes
+them.
 
 The power-off has a price. Unsaved work in the running system is lost. Its file
 systems replay their journals at its next start, which dates an abrupt stop. Nothing
@@ -1270,6 +1271,23 @@ to 262 give the same answer without the line.
 The interrupt key (`Ctrl-C`) stops `activate` at its next step. Before the
 final load that is a refusal, and from it on a power-off. The quit key (`Ctrl-\`)
 does nothing.
+
+### The stop numbers
+
+The line of a stop stands for ten seconds when `nails-init` cannot load a driver or find
+the volume. By then it has wiped the keys, and it has mapped and mounted nothing. These
+are the numbers:
+
+| Number | What happened |
+|---|---|
+| `4` | A driver did not load. The number after the dot is its place in the list. |
+| `5` | A driver of a device that the session closes did not start. |
+| `6` | No disk holds the volume. A USB disk may have come too late or not at all. |
+| `7` | More than one disk holds the volume. |
+| `21` | A disk as large as the volume's disk is there and does not hold the volume. |
+
+At every other stop the computer goes off at once. The screen can stay dark at this
+point, depending on the graphics card.
 
 ### The units of the restart
 

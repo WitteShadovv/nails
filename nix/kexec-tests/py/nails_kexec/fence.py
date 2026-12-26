@@ -537,8 +537,8 @@ def _stop(machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run:
             run.fail("the panic is not the one of a kernel that found no /init")
         return
     want = cells.STOP_LINES[cell.stop]
-    # nails-init powers off right after its line, so the line is read once the
-    # guest is off (:mod:`nails_kexec.console`).
+    # nails-init powers off right after its line or ten seconds later, so the
+    # line is read once the guest is off (:mod:`nails_kexec.console`).
     bound = BOOT.total_seconds() + POWER_OFF
     try:
         window.wait_for_power_off(qmp, timeout=bound)

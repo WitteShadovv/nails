@@ -85,12 +85,40 @@ fn every_reason_says_its_own_line_and_powers_off() {
     for why in ALL {
         let fake = Fake::new();
         let log = halts(&fake, || power_off(&fake, why));
-        assert_eq!(log, [format!("say nails-init: stop {why}"), "sync".into(), "halt".into()]);
+        let mut want = vec![format!("say nails-init: stop {why}"), "sync".into(), "halt".into()];
+        // The stops of the module load and the disk search, and no other.
+        if [4, 5, 6, 7, 21].contains(&why.number()) {
+            want.insert(1, "sleep 10000ms".into());
+        }
+        assert_eq!(log, want);
         lines.push(log[0].clone());
     }
     lines.sort();
     lines.dedup();
     assert_eq!(lines.len(), ALL.len(), "two reasons share a line");
+}
+
+/// A line may stand only where the configuration is gone with its keys and
+/// nothing is mapped. The steps before the module load and after the disk
+/// search give none of the reasons whose line does.
+#[test]
+fn no_step_but_the_module_load_and_the_disk_search_gives_a_stop_whose_line_stands() {
+    let others = [
+        include_str!("clock.rs"),
+        include_str!("fence.rs"),
+        include_str!("hook.rs"),
+        include_str!("lib.rs"),
+        include_str!("main.rs"),
+        include_str!("mounts.rs"),
+        include_str!("posture.rs"),
+        include_str!("steps.rs"),
+        include_str!("switch.rs"),
+        include_str!("zone.rs"),
+    ];
+    for reason in ["Module", "Names", "NoDisk", "TwoDisks", "Mismatch"] {
+        let given = format!("Why::{reason}");
+        assert!(others.iter().all(|source| !source.contains(&given)), "{given}");
+    }
 }
 
 #[test]
@@ -99,7 +127,7 @@ fn a_sync_that_never_returns_holds_the_power_off_for_the_wait_only() {
     let started = Instant::now();
     let log = halts(&fake, || power_off(&fake, Why::NoDisk));
     let took = started.elapsed();
-    assert_eq!(log, ["say nails-init: stop 6", "sync", "halt"]);
+    assert_eq!(log, ["say nails-init: stop 6", "sleep 10000ms", "sync", "halt"]);
     assert!(took >= SYNC_WAIT, "{took:?}");
     assert!(took < SYNC_WAIT + Duration::from_secs(2), "{took:?}");
 }

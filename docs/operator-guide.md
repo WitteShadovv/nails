@@ -200,9 +200,12 @@ software protects a running session against someone who can read its memory.
 - **A refusal.** Nothing was entered. Fix what the line names and try again. Most
   refusals leave the volume open, and the text says so when it is closed.
 - **The computer turned off during the entry.** After the final kernel load every
-  failure powers off at once and prints nothing. The decoy's file systems replay
-  their journals at its next start. Run `check`, and look at the last entry with
+  failure that NAILS sees powers off at once. If you saw `nails-init: stop` with a
+  number, [look it up](kexec-preview.md#the-stop-numbers). The decoy's file systems
+  replay their journals at its next start. Run `check`, and look at the last entry with
   `sudo /run/data/nails status`.
+  When a driver or the volume was missing, the number stands for ten seconds before the
+  computer goes off.
 - **The session did not arrive.** The next `activate` says so. It offers the newest
   kernel that did arrive if there is one.
 - **A kernel stayed loaded** (`kexec-loaded`). It may hold the volume's keys. Save your
