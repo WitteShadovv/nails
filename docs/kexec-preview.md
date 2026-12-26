@@ -1830,8 +1830,9 @@ open after the `unfence`. These cells run on NixOS only.
 - Three stops of the fence lane give `nails-init` a reading an hour old, one an hour ahead
   and no driver of the clock. Each must power off with nothing written.
 - The distribution cell `kexec-clone-d13` (`ci/kexec_distro.py`, in the same
-  lane) has a Debian 13 cloud image as the decoy on the runner under QEMU. It is cloned
-  with `init --clone` onto a LUKS2 second disk and entered with `activate`. A
+  lane) has a Debian 13 cloud image as the decoy on the runner under QEMU. The release
+  archive's `prepare/volume.sh` makes a LUKS2 volume on a second disk. The decoy is cloned
+  onto it with `init --clone` and entered with `activate`. A
   probe unit in the copy only checks the following and then powers off:
   - The system is `running` with no failed unit.
   - Its root is on device-mapper.

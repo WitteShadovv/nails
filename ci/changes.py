@@ -85,9 +85,9 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # ci.yml or this file sets it without such a change.
     "lock": re.compile(r"^(gui/)?(Cargo\.lock|deny\.toml)$"),
     # The flake and what it evaluates besides the Rust sources, the license
-    # that the release archive carries among it.
+    # and the scripts that the release archive carries among it.
     "nix": re.compile(
-        r"^(flake\.(nix|lock)$|nix/|LICENSE$|\.github/actions/setup-nix/)|\.nix$"
+        r"^(flake\.(nix|lock)$|nix/|prepare/|LICENSE$|\.github/actions/setup-nix/)|\.nix$"
     ),
     # The CI tooling: workflows, composite actions, the ci package, scripts,
     # the justfile, whose fuzz-target stub scripts/tests checks, and the hook

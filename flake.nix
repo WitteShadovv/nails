@@ -408,6 +408,8 @@
             # The PID 1 of the volume's system: init, check and activate read
             # it beside nails, and refuse one of another build (init-version).
             install -m 0755 ${nails-init}/bin/nails-init "$stage_dir/nails-init"
+            # Makes the volume and copies the two programs beside it there.
+            install -Dm 0755 ${./prepare/volume.sh} "$stage_dir/prepare/volume.sh"
             install -m 0644 ${./LICENSE} "$stage_dir/LICENSE"
             install -m 0644 ${third-party-licences} "$stage_dir/THIRD-PARTY-LICENSES.txt"
             install -m 0644 ${./README.md} "$stage_dir/README.md"
@@ -420,9 +422,10 @@
             install -Dm 0644 ${./docs/operator-guide.md} "$stage_dir/docs/operator-guide.md"
             install -Dm 0644 ${./docs/threat-model.md} "$stage_dir/docs/threat-model.md"
             install -Dm 0644 ${./docs/gui.md} "$stage_dir/docs/gui.md"
-            # The setup guide, what the decoy needs, the refusals setup can end
+            # The setup guide, the kinds of volume, what the decoy needs, the refusals setup can end
             # in, and the way from an older release, read offline.
             install -Dm 0644 ${./docs/kexec-install.md} "$stage_dir/docs/kexec-install.md"
+            install -Dm 0644 ${./docs/backends.md} "$stage_dir/docs/backends.md"
             install -Dm 0644 ${./docs/kexec-refusals.md} "$stage_dir/docs/kexec-refusals.md"
             install -Dm 0644 ${./docs/decoy-requirements.md} "$stage_dir/docs/decoy-requirements.md"
             install -Dm 0644 ${./docs/migration.md} "$stage_dir/docs/migration.md"

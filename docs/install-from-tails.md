@@ -12,6 +12,9 @@ October 2026. Later [updates](operator-guide.md#updating-nails) come from inside
 - **The hidden volume, made beforehand.** Tails can unlock VeraCrypt volumes but cannot create
   them. Make a VeraCrypt volume with VeraCrypt on another computer. The hidden volume's file
   system must be ext4 (see [What the entry takes](backends.md#what-the-entry-takes)).
+  For a LUKS2 volume with a visible header, skip steps 2 and 5 and run the archive's
+  [script](kexec-install.md#with-the-script) in Tails after step 4. It closes the volume itself, so
+  step 6 is only the shutdown.
 - **PBKDF2, not Argon2id.** When you make the outer and the hidden volume in VeraCrypt, keep its
   default KDF or choose any entry other than Argon2. Tails uses the cryptsetup of Debian 13 (2.7.5),
   which cannot open a VeraCrypt volume made with Argon2id. Neither can that of any decoy NAILS

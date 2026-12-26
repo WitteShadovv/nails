@@ -1,7 +1,8 @@
 # Storage backends
 
-NAILS never creates, encrypts or unlocks the volume. You do that with
-`cryptsetup` or VeraCrypt. The backend you choose decides what someone who
+`nails` never creates, encrypts or unlocks the volume. You do that with
+`cryptsetup` or VeraCrypt. For a LUKS2 volume the release archive has
+[a script](kexec-install.md#with-the-script) that runs `cryptsetup` for you. The backend you choose decides what someone who
 reads the disk can learn from it. This page lists what the entry takes and what
 each choice shows.
 

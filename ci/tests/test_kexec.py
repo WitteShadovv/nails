@@ -257,6 +257,11 @@ class PullRequestScopeTest(unittest.TestCase):
             self.assertEqual(self.outputs("docs/ci.md", group=group)["run"], "false")
         self.assertEqual(self.select("nails-cli/src/main.rs"), "false")
 
+    def test_a_change_to_the_volume_script_runs_the_clone_cells(self) -> None:
+        for group, runs in (("clone", "true"), ("flow", "false"), ("", "false")):
+            got = self.outputs("prepare/volume.sh", group=group)
+            self.assertEqual(got["run"], runs, group)
+
     def test_a_group_plans_only_its_cells(self) -> None:
         got = self.outputs("nails-cli/src/main.rs", group="clone")
         self.assertIn("kexec-clone-", got["matrix"])

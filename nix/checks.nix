@@ -255,10 +255,15 @@ in
         cmp ${nails}/bin/nails "$dir/nails"
         cmp ${nails-release}/nails-init "$dir/nails-init"
         cmp ${nails-init}/bin/nails-init "$dir/nails-init"
-        # Both programs run as root from the volume: root's, mode 0755.
-        for program in nails nails-init; do
+        cmp ${root + "/prepare/volume.sh"} "$dir/prepare/volume.sh"
+        # The programs and the script run as root: root's, mode 0755.
+        for program in nails nails-init prepare/volume.sh; do
           tar --numeric-owner -tvzf ${nails-release}/nails-*.tar.gz "$dir/$program" |
             grep -qE '^-rwxr-xr-x 0/0 ' || { echo "$program is not 0755 and 0:0 in the archive" >&2; exit 1; }
+        done
+        # The pages the script names travel with it.
+        for page in $(grep -o 'docs/[a-z-]*\.md' "$dir/prepare/volume.sh" | sort -u); do
+          [ -f "$dir/$page" ] || { echo "the archive has no $page, which prepare/volume.sh names" >&2; exit 1; }
         done
         # The two belong together: nails refuses a nails-init that does not
         # name its version (init-version).
