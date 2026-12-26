@@ -386,6 +386,7 @@ or `update`. Those never stop an entry.
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one that builds `pci-stub` in. |
 | `kernel-release` | The release `--kernel` names is not there, or cannot boot in lockdown. | Name one that is there. In lockdown only the running release can boot. |
 | `kernel-storage` | The kernel builds the NVMe or VMD driver in. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install the distribution's generic kernel, which has them as modules. |
+| `kernel-too-old` | The kernel the volume starts is older than Linux 6.3, or its release names no version. The computer would power off at its start. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install Linux 6.3 or newer there. |
 | `kernel-unreadable` | The kernel could not be read. | Read the text. |
 | `module-missing` | A module the entry needs is missing. | Install the distribution's extra kernel modules for that kernel (on Ubuntu `linux-modules-extra-<kernel version>`). |
 | `module-name` | Two modules the entry needs have the same file name. | Use another kernel in the volume's system. |

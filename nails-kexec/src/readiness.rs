@@ -482,6 +482,9 @@ fn system_remedy(id: &str) -> Option<Text> {
         "kernel-storage" => Some(terminal!(
             "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install your distribution's generic kernel there, which has the drivers the text names as modules"
         )),
+        "kernel-too-old" => Some(terminal!(
+            "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install Linux 6.3 or newer there"
+        )),
         "kernel-pci-stub" => Some(terminal!(
             "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that builds pci-stub in"
         )),
@@ -604,6 +607,7 @@ fn volume_checks(
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
     let (k, start, view) = activate::pick(&root, locked, wanted, activate::running_kernel)?;
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
+    crate::kernel_age::check(&k.release)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     iommu::check_volume(&sys.root, &k.release)?;
     report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");

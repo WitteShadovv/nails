@@ -183,7 +183,13 @@ mod kernel_tests {
 /// No system is on the volume yet, so no fix sends the reader to one there.
 #[test]
 fn the_fix_of_a_kernel_is_one_for_this_system() {
-    for id in ["kernel-storage", "kernel-pci-stub", "kernel-lockdown-lsm", "kernel-amd-graphics"] {
+    for id in [
+        "kernel-storage",
+        "kernel-pci-stub",
+        "kernel-lockdown-lsm",
+        "kernel-amd-graphics",
+        "kernel-too-old",
+    ] {
         assert!(remedy(id).shown().contains("check --kernel"), "{id}");
         assert!(kernel_remedy(id).shown().contains("this system's newest kernel"), "{id}");
     }

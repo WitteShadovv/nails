@@ -60,6 +60,7 @@ const CHECKED: &[&str] = &[
     "kernel-init",
     "kernel-unreadable",
     "kernel-amd-graphics",
+    "kernel-too-old",
     "init-evaluate",
     "init-jobs",
     "init-option",
@@ -383,7 +384,13 @@ fn a_fix_does_not_show_its_words_when_debugged() {
 
 #[test]
 fn what_another_kernel_settles_names_the_option_of_both_commands() {
-    for id in ["kernel-storage", "kernel-amd-graphics", "kernel-lockdown-lsm", "kernel-pci-stub"] {
+    for id in [
+        "kernel-storage",
+        "kernel-amd-graphics",
+        "kernel-lockdown-lsm",
+        "kernel-pci-stub",
+        "kernel-too-old",
+    ] {
         let fix = remedy(id).shown();
         for command in ["`check --kernel <release>`", "`activate --kernel <release>`"] {
             assert!(fix.contains(command), "{id}: {fix}");

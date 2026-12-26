@@ -104,6 +104,7 @@ These are printed as warnings and do not stop the entry. Fix them all the same.
   With AMD graphics the decoy's kernel and the volume's must be older than Linux
   7.4. From 7.4 on the kernel leaves AMD graphics out of the IOMMU whatever the
   word says. This was read in the kernel's source.
+- Linux 6.3 or newer as the volume's kernel (`kernel-too-old`).
 - A kernel that puts the Intel graphics and camera behind the IOMMU. Ubuntu's
   leaves out many Intel graphics of the 6th, 7th and 10th generation and the
   camera unit (IPU) of many Intel laptops. Every kernel leaves out the graphics of the 5th generation.

@@ -120,6 +120,7 @@ pub mod installed;
 pub mod iommu;
 pub mod journal;
 pub mod kconfig;
+pub mod kernel_age;
 pub mod log_sockets;
 pub mod manager;
 pub mod marker;
