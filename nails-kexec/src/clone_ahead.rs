@@ -11,6 +11,7 @@ use crate::activate::say;
 use crate::header::{self, ACCEPT};
 use crate::init_nixos::{Space, progress, size, space};
 use nails_enter::drive::SETTINGS;
+use rustix::fd::AsFd;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::io;
@@ -311,6 +312,20 @@ pub fn fits(root: &Path, list: &[u8]) -> Result<u64, Refusal> {
     let volume = rustix::fs::statvfs(root).map_err(|e| refused("init-space")(e.into()))?;
     enough_inodes(inodes, volume.f_ffree, volume.f_files)?;
     Ok(need)
+}
+
+/// A note when `check` will refuse the finished copy at `root` for a setting
+/// of this system that was copied with the rest
+/// ([`crate::platform::check_posture_at`]). It can be deleted there: that needs
+/// no new copy. The note names it by its path below the mount, so that nobody
+/// deletes the file of this system it was copied from.
+pub fn refused_later(root: &Path) -> Option<String> {
+    let alarm = Path::new("/").join(crate::power::WAKEALARM);
+    let copy = nails_enter::kernel::open_root(root).map_err(refused("platform"));
+    let check = crate::platform::check_posture_at;
+    let posture = copy.and_then(|copy| check(copy.as_fd(), root, &alarm));
+    let why = posture.err()?.text;
+    Some(format!("note: `check` will refuse the copy at {} as it is: {why}", root.display()))
 }
 
 #[cfg(test)]

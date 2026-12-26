@@ -179,6 +179,17 @@ fn names_at(root: BorrowedFd<'_>, path: &str) -> io::Result<Option<Vec<String>>>
 /// NixOS are looked up below the `/etc` of the system profile too, and a wake
 /// alarm at `wakealarm` that cannot be read.
 pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refusal> {
+    check_posture_at(root, Path::new("/"), wakealarm)
+}
+
+/// [`check_posture`] for a volume mounted at `mount`, whose files the text
+/// names by their full path: a path of the volume's own system reads like one
+/// of the running system's.
+pub fn check_posture_at(
+    root: BorrowedFd<'_>,
+    mount: &Path,
+    wakealarm: &Path,
+) -> Result<(), Refusal> {
     let refuse = |text: String| Refusal::new("platform", text);
     let unread =
         |what: &str, e: io::Error| refuse(format!("cannot read {what} on the volume: {e}"));
@@ -191,14 +202,15 @@ pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refus
         found = true;
         let vendor = names.iter().find(|n| RULE_WORDS.iter().any(|w| n.to_lowercase().contains(w)));
         if let Some(name) = vendor.filter(|_| rank.starts_with("etc/")) {
-            let name = name.escape_debug();
+            let (dir, name) = (mount.join(&dir), name.escape_debug());
             return Err(refuse(format!(
-                "the volume's system has the udev rule /{dir}/{name} of a daemon that writes \
+                "the volume's system has the udev rule {}/{name} of a daemon that writes \
                  settings the firmware keeps: on NixOS turn that service off in the volume's \
                  configuration (services.tlp.enable = false for TLP, or the nixos-hardware \
                  option that enables it) and run `init` with it again; in a copied system \
                  delete that file on the mounted volume. A rebuild of this system changes \
-                 nothing on the volume"
+                 nothing on the volume",
+                dir.display()
             )));
         }
     }
@@ -221,8 +233,9 @@ pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refus
                     "Delete it on the mounted volume"
                 };
                 return Err(refuse(format!(
-                    "the volume's system has /{path}, which would change units the session \
-                     relies on. {advice}"
+                    "the volume's system has {}, which would change units the session \
+                     relies on. {advice}",
+                    mount.join(path).display()
                 )));
             }
         }
