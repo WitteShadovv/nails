@@ -193,7 +193,9 @@ again after the answer. A check sees only what it looks for. The
 From the final kernel load on there is no way back to the decoy. The keys may
 then be in the running kernel's memory, so every failure that
 NAILS sees from there powers the computer off at once. A kernel that crashes or
-hangs is not among them ([below](#how-a-session-ends)).
+hangs is not among them ([below](#how-a-session-ends)). Only when the next start cannot
+load a driver or find the volume does it wait for ten seconds. By then it has wiped the keys
+([the numbers](kexec-preview.md#the-stop-numbers)).
 
 Before that load NAILS has the kernel send Ctrl+Alt+Del to a process of its own
 that ignores it. So the keys do not turn the decoy's shutdown into a plain

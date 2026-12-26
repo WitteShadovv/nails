@@ -209,8 +209,9 @@ software protects a running session against someone who can read its memory.
   refusals leave the volume open, and the text says so when it is closed.
 - **The computer turned off during the entry.** After the final kernel load every
   failure that NAILS sees powers off at once. If you saw `nails-init: stop` with a
-  number, [look it up](kexec-preview.md#the-stop-numbers). The decoy's file systems
-  replay their journals at its next start. Run `check`, and look at the last entry with
+  number, [look it up](kexec-preview.md#the-stop-numbers). When a driver or the volume was
+  missing, the number stands for ten seconds. The decoy's file systems replay their
+  journals at its next start. Run `check`, and look at the last entry with
   `sudo /run/data/nails status`.
 - **The session did not arrive.** The next `activate` says so. On a terminal it can
   offer the newest kernel that did arrive

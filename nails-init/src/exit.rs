@@ -3,8 +3,9 @@
 
 //! The one way out (invariant 2). Every error of nails-init as the PID 1 of the RAM
 //! disk, and every panic, ends in [`power_off`]: one neutral console line,
-//! then [`halt`]: `sync()` for at most [`SYNC_WAIT`], `reboot(RB_POWER_OFF)`,
-//! and a wait for ever if the power-off failed. Nothing returns to the decoy.
+//! which stands for [`HOLD`] at a few stops, then [`halt`]: `sync()` for at
+//! most [`SYNC_WAIT`], `reboot(RB_POWER_OFF)`, and a wait for ever if the
+//! power-off failed. Nothing returns to the decoy.
 //!
 //! The sync runs on a thread of its own that nobody joins. A sync stuck on a
 //! dead mount would otherwise hold the power-off for ever; in the power-off
@@ -23,6 +24,10 @@ use std::{fmt, io, sync::mpsc, time::Duration};
 
 /// How long a power-off waits for `sync()` before it powers off anyway.
 pub const SYNC_WAIT: Duration = Duration::from_secs(1);
+
+/// How long [`power_off`] leaves the line of a missing driver or disk on the
+/// screen, so that its number can be read.
+pub const HOLD: Duration = Duration::from_secs(10);
 
 /// `sync()` as a job for a thread of its own: on a dead mount it may never
 /// return.
@@ -237,8 +242,19 @@ pub fn halt(k: &impl Kernel) -> ! {
 }
 
 /// Stop for `why`: say its number, sync and power off.
+///
+/// The number of a stop that only the module load and the disk search give
+/// stands for [`HOLD`] first. The image was fresh by the clock then, the step
+/// that failed took the configuration with it, which wiped the keys, and
+/// nothing is mapped or mounted. Every other stop powers off at once: before
+/// those steps `/nails.conf` may still hold the keys or the image be stale,
+/// after them the kernel holds the keys. The wait is the search's own bounded
+/// sleep, and a panic in it powers off.
 pub fn power_off(k: &impl Kernel, why: Why) -> ! {
     k.say(&format!("nails-init: stop {why}"));
+    if matches!(why, Why::Module(_) | Why::Names | Why::NoDisk | Why::TwoDisks | Why::Mismatch) {
+        k.sleep(HOLD);
+    }
     halt(k)
 }
 

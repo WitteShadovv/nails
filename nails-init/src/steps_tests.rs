@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::tests_fake::{Fake, dev, key, reading};
+use crate::tests_fake::{Fake, dev, halts, key, reading};
 
 /// The steps from the guard's token to the baseline.
 fn through_baseline(k: &Fake) -> Result<Baselined, Why> {
@@ -215,6 +215,23 @@ fn each_step_stops_with_its_own_reason() {
     let fake = Fake::booted();
     std::fs::remove_dir_all(at(&fake, "/sys/devices/pci0/virtio1/block/vda")).unwrap();
     assert_eq!(through_baseline(&fake).err(), Some(Why::NoDisk));
+}
+
+#[test]
+fn a_line_stands_only_once_the_configuration_is_gone_and_before_anything_is_mapped() {
+    for (failing, stop) in [("module lib/modules/dm-mod.ko", "4.2"), ("read 253:0", "6")] {
+        let fake = Fake::booted();
+        fake.fail(failing);
+        let log = halts(&fake, || {
+            let why = run(&fake, Booted::new());
+            crate::exit::power_off(&fake, why)
+        });
+        let line = format!("say nails-init: stop {stop}");
+        assert_eq!(log[log.len() - 4..], [&line, "sleep 10000ms", "sync", "halt"]);
+        assert!(!at(&fake, "/nails.conf").exists());
+        let touched = |act: &&String| act.starts_with("dm ") || act.starts_with("mount ext4");
+        assert_eq!(log.iter().find(touched), None, "{failing}");
+    }
 }
 
 #[test]

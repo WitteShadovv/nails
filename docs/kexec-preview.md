@@ -1277,8 +1277,11 @@ does nothing.
 ### The stop numbers
 
 When `nails-init` stops, it writes one line such as `nails-init: stop 6` and powers the
-computer off. The line may stand for a moment only, so take a photo or a video of the
-screen. Delete it afterwards, because it shows that you use NAILS.
+computer off. The line stands for ten seconds at 4, 5, 6, 7 and 21, when a driver or the
+volume was missing. By then the keys are wiped and nothing is mapped or mounted. At every
+other stop the computer goes off at once. So take a photo or a video of the screen. Delete
+it afterwards, because it shows that you use NAILS. The screen can stay dark at this point,
+depending on the graphics card.
 
 "Try again" in the table means to run `activate` once more. If the same number comes
 back, try another kernel of the volume with `activate --kernel <release>`. If that does
