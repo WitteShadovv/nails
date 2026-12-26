@@ -697,6 +697,9 @@ It checks these things before the copy:
   looks again after the copy and refuses it if a package manager ran meanwhile
   (`clone-copy`).
 - There is no idle automount point where it reads (`clone-source`).
+- A normal account has a login shell that is copied (`clone-source`). A shell in `/usr/local` needs
+  `--with /usr/local`. One in a home directory is never copied, so set another one first with
+  `sudo usermod -s /bin/bash <name>`. When only some accounts lack their shell, a note names them.
 
 It then asks for one new password for root and every normal account. You type it twice
 and get up to three tries. The decoy's passwords do not open the copy, and a new one that

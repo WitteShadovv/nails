@@ -418,6 +418,9 @@ too.
   in is powered off after ten minutes. Accounts of systemd-homed, winbind or LDAP
   without sssd are not in that file and do not count here. With `--with /var/lib/sss`
   this is not asked, because an account of the domain may log in.
+- No normal account has a login shell that will be in the copy. The links on the way to
+  the shell are followed as they will be in the copy. When only some accounts lack their
+  shell, a note names them. `--with /var/lib/sss` turns this refusal into the note too.
 
 On a default Ubuntu 24.04 or 26.04 the clone and the entry refuse until the
 system is prepared as [the decoy requirements](decoy-requirements.md) ask. Each
