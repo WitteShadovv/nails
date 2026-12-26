@@ -20,8 +20,9 @@
 //! ignores the unit of the integrated graphics, which are then in no group.
 //! Linux has it for the 5th generation (Broadwell) and some older than the
 //! 2nd. Ubuntu's kernels add the 6th, 7th and 10th (Skylake, Kaby Lake,
-//! Comet Lake). `quirk_iommu_ipu`, which only Ubuntu has, gives the camera
-//! unit (IPU) an `identity` group. No word of the command line undoes
+//! Comet Lake), its 6.8 also the 8th and 9th (Coffee Lake, Whiskey Lake).
+//! `quirk_iommu_ipu`, which only Ubuntu has, gives the camera unit (IPU)
+//! an `identity` group. No word of the command line undoes
 //! either. They are judged by what the kernel did ([`left_out`]) and not by
 //! a list of devices, which differs from kernel to kernel.
 //!
@@ -196,7 +197,7 @@ fn left_out_text(device: &LeftOut, release: &str, cmdline: &str) -> String {
              system and for the volume's (a volume made as a copy of this system keeps this \
              kernel, so copy the new system onto it before you use it, nothing else stops \
              that); Ubuntu's kernel leaves out many Intel graphics of the \
-             6th, 7th and 10th generation and some of the 8th, and the kernels of Debian, \
+             6th to 10th generation, and the kernels of Debian, \
              Fedora, Arch and NixOS guard those; the 5th generation and some older ones are left \
              out by every kernel, and there only another computer helps"
         ),

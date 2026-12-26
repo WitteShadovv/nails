@@ -1180,8 +1180,9 @@ the decoy then runs that kernel too.
 Some kernels leave Intel graphics out as well, whatever the command line says. The
 graphics are then in no IOMMU group. Linux does it for the 5th Core generation (Broadwell)
 and for some graphics older than the 2nd, because they do not work well behind the IOMMU.
-Ubuntu's kernels also do it for many graphics of the 6th, 7th and 10th generation
-(Skylake, Kaby Lake and Comet Lake) and for the few of the 8th that are Kaby Lake too. The
+Ubuntu's kernels also do it for many graphics of the 6th to 10th generation, and their
+lists differ. Skylake, Kaby Lake and Comet Lake are on both the 7.0 and the 6.8 kernel's.
+The 6.8 kernel of Ubuntu 24.04 also has Coffee Lake and Whiskey Lake (8th and 9th). The
 kernels of Debian 13, Fedora 44, Arch and NixOS translate those.
 
 Ubuntu's kernels also put the camera unit (IPU) of many Intel laptops in passthrough. Its
@@ -1189,8 +1190,8 @@ group is `identity`. Linux itself has no such rule. Turning the camera off in th
 can take the unit away.
 
 Both rules were read in the source, in `quirk_iommu_igfx` and `quirk_iommu_ipu` of
-`drivers/iommu/intel/iommu.c`. The first is in Linux and in Ubuntu's 7.0.0-56, the second
-only in Ubuntu's. The kernel logs a line when it applies one, also while the IOMMU is off.
+`drivers/iommu/intel/iommu.c`. The first is in Linux and in Ubuntu's 7.0.0-56 and 6.8.0-155, the
+second only in Ubuntu's. The kernel logs a line when it applies one, also while the IOMMU is off.
 `sudo dmesg | grep -e "IOMMU for graphics" -e "IOMMU for integrated"` finds it:
 
 - `Disabling IOMMU for graphics on this chipset`
