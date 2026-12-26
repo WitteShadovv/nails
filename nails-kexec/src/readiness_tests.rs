@@ -213,6 +213,9 @@ fn the_remedies_name_the_step_that_helps() {
     assert!(remedy("vmd").shown().contains("firmware"));
     assert!(remedy("display-nvidia-only").shown().contains("hybrid"));
     assert!(remedy("kernel-none").shown().contains("`init --clone`"));
+    assert!(remedy("kernel-none").shown().contains("restart this system"));
+    assert!(remedy("module-name").shown().contains("another kernel"));
+    assert!(remedy("tools").shown().contains("iproute2"));
     assert!(remedy("visible-header").shown().starts_with("`init --clone` asks about this"));
     assert!(remedy("kernel-hook").shown().contains("Do not empty the volume"));
     assert!(remedy("init-unfinished").shown().contains("do not empty the volume"));

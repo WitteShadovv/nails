@@ -107,6 +107,9 @@ of this changelog for that version becomes the release notes word for word, and
 - The command that `nails` prints for a program root does not own no longer uses `install`. On Fedora
   that gave a program below `/run` an SELinux label that does not run.
 - `nails --help` lists `check` before `init`, as the install guide does.
+- The fix lines for `kernel-none`, `module-name` and `tools` name every step that helps. For
+  `kernel-none` under Secure Boot that is a restart into the installed kernel, and `tools` names the
+  package of `ip`.
 
 ## [0.4.0-rc.1]
 

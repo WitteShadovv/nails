@@ -214,7 +214,7 @@ In a hidden session: list the disks and whether each is open
 **Usage:** `nails media`
 
 EXAMPLES:
-  sudo /nails media                   Each disk, its identity and whether it is open
+  sudo /nails media                   Each disk, its size and how to open it
 
 
 
@@ -420,7 +420,7 @@ A code means the same for every command, and each command returns only its own.
 | Code | Meaning |
 |---|---|
 | 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found but notes |
-| 1 | The operation failed or was refused. A refusal of the first row's commands ends with its id in parentheses |
+| 1 | The operation failed or was refused. A refusal of the first row's commands has an identifier ([how it reads](kexec-refusals.md#how-a-refusal-reads)) |
 | 2 | Command-line usage error |
 | 3 | The configuration file or the environment could not be used |
 | 4 | Refused: for `config`, for where the file lies. For `gui`, because this computer keeps records |
