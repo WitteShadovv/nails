@@ -121,12 +121,14 @@ the volume's system.
 
 `check` changes no file and leaves nothing mounted. It reads the decoy through a
 copy of its mounts that keeps no access times. It starts the decoy's programs there
-too. When no check before it refused, it also makes a trial load of the
-session's kernel. That load holds no key and is undone at once. As with every `sudo` command, the
-journal gets a line.
+too. It reads the volume the same way. Only the program itself and the link
+`/run/data/nails` get a new access time when you start it. When no check before it
+refused, it also makes a trial load of the session's kernel. That load holds no key and
+is undone at once. As with every `sudo` command, the journal gets a line.
 
-`activate` does all of this too before its question. It also stops abrt, turns off the
-kernel's crash store and takes the volume's key out of the kernel keyring if it is there
+`activate` does all of this too before its question, but the files it reads on the volume
+can get a new access time. It also stops abrt, turns off the kernel's crash store and
+takes the volume's key out of the kernel keyring if it is there
 ([for how long](kexec-refusals.md#how-a-refusal-reads)).
 
 ## In the session

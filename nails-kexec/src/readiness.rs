@@ -605,7 +605,11 @@ fn volume_checks(
     let sys = Sysfs { root: PathBuf::from("/sys") };
     let stack = stack_of(&sys, dev)?;
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
-    let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
+    // `check` changes nothing: no file it reads on the volume, and no link or
+    // directory on the way, gets a new access time through this copy.
+    let quiet = nails_sys::noatime::quiet_copy(root_dir)
+        .ok_or_else(|| std::io::Error::other("no copy of its mounts without access times"));
+    let root = File::from(quiet.map_err(unreadable("the volume"))?);
     computer_checks(report, &sys, (stack.disk, stack.range.partition), &root, root_dir);
     let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
     let shown = crate::settings::read(&settings)?.identity;

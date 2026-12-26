@@ -1467,6 +1467,14 @@ kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
 
 [[claim]]
+id = "ki-check-changes-nothing"
+doc = "docs/kexec-install.md"
+anchor = "It looks at the decoy, the computer and the volume's disk and changes nothing"
+kind = "kexec-cell"
+proof = ["kexec-clone-d13"]
+note = "The cell runs the guide's own line on a terminal and compares every file of the decoy and of the volume and the sectors around both file systems (ci/kexec_person.py says what that cannot see). The volume holds a copied system by then. Starting the program from the volume dates the program and its link. The guide does not say so and docs/operator-guide.md does."
+
+[[claim]]
 id = "ki-refused-logs"
 doc = "docs/kexec-install.md"
 anchor = "If it refuses a log (`log-journal`, `log-syslog`, `log-audit`, `log-accounting`)"

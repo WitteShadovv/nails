@@ -33,6 +33,8 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
+- `check` no longer gives files it reads on the volume a new access time. It did that to the volume's
+  kernel, its modules, its settings and some folders of `/etc`. Files of the decoy were not affected.
 - The end of a session no longer hangs for good when a driver does not let go. The computer
   restarts into the decoy about 30 seconds after an emergency power-off began. After an orderly
   power-off or a closed lid it can take up to two minutes. Turn the computer off then, because a
