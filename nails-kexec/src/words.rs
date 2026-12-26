@@ -6,7 +6,9 @@
 //! command line, and every `options` line of its modprobe settings for a
 //! module the RAM disk loads. The next kernel boots with its own constant
 //! command line and the modules' defaults, so a setting the disk, its
-//! drivers, the graphics or sleep need there would be missing.
+//! drivers, the graphics or sleep need there would be missing. A storage
+//! driver's parameter that is carried reaches it from the modprobe settings
+//! too ([`with_loaded`]).
 //!
 //! Not listed are the words that only select output or are carried (a
 //! storage driver's parameter or how the network cards are named,
@@ -14,6 +16,9 @@
 //! that only this system's own start has a use for ([`OWN`]), and the
 //! security modules every NixOS kernel starts anyway ([`NIXOS_LSM`]).
 
+use crate::Refusal;
+use crate::activate::unreadable;
+use nails_fence::cmdline::{CARRIED, is_carried};
 use nails_sys::decoy;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -94,7 +99,7 @@ fn is_own(word: &str) -> bool {
 /// The words of the command line `cmdline` the next kernel does not get and
 /// its session could miss.
 pub fn dropped_words(cmdline: &str) -> Vec<String> {
-    use nails_fence::cmdline::{HIDDEN, is_carried, is_output};
+    use nails_fence::cmdline::{HIDDEN, is_output};
     let set = |word: &str| word == NIXOS_LSM || HIDDEN.split(' ').any(|own| own == word);
     let dropped = cmdline
         .split_ascii_whitespace()
@@ -102,6 +107,49 @@ pub fn dropped_words(cmdline: &str) -> Vec<String> {
     // An output word is dropped only when it is a serial console's.
     let said = |word: &str| if is_output(word) { format!("{word} {SERIAL}") } else { word.into() };
     dropped.map(said).collect()
+}
+
+/// The name of a command line's `word`, or of a module, as the kernel reads
+/// it: a dash is an underscore.
+fn plain_name(word: &str) -> String {
+    word.split_once('=').map_or(word, |(name, _)| name).replace('-', "_")
+}
+
+/// The command line `decoy` with the carried storage driver parameters it
+/// does not name, as the running kernel's modules have them below `modules`
+/// (`/sys/module`): a setting of `/etc/modprobe.d` is only there. A parameter
+/// no module shows is left out, and so is a value [`is_carried`] does not
+/// take, as from the command line.
+pub fn with_loaded(decoy: &str, modules: &Path) -> Result<String, Refusal> {
+    let mut line = decoy.trim_end().to_string();
+    for (name, ..) in CARRIED {
+        let Some((module, parameter)) = name.split_once('.') else { continue };
+        if decoy.split_ascii_whitespace().any(|word| plain_name(word) == name) {
+            continue;
+        }
+        let value = match decoy::read_text(&modules.join(module).join("parameters").join(parameter))
+        {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            value => value.map_err(unreadable(name))?,
+        };
+        let word = format!("{name}={}", value.trim());
+        if is_carried(&word) {
+            line = line + " " + &word;
+        }
+    }
+    Ok(line)
+}
+
+/// Whether the next kernel gets every parameter of the `options` line
+/// `options`, each with its value, by a carried word of `cmdline`.
+fn arrives(options: &str, cmdline: &str) -> bool {
+    let mut words = options.split_ascii_whitespace().skip(1);
+    let module = words.next().map(plain_name).unwrap_or_default();
+    let mut parameters = words.map(|word| format!("{module}.{word}")).peekable();
+    let carried = |want: &String| {
+        is_carried(want) && cmdline.split_ascii_whitespace().any(|word| word == want)
+    };
+    parameters.peek().is_some() && parameters.all(|want| carried(&want))
 }
 
 /// The `options` lines of the modprobe settings `text` for a module named
@@ -157,13 +205,13 @@ pub fn module_names(paths: &[String]) -> Vec<String> {
 }
 
 /// The start settings of this system the next start does not carry and its
-/// session could miss: the words of the command line `decoy`
-/// ([`dropped_words`]) and the modprobe options of
-/// `modules` in `dirs` ([`MODPROBE_DIRS`]).
+/// session could miss: the words of the command line `decoy`, as
+/// [`with_loaded`] gives it ([`dropped_words`]), and the modprobe options of
+/// `modules` in `dirs` ([`MODPROBE_DIRS`]) but for those that arrive.
 pub fn dropped(decoy: &str, modules: &[String], dirs: &[&str]) -> io::Result<Vec<String>> {
     let options = options_in(dirs, &module_names(modules))?;
     let mut dropped = dropped_words(decoy);
-    dropped.extend(options);
+    dropped.extend(options.into_iter().filter(|line| !arrives(line, decoy)));
     Ok(dropped)
 }
 

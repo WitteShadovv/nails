@@ -980,6 +980,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);
     let decoy = read("/proc/cmdline")?;
+    let decoy = words::with_loaded(&decoy, Path::new("/sys/module"))?;
     let modules = words::module_names(&found.modules);
     let cmdline = nails_fence::cmdline::compose(&decoy, storage(&modules), &start);
     cancel.checkpoint()?;

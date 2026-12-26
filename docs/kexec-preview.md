@@ -1142,10 +1142,15 @@ parameters:
 - `nvme_core.default_ps_max_latency_us` and `nvme_core.io_timeout`, which take 1 to 9
   digits
 
+A setting in `/etc/modprobe.d` counts too. When the command line does not name one of these
+parameters, `activate` takes the value the loaded driver shows below `/sys/module`. That
+does not work for `libata.force`, which the kernel does not show. Put that one on the
+decoy's kernel command line.
+
 Any other value (a quoted one too) is dropped. A built-in driver reads them from the
 command line, `nails-init` passes them to the modules it loads, and modprobe reads them
-for a later load. `check` warns about the words it drops (`start-settings`), and
-`activate` lists them before it asks. The keyboard driver's (`i8042.debug`,
+for a later load. `check` warns about the words and driver options it drops
+(`start-settings`), and `activate` lists them before it asks. The keyboard driver's (`i8042.debug`,
 `i8042.unmask_kbd_data`) are among them. Left out of the list are the words NAILS sets
 itself and those that only the decoy's own start needs, such as `BOOT_IMAGE=`, `root=`,
 `resume=`, `rd.luks.uuid=` and `splash`.

@@ -639,6 +639,7 @@ fn volume_checks(
     }
     let ram_disk = initrd::first(init, &found.files).map_err(unreadable("the RAM disk"))?;
     let decoy = activate::read("/proc/cmdline")?;
+    let decoy = crate::words::with_loaded(&decoy, Path::new("/sys/module"))?;
     let modules = crate::words::module_names(&found.modules);
     let cmdline = nails_fence::cmdline::compose(&decoy, activate::storage(&modules), &start);
     // The trial load changes the kernel's state: only on a clean report so
