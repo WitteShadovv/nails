@@ -61,6 +61,8 @@ of this changelog for that version becomes the release notes word for word, and
   other container engines and hypervisors.
 - `verify` warns about a shell history it cannot read and exits with 10. It printed a line of
   information and exited with 0, as for a clean system.
+- `verify` warns when it cannot list a folder it knows to hold traces. It counted such a folder as
+  empty and said nothing.
 - `verify --examiner` finds a container in a desktop's recent files when its path has a blank, an
   umlaut or an ampersand.
 - `init --clone` says so when the copy gets no colour marker. Only KDE Plasma and a GNOME with the
