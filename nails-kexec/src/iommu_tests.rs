@@ -406,7 +406,7 @@ fn intel_graphics_the_kernel_leaves_out_are_refused_with_what_works() {
             "no setting of the kernel command line changes that",
             "for this system and for the volume's",
             "a volume made as a copy of this system keeps this kernel",
-            "Ubuntu's kernel leaves out",
+            "Ubuntu's kernel leaves out many Intel graphics of the 6th to 10th generation",
             "the 5th generation and some older ones are left out by every kernel",
             "only another computer helps",
         ] {

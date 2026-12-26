@@ -81,11 +81,12 @@ parentheses is what it prints when one is missing.
   6.12. From 7.4 on the kernel leaves those graphics out of the IOMMU whatever the word
   says ([why](kexec-preview.md#how-the-entry-ends)).
 - **A kernel that guards the Intel graphics and camera** (`iommu-off`). Look before you
-  choose a distribution. Ubuntu's kernel leaves many Intel graphics of the 6th, 7th and
-  10th Core generation and some of the 8th out of the IOMMU, and the camera unit (IPU) of
-  many Intel laptops too. No word on the kernel command line changes that. Debian, Fedora,
-  Arch and NixOS guard those graphics. Every kernel leaves out the 5th generation and some
-  older ones, so they need another computer. To look, start the distribution, for example from a USB
+  choose a distribution. Ubuntu's kernel leaves many Intel graphics of the 6th to 10th
+  Core generation out of the IOMMU, and the camera unit (IPU) of many Intel laptops too.
+  Its versions differ in which ones, so look again after an upgrade of Ubuntu. No word on
+  the kernel command line changes that. Debian, Fedora, Arch and NixOS guard those
+  graphics. Every kernel leaves out the 5th generation and some older ones, so they need
+  another computer. To look, start the distribution, for example from a USB
   stick, and run `sudo dmesg | grep -e "IOMMU for graphics" -e "IOMMU for integrated"`:
   - `Disabling IOMMU for graphics on this chipset` means that you need another
     distribution for the decoy and the volume. If the others print it too, you need another
@@ -547,8 +548,8 @@ that into [the settings file](#the-settings-file). Any other answer stops the cl
 
 ## Ubuntu 24.04 and 26.04
 
-`activate` refuses Ubuntu's kernel on computers with many Intel graphics of the 6th, 7th
-and 10th generation. [The computer](#the-computer) says how to look before you start.
+`activate` refuses Ubuntu's kernel on computers with many Intel graphics of the 6th
+to 10th generation. [The computer](#the-computer) says how to look before you start.
 
 Do everything in the Debian section except `init --clone`. A default Ubuntu install also
 needs this:
