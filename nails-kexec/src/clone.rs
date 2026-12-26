@@ -457,6 +457,14 @@ pub fn accounts(passwd: &str) -> Vec<(String, u32, u32, String)> {
         .collect()
 }
 
+/// The [`accounts`] of the copy at `root`. The name and the room number of a
+/// person may hold bytes that are not UTF-8.
+fn accounts_of(root: &Path) -> io::Result<Vec<(String, u32, u32, String)>> {
+    let passwd = InRoot::open(root)?.read("etc/passwd")?;
+    let passwd = passwd.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no etc/passwd"))?;
+    Ok(accounts(&String::from_utf8_lossy(&passwd)))
+}
+
 fn refused(id: &'static str) -> impl Fn(io::Error) -> Refusal {
     move |e| {
         let text = format!("the clone failed: {e}");
@@ -772,8 +780,8 @@ fn set_passwords(
 ) -> io::Result<()> {
     let defs = InRoot::open(root)?.read("etc/login.defs")?;
     let defs = defs.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no etc/login.defs"))?;
-    let defs = String::from_utf8(defs).map_err(io::Error::other)?;
-    let method = encrypt_method(&defs).map_err(io::Error::other)?;
+    // Any byte may be in a comment, as in the look before the copy.
+    let method = encrypt_method(&String::from_utf8_lossy(&defs)).map_err(io::Error::other)?;
     let mut command = clean(chpasswd);
     command.args(["-c", method, "--root"]).arg(root);
     command.stdin(Stdio::piped()).stdout(Stdio::null());
@@ -853,8 +861,7 @@ fn init_by(
     // Whatever can be known or asked is, before anything is copied: a copy
     // takes many minutes, and one that fails needs a new file system.
     ahead::finishable()?;
-    let passwd = nails_sys::decoy::read_text(Path::new("/etc/passwd"));
-    let passwd = passwd.map_err(refused("clone-source"))?;
+    let passwd = ahead::passwd(Path::new("/etc/passwd"))?;
     ahead::someone(&passwd, with)?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
@@ -892,8 +899,7 @@ fn init_by(
     stopped(&cancel, PARTIAL)?;
     copied.map_err(broken("clone-copy"))?;
     busy::unchanged(Path::new("/"), &databases).map_err(partial)?;
-    let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(broken("clone-copy"));
-    let accounts = accounts(&read("etc/passwd")?);
+    let accounts = accounts_of(&root).map_err(broken("clone-copy"))?;
     homes(tar, &root, &accounts).map_err(broken("clone-copy"))?;
     crate::marker::apply(&root, crate::marker::DCONF, say).map_err(broken("clone-copy"))?;
     lock_and_set(&root, &accounts, CHPASSWD, &password).map_err(partial)?;

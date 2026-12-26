@@ -38,6 +38,21 @@ pub fn with_there(from: &Path, plan: &Plan, with: &[String]) -> Result<(), Refus
     Err(Refusal::new("init-option", text))
 }
 
+/// The text of the `passwd` file at `path`, refused where it is a link: the
+/// copy would hold the link, and its accounts are read and given their
+/// password without following one.
+pub fn passwd(path: &Path) -> Result<String, Refusal> {
+    if look(path, false).map_err(refused("clone-source"))?.link {
+        let text = format!(
+            "{} is a link, and the copy's accounts are read only from a regular file: put the \
+             file itself there, then run this again; nothing was copied",
+            path.display()
+        );
+        return Err(Refusal::new("clone-source", text));
+    }
+    nails_sys::decoy::read_text(path).map_err(refused("clone-source"))
+}
+
 /// Refuse a system whose `passwd` holds no normal account the copy gives a
 /// password: a session where root alone logs in is powered off after ten
 /// minutes (`nails-tripwire`'s arrival). With sssd's state copied (`with`) an
