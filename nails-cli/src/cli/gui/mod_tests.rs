@@ -686,3 +686,59 @@ fn an_engine_or_window_root_does_not_own_refuses() {
     };
     assert_eq!(waived.get_program(), engine.as_os_str());
 }
+
+/// Every file of the window is judged before it opens, its two programs must
+/// be closed to the account that runs them, and the kernel must keep to that.
+#[test]
+fn a_window_its_account_could_read_or_swap_is_refused_by_the_launcher() {
+    use crate::cli::trust::Trusted;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mode = |file: &Path, mode| {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let [engine, entry, window, loader] = [
+        ("nails", 0o755),
+        ("gui/bin/session", 0o711),
+        ("gui/libexec/session", 0o711),
+        ("gui/lib/ld-linux-x86-64.so.2", 0o755),
+    ]
+    .map(|(name, bits)| {
+        let file = root.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"").unwrap();
+        mode(&file, bits);
+        file
+    });
+    let judge = |swappable: Option<&Path>, dumpable: &str| {
+        let open = |path: &Path| {
+            if Some(path) == swappable {
+                return Err(format!("{} must belong to root", path.display()));
+            }
+            Ok(Trusted::unjudged(path))
+        };
+        judged_files(&engine, &entry, open, &Ok(dumpable.to_string()))
+    };
+    let refused = |swappable: Option<&Path>, dumpable: &str| {
+        let refusal = judge(swappable, dumpable).unwrap_err();
+        assert_eq!(refusal.body.code, "untrusted_file");
+        refusal.body.message
+    };
+    let Ok(Files::Judged { window: files, .. }) = judge(None, "2\n") else {
+        panic!("root's own files, closed to the account, open");
+    };
+    assert_eq!(files.len(), 3);
+    for file in [&engine, &entry, &window, &loader] {
+        let why = refused(Some(file.as_path()), "2\n");
+        assert!(why.contains(&file.display().to_string()), "{why}");
+    }
+    assert!(refused(None, "1\n").contains("fs.suid_dumpable=2"));
+    for file in [&entry, &window] {
+        mode(file, 0o755);
+        let why = refused(None, "2\n");
+        let fix = format!("sudo chmod go-r {}", file.display());
+        assert!(why.contains(&fix), "{why}");
+        mode(file, 0o711);
+    }
+}

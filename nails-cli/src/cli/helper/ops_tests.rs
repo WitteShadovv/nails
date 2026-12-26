@@ -264,6 +264,27 @@ fn a_helper_pkexec_started_refuses_every_kexec_operation() {
     }
 }
 
+/// The helper's own reading decides, whatever the window offers.
+#[test]
+fn a_helper_in_a_hidden_session_refuses_every_operation_of_the_decoy() {
+    let env = RuntimeEnv::default();
+    let mut engine = Engine::new(&env, None);
+    engine.session = kexec_session::tests::Fake::new(true, &[]);
+    for op in [
+        Op::KexecPlan(nails_api::protocol::KexecArgs::default()),
+        Op::KexecCancel,
+        Op::KexecClone(nails_api::protocol::KexecCloneArgs {
+            with: Vec::new(),
+            password: fixture_password("short"),
+        }),
+    ] {
+        let (exit, envelope) = result(engine.run(op, events()));
+        assert_eq!(exit, ExitStatus::Unsupported, "{envelope}");
+        let why = envelope["error"]["message"].as_str().unwrap_or_default();
+        assert!(why.contains("only from the decoy"), "{envelope}");
+    }
+}
+
 #[test]
 fn a_program_that_is_not_roots_alone_refuses_the_entry() {
     // The test binary is no file that root alone may write.

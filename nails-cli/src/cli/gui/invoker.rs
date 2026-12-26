@@ -49,6 +49,22 @@ pub(super) struct Live {
     pub(super) desktop: Option<String>,
 }
 
+impl Live {
+    /// What counts beside the shell's `desktop` and `session_type`: the
+    /// session's own type before the shell's, and the session's desktop where
+    /// the shell names another one.
+    pub(super) fn over(
+        self,
+        desktop: Option<&str>,
+        session_type: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        let other = self
+            .desktop
+            .filter(|live| desktop.is_some_and(|desktop| contradicts(desktop, live)));
+        (self.session_type.or(session_type), other)
+    }
+}
+
 /// `uid`'s active session at a seat, from logind's files in `sessions`;
 /// nothing where there is none, or more than one.
 pub(super) fn live(sessions: &Path, uid: u32) -> Live {
@@ -95,7 +111,7 @@ fn regular(path: &Path) -> Option<String> {
 /// Whether the session name `live` (`gnome`, `gnome-wayland`, `KDE`,
 /// `plasma`) is of another desktop than every one `desktop`, an
 /// `XDG_CURRENT_DESKTOP`, names.
-pub(super) fn contradicts(desktop: &str, live: &str) -> bool {
+fn contradicts(desktop: &str, live: &str) -> bool {
     let live = live.to_ascii_lowercase();
     !desktop.split(':').any(|name| {
         let name = name.to_ascii_lowercase();
@@ -265,6 +281,21 @@ mod tests {
         ] {
             assert!(contradicts(desktop, live), "{desktop} {live}");
         }
+    }
+
+    #[test]
+    fn the_session_at_the_seat_counts_before_the_shell() {
+        let some = |text: &str| Some(text.to_string());
+        let live = |kind: &str, desktop: &str| Live {
+            session_type: some(kind),
+            desktop: some(desktop),
+        };
+        let old = live("x11", "plasma").over(Some("GNOME"), some("wayland"));
+        assert_eq!(old, (some("x11"), some("plasma")));
+        let same = live("wayland", "gnome").over(Some("GNOME"), None);
+        assert_eq!(same, (some("wayland"), None));
+        let unknown = Live::default().over(Some("GNOME"), some("wayland"));
+        assert_eq!(unknown, (some("wayland"), None), "logind knows no session");
     }
 
     /// A fake procfs with one process per `(pid, ppid, real, effective, environ)`.

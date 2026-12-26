@@ -227,12 +227,7 @@ fn decoy_facts(env: &RuntimeEnv, operator_uid: u32, runtime: &Path) -> DecoyFact
         session_type = session_type.or(shell.session_type);
     }
     let live = super::invoker::live(Path::new(super::invoker::SESSIONS), operator_uid);
-    let session_type = live.session_type.or(session_type);
-    let other_desktop = live.desktop.filter(|live| {
-        desktop
-            .as_deref()
-            .is_some_and(|desktop| super::invoker::contradicts(desktop, live))
-    });
+    let (session_type, other_desktop) = live.over(desktop.as_deref(), session_type);
     let profile = nails_core::platform::detect(&RealFilesystem).ok();
     DecoyFacts {
         persistence: DecoyPersistenceCheck::persistence(&RealFilesystem),

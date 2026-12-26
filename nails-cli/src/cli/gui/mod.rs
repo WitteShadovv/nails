@@ -401,6 +401,23 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Files, R
     if waived {
         return Ok(Files::Waived(std::process::Command::new(engine)));
     }
+    let open = |path: &Path| crate::cli::trust::Trusted::open(path, 0);
+    judged_files(
+        engine,
+        program,
+        open,
+        &std::fs::read_to_string(SUID_DUMPABLE),
+    )
+}
+
+/// [`trusted_files`] with `open` to judge and open one file, and `dumpable`,
+/// what [`SUID_DUMPABLE`] holds.
+fn judged_files(
+    engine: &Path,
+    program: &Path,
+    open: impl Fn(&Path) -> Result<crate::cli::trust::Trusted, String>,
+    dumpable: &std::io::Result<String>,
+) -> Result<Files, Refusal> {
     let untrusted = |why: String| {
         Refusal::new(
             ExitStatus::Failed,
@@ -412,12 +429,12 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Files, R
         .map_err(|e| untrusted(format!("{} cannot be read: {e}", engine.display())))?;
     let program = std::fs::canonicalize(program)
         .map_err(|e| untrusted(format!("{} cannot be read: {e}", program.display())))?;
-    let engine = crate::cli::trust::Trusted::open(&engine, 0).map_err(untrusted)?;
-    let entry = crate::cli::trust::Trusted::open(&program, 0).map_err(untrusted)?;
+    let engine = open(&engine).map_err(untrusted)?;
+    let entry = open(&program).map_err(untrusted)?;
     entry.unreadable_by_others().map_err(untrusted)?;
     let mut window = vec![entry];
     for file in bundle_files(&program).map_err(untrusted)? {
-        let judged = crate::cli::trust::Trusted::open(&file, 0).map_err(untrusted)?;
+        let judged = open(&file).map_err(untrusted)?;
         // The libraries are mapped, not run: only a program's own exec sets
         // whether its process can be attached to.
         if file.ends_with(BUNDLE_PROGRAM) {
@@ -425,7 +442,7 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Files, R
         }
         window.push(judged);
     }
-    no_dumpable_execs(&std::fs::read_to_string(SUID_DUMPABLE)).map_err(untrusted)?;
+    no_dumpable_execs(dumpable).map_err(untrusted)?;
     Ok(Files::Judged { engine, window })
 }
 

@@ -78,9 +78,7 @@ fn a_program_its_runner_could_read_is_refused_with_its_fix() {
     std::fs::write(&path, "").unwrap();
     let judged = |mode: u32| {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-        let mut program = Trusted::unjudged(&path);
-        program.mode = fstat(&program.fd).unwrap().st_mode;
-        program.unreadable_by_others()
+        Trusted::unjudged(&path).unreadable_by_others()
     };
     assert_eq!(judged(0o711), Ok(()));
     for mode in [0o755, 0o751, 0o715] {

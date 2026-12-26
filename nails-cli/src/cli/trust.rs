@@ -109,10 +109,11 @@ impl Trusted {
     pub(crate) fn unjudged(path: &Path) -> Self {
         let fd = open(path, OPEN.difference(OFlag::O_NOFOLLOW), Mode::empty())
             .unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display()));
+        let mode = fstat(&fd).unwrap_or_else(|e| panic!("{e}")).st_mode;
         Self {
             path: path.to_path_buf(),
             fd,
-            mode: 0,
+            mode,
         }
     }
 
