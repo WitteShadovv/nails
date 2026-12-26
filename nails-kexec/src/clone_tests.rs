@@ -659,6 +659,17 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
 }
 
 #[test]
+fn pacmans_lock_refuses() {
+    let root = tempfile::tempdir().expect("a directory");
+    let lock = root.path().join("var/lib/pacman/db.lck");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    assert!(check_idle(root.path()).is_ok(), "no lock");
+    // pacman holds no lock on it: the file being there is the lock.
+    std::fs::write(&lock, "").expect("write");
+    assert_eq!(check_idle(root.path()).err().map(|r| r.id), Some("clone-busy"));
+}
+
+#[test]
 fn a_running_snapd_refuses_and_says_how_to_stop_it() {
     // snapd holds its state lock for as long as it runs, so a copy taken
     // then may hold a change half done.
@@ -1896,6 +1907,7 @@ fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
     for step in [
         "crate::readiness::before_init(origin, &volume, true)?;",
         "ahead::finishable()?;",
+        "crate::init_nixos::crypt_only(volume.dev)?;",
         "ahead::passwd(",
         "ahead::someone(",
         "ahead::shells(",

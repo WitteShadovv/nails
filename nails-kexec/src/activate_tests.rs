@@ -1102,6 +1102,18 @@ fn a_kernel_that_builds_in_a_kept_out_module_is_refused_as_its_tree_is_read() {
     assert_eq!(refused.id, "platform");
 }
 
+/// A kernel without `pci_stub`, such as Ubuntu's 6.8 with no
+/// `linux-modules-extra`, has to be refused: the closure of the needed modules
+/// refuses one that is missing only where it is marked as required.
+#[test]
+fn the_stub_is_a_module_the_entry_cannot_do_without() {
+    let source = include_str!("activate.rs");
+    let resolve = source.find("fn resolve(").expect("resolve");
+    let at = |text: &str| resolve + source[resolve..].find(text).expect(text);
+    let needs = at("let mut needs = vec![(\"pci_stub\".to_string(), true)];");
+    assert!(needs < at("let needed = index.closure(&needs)?;"));
+}
+
 #[test]
 fn the_session_posture_is_checked_before_the_question_and_the_close() {
     let source = include_str!("activate.rs");

@@ -231,4 +231,8 @@ fn both_set_ups_check_first() {
     let at = |text: &str| nixos.find(text).unwrap_or_else(|| panic!("{text}"));
     assert!(at("(sys.ready)(origin, &volume)?;") < at("    init_on(&volume.root, origin,"));
     assert!(nixos.contains("crate::readiness::before_init(origin, volume, false)"));
+    // What the settings must accept is said there too, once nothing refuses.
+    let ahead = include_str!("readiness_ahead.rs");
+    let at = |text: &str| ahead.find(text).unwrap_or_else(|| panic!("{text}"));
+    assert!(at("judge(report, say)?;") < at("accepts.warn(&volume.root, say);"));
 }

@@ -325,6 +325,15 @@ fn the_registry_runs_the_kept_checks_in_their_pinned_order() {
     assert!(!KEPT.contains(&"pending-offline-update"));
 }
 
+/// The guide says that no check has an override: each that knows one is made
+/// without it.
+#[test]
+fn no_kept_check_gets_an_override() {
+    let source = include_str!("checks.rs");
+    assert!(!source.contains(".allowing"));
+    assert!(source.contains("DecoyPersistenceCheck::new(false, layered)"));
+}
+
 #[test]
 fn a_failed_check_refuses_and_a_warning_does_not() {
     let results = [

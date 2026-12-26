@@ -219,14 +219,18 @@ let
     # A job that comes back after init turned it off.
     jobs-back = {
       config = {
-        services.cron.enable = lib.mkOverride 0 true;
-        services.atd.enable = lib.mkOverride 0 true;
+        services = {
+          cron.enable = lib.mkOverride 0 true;
+          atd.enable = lib.mkOverride 0 true;
+          fcron.enable = lib.mkOverride 0 true;
+        };
         systemd.timers.restic-backups-remote.enable = lib.mkOverride 0 true;
         systemd.user.timers.sync.enable = lib.mkOverride 0 true;
       };
       expected = lib.concatMapStrings (row: row + "\n") [
         "services.atd.enable"
         "services.cron.enable"
+        "services.fcron.enable"
         "systemd.timers"
         "systemd.units: restic-backups-remote.timer"
         "systemd.user.timers"
