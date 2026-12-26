@@ -119,7 +119,9 @@ NetBIOS port 10.0.2.2:137, TCP, UDP and ICMPv6 to
 round, and each TCP attempt binds a source port of its round. N1's states:
 the boot, tor running, tor killed (SIGKILL, then the unit stopped so it
 does not restart), the rules' unit stopped (the rules must stay) and
-started again. The run prints the strict oracle's marks, so a cell whose
+started again. At its end the cell puts a file that ferm cannot read over the
+rules and starts the unit again. It asks for no power-off itself and fails when
+none follows. It does not show what powered the guest off. The run prints the strict oracle's marks, so a cell whose
 dump was judged is never retried.
 
 N1 fails on any frame from the guest but ARP, DHCP (68 to 67), IPv4 to
