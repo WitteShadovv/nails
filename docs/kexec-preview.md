@@ -1177,6 +1177,37 @@ of release 7.4 or newer the text names what works instead. Start the decoy
 with a kernel older than 7.4 and with `amd_iommu=force_isolation`. A clone of
 the decoy then runs that kernel too.
 
+Some kernels leave Intel graphics out as well, whatever the command line says. The
+graphics are then in no IOMMU group. Linux does it for the 5th Core generation (Broadwell)
+and for some graphics older than the 2nd, because they do not work well behind the IOMMU.
+Ubuntu's kernels also do it for many graphics of the 6th, 7th and 10th generation
+(Skylake, Kaby Lake and Comet Lake) and for the few of the 8th that are Kaby Lake too. The
+kernels of Debian 13, Fedora 44, Arch and NixOS translate those.
+
+Ubuntu's kernels also put the camera unit (IPU) of many Intel laptops in passthrough. Its
+group is `identity`. Linux itself has no such rule. Turning the camera off in the firmware
+can take the unit away.
+
+Both rules were read in the source, in `quirk_iommu_igfx` and `quirk_iommu_ipu` of
+`drivers/iommu/intel/iommu.c`. The first is in Linux and in Ubuntu's 7.0.0-56, the second
+only in Ubuntu's. The kernel logs a line when it applies one, also while the IOMMU is off.
+`sudo dmesg | grep -e "IOMMU for graphics" -e "IOMMU for integrated"` finds it:
+
+- `Disabling IOMMU for graphics on this chipset`
+- `Passthrough IOMMU for integrated Intel IPU`
+
+With the IOMMU on, `grep . /sys/bus/pci/devices/*/iommu_group/type` lists the devices that
+are in a group. `DMA` and `DMA-FQ` mean guarded. A device that is missing from the list is
+in no group. Intel's integrated graphics are `0000:00:02.0`.
+
+`activate` refuses such a decoy with `iommu-off` too. When the other devices are guarded,
+the text says that the kernel leaves this one out by its own choice and names what works.
+The graphics need another distribution's kernel, or another computer where every kernel
+leaves them out. If `intel_iommu=igfx_off` is on the command line, the text says to remove
+that. Move the volume's system to the other distribution as well. A copy of an Ubuntu
+decoy keeps Ubuntu's kernel, and `activate` does not check the volume's kernel for these
+two rules.
+
 The session's own kernel starts with `intel_iommu=on`,
 `amd_iommu=force_isolation`, `iommu.passthrough=0` and `iommu.strict=1`. It
 translates every device wherever the kernel lets its command line decide.

@@ -90,6 +90,8 @@ the record. Set up a decoy's logging before the first unlock.
 | Found | Identifier | What to do |
 |---|---|---|
 | The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware. Add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line. Do not use `iommu=pt` or `iommu.passthrough=1`. With AMD graphics on Linux 7.4 or newer the word does not help. Start a kernel older than 7.4 ([why](kexec-preview.md#how-the-entry-ends)). |
+| The kernel leaves Intel graphics out of the IOMMU by its own choice. Ubuntu's does it to many of the 6th, 7th and 10th generation and some of the 8th, and every kernel to the 5th and some older ones. | `iommu-off` | No word on the kernel command line helps. Use another distribution than Ubuntu for the decoy and the volume. If every kernel leaves them out, use another computer. If `intel_iommu=igfx_off` is on the command line, remove `igfx_off` first ([why](kexec-preview.md#how-the-entry-ends)). |
+| Ubuntu's kernel leaves the Intel camera unit in passthrough | `iommu-off` | Turn the camera off in the firmware, or use another distribution for the decoy and the volume. |
 | The firmware has an ACPI ERST table and the kernel was not started with `erst_disable` | `crash-collector` | Add `erst_disable` to the kernel command line and restart ([how, by distribution](kexec-install.md)). |
 | The IPMI driver would send a panic event to the BMC (`panic_op` is not `none`) | `crash-collector` | Add `ipmi_msghandler.panic_op=none` to the kernel command line and restart, the same way as `erst_disable`. |
 | `mtdoops` has a flash partition to write a panic to | `crash-collector` | Remove `mtdoops.mtddev` from the kernel command line and from the modprobe configuration, then restart. |
@@ -338,7 +340,7 @@ or `update`. Those never stop an entry.
 | `drive-log` | An NVMe drive of the computer keeps a persistent event log the settings do not accept. | Add one `accept-drive-log <serial>` line for each drive to the settings file, or use another computer. |
 | `firmware-log` | The firmware keeps an event log in flash of every start. | There is no fix. Use another computer. |
 | `management-log` | The computer has a management controller (IPMI), whose log the settings do not accept. | Add `accept-controller-log <uuid>` to the settings file, or use another computer. |
-| `iommu-off` | No working IOMMU guards the disk. | Turn it on in the firmware and on the kernel command line. |
+| `iommu-off` | The IOMMU is off or does not guard every device. | Turn it on in the firmware and on the kernel command line. If the text says that the kernel leaves a device out by its own choice, do what the text says. |
 | `nvme-other` | Another NVMe controller cannot be kept from its driver (behind VMD, not a PCI function, two on one function). | Unplug it, or put the volume on the only one. |
 | `stack-disk` | The crypt layers do not lie on a partition or a whole disk of a physical disk. The volume is in an encrypted container file or on Linux software RAID (md), or its range does not fit its partition. | Use a volume on a partition or a whole disk. With a container file, starting the program from it can already have changed the file's access time ([why](backends.md#container-files)). |
 | `stack-not-crypt` | The volume is not dm-crypt alone. It has no crypt layer, or there is LVM, multipath, dm-integrity (LUKS2 with its integrity option too) or another device-mapper layer above or below it. | Use dm-crypt over a partition or a whole disk, with nothing else between. |

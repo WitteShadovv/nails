@@ -104,6 +104,11 @@ These are printed as warnings and do not stop the entry. Fix them all the same.
   With AMD graphics the decoy's kernel and the volume's must be older than Linux
   7.4. From 7.4 on the kernel leaves AMD graphics out of the IOMMU whatever the
   word says. This was read in the kernel's source.
+- A kernel that puts the Intel graphics and camera behind the IOMMU. Ubuntu's
+  leaves out many Intel graphics of the 6th, 7th and 10th generation and the
+  camera unit (IPU) of many Intel laptops. Every kernel leaves out the graphics of the 5th generation.
+  [The install guide](kexec-install.md#the-computer) says how to look before you
+  choose a distribution.
 - Graphics that start again warm. An NVIDIA GPU must not be the only one that
   drives the displays. There must be no AMD Raven, Raven2, Dali or Picasso APU.
 - No hardware watchdog left running and none kept armed across the restart.
@@ -169,7 +174,9 @@ Ubuntu 24.04 and 26.04 work as Debian does. A default install also has rsyslog,
 sysstat, apport and a swap file. Servers and desktops from 24.10 also have
 kdump-tools. The installer arms it on a computer with enough CPU threads, memory and
 disk space. All of them have to go. 24.04's 6.8 kernel needs
-`linux-modules-extra`. Stop snapd for the copy.
+`linux-modules-extra`. Stop snapd for the copy. Ubuntu's kernels leave many Intel
+graphics of the 6th, 7th and 10th generation out of the IOMMU
+([Hardware](#hardware)).
 
 Tested by:
 

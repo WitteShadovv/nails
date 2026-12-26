@@ -601,6 +601,14 @@ proof = ["nails-kexec/src/iommu_tests.rs::amd_graphics_on_7_4_are_refused_with_t
 note = "The kernel's rule itself is read in its source and not run on an AMD computer; the tests run on a fake sysfs."
 
 [[claim]]
+id = "kx-iommu-intel-left-out"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses such a decoy with `iommu-off` too"
+kind = "rust-test"
+proof = ["nails-kexec/src/iommu_tests.rs::intel_graphics_the_kernel_leaves_out_are_refused_with_what_works", "nails-kexec/src/iommu_tests.rs::an_intel_camera_the_kernel_lets_through_is_refused_with_what_works", "nails-kexec/src/iommu_tests.rs::graphics_left_out_by_the_command_line_are_refused_with_the_word_to_remove", "nails-kexec/src/iommu_tests.rs::a_second_device_out_of_translation_keeps_the_general_text"]
+note = "The tests run on a fake sysfs; the kernels' rules are read in their source."
+
+[[claim]]
 id = "kx-kernel-amd-graphics"
 doc = "docs/kexec-preview.md"
 anchor = "`activate` refuses a volume whose kernel is Linux 7.4 or newer (`kernel-amd-graphics`)"
