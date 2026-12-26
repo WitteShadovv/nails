@@ -247,6 +247,28 @@ fn a_swap_check_that_fails_at_the_confirm_drops_the_copy() {
     assert!(model.page().more_fields.is_empty());
 }
 
+/// Only exit code 0 passes the swap check. An answer with another code, or
+/// with none, takes no password even when it says nothing.
+#[test]
+fn a_swap_check_that_failed_without_a_line_takes_no_password() {
+    for code in [json!(1), Value::Null] {
+        let mut model = opened();
+        let secret = fixture_password("copy");
+        typed(&mut model, "", &secret, &secret);
+        model.action();
+        assert_eq!(model.answer(true), Some(Ask::KexecSwapCheck));
+        let silent = answered(
+            Kind::KexecSwapCheck,
+            json!({"schema_version": 2, "command": "kexec_swap_check", "ok": false,
+                "data": {"lines": [], "code": code}}),
+        );
+        assert!(model.apply(silent).is_empty(), "the copy went: {code}");
+        let page = model.page();
+        assert!(page.more_fields.is_empty(), "{code}");
+        assert_eq!(page.note, text::KEXEC_SWAP_REFUSED, "{code}");
+    }
+}
+
 /// After a copy the password fields are empty again: the window keeps no
 /// password once the copy is asked for.
 #[test]
