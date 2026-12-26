@@ -265,8 +265,8 @@ pub enum ProbeHit {
 /// Reads with the filesystem abstraction only (existence and a directory
 /// listing), so the probe never opens a decoy file for content. A lookup of
 /// `path` that fails for another reason than that nothing is there answers
-/// neither way ([`ProbeHit::CannotTell`]). A directory that cannot be listed
-/// counts as one without entries.
+/// neither way ([`ProbeHit::CannotTell`]), and so does a directory that cannot
+/// be listed.
 pub fn path_probe_hit<F: crate::Filesystem>(fs: &F, path: &std::path::Path) -> ProbeHit {
     match fs.path_exists(path) {
         Ok(true) => {}
@@ -275,14 +275,11 @@ pub fn path_probe_hit<F: crate::Filesystem>(fs: &F, path: &std::path::Path) -> P
     }
     match fs.is_directory(path) {
         Ok(false) => ProbeHit::Hit,
-        Ok(true)
-            if fs
-                .list_directory(path)
-                .is_ok_and(|entries| !entries.is_empty()) =>
-        {
-            ProbeHit::Hit
-        }
-        Ok(true) => ProbeHit::NoHit,
+        Ok(true) => match fs.list_directory(path) {
+            Ok(entries) if entries.is_empty() => ProbeHit::NoHit,
+            Ok(_) => ProbeHit::Hit,
+            Err(error) => ProbeHit::CannotTell(error),
+        },
         Err(error) => ProbeHit::CannotTell(error),
     }
 }
