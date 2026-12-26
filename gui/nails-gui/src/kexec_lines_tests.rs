@@ -129,6 +129,16 @@ fn every_remedy_names_only_controls_that_exist() {
     assert!(named_controls("Use a volume with another mode.").is_empty());
 }
 
+/// A volume with ext2 or ext3 is taken, so the advice does not ask for ext4
+/// alone.
+#[test]
+fn the_file_system_remedy_names_every_one_that_works() {
+    let shown = remedy("volume-filesystem").expect("known");
+    for kind in ["ext4", "ext3", "ext2"] {
+        assert!(shown.contains(kind), "{shown}");
+    }
+}
+
 /// The `end` remedy says to switch off by hand where the keys may be in
 /// memory, and to mount again only otherwise.
 #[test]

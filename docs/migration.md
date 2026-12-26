@@ -67,9 +67,10 @@ Take them out of the new one.
    lsblk -o NAME,TYPE,FSTYPE /dev/sdX
    ```
 
-   It can stay only if it is one crypt layer with `ext4` in it, directly on a partition
-   or a whole disk. VeraCrypt's two layers for a hidden volume are fine too. A file
-   container, LVM, md, an integrity layer or another file system needs a new volume.
+   It can stay only if it is one crypt layer with `ext4`, `ext3` or `ext2` in it, directly
+   on a partition or a whole disk. VeraCrypt's two layers for a hidden volume are fine
+   too. A file container, LVM, md, an integrity layer or another file system needs a new
+   volume.
 3. Prepare the decoy and the computer as [kexec-install.md](kexec-install.md) says.
    The new rules are an IOMMU, graphics that start again warm, no hardware watchdog and
    no firmware event log.

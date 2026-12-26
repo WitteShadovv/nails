@@ -464,7 +464,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "volume-filesystem",
-        "The program does not run from a volume with ext4. The text says where it runs. Mount the volume and start the window from it. docs/kexec-install.md says how to make a volume.",
+        "The program does not run from a volume with ext4, ext3 or ext2. The text says where it runs. Mount the volume and start the window from it. docs/kexec-install.md says how to make a volume.",
     ),
     (
         "volume-full",

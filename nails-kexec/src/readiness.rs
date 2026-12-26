@@ -245,7 +245,7 @@ pub fn remedy(id: &str) -> Text {
             )
         }
         "volume-filesystem" => terminal!(
-            "mount the volume and run the program from it; a volume needs ext4, and docs/kexec-install.md says how to make one"
+            "mount the volume and run the program from it; a volume needs ext4 (ext2 and ext3 work too), and docs/kexec-install.md says how to make one"
         ),
         "journal-write" => terminal!(
             "mount the volume read-write, and see that var/lib/entry/journal on it is a file root can write"

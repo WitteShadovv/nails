@@ -18,7 +18,7 @@ yours neutral too and give the file system no label.
 ## What the entry takes
 
 The volume is **dm-crypt over a partition or a whole disk with ext4 in it** and
-nothing else between them.
+nothing else between them. ext2 and ext3 work too.
 
 | Backend | Taken | Tested in |
 |---|---|---|

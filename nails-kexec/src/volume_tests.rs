@@ -46,12 +46,17 @@ fn a_volume_that_is_not_ext4_is_refused_with_the_type_found() {
         let refusal = find(&parse_mountinfo(&table), file, dev(number)).expect_err(kind);
         assert_eq!(refusal.id, "volume-filesystem", "{kind}");
         let found = format!("/mnt/data, where the file system is {kind}, ");
-        for part in [found.as_str(), "a volume needs ext4", "docs/kexec-install.md"] {
+        for part in [found.as_str(), NEEDS, "docs/kexec-install.md"] {
             assert!(refusal.text.contains(part), "{}", refusal.text);
         }
         erases_nothing(&refusal);
     }
+    let fix = crate::readiness::remedy("volume-filesystem").shown();
+    assert!(fix.contains(NEEDS), "{fix}");
 }
+
+/// What both texts say of the file systems a volume can have ([`MOUNTED`]).
+const NEEDS: &str = "a volume needs ext4 (ext2 and ext3 work too)";
 
 /// Neither `refusal` nor its `fix:` line may tell to make a file system: the
 /// mount may be one with the user's files.

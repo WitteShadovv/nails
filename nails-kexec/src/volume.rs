@@ -60,7 +60,8 @@ pub fn find(entries: &[MountEntry], file: &Path, dev: DevNum) -> Result<Volume, 
         let (at, kind) = (entry.mount_point.display(), entry.fstype.escape_debug());
         let text = format!(
             "the program runs from {at}, where the file system is {kind}, and a volume needs \
-             ext4: mount the volume and run the program from it ({} says how to make one)",
+             ext4 (ext2 and ext3 work too): mount the volume and run the program from it ({} \
+             says how to make one)",
             crate::cli::INSTALL
         );
         return Err(Refusal::new("volume-filesystem", text));
