@@ -121,6 +121,64 @@ fn a_recorded_terminal_is_asked_about_on_the_decoy_alone() {
     assert_eq!(on_the_decoy(true, asked), root().map(|()| None));
 }
 
+/// `deactivate` on the decoy would shut it down with the programs open there.
+#[test]
+fn deactivate_powers_off_in_a_session_alone() {
+    let asked = std::cell::Cell::new(0);
+    let end = || {
+        asked.set(asked.get() + 1);
+        Ok(())
+    };
+    let refused = end_session(Ok(false), end).expect_err("no session");
+    assert_eq!((refused.id, asked.get()), ("not-session", 0));
+    assert!(refused.text.contains("nothing changed"), "{}", refused.text);
+    // Not told is not no: a session may run, and `emergency` still ends it.
+    let untold = end_session(Err("cannot read x".into()), end).expect_err("not told");
+    assert_eq!((untold.id, asked.get()), ("unreadable", 0));
+    assert!(untold.text.contains("cannot tell") && untold.text.contains("cannot read x"));
+    assert!(untold.text.contains("`emergency`") && !untold.text.contains("no session"));
+    assert_eq!((end_session(Ok(true), end), asked.get()), (Ok(()), 1));
+    let own = include_str!("entry.rs");
+    assert_eq!(own.matches("power::deactivate").count(), 1);
+    assert!(own.contains("end_session(session_here(), power::deactivate)"));
+}
+
+/// A reading that fails is told apart from a system that is no session.
+#[test]
+fn a_session_that_cannot_be_told_is_not_a_no() {
+    let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let table = |kind: &str| Ok(format!("1 0 253:0 / / rw - {kind} /dev/x rw\n").into_bytes());
+    let named = |name: &str| {
+        let name = name.to_string();
+        move |_, _| Ok(Some(name))
+    };
+    assert_eq!(session_by(table("ext4"), named("nails-root\n")), Ok(true));
+    assert_eq!(session_by(table("ext4"), named("luks-1\n")), Ok(false));
+    assert_eq!(session_by(table("ext4"), |_, _| Ok(None)), Ok(false));
+    assert_eq!(session_by(table("btrfs"), |_, _| panic!("asked")), Ok(false));
+    let why = session_by(Err(denied()), named("nails-root")).expect_err("no mount table");
+    assert!(why.contains("/proc/self/mountinfo"), "{why}");
+    let why = session_by(table("ext4"), |_, _| Err(denied())).expect_err("no name");
+    assert!(why.contains("/sys/dev/block/253:0/dm/name"), "{why}");
+}
+
+/// A device without a mapping's name has none. One that sysfs does not show at
+/// all says nothing.
+#[test]
+fn a_mappings_name_is_missing_only_on_a_device_that_is_there() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let name = dir.path().join("8:1/dm/name");
+    assert!(dm_name(&name).is_err(), "no such device");
+    std::fs::create_dir(dir.path().join("8:1")).expect("the device");
+    assert_eq!(dm_name(&name).expect("the device is there"), None);
+    std::fs::create_dir(dir.path().join("8:1/dm")).expect("its mapping");
+    std::fs::write(&name, "nails-root\n").expect("its name");
+    assert_eq!(dm_name(&name).expect("read").as_deref(), Some("nails-root\n"));
+    std::fs::remove_file(&name).expect("removed");
+    std::fs::create_dir(&name).expect("something that cannot be read");
+    assert!(dm_name(&name).is_err(), "not read");
+}
+
 mod kernel_tests {
     use super::*;
     use nails_core::test_support::{Rerun, ScratchTmpfs};

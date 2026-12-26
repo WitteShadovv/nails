@@ -52,7 +52,7 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             Ok(())
         }),
         Verb::Check { kernel } => return check(kernel.as_deref()),
-        Verb::Deactivate => power::deactivate(),
+        Verb::Deactivate => end_session(session_here(), power::deactivate),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Listen => root().and_then(|()| {
             let mut devices = endings::Devices::new(Path::new(endings::INPUT_DIR));
@@ -170,13 +170,72 @@ fn first_refusal(
 }
 
 /// Whether this system is a hidden session, by the reading the window and its
-/// helper make too: `/` is the volume as nails-init mounts it.
+/// helper make too: `/` is the volume as nails-init mounts it. A reading that
+/// fails is no here.
 fn in_session() -> bool {
-    std::fs::read("/proc/self/mountinfo").is_ok_and(|mountinfo| {
-        kexec_session::is_session(&mountinfo, &|major, minor| {
-            std::fs::read_to_string(kexec_session::dm_name_path(major, minor)).ok()
-        })
+    session_here().unwrap_or(false)
+}
+
+/// [`in_session`], or what could not be read to tell.
+fn session_here() -> Result<bool, String> {
+    session_by(std::fs::read(MOUNTINFO), |major, minor| {
+        dm_name(Path::new(&kexec_session::dm_name_path(major, minor)))
     })
+}
+
+/// The mount table [`session_here`] reads.
+const MOUNTINFO: &str = "/proc/self/mountinfo";
+
+/// [`session_here`] by the mount table `mountinfo` and the device-mapper name
+/// `name` gives for a block device's number.
+fn session_by(
+    mountinfo: std::io::Result<Vec<u8>>,
+    name: impl FnOnce(u32, u32) -> std::io::Result<Option<String>>,
+) -> Result<bool, String> {
+    let mountinfo = mountinfo.map_err(|e| format!("cannot read {MOUNTINFO}: {e}"))?;
+    let Some((major, minor)) = kexec_session::ext4_root_device(&mountinfo) else {
+        return Ok(false);
+    };
+    let name = name(major, minor)
+        .map_err(|e| format!("cannot read {}: {e}", kexec_session::dm_name_path(major, minor)))?;
+    Ok(kexec_session::is_session(&mountinfo, &|_, _| name.clone()))
+}
+
+/// The device-mapper name in the file `path`, `<device>/dm/name`. `None` is a
+/// device that sysfs shows without one, such as a plain partition.
+fn dm_name(path: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(name) => Ok(Some(name)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let device = path.ancestors().nth(2).unwrap_or(path);
+            nails_sys::nomount::runtime_file_type(device)?.map_or(Err(e), |_shown| Ok(None))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// End the `session` by `end`. On this computer's own system it refuses, since
+/// the same power-off would close the programs that run there. Where it cannot
+/// tell, it says so and names the command that never asks.
+fn end_session(
+    session: Result<bool, String>,
+    end: impl FnOnce() -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    match session {
+        Ok(true) => end(),
+        Ok(false) => Err(Refusal::new(
+            "not-session",
+            "no session runs here, so there is none to end: nothing changed, and this computer \
+             stays on. `emergency` powers it off at once",
+        )),
+        Err(why) => Err(Refusal::new(
+            "unreadable",
+            format!(
+                "cannot tell whether a session runs here ({why}): nothing changed, and this \
+                 computer stays on. `emergency` powers it off at once"
+            ),
+        )),
+    }
 }
 
 /// What `status` says after the network rows: of the volume mounted at
