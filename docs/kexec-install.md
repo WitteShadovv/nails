@@ -80,6 +80,19 @@ parentheses is what it prints when one is missing.
   older than Linux 7.4 in the decoy and in the volume, such as the long-term 6.18 or
   6.12. From 7.4 on the kernel leaves those graphics out of the IOMMU whatever the word
   says ([why](kexec-preview.md#how-the-entry-ends)).
+- **A kernel that guards the Intel graphics and camera** (`iommu-off`). Look before you
+  choose a distribution. Ubuntu's kernel leaves many Intel graphics of the 6th, 7th and
+  10th Core generation and some of the 8th out of the IOMMU, and the camera unit (IPU) of
+  many Intel laptops too. No word on the kernel command line changes that. Debian, Fedora,
+  Arch and NixOS guard those graphics. Every kernel leaves out the 5th generation and some
+  older ones, so they need another computer. To look, start the distribution, for example from a USB
+  stick, and run `sudo dmesg | grep -e "IOMMU for graphics" -e "IOMMU for integrated"`:
+  - `Disabling IOMMU for graphics on this chipset` means that you need another
+    distribution for the decoy and the volume. If the others print it too, you need another
+    computer.
+  - `Passthrough IOMMU for integrated Intel IPU` is the camera. Turn it off in the
+    firmware or use another distribution.
+  - No line means that neither applies ([more](kexec-preview.md#how-the-entry-ends)).
 - **ACPI ERST off** (`crash-collector`). Servers and some desktops have this table, and
   `ls /sys/firmware/acpi/tables/ERST` finds it. The kernel writes the record of a fatal
   machine check into it, so add `erst_disable` to the decoy's kernel command line. Each
@@ -533,6 +546,9 @@ that into [the settings file](#the-settings-file). Any other answer stops the cl
 [About `init --clone`](#about-init---clone) says what it copies.
 
 ## Ubuntu 24.04 and 26.04
+
+`activate` refuses Ubuntu's kernel on computers with many Intel graphics of the 6th, 7th
+and 10th generation. [The computer](#the-computer) says how to look before you start.
 
 Do everything in the Debian section except `init --clone`. A default Ubuntu install also
 needs this:

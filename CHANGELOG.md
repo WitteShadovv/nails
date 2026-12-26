@@ -81,6 +81,9 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
 
 - The automated tests run in virtual machines. Graphics, IOMMU groups, watchdogs and firmware logs
   differ from one computer to the next, so run `check` and a practice session on yours.
+- Ubuntu's kernel leaves many Intel graphics of the 6th, 7th and 10th generation out of the IOMMU, so
+  `activate` refuses there (`iommu-off`). The refusal and the
+  [install guide](docs/kexec-install.md#the-computer) say what to use instead.
 - NAILS does not encrypt anything. The volume's secrecy and deniability come from the tool you make
   it with.
 - What the decoy records before the kexec stays on it. Keep its journal in RAM and type `activate`
