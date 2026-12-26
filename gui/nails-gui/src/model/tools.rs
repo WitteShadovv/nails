@@ -271,12 +271,14 @@ impl Model {
     }
 
     /// Back from a tool to the main page, whose status a hidden session asks
-    /// for again.
+    /// for again. A copy that was confirmed keeps its page until it ends, also
+    /// while the swap is looked at again before it starts.
     pub fn back(&mut self) -> Option<Ask> {
         if matches!(self.stage, Stage::Ended(_))
             || self.question.is_some()
             || self.running.is_some()
             || self.kexec_in_flight
+            || matches!(&self.tool, Some(Tool::KexecClone(clone)) if clone.pending())
         {
             return None;
         }
