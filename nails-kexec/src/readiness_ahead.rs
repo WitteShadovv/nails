@@ -12,7 +12,7 @@ use crate::accepts::Accepts;
 use crate::activate::{self, read_opt, say, unreadable};
 use crate::terminal::{Text, terminal};
 use crate::volume::Volume;
-use crate::{Refusal, iommu, kconfig};
+use crate::{Refusal, iommu, kconfig, kernel_age};
 use nails_enter::kernel::{self, MODULE_TREES};
 use nails_enter::stack;
 use nails_fence::sysfs::Sysfs;
@@ -99,7 +99,8 @@ fn kernel_rows(
         return Ok(());
     };
     let tree = format!("{MODULE_TREES}/{release}");
-    iommu::check_volume(&sys.root, &release)
+    kernel_age::check(&release)
+        .and_then(|()| iommu::check_volume(&sys.root, &release))
         .and_then(|()| activate::resolve(&view, sys, &tree, &stack.layers, stack.disk))
         .map(drop)
         .map_err(|refusal| of_kernel(&release, refusal))
@@ -154,6 +155,7 @@ fn kernel_remedy(id: &str) -> Text {
         | "kernel-storage"
         | "kernel-pci-stub"
         | "kernel-amd-graphics"
+        | "kernel-too-old"
         | "kernel-lockdown-lsm"
         | "disk-driver"
         | "module-name" => terminal!(

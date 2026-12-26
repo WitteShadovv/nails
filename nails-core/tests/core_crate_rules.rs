@@ -481,6 +481,7 @@ const REFUSAL_IDS: &[&str] = &[
     "kernel-pci-stub",
     "kernel-release",
     "kernel-storage",
+    "kernel-too-old",
     "kernel-unreadable",
     "kexec-disabled",
     "kexec-limit",
