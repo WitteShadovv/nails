@@ -11,7 +11,7 @@ impl<F: Filesystem> Verifier<F> {
         let mut findings = Vec::new();
 
         // 1. Temporary and log directories: recursively scan for nails-named
-        //    files, tolerating directories we cannot enter.
+        //    files and directories, tolerating directories we cannot enter.
         let deep_scan_paths = ["/tmp", "/var/tmp", "/var/log"];
         for base_path in deep_scan_paths {
             // Inside the root, so a link in the image never leads to the
@@ -41,13 +41,25 @@ impl<F: Filesystem> Verifier<F> {
                     .filesystem
                     .scan_files_with_pattern(&path_buf, "nails")?;
                 for file in scan.matches {
+                    let name = file.file_name().unwrap_or_default();
+                    if !named_after_nails(&name.to_string_lossy()) {
+                        continue;
+                    }
+                    let shown = file.display();
+                    // The kind only chooses the words: what does not say it is
+                    // a directory is reported as a file.
+                    let (found, fix) = if matches!(self.filesystem.is_directory(&file), Ok(true)) {
+                        ("directory", self.directory_guidance(&file))
+                    } else {
+                        ("file", format!("Delete file: rm {shown}"))
+                    };
                     findings.push(
                         Finding::new(
                             Severity::Warn,
                             "file",
-                            format!("NAILS-related file found: {}", file.display()),
+                            format!("NAILS-related {found} found: {shown}"),
                         )
-                        .with_fix_guidance(format!("Delete file: rm {}", file.display())),
+                        .with_fix_guidance(fix),
                     );
                 }
                 for unreadable in scan.unreadable {
@@ -69,6 +81,21 @@ impl<F: Filesystem> Verifier<F> {
         }
 
         Ok(findings)
+    }
+
+    /// How to delete the directory `path`. One that holds something, or that
+    /// cannot be listed, may be somebody's own, so its text says to look first.
+    fn directory_guidance(&self, path: &Path) -> String {
+        let shown = path.display();
+        let held = self.filesystem.list_directory(path);
+        if held.is_ok_and(|held| held.is_empty()) {
+            format!("Delete the empty directory: rmdir {shown}")
+        } else {
+            format!(
+                "Look inside first: ls -lA {shown}. Delete it only if nothing in it is yours: \
+                 rm -r {shown}"
+            )
+        }
     }
 
     /// Scan one user's home for shell history containing nails commands and for
@@ -242,6 +269,18 @@ impl<F: Filesystem> Verifier<F> {
     }
 }
 
+/// Whether the file name `name` holds `nails` as a word of its own, in any case:
+/// with no letter right before or after it. Every name NAILS gives a file is of
+/// that kind (`nails.log`, `nails-pivot`), and `thumbnails` is not.
+fn named_after_nails(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let around: Vec<&str> = name.split("nails").collect();
+    around.windows(2).any(|pair| {
+        matches!(pair, [before, after]
+            if !before.ends_with(char::is_alphabetic) && !after.starts_with(char::is_alphabetic))
+    })
+}
+
 /// Whether the recent-files list `content` names `path`: as it is, or as a
 /// list writes it ([`unescaped`]).
 fn names_path(content: &str, path: &str) -> bool {
@@ -328,7 +367,8 @@ fn is_login_shell(shell: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{DESKTOP_RECENT_FILES, HISTORY_FILES, names_path};
+    use super::{DESKTOP_RECENT_FILES, HISTORY_FILES, named_after_nails, names_path};
+    use crate::artifacts::ARTIFACTS;
     use crate::residue_catalog::{self, Channel};
 
     /// The table of traces names every history and recent-files list the
@@ -345,6 +385,55 @@ mod tests {
         assert_eq!(named("shell-history"), read(HISTORY_FILES));
         let every = [DESKTOP_RECENT_FILES, HISTORY_FILES].concat();
         assert_eq!(named("container-history"), read(&every));
+    }
+
+    #[test]
+    fn a_name_that_only_contains_the_letters_is_not_nails() {
+        for name in [
+            "thumbnails",
+            "Thumbnails",
+            "fingernails.txt",
+            "snails-box",
+            "nailsmith",
+            "\u{fc}nails",
+            "nail",
+            "",
+        ] {
+            assert!(!named_after_nails(name), "{name}");
+        }
+        for name in [
+            "nails",
+            "NAILS",
+            "nails.log.1",
+            "nails-gui",
+            "nails-init",
+            "nails-notify.desktop",
+            ".nails.toml.tmp",
+            "nails_core-0a1b",
+            "nails2",
+            "core.nails.0.zst",
+            "_run_data_nails.0.crash",
+            "nix-build-nails-0.4.0.drv-0",
+            "thumbnails of nails",
+            "\u{fffd}nails\u{fffd}",
+        ] {
+            assert!(named_after_nails(name), "{name}");
+        }
+    }
+
+    /// The names come from the table of the traces NAILS can leave, those of
+    /// earlier releases included.
+    #[test]
+    fn every_name_nails_gives_a_file_is_found() {
+        let names: Vec<&str> = ARTIFACTS
+            .iter()
+            .flat_map(|artifact| artifact.value.split('/'))
+            .filter(|name| name.to_lowercase().contains("nails"))
+            .collect();
+        assert!(names.len() >= 5, "{names:?}");
+        for name in names {
+            assert!(named_after_nails(name), "{name}");
+        }
     }
 
     #[test]

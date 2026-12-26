@@ -229,3 +229,75 @@ fn a_name_cannot_change_how_the_report_is_shown() {
         );
     }
 }
+
+/// The messages and the advice of the name scan's findings in `result`.
+fn named(result: &VerifyResult) -> Vec<(String, String)> {
+    result
+        .findings
+        .iter()
+        .filter(|finding| finding.message.starts_with("NAILS-related"))
+        .map(|finding| {
+            (
+                finding.message.clone(),
+                finding.fix_guidance.clone().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// A program can leave a folder of its name with nothing in it. verify names it
+/// with the command that deletes an empty folder and no other.
+#[test]
+fn an_empty_directory_named_after_the_program_is_found() {
+    let root = image();
+    std::fs::create_dir_all(root.path().join("var/tmp/nails-run")).unwrap();
+    std::fs::create_dir_all(root.path().join("var/log/other")).unwrap();
+    let shown = root.path().join("var/tmp/nails-run");
+    let shown = shown.display();
+    assert_eq!(
+        named(&scan(root.path())),
+        [(
+            format!("NAILS-related directory found: {shown}"),
+            format!("Delete the empty directory: rmdir {shown}")
+        )]
+    );
+}
+
+/// A folder of that name can hold somebody's own files, so the advice starts
+/// with a look at them.
+#[test]
+fn a_directory_that_holds_something_is_looked_into_before_it_is_deleted() {
+    let root = image();
+    let folder = root.path().join("var/tmp/nails");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("photo.jpg"), "x").unwrap();
+    let found = named(&scan(root.path()));
+    let [(message, advice)] = &found[..] else {
+        panic!("{found:?}");
+    };
+    let shown = folder.display();
+    assert_eq!(message, &format!("NAILS-related directory found: {shown}"));
+    assert!(
+        advice.starts_with(&format!("Look inside first: ls -lA {shown}.")),
+        "{advice}"
+    );
+}
+
+/// Browsers and desktops keep folders called thumbnails.
+#[test]
+fn a_name_that_only_contains_the_letters_is_not_reported() {
+    let root = image();
+    std::fs::create_dir_all(root.path().join("var/tmp/Thumbnails/nails")).unwrap();
+    std::fs::write(root.path().join("var/tmp/fingernails.txt"), "x").unwrap();
+    let found = named(&scan(root.path()));
+    // What lies below such a folder is still looked at.
+    let inner = root.path().join("var/tmp/Thumbnails/nails");
+    let messages: Vec<_> = found.iter().map(|(message, _)| message.clone()).collect();
+    assert_eq!(
+        messages,
+        [format!(
+            "NAILS-related directory found: {}",
+            inner.display()
+        )]
+    );
+}
