@@ -1382,3 +1382,313 @@ doc = "README.md"
 anchor = "`activate` refuses a decoy whose journal, syslog or audit log is on a disk"
 kind = "rust-test"
 proof = ["nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_one_in_ram_does_not", "nails-kexec/src/pre_entry_tests.rs::a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal", "nails-kexec/src/pre_entry_tests.rs::an_audit_reader_that_writes_to_a_disk_refuses", "nails-kexec/src/pre_entry_tests.rs::an_audit_daemon_the_kernel_names_refuses_with_no_socket_in_sight"]
+
+[[claim]]
+id = "ki-check-names-what-to-fix"
+doc = "docs/kexec-install.md"
+anchor = "Run `check` and fix what it refuses"
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_tests.rs::a_refusal_carries_its_id_text_and_remedy", "nails-kexec/src/readiness_tests.rs::every_refusal_the_report_can_give_has_a_remedy_of_its_own", "nails-kexec/src/readiness_tests.rs::a_kept_check_keeps_its_name_and_remediation"]
+
+[[claim]]
+id = "ki-nvme-other"
+doc = "docs/kexec-install.md"
+anchor = "One that cannot be kept apart, such as one behind VMD, is refused (`nvme-other`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/activate_tests.rs::an_nvme_controller_that_cannot_be_kept_unbound_refuses", "nails-kexec/src/activate_tests.rs::another_nvme_controller_behind_vmd_refuses_before_the_close"]
+
+[[claim]]
+id = "ki-discards"
+doc = "docs/kexec-install.md"
+anchor = "Do not allow discards on it (`backend-detect`)."
+kind = "rust-test"
+proof = ["nails-core/src/preflight/checks/backend_detect/tests.rs::discard_enabled_tcrypt_mapping_refuses_unless_allowed", "nails-core/src/preflight/checks/backend_detect/tests.rs::luks_runtime_discards_are_a_fail_closed_finding", "nails-core/src/preflight/checks/backend_detect/tests.rs::luks2_persistent_discards_refuse_and_the_tpm_token_warns_when_allowed", "nails-kexec/src/checks_tests.rs::the_registry_runs_the_kept_checks_in_their_pinned_order", "nails-kexec/src/checks_tests.rs::no_kept_check_gets_an_override"]
+note = "The last one holds the entry to the check without its override."
+
+[[claim]]
+id = "ki-volume-filesystem"
+doc = "docs/kexec-install.md"
+anchor = "NAILS also takes ext2 and ext3 but refuses any other file system (`volume-filesystem`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/volume_tests.rs::a_volume_that_is_not_ext4_is_refused_with_the_type_found", "nails-kexec/src/volume_tests.rs::a_volume_with_ext2_or_ext3_is_taken"]
+note = "By the type in the mount table. No VM cell enters from an ext2 or ext3 volume."
+
+[[claim]]
+id = "ki-visible-header"
+doc = "docs/kexec-install.md"
+anchor = "`activate` refuses it (`visible-header`) until the settings file accepts it."
+kind = "rust-test"
+proof = ["nails-kexec/src/header_tests.rs::a_luks_header_on_the_partition_refuses_and_is_read_at_its_start", "nails-kexec/src/header_tests.rs::the_settings_line_accepts_without_a_read", "nails-kexec/src/activate_tests.rs::the_header_is_judged_on_the_volume_partition_before_the_question_and_the_close"]
+
+[[claim]]
+id = "ki-script-disk-in-use"
+doc = "docs/kexec-install.md"
+anchor = "The script refuses a disk when any part of it is mounted or in use."
+kind = "python-test"
+proof = ["ci/tests/test_volume_script.py::VolumeScriptTest::test_a_disk_in_use_is_refused", "ci/tests/test_volume_script.py::VolumeScriptTest::test_a_disk_of_a_mounted_btrfs_is_refused"]
+note = "With a stand-in lsblk. A use that only the kernel knows of is left to cryptsetup, which opens the disk exclusively."
+
+[[claim]]
+id = "ki-init-version-beside"
+doc = "docs/kexec-install.md"
+anchor = "NAILS refuses a `nails-init` of another release (`init-version`)"
+kind = "rust-test"
+proof = ["nails-enter/src/initrd_tests.rs::only_an_init_of_this_version_is_carried", "nails-init/tests/marker.rs::the_binary_holds_the_version_marker", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+note = "The marker holds the release and the version of the configuration format, so two builds of one release have the same."
+
+[[claim]]
+id = "ki-crypt-keyring"
+doc = "docs/kexec-install.md"
+anchor = "`init` refuses a key that is in it (`crypt-keyring`)."
+kind = "rust-test"
+proof = ["nails-enter/src/stack_tests.rs::a_keyring_key_refuses_with_the_command_that_fixes_it", "nails-kexec/src/init_nixos_tests.rs::init_refuses_a_volume_that_is_not_dm_crypt_before_any_nix_run", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
+note = "init reads the stack with the function of the first test (crypt_only). The second test shows that a refusal of that reading ends init. The third holds the clone to the same reading."
+
+[[claim]]
+id = "ki-service-or-container"
+doc = "docs/kexec-install.md"
+anchor = "A service or a container is refused (`unit`, `pid-namespace`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell", "nails-kexec/src/checks_tests.rs::each_kexec_fact_refuses_with_its_own_id"]
+note = "In a VM the flow cells run activate straight from a service (kx-flow-cells-declined-entries). A container is told by its process namespace: one that shares the first one passes."
+
+[[claim]]
+id = "ki-systemd-run-t"
+doc = "docs/kexec-install.md"
+anchor = "Under `systemd-run -t` the shell runs as a service and is refused too."
+kind = "rust-test"
+proof = ["nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell"]
+
+[[claim]]
+id = "ki-init-link-taken"
+doc = "docs/kexec-install.md"
+anchor = "If anything else is at `/run/data/nails`, `init` refuses (`init-link-taken`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
+
+[[claim]]
+id = "ki-refused-logs"
+doc = "docs/kexec-install.md"
+anchor = "If it refuses a log (`log-journal`, `log-syslog`, `log-audit`, `log-accounting`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_one_in_ram_does_not", "nails-kexec/src/pre_entry_tests.rs::a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal", "nails-kexec/src/pre_entry_tests.rs::an_audit_reader_that_writes_to_a_disk_refuses", "nails-kexec/src/pre_entry_tests.rs::accounting_refuses_by_its_unit_its_growing_file_or_atops_log_on_a_disk", "nails-kexec/src/pre_entry_tests.rs::check_at_runs_every_check_over_the_system_it_reads"]
+note = "What such a log already holds is the reason for the advice. The set ups say the same (readiness_ahead_tests.rs::the_text_names_the_logs_only_where_one_refused)."
+
+[[claim]]
+id = "ki-init-jobs"
+doc = "docs/kexec-install.md"
+anchor = "It refuses a configuration that turns one back on or writes a timer as a raw unit."
+kind = "ci-job"
+proof = ["ci.yml#lint-misc"]
+note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix). Its cases turn the timers, cron, fcron and at back on and write timers as raw units. That init refuses on such a row (init-option) is held by the tests of nails-kexec/src/init_nixos_tests.rs."
+
+[[claim]]
+id = "ki-init-not-ready"
+doc = "docs/kexec-install.md"
+anchor = "When `activate` would refuse them it stops there (`init-not-ready`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_ahead_tests.rs::a_refusal_of_every_kind_stops_the_set_up_with_the_lines_of_check", "nails-kexec/src/readiness_ahead_tests.rs::both_set_ups_check_first", "nails-kexec/src/init_nixos_tests.rs::init_checks_this_system_and_the_computer_before_any_nix_run"]
+
+[[claim]]
+id = "ki-init-lists-what-to-accept"
+doc = "docs/kexec-install.md"
+anchor = "Before it writes anything, `init` lists every record and header `activate` refuses"
+kind = "rust-test"
+proof = ["nails-kexec/src/accepts_tests.rs::one_run_names_every_refusal_and_its_lines_lift_them_all", "nails-kexec/src/accepts_tests.rs::the_refusals_and_one_block_are_said_before_the_first_refuses", "nails-kexec/src/readiness_ahead_tests.rs::both_set_ups_check_first"]
+note = "The place of the warning in init is read from the source."
+
+[[claim]]
+id = "ki-init-password"
+doc = "docs/kexec-install.md"
+anchor = "A password that opens any account of the decoy is refused (`init-password`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/password_tests.rs::a_password_is_taken_only_twice_the_same_not_empty_and_not_the_decoys", "nails-kexec/src/password_tests.rs::only_fields_with_a_hash_are_the_decoys_and_a_lock_is_taken_off", "nails-kexec/src/init_nixos_tests.rs::init_refuses_the_decoys_password_a_mismatch_and_no_answer_before_any_build"]
+note = "The accounts of /etc/shadow. One of a domain is not there."
+
+[[claim]]
+id = "ki-module-missing"
+doc = "docs/kexec-install.md"
+anchor = "Without it `activate` refuses (`module-missing`)."
+kind = "rust-test"
+proof = ["nails-enter/src/modules_tests.rs::a_required_name_the_kernel_lacks_refuses_and_an_optional_one_is_skipped", "nails-kexec/src/activate_tests.rs::the_stub_is_a_module_the_entry_cannot_do_without"]
+note = "That Ubuntu's 6.8 keeps pci_stub in the extra package is Ubuntu's packaging. The cell kexec-clone-u2404 installs the package and enters."
+
+[[claim]]
+id = "ki-clone-snapd"
+doc = "docs/kexec-install.md"
+anchor = "The clone refuses while snapd runs (`clone-busy`), so stop it for the copy."
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::a_running_snapd_refuses_and_says_how_to_stop_it"]
+note = "Every Ubuntu clone cell asserts it with a real snapd."
+
+[[claim]]
+id = "ki-fedora-selinux-enforcing"
+doc = "docs/kexec-install.md"
+anchor = "SELinux stays enforcing."
+kind = "kexec-cell"
+proof = ["kexec-clone-f44", "kexec-clone-f45"]
+note = "The cells fail unless the decoy and the copy's session are enforcing."
+
+[[claim]]
+id = "ki-clone-setfiles"
+doc = "docs/kexec-install.md"
+anchor = "Without `setfiles`, or with an SELinux configuration it cannot read for certain, it refuses before it copies (`selinux`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/selinux_tests.rs::a_system_whose_copy_could_not_be_labelled_is_refused_before_it", "nails-kexec/src/selinux_tests.rs::forms_libselinux_reads_otherwise_refuse", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
+
+[[claim]]
+id = "ki-clone-pacman-lock"
+doc = "docs/kexec-install.md"
+anchor = "The clone refuses while pacman's lock `/var/lib/pacman/db.lck` exists"
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::pacmans_lock_refuses"]
+
+[[claim]]
+id = "ki-clone-copy-checked"
+doc = "docs/kexec-install.md"
+anchor = "It looks again after the copy and refuses it if a package manager ran meanwhile (`clone-copy`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::a_package_manager_that_ran_during_the_copy_refuses_it", "nails-kexec/src/clone_tests.rs::the_busy_check_comes_after_the_walk_and_before_the_copy"]
+
+[[claim]]
+id = "ki-clone-password"
+doc = "docs/kexec-install.md"
+anchor = "The decoy's passwords do not open the copy, and a new one that opens an account of the decoy is refused"
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::the_hashes_go_and_the_new_password_reaches_chpasswd", "nails-kexec/src/clone_tests.rs::the_decoys_password_is_refused_and_asked_again"]
+
+[[claim]]
+id = "ki-settings-line"
+doc = "docs/kexec-install.md"
+anchor = "A line the program does not know is refused (`settings-line`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/settings_tests.rs::the_settings_accept_by_serial_and_refuse_any_other_line", "nails-kexec/src/accepts_tests.rs::what_this_computer_must_accept_is_read_from_its_files", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+
+[[claim]]
+id = "ki-clone-etc-there"
+doc = "docs/kexec-install.md"
+anchor = "because the clone refuses a volume that already holds an `etc` directory."
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::only_an_empty_volume_takes_a_clone", "nails-kexec/src/readiness_ahead_tests.rs::both_set_ups_check_first"]
+
+[[claim]]
+id = "ki-clone-says-what-check-refuses"
+doc = "docs/kexec-install.md"
+anchor = "The clone may already have said that `check` will refuse a setting it copied."
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_ahead_tests.rs::a_setting_check_refuses_is_told_when_the_copy_is_done"]
+
+[[claim]]
+id = "ki-check-until-ready"
+doc = "docs/kexec-install.md"
+anchor = "Fix what it refuses and run it again until the last line starts with `Ready`."
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_tests.rs::only_ready_and_warning_lines_are_ready_and_a_skip_is_not"]
+
+[[claim]]
+id = "ki-kernel-modules"
+doc = "docs/kexec-install.md"
+anchor = "the copy has no modules for it and `activate` refuses (`kernel-modules`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/activate_tests.rs::under_lockdown_a_volume_without_the_running_release_is_refused", "nails-enter/src/kernel_tests.rs::under_lockdown_the_volume_must_fit_the_running_release"]
+
+[[claim]]
+id = "ki-init-version-update"
+doc = "docs/kexec-install.md"
+anchor = "One of another release is refused (`init-version`)."
+kind = "rust-test"
+proof = ["nails-enter/src/initrd_tests.rs::only_an_init_of_this_version_is_carried", "nails-init/tests/marker.rs::the_binary_holds_the_version_marker", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+
+[[claim]]
+id = "ki-kernel-hook"
+doc = "docs/kexec-install.md"
+anchor = "The volume's system must hold both, or `activate` refuses (`kernel-hook`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/activate_tests.rs::only_executable_copies_of_this_nails_init_pass_the_hook_check", "nails-kexec/src/activate_tests.rs::an_fhs_system_is_checked_for_the_hook_its_systemd_runs", "nails-kexec/src/installed_tests.rs::a_volume_that_does_not_hold_the_running_program_where_its_units_run_it_is_refused", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+
+[[claim]]
+id = "ki-window-release"
+doc = "docs/kexec-install.md"
+anchor = "`nails` refuses a window of another release."
+kind = "rust-test"
+proof = ["nails-cli/tests/gui_launcher.rs::a_window_of_another_release_is_refused_and_its_helper_ends", "nails-cli/tests/helper_stdio.rs::a_window_of_another_release_gets_no_operation"]
+
+[[claim]]
+id = "gui-untrusted-file"
+doc = "docs/gui.md"
+anchor = "It refuses with `untrusted_file` otherwise."
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/mod_tests.rs::a_window_its_account_could_read_or_swap_is_refused_by_the_launcher", "nails-cli/src/cli/gui/mod_tests.rs::every_file_of_a_bundle_is_judged_with_its_entry", "nails-api/src/trust_tests.rs::every_way_a_program_is_not_roots_alone_refuses", "nails-api/src/trust_tests.rs::every_way_a_directory_above_is_not_roots_alone_refuses", "nails-cli/src/cli/gui/mod_tests.rs::an_engine_or_window_root_does_not_own_refuses"]
+
+[[claim]]
+id = "gui-readable-programs"
+doc = "docs/gui.md"
+anchor = "The launcher refuses programs you can read and names the `chmod` to run."
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/mod_tests.rs::a_window_its_account_could_read_or_swap_is_refused_by_the_launcher", "nails-cli/src/cli/trust_tests.rs::a_program_its_runner_could_read_is_refused_with_its_fix"]
+note = "By the permission bits. That the kernel then lets nothing attach is tm-window-no-attach."
+
+[[claim]]
+id = "gui-suid-dumpable"
+doc = "docs/gui.md"
+anchor = "It also refuses where `fs.suid_dumpable` is 1, which undoes this."
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/mod_tests.rs::a_window_its_account_could_read_or_swap_is_refused_by_the_launcher", "nails-cli/src/cli/gui/mod_tests.rs::a_kernel_that_leaves_unreadable_programs_dumpable_is_refused"]
+
+[[claim]]
+id = "gui-one-release"
+doc = "docs/gui.md"
+anchor = "They compare versions at the start, and a window of another release is refused."
+kind = "rust-test"
+proof = ["nails-cli/tests/gui_launcher.rs::a_window_of_another_release_is_refused_and_its_helper_ends", "nails-cli/src/cli/helper/session_tests.rs::a_hello_from_another_release_or_protocol_ends_the_session", "gui/nails-gui/tests/client.rs::a_helper_of_another_release_or_protocol_is_refused_before_anything_is_sent"]
+
+[[claim]]
+id = "gui-window-group"
+doc = "docs/gui.md"
+anchor = "An account in the window's group (65534) is refused."
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/mod_tests.rs::an_operator_in_the_windows_group_is_refused"]
+
+[[claim]]
+id = "gui-enter-unit"
+doc = "docs/gui.md"
+anchor = "Enter by Restart refuses with `unit` where systemd could stop it halfway."
+kind = "rust-test"
+proof = ["nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell"]
+note = "The window runs the same activate."
+
+[[claim]]
+id = "gui-seat-desktop"
+doc = "docs/gui.md"
+anchor = "Where logind knows the session at the seat, logind's type counts and a session of another desktop is refused."
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/invoker.rs::the_session_at_the_seat_counts_before_the_shell", "nails-cli/src/cli/gui/invoker.rs::the_live_session_at_the_seat_names_its_type_and_desktop", "nails-cli/src/cli/gui/invoker.rs::a_session_of_another_desktop_contradicts_an_old_shells_name", "nails-cli/src/cli/gui/mod_tests.rs::a_shell_older_than_the_session_does_not_name_its_desktop"]
+
+[[claim]]
+id = "gui-no-clipboard-write"
+doc = "docs/gui.md"
+anchor = "In a hidden session paste works, but the window never writes a clipboard."
+kind = "rust-test"
+proof = ["gui/nails-gui/src/launch_tests.rs::the_backend_writes_no_clipboard", "gui/nails-gui/src/launch_tests.rs::the_decoy_side_window_has_no_clipboard"]
+note = "The first reads the source of the window's toolkit backend. No test copies in the running window of a hidden session. On the decoy's desktop the trace test does (window_trace.py) and looks for the value afterwards."
+
+[[claim]]
+id = "gui-session-refuses-entry"
+doc = "docs/gui.md"
+anchor = "In a session the helper refuses the decoy's operations, which are Enter by Restart with its Unload, and Copy."
+kind = "rust-test"
+proof = ["nails-cli/src/cli/helper/ops_tests.rs::a_helper_in_a_hidden_session_refuses_every_operation_of_the_decoy"]
+
+[[claim]]
+id = "gui-kept-check-line"
+doc = "docs/gui.md"
+anchor = "**A kept check**, `<name>: refused: <message>` or `<name>: warning: <message>`."
+kind = "rust-test"
+proof = ["nails-kexec/src/checks_tests.rs::a_warning_and_a_refusal_are_shown_and_a_pass_is_not", "gui/nails-gui/src/kexec_lines_tests.rs::a_kept_check_takes_the_fix_line_under_it_as_its_remedy"]
+
+[[claim]]
+id = "gui-exit-code-shown"
+doc = "docs/gui.md"
+anchor = "A run with no readable refusal that still ended with a code other than 0 shows as refused"
+kind = "rust-test"
+proof = ["gui/nails-gui/src/model/tools_kexec_tests.rs::only_exit_code_zero_reads_as_entered", "gui/nails-gui/src/model/tools_kexec_tests.rs::a_refusal_with_no_line_names_its_exit"]

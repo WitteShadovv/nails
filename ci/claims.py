@@ -73,6 +73,8 @@ SCANNED_DOCS = (
     "SECURITY.md",
     "README.md",
     "docs/using-nails.md",
+    "docs/kexec-install.md",
+    "docs/gui.md",
 )
 
 CLAIM_WORDS = re.compile(
