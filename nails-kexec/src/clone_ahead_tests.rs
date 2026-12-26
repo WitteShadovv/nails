@@ -14,14 +14,15 @@ fn a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all() {
         file.sync_all().expect("sync");
     };
     settled("a");
-    let one = needed(dir.path(), b"a\0").expect("read");
+    let one = needed(dir.path(), b"a\0").expect("read").0;
     assert!(one >= 1 << 20, "{one}");
     std::fs::hard_link(dir.path().join("a"), dir.path().join("b")).expect("link");
-    assert_eq!(needed(dir.path(), b"a\0b\0gone\0").expect("read"), one);
+    assert_eq!(needed(dir.path(), b"a\0b\0gone\0").expect("read"), (one, 1));
     std::fs::hard_link(dir.path().join("a"), dir.path().join("d")).expect("link");
-    assert_eq!(needed(dir.path(), b"a\0b\0d\0").expect("read"), one, "three names");
+    assert_eq!(needed(dir.path(), b"a\0b\0d\0").expect("read"), (one, 1), "three names");
     settled("c");
-    assert!(needed(dir.path(), b"a\0b\0c\0").expect("read") >= one + (1 << 20));
+    let (both, inodes) = needed(dir.path(), b"a\0b\0c\0").expect("read");
+    assert!(both >= one + (1 << 20) && inodes == 2, "{both} {inodes}");
 }
 
 #[test]
@@ -34,6 +35,39 @@ fn a_volume_too_small_for_the_copy_is_refused_with_both_sizes() {
     assert_eq!(refusal.id, "init-space");
     assert!(refusal.text.contains("10.7 GB"), "{}", refusal.text);
     assert!(refusal.text.contains("nothing was copied"), "{}", refusal.text);
+}
+
+#[test]
+fn a_volume_with_too_few_inodes_is_refused_before_the_copy() {
+    let need = 400_000;
+    let least = need + need / 20 + SPARE_INODES;
+    assert_eq!(enough_inodes(need, least, 1_000_000), Ok(()));
+    let refusal = enough_inodes(need, least - 1, 1_000_000).expect_err("too few");
+    assert_eq!(refusal.id, "init-space");
+    for part in ["430000 inodes", "429999 free", "nothing was copied", "which erases everything"] {
+        assert!(refusal.text.contains(part), "{}", refusal.text);
+    }
+    assert_eq!(enough_inodes(need, 0, 0), Ok(()), "a file system that counts none");
+}
+
+/// Real mounts in a user and mount namespace (the kernel lane).
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    #[test]
+    fn a_copy_does_not_fit_on_a_volume_with_too_few_free_inodes() {
+        let test = nails_core::test_path!(a_copy_does_not_fit_on_a_volume_with_too_few_free_inodes);
+        let _ = Rerun::new(test).in_user_mount_ns().run(|| {
+            // Room for the copy in both: the directory `/etc` alone.
+            let volume = |inodes: u64| ScratchTmpfs::new(&format!("size=1G,nr_inodes={inodes}"));
+            let few = volume(SPARE_INODES);
+            let refusal = fits(few.path(), b"etc\0").expect_err("too few");
+            assert_eq!(refusal.id, "init-space");
+            assert!(refusal.text.contains("inodes"), "{}", refusal.text);
+            fits(volume(SPARE_INODES + 100).path(), b"etc\0").expect("enough");
+        });
+    }
 }
 
 #[test]
@@ -210,7 +244,7 @@ fn a_link_is_counted_as_itself() {
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::write(dir.path().join("a"), vec![7_u8; 1 << 20]).expect("write");
     std::os::unix::fs::symlink("a", dir.path().join("l")).expect("a link");
-    let link = needed(dir.path(), b"l\0").expect("read");
+    let link = needed(dir.path(), b"l\0").expect("read").0;
     assert!(link < 1 << 20, "{link}");
 }
 
