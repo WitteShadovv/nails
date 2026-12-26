@@ -806,7 +806,7 @@ fn covered_by_verify_check_yields_the_rows_of_that_check() {
 /// A path probe tells what is there, nothing, and a path it cannot look up:
 /// a lookup that fails for another reason than that nothing is there was
 /// taken for no hit, so a probe could report nothing about a path it never
-/// saw. A directory it cannot list still counts as one without entries.
+/// saw. So is a directory it cannot list, which may hold what is asked for.
 #[test]
 fn a_path_probe_tells_a_path_it_cannot_look_up_from_one_that_holds_nothing() {
     use crate::MockFilesystem;
@@ -814,6 +814,7 @@ fn a_path_probe_tells_a_path_it_cannot_look_up_from_one_that_holds_nothing() {
     let fs = MockFilesystem::new();
     fs.mock_add_file("/probe/file", "x");
     fs.mock_set_path_type("/probe/empty", PathKind::Dir);
+    fs.mock_set_directory_contents(Path::new("/probe/empty"), Vec::new());
     fs.mock_set_path_type("/probe/full", PathKind::Dir);
     fs.mock_set_directory_contents(
         Path::new("/probe/full"),
@@ -827,10 +828,10 @@ fn a_path_probe_tells_a_path_it_cannot_look_up_from_one_that_holds_nothing() {
     for path in ["/probe/file", "/probe/full"] {
         assert!(matches!(probe(path), ProbeHit::Hit), "{path}");
     }
-    for path in ["/probe/missing", "/probe/empty", "/probe/unlistable"] {
+    for path in ["/probe/missing", "/probe/empty"] {
         assert!(matches!(probe(path), ProbeHit::NoHit), "{path}");
     }
-    for path in ["/probe/denied", "/probe/denied/below"] {
+    for path in ["/probe/denied", "/probe/denied/below", "/probe/unlistable"] {
         match probe(path) {
             ProbeHit::CannotTell(error) => {
                 assert_eq!(
