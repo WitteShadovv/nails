@@ -101,9 +101,13 @@ pub const STATE: &str = "etc/nails/init-state";
 
 /// The settings Nix reads, written into its settings directory in the volume
 /// before every run: Nix's defaults but for no remote builders, no global
-/// flake registry (fetched from channels.nixos.org) and as many jobs as cores.
-pub const NIX_CONF: &str =
-    "builders =\nextra-experimental-features = flakes\nflake-registry =\nmax-jobs = auto\n";
+/// flake registry (fetched from channels.nixos.org), as many jobs as cores
+/// and every store path on the disk before Nix's database calls it valid. A
+/// power cut could leave one with empty files else, which no later run makes
+/// anew. The Nix of every supported NixOS release knows both settings.
+pub const NIX_CONF: &str = "builders =\nextra-experimental-features = flakes\nflake-registry =\n\
+                            max-jobs = auto\nfsync-store-paths = true\n\
+                            sync-before-registering = true\n";
 
 /// Where both programs lie in the volume.
 pub const SBIN: &str = "usr/local/sbin";
