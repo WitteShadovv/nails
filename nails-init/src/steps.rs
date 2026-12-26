@@ -16,6 +16,16 @@
 //! nothing but the clock's own driver is loaded, no disk is opened and no
 //! key is used: a stale image stops there.
 //!
+//! The entry judges the IOMMU by what the decoy's kernel did with each
+//! device, and this kernel can be another one with rules of its own. So
+//! nails-init judges the devices again, by the same rule and without a list:
+//! every PCI function that can master the bus must be in a translated IOMMU
+//! group ([`translated`]). It looks at the end of [`check`], before it loads
+//! a module, and once more in [`find`], since the functions behind a VMD
+//! controller, the hidden disk's among them, exist only after its driver
+//! loaded. Before the first look the kernel's built-in drivers have run
+//! already. A function that comes after the second look is not judged.
+//!
 //! A token cannot be made outside its step:
 //!
 //! ```compile_fail,E0603
@@ -68,7 +78,8 @@ impl Booted {
 
 /// The special filesystems are mounted and the command line is the
 /// constant and output words (invariant 5), with its storage form and
-/// whether it locks the kernel down.
+/// whether it locks the kernel down. The kernel translates every function
+/// there is.
 pub struct Checked((&'static str, bool));
 
 /// The configuration is read, and gone from the RAM disk, and the storage
@@ -82,7 +93,8 @@ pub struct Fresh(Conf);
 /// provider is registered.
 pub struct Loaded(Conf);
 
-/// The hidden disk is found.
+/// The hidden disk is found, and the kernel translates every function
+/// there is now.
 pub struct Found(Conf, Hidden);
 
 /// `d0` holds the hidden range and every whole disk then present is read-only.
@@ -112,15 +124,53 @@ pub struct Baselined(Session);
 /// The hidden root is mounted and checked, and the posture written.
 pub struct Rooted(Session);
 
+/// How often [`guarded`] looks: 100 ms apart, so for two seconds.
+const LOOKS: u32 = 20;
+
 /// Mount the special filesystems, then check the command line, before
-/// anything else is read, and that the kernel is 6.3 or later.
+/// anything else is read, that the kernel is 6.3 or later, and that it
+/// guards every device.
 pub fn check(k: &impl Kernel, _: Booted) -> Result<Checked, Why> {
     mounts::specials(k)?;
     let line = std::fs::read_to_string(at(k, "/proc/cmdline")).map_err(|_| Why::Cmdline)?;
     let storage = cmdline::check(&line).map_err(|_| Why::Cmdline)?;
     let release = std::fs::read_to_string(at(k, "/proc/sys/kernel/osrelease"));
     stop_if(!matches!(release.as_deref().map(at_least_6_3), Ok(true)), Why::Kernel)?;
+    guarded(k)?;
     Ok(Checked(storage))
+}
+
+/// Whether the IOMMU translates every PCI function below `sys` that can
+/// master the bus, as the entry asks of the decoy's kernel
+/// (`nails_enter::iommu`, held together by a test there): every class but a
+/// bridge (`0x06`) and an IOMMU (`0x0806`), in a group of type `DMA` or
+/// `DMA-FQ`. What does not read is an error, the group of a function that
+/// is in none included. Without an IOMMU no function has one.
+pub fn translated(sys: &std::path::Path) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(sys.join("bus/pci/devices"))? {
+        let function = entry?.path();
+        let read = |name: &str| std::fs::read_to_string(function.join(name));
+        let class = read("class")?;
+        let judged = !(class.starts_with("0x06") || class.starts_with("0x0806"));
+        if judged && !matches!(read("iommu_group/type")?.trim(), "DMA" | "DMA-FQ") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Stop unless a look finds every function translated. A function that is
+/// just being added or removed (Thunderbolt, a hot-plug port, the VMD
+/// driver's scan) can miss its group, its type or its class for a moment, so
+/// one bad look decides nothing, and only [`LOOKS`] of them stop.
+fn guarded(k: &impl Kernel) -> Result<(), Why> {
+    for _ in 0..LOOKS {
+        if matches!(translated(&at(k, "/sys")), Ok(true)) {
+            return Ok(());
+        }
+        k.sleep(std::time::Duration::from_millis(100));
+    }
+    Err(Why::Iommu)
 }
 
 /// Whether the kernel release `release` (`6.12.3-arch1`) is 6.3 or later:
@@ -183,9 +233,11 @@ pub fn load(k: &impl Kernel, Fresh(conf): Fresh) -> Result<Loaded, Why> {
     modules::load(k, &conf).map(|()| Loaded(conf))
 }
 
-/// Find the hidden disk.
+/// Find the hidden disk, then look at the devices again: those the loaded
+/// drivers brought, the disk's controller among them, are guarded too.
 pub fn find(k: &impl Kernel, Loaded(conf): Loaded) -> Result<Found, Why> {
-    disk::find(k, &conf).map(|hidden| Found(conf, hidden))
+    let hidden = disk::find(k, &conf)?;
+    guarded(k).map(|()| Found(conf, hidden))
 }
 
 /// Claim the hidden range.

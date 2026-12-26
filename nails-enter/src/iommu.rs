@@ -11,7 +11,9 @@
 //! (`nails_fence::cmdline::HIDDEN`); one kind a kernel of Linux 7.4 or
 //! newer leaves out all the same, AMD graphics, and there a stale access
 //! would not be stopped, so the caller refuses a volume with such a kernel
-//! on a machine with such graphics (`kernel-amd-graphics`). With no IOMMU, or with a
+//! on a machine with such graphics (`kernel-amd-graphics`). A kernel can
+//! leave out others by a rule of its own, so nails-init holds the session's
+//! kernel to the rule of this module too, at its start (stop 26). With no IOMMU, or with a
 //! device in a passthrough (`identity`) group, the device holds page
 //! addresses and reaches the session that follows. So the entry refuses
 //! (`iommu-off`) unless the kernel lists an IOMMU unit under `class/iommu`

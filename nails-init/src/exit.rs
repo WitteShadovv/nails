@@ -110,6 +110,9 @@ pub enum Why {
     /// The decoy's clock convention and time zone could not be written into
     /// the hidden root.
     Zone,
+    /// This kernel leaves a PCI function that can master the bus out of the
+    /// IOMMU, or what tells it does not read.
+    Iommu,
 }
 
 impl Why {
@@ -141,6 +144,7 @@ impl Why {
             Why::Stale => 23,
             Why::Kernel => 24,
             Why::Zone => 25,
+            Why::Iommu => 26,
         }
     }
 }

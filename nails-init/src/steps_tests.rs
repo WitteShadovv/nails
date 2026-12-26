@@ -366,3 +366,140 @@ fn a_clock_file_that_does_not_parse_stops_before_the_switch() {
     assert_eq!(run(&fake, Booted::new()), Why::Zone);
     assert!(!fake.log().iter().any(|act| act.starts_with("switch_root")));
 }
+
+/// The address of the PCI function every booted fake has.
+const FUNCTION: &str = "0000:00:02.0";
+
+/// Where the fake's IOMMU says how it treats that function.
+const KIND: &str = "/sys/bus/pci/devices/0000:00:02.0/iommu_group/type";
+
+/// How often the log says nails-init waited.
+fn waits(fake: &Fake) -> usize {
+    fake.log().iter().filter(|act| *act == "sleep 100ms").count()
+}
+
+#[test]
+fn a_kernel_that_leaves_a_function_out_of_the_iommu_stops() {
+    let checked = |kind: Option<&str>, class: &str| {
+        let fake = Fake::booted();
+        fake.function("0000:00:14.0", class, kind);
+        check(&fake, Booted::new()).err()
+    };
+    // Graphics, a USB controller, a camera unit and a system peripheral.
+    for class in ["0x030000", "0x0c0330", "0x048000", "0x088000"] {
+        for kind in ["DMA", "DMA-FQ"] {
+            assert_eq!(checked(Some(kind), class), None, "{class} {kind}");
+        }
+        for kind in ["identity", "blocked", "unmanaged", "unknown", "DMA-", "dma", ""] {
+            assert_eq!(checked(Some(kind), class), Some(Why::Iommu), "{class} {kind}");
+        }
+        assert_eq!(checked(None, class), Some(Why::Iommu), "{class} in no group");
+    }
+}
+
+#[test]
+fn a_bridge_and_an_iommu_are_not_judged_and_hide_no_function_that_is() {
+    let fake = Fake::booted();
+    fake.function("0000:00:00.0", "0x060000", None);
+    fake.function("0000:00:00.2", "0x080600", None);
+    fake.function("0000:00:1c.0", "0x060400", Some("identity"));
+    check(&fake, Booted::new()).unwrap();
+    assert_eq!(waits(&fake), 0, "a clean first look waits for nothing");
+    let fake = Fake::booted();
+    fake.function("0000:00:1c.0", "0x060400", None);
+    fake.function("0000:00:14.0", "0x0c0330", None);
+    assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Iommu));
+}
+
+#[test]
+fn what_does_not_say_whether_a_function_is_guarded_stops() {
+    let function = "/sys/bus/pci/devices/0000:00:02.0";
+    for missing in ["/sys/bus/pci/devices", &format!("{function}/class"), KIND] {
+        let fake = Fake::booted();
+        let path = at(&fake, missing);
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Iommu), "no {missing}");
+        // Something else in its place does not read either.
+        if missing == "/sys/bus/pci/devices" {
+            std::fs::write(&path, "").unwrap();
+        } else {
+            std::fs::create_dir(&path).unwrap();
+        }
+        assert!(translated(&at(&fake, "/sys")).is_err(), "{missing}");
+    }
+}
+
+/// A function that is being added has no group, or one of type `unknown`,
+/// for a moment.
+#[test]
+fn a_function_that_gets_its_group_while_nails_init_looks_goes_on() {
+    let fake = Fake::booted();
+    fake.put(KIND, "unknown\n");
+    fake.on_sleep(|fake, count| {
+        if count == 2 {
+            fake.put(KIND, "DMA\n");
+        }
+    });
+    check(&fake, Booted::new()).unwrap();
+    assert_eq!(waits(&fake), 2);
+    let fake = Fake::booted();
+    fake.function("0000:00:14.0", "0x0c0330", None);
+    fake.on_sleep(|fake, count| {
+        if count == 19 {
+            fake.function("0000:00:14.0", "0x0c0330", Some("DMA-FQ"));
+        }
+    });
+    check(&fake, Booted::new()).unwrap();
+    assert_eq!(waits(&fake), 19, "the twentieth look counts");
+}
+
+#[test]
+fn a_function_that_stays_out_stops_after_twenty_looks() {
+    let fake = Fake::booted();
+    fake.function(FUNCTION, "0x030000", Some("identity"));
+    assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Iommu));
+    assert_eq!(waits(&fake), 20);
+}
+
+#[test]
+fn the_devices_are_judged_after_the_command_line_and_before_the_configuration() {
+    let fake = Fake::booted();
+    fake.put(KIND, "identity\n");
+    fake.put("/proc/cmdline", "quiet\n");
+    assert_eq!(run(&fake, Booted::new()), Why::Cmdline);
+    let fake = Fake::booted();
+    fake.put(KIND, "identity\n");
+    fake.put("/proc/sys/kernel/osrelease", "6.1.0\n");
+    assert_eq!(run(&fake, Booted::new()), Why::Kernel);
+    let fake = Fake::booted();
+    fake.put(KIND, "identity\n");
+    std::fs::remove_file(at(&fake, "/nails.conf")).unwrap();
+    assert_eq!(run(&fake, Booted::new()), Why::Iommu);
+    let acts = fake.log();
+    let early = |act: &String| act.starts_with("mount ") || act == "sleep 100ms";
+    assert!(acts.iter().all(early), "{acts:?}");
+}
+
+/// The functions behind a VMD controller come with its driver, so nails-init
+/// looks again once the disk is there, and before it touches one.
+#[test]
+fn a_function_left_out_after_the_first_look_stops_before_any_disk_is_touched() {
+    let fake = Fake::booted();
+    fake.put("/sys/devices/pci0/virtio1/block/vda/size", "1\n");
+    fake.on_sleep(|fake, count| {
+        if count == 1 {
+            fake.function("10000:01:00.0", "0x010802", Some("identity"));
+            fake.put("/sys/devices/pci0/virtio1/block/vda/size", "4194304\n");
+        }
+    });
+    assert_eq!(run(&fake, Booted::new()), Why::Iommu);
+    let log = fake.log();
+    assert!(log.iter().any(|act| act.starts_with("read 253:0 ")), "the disk was found");
+    let touched = |act: &&String| act.starts_with("dm ") || act.starts_with("ro ");
+    assert_eq!(log.iter().find(touched), None);
+    assert!(!at(&fake, "/nails.conf").exists());
+}

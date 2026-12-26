@@ -185,6 +185,12 @@ fn unread() -> Vec<String> {
     for device in COUNTERS {
         all.extend(["empty", "garbage"].map(|how| path(device, "stat", how)));
     }
+    // A PCI function of no class nails-init knows is judged like any other,
+    // and one of no vendor it knows is not NVIDIA's.
+    for file in ["class", "vendor"] {
+        let function = |how| format!("sys/bus/pci/devices/0000:00:02.0/{file} {how}");
+        all.extend(["empty", "garbage"].map(function));
+    }
     // Without its number a partition counts as none, and the hidden one is
     // found by its number.
     all.push(path("pci0/virtio1/block/vda/vda1", "partition", "missing"));

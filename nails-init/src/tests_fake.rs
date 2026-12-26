@@ -284,7 +284,8 @@ impl Fake {
     /// A RAM disk as the kernel starts nails-init in it, with what its
     /// specials will show: the tests' configuration, the hidden command
     /// line, the tests' disks, `/proc/devices` with every provider, kexec
-    /// disabled, no EFI variable store and no pstore.
+    /// disabled, no EFI variable store, no pstore and one PCI function,
+    /// which the IOMMU translates.
     pub(crate) fn booted() -> Self {
         let fake = Self::new();
         fake.put("/nails.conf", nails_fence::conf::write(&conf()).unwrap().expose());
@@ -294,8 +295,20 @@ impl Fake {
         fake.put("/proc/devices", registered());
         fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
         fake.put("/proc/sys/kernel/osrelease", "6.12.41\n");
+        fake.function("0000:00:02.0", "0x030000", Some("DMA"));
         fake.fail_with("mount efivarfs", libc::ENODEV);
         fake
+    }
+
+    /// Add the PCI function `address` of class `class`, in an IOMMU group
+    /// of type `kind` or in none.
+    pub(crate) fn function(&self, address: &str, class: &str, kind: Option<&str>) {
+        let dir = format!("/sys/bus/pci/devices/{address}");
+        self.put(&format!("{dir}/class"), format!("{class}\n"));
+        self.put(&format!("{dir}/vendor"), "0x8086\n");
+        if let Some(kind) = kind {
+            self.put(&format!("{dir}/iommu_group/type"), format!("{kind}\n"));
+        }
     }
 
     /// Stage a hidden root whose nails-init, and the hook linked to it, are
