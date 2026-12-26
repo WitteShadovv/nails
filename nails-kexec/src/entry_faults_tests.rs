@@ -259,6 +259,13 @@ const FAULTS: &[Row] = &[
         Some("a_kexec_fact_that_does_not_read_refuses"),
     ),
     (
+        "words::with_loaded(",
+        "the storage drivers' parameters",
+        "order only: words_tests.rs has its fault",
+        "unreadable",
+        None,
+    ),
+    (
         "load::dry_run(",
         "the kernel's load",
         "EIO and the rest",
