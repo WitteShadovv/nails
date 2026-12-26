@@ -32,8 +32,78 @@ fn a_program_on_the_system_root_a_bind_mount_or_another_device_is_refused() {
     assert_eq!(refused("/usr/local/sbin/x", "254:0"), "volume-mount");
     assert_eq!(refused("/srv/home/x", "254:0"), "volume-mount");
     assert_eq!(refused("/mnt/data/x", "254:7"), "volume-mount");
-    assert_eq!(refused("/mnt/data/run/x", "254:1"), "volume-mount");
+    assert_eq!(refused("/mnt/data/run/x", "254:1"), "volume-filesystem", "a tmpfs on it");
     assert_eq!(find(&[], Path::new("/x"), dev("1:1")).expect_err("no mount").id, "volume-mount");
+}
+
+/// `nails-init` mounts ext4 alone. btrfs is told by its name, though its files
+/// have another device number than its mount.
+#[test]
+fn a_volume_that_is_not_ext4_is_refused_with_the_type_found() {
+    for (kind, number) in [("xfs", "254:1"), ("f2fs", "254:1"), ("btrfs", "0:51")] {
+        let table = TABLE.replace("ext4 /dev/mapper/data", &format!("{kind} /dev/mapper/data"));
+        let file = Path::new("/mnt/data/usr/local/sbin/x");
+        let refusal = find(&parse_mountinfo(&table), file, dev(number)).expect_err(kind);
+        assert_eq!(refusal.id, "volume-filesystem", "{kind}");
+        let found = format!("/mnt/data, where the file system is {kind}, ");
+        for part in [found.as_str(), "a volume needs ext4", "docs/kexec-install.md"] {
+            assert!(refusal.text.contains(part), "{}", refusal.text);
+        }
+        erases_nothing(&refusal);
+    }
+}
+
+/// Neither `refusal` nor its `fix:` line may tell to make a file system: the
+/// mount may be one with the user's files.
+fn erases_nothing(refusal: &Refusal) {
+    let fix = crate::readiness::remedy(refusal.id).shown();
+    for text in [refusal.text.as_str(), fix] {
+        assert!(!text.contains("mkfs") && !text.contains("new file system"), "{text}");
+    }
+}
+
+/// The ext4 driver `nails-init` mounts with takes both.
+#[test]
+fn a_volume_with_ext2_or_ext3_is_taken() {
+    for kind in ["ext2", "ext3"] {
+        let table = TABLE.replace("ext4 /dev/mapper/data", &format!("{kind} /dev/mapper/data"));
+        let file = Path::new("/mnt/data/usr/local/sbin/x");
+        let volume = find(&parse_mountinfo(&table), file, dev("254:1")).expect(kind);
+        assert_eq!(volume.root, Path::new("/mnt/data"));
+    }
+}
+
+/// This system's own file systems keep the answer that names no type, and a
+/// disk that may be anything is not told to be made anew.
+#[test]
+fn no_mount_of_this_system_is_told_to_become_ext4() {
+    let table = TABLE.replace("ext4 /dev/mapper/root", "xfs /dev/mapper/root")
+        + "\
+40 22 253:2 / /home rw - xfs /dev/mapper/fedora-home rw
+41 22 0:60 / /home/op rw - zfs tank/home/op rw
+42 22 259:1 / /boot/efi rw - vfat /dev/nvme0n1p1 rw
+43 22 259:2 / /boot rw - xfs /dev/nvme0n1p2 rw
+44 22 0:41 / /tmp rw - tmpfs tmpfs rw
+45 22 0:42 / /run rw - tmpfs tmpfs rw
+46 45 8:1 / /run/media/op/STICK rw - vfat /dev/sda1 rw
+";
+    let entries = parse_mountinfo(&table);
+    for (file, number, id, says) in [
+        ("/usr/local/sbin/x", "254:0", "volume-mount", "the volume's own mount"),
+        ("/srv/home/x", "254:0", "volume-mount", "the volume's own mount"),
+        ("/home/ann/x", "253:2", "volume-mount", "/home is one of this system's own places"),
+        ("/home/op/x", "0:60", "volume-mount", "/home/op is one of this system's own"),
+        ("/boot/efi/x", "259:1", "volume-mount", "/boot/efi is one of this system's own"),
+        ("/boot/x", "259:2", "volume-mount", "/boot is one of this system's own places"),
+        ("/tmp/x", "0:41", "volume-mount", "/tmp is one of this system's own places"),
+        ("/run/x", "0:42", "volume-mount", "/run is one of this system's own places"),
+        ("/run/media/op/STICK/x", "8:1", "volume-filesystem", "the file system is vfat"),
+    ] {
+        let refusal = find(&entries, Path::new(file), dev(number)).expect_err(file);
+        assert_eq!(refusal.id, id, "{file}");
+        assert!(refusal.text.contains(says), "{}", refusal.text);
+        erases_nothing(&refusal);
+    }
 }
 
 #[test]

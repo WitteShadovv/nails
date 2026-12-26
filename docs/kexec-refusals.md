@@ -287,8 +287,9 @@ or `update`. Those never stop an entry.
 | `tools` | `busctl`, `systemctl` or `ip` is missing from the system's directories. | Install the one the text names. `ip` is in the package `iproute2` (Fedora: `iproute`). |
 | `unit` | It runs inside a service, or in a login whose programs logind ends with it. | Run it from a local login, a text console or ssh. Or run it with `systemd-run --scope`. |
 | `unreadable` | Something a check needs could not be read. | Make it readable as root. |
+| `volume-filesystem` | The program runs from a file system that is not ext4, such as xfs or btrfs. The text names it. A session can only start from ext4. | Mount the volume and start the program from it. If your volume has another file system, make it again as in [The volume](kexec-install.md#the-volume). That erases everything on it. |
 | `volume-full` | The volume has no free space, or can hold no more files, for the entry's line in its journal. | Delete files you no longer need on the volume, then check again. |
-| `volume-mount` | The program does not run from the mounted volume. At `init` it can also mean that the volume is mounted at a place of this system's own, such as `/home` or `/opt`. | Mount the volume at a place of its own, such as `/run/data`, and start the program from it. |
+| `volume-mount` | The program does not run from the mounted volume. It can also mean that the program runs from a place of this system's own, such as `/home` or `/opt`. | Mount the volume at a place of its own, such as `/run/data`, and start the program from it. |
 
 ### The decoy's own records
 

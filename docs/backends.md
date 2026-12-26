@@ -30,7 +30,7 @@ nothing else between them.
 | An encrypted container file, or crypt layers on Linux software RAID (md) | no (`stack-disk`) | |
 | LVM, multipath or dm-integrity above or below the crypt layer (LUKS2 with its integrity option too), or md above it | no (`stack-not-crypt`) | |
 | LRW mode | no (`crypt-cipher`) | |
-| xfs, btrfs, f2fs, ZFS, FUSE and network file systems | no | |
+| xfs, btrfs, f2fs, ZFS, FUSE and network file systems | no (`volume-filesystem`) | |
 | A disk behind Thunderbolt or USB4 | no (`disk-tunnel`) | |
 
 "Taken" means that NAILS can start a session from it. It does not mean that
