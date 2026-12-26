@@ -406,6 +406,7 @@ fn intel_graphics_the_kernel_leaves_out_are_refused_with_what_works() {
             "no setting of the kernel command line changes that",
             "for this system and for the volume's",
             "a volume made as a copy of this system keeps this kernel",
+            "a session with it turns the computer off at its start",
             "Ubuntu's kernel leaves out",
             "the 5th generation and some older ones are left out by every kernel",
             "only another computer helps",
@@ -462,6 +463,7 @@ fn an_intel_camera_the_kernel_lets_through_is_refused_with_what_works() {
             "no setting of the kernel command line changes that",
             "off in the firmware's settings",
             "for this system and for the volume's",
+            "a session with it turns the computer off at its start",
         ] {
             assert!(text.contains(words), "{words}: {text}");
         }
@@ -585,4 +587,51 @@ fn a_fact_of_the_intel_rules_that_does_not_read_keeps_the_general_text() {
     let (dir, disk) = camera("0x8086", "0x048000", "identity");
     std::fs::remove_file(dir.path().join(functions).join(CAMERA).join("vendor")).expect("rm");
     assert!(is_general(&ubuntu_text(dir.path(), &disk, Some(LINE))));
+}
+
+/// Whether nails-init goes on with this computer: a look that fails stops it
+/// like one that finds a function left out.
+fn init_goes_on(root: &Path) -> bool {
+    matches!(nails_init::steps::translated(root), Ok(true))
+}
+
+/// nails-init holds the session's kernel to the entry's rule, in code of its
+/// own. A computer the entry accepts must not be one nails-init stops, as
+/// long as the kernel is the same.
+#[test]
+fn nails_init_stops_no_computer_the_entry_accepts() {
+    // Every class and group type, on the function that is not the disk's.
+    let classes = [
+        "0x030000", "0x038000", "0x030200", "0x0c0330", "0x0c0010", "0x048000", "0x040300",
+        "0x010802", "0x028000", "0x088000", "0x080600", "0x060000", "0x060400", "0x000000",
+        "0xff0000",
+    ];
+    let kinds = ["DMA", "DMA-FQ", "identity", "blocked", "unmanaged", "unknown", ""];
+    let mut accepted = 0;
+    for class in classes {
+        for kind in kinds {
+            let (dir, disk) = camera("0x8086", class, kind);
+            let entry = nails_enter::iommu::check(dir.path(), &disk).is_ok();
+            assert_eq!(init_goes_on(dir.path()), entry, "{class} {kind:?}");
+            accepted += usize::from(entry);
+        }
+        let (dir, disk) = camera("0x8086", class, "DMA");
+        ungroup(dir.path(), CAMERA);
+        let entry = nails_enter::iommu::check(dir.path(), &disk).is_ok();
+        assert_eq!(init_goes_on(dir.path()), entry, "{class} in no group");
+    }
+    // Twelve judged classes with two types each, three others with seven.
+    assert_eq!(accepted, 12 * 2 + 3 * 7);
+}
+
+/// What a kernel leaves out by a rule of its own, on the volume as well as on
+/// the decoy, stops the session.
+#[test]
+fn nails_init_stops_a_kernel_that_leaves_a_device_out() {
+    for (dir, _) in [intel(), camera("0x8086", "0x048000", "identity"), apu()] {
+        assert!(!init_goes_on(dir.path()));
+    }
+    for (dir, _) in [translated_apu(), camera("0x8086", "0x048000", "DMA-FQ")] {
+        assert!(init_goes_on(dir.path()));
+    }
 }

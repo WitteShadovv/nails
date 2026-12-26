@@ -37,6 +37,9 @@
 //! of Linux 7.4 or newer would leave these graphics out of it all the
 //! same, also when this system runs an older one. That refuses
 //! (`kernel-amd-graphics`), and there whatever does not read refuses too.
+//! Nothing here judges the volume's kernel by the two Intel rules. There
+//! nails-init does, for these and any other device: it holds the session's
+//! kernel to the rule of [`nails_enter::iommu`] and stops (26).
 
 use crate::Refusal;
 use nails_core::preflight::checks::kernel_cmdline;
@@ -194,8 +197,8 @@ fn left_out_text(device: &LeftOut, release: &str, cmdline: &str) -> String {
              Intel graphics at {address} by its own choice, so they reach all memory; no setting \
              of the kernel command line changes that; use a kernel that guards them, for this \
              system and for the volume's (a volume made as a copy of this system keeps this \
-             kernel, so copy the new system onto it before you use it, nothing else stops \
-             that); Ubuntu's kernel leaves out many Intel graphics of the \
+             kernel, and a session with it turns the computer off at its start, so copy the new \
+             system onto it first); Ubuntu's kernel leaves out many Intel graphics of the \
              6th, 7th and 10th generation and some of the 8th, and the kernels of Debian, \
              Fedora, Arch and NixOS guard those; the 5th generation and some older ones are left \
              out by every kernel, and there only another computer helps"
@@ -206,8 +209,8 @@ fn left_out_text(device: &LeftOut, release: &str, cmdline: &str) -> String {
              \"identity\"); no setting of the kernel command line changes that; turn the camera \
              off in the firmware's settings, if they have a switch for it, and restart; \
              otherwise use a kernel that guards it, for this system and for the volume's (a \
-             volume made as a copy of this system keeps this kernel, so copy the new system onto \
-             it before you use it, nothing else stops that): \
+             volume made as a copy of this system keeps this kernel, and a session with it turns \
+             the computer off at its start, so copy the new system onto it first): \
              Ubuntu's kernel has this rule and Linux itself does not"
         ),
     }
