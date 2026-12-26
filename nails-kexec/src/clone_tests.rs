@@ -1392,13 +1392,19 @@ fn the_hashes_go_and_the_new_password_reaches_chpasswd() {
     let root = tempfile::tempdir().expect("a directory");
     std::fs::create_dir(root.path().join("etc")).expect("mkdir");
     std::fs::write(root.path().join("etc/shadow"), "root:$y$a$b:1::::::\n").expect("write");
-    std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD SHA512\n").expect("write");
+    // Files of an old Latin-1 system: a comment and a person's name.
+    let defs = b"# M\xe4rz\nENCRYPT_METHOD SHA512\n";
+    std::fs::write(root.path().join("etc/login.defs"), defs).expect("write");
+    let passwd = b"root:x:0:0:root:/root:/bin/bash\nop:x:1000:1000:J\xfcrg:/home/op:/bin/bash\n";
+    std::fs::write(root.path().join("etc/passwd"), passwd).expect("write");
     let tools = tempfile::tempdir().expect("a directory");
     let chpasswd = fake_chpasswd(tools.path());
-    let accounts = [
+    let accounts = accounts_of(root.path()).expect("read");
+    let want = [
         ("root".to_string(), 0, 0, "/root".to_string()),
         ("op".to_string(), 1000, 1000, "/home/op".to_string()),
     ];
+    assert_eq!(accounts, want);
     let answer = |_: &str, clear: &mut Clear| {
         b"pw".iter().for_each(|byte| assert!(clear.push(*byte)));
         Ok(())
@@ -1890,6 +1896,7 @@ fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
     for step in [
         "crate::readiness::before_init(origin, &volume, true)?;",
         "ahead::finishable()?;",
+        "ahead::passwd(",
         "ahead::someone(",
         "ahead::shells(",
         "ahead::fits(&root, &found)?;",
@@ -1939,8 +1946,8 @@ fn every_failure_after_the_copy_began_names_the_way_on() {
     let source = include_str!("clone.rs");
     let (_, after) = source.split_once("    let copied = ").expect("the copy");
     let (after, _) = after.split_once("say(\"done: ").expect("the end");
-    // `read` is a `broken` one, and the last two say it themselves (above).
-    let told = ["(broken(", "(partial)", "PARTIAL", "&read(", "install(&root", "check(&root"];
+    // The last two say it themselves (above).
+    let told = ["(broken(", "(partial)", "PARTIAL", "install(&root", "check(&root"];
     for line in after.lines().filter(|line| line.contains(")?")) {
         assert!(told.iter().any(|way| line.contains(way)), "{line}");
     }

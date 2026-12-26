@@ -94,7 +94,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     ),
     "nails-kexec/src/battery.rs": (2, KERNEL),
     "nails-kexec/src/checks.rs": (2, KERNEL),
-    "nails-kexec/src/clone.rs": (2, VOLUME),
+    "nails-kexec/src/clone.rs": (1, VOLUME),
     "nails-kexec/src/clone_ahead.rs": (
         1,
         "`init --clone`, looks through no link: reads no file",
