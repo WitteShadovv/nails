@@ -103,6 +103,90 @@ fn options_lines_are_listed_for_the_ram_disk_modules_only() {
     assert_eq!(found, ["options dm_crypt a=1", "options dm_crypt b=1"]);
 }
 
+/// A `/sys/module` with the parameters `(module/name, value)`.
+fn loaded(parameters: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    for (parameter, value) in parameters {
+        let (module, name) = parameter.split_once('/').expect("a module and a name");
+        let at = dir.path().join(module).join("parameters");
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::write(at.join(name), format!("{value}\n")).expect("write");
+    }
+    dir
+}
+
+#[test]
+fn a_storage_parameter_of_the_modprobe_settings_reaches_the_next_command_line() {
+    use nails_fence::cmdline::{PROFILE_INIT, compose, params};
+    let sys = loaded(&[
+        ("usb_storage/quirks", "152d:0578:u"),
+        ("usbcore/quirks", ""),
+        ("nvme_core/io_timeout", "30"),
+        ("nvme_core/force_apst", "N"),
+    ]);
+    let line = with_loaded("root=/dev/sda2 quiet\n", sys.path()).expect("read");
+    let added = "usb_storage.quirks=152d:0578:u nvme_core.io_timeout=30";
+    assert_eq!(line, format!("root=/dev/sda2 quiet {added}"));
+    let next = compose(&line, ",nvme,vmd", PROFILE_INIT);
+    assert!(next.ends_with(&format!(" quiet {added}")), "{next}");
+    assert_eq!(params(&next, "usb-storage"), "quirks=152d:0578:u");
+}
+
+/// The command line's own word stays the only one, whatever its value and
+/// its dashes.
+#[test]
+fn a_parameter_the_command_line_names_is_not_taken_from_the_module() {
+    let sys = loaded(&[("usb_storage/quirks", "152d:0578:u")]);
+    for line in ["usb-storage.quirks=1234:5678:u", "usb_storage.quirks=\"152d:0578:u\""] {
+        assert_eq!(with_loaded(line, sys.path()).expect("read"), line);
+    }
+}
+
+#[test]
+fn a_parameter_value_the_command_line_could_not_carry_is_left_out() {
+    let long = "152d:0578:u,".repeat(6);
+    for value in ["152d:0578:u quiet", "\"152d:0578:u\"", "152D:0578:u", long.as_str()] {
+        let sys = loaded(&[("usb_storage/quirks", value)]);
+        assert_eq!(with_loaded("quiet", sys.path()).expect("read"), "quiet", "{value}");
+    }
+}
+
+#[test]
+fn a_parameter_that_does_not_read_refuses() {
+    let sys = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(sys.path().join("usb_storage/parameters/quirks")).expect("mkdir");
+    assert_eq!(with_loaded("quiet", sys.path()).expect_err("no file").id, "unreadable");
+}
+
+#[test]
+fn an_options_line_is_listed_unless_all_of_it_arrives() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let lines = "options usb-storage quirks=152d:0578:u\noptions usb-storage delay_use=5\n\
+                 options usb-storage quirks=152d:0578:u delay_use=5\noptions usb-storage\n\
+                 options usb-storage quirks=1234:5678:u\n";
+    std::fs::write(dir.path().join("a.conf"), lines).expect("write");
+    let modules = ["kernel/drivers/usb/storage/usb-storage.ko.xz".to_string()];
+    let dirs = [dir.path().to_str().expect("a path")];
+    let listed = dropped("quiet usb_storage.quirks=152d:0578:u", &modules, &dirs).expect("read");
+    let want = [
+        "options usb-storage delay_use=5",
+        "options usb-storage quirks=152d:0578:u delay_use=5",
+        "options usb-storage",
+        "options usb-storage quirks=1234:5678:u",
+    ];
+    assert_eq!(listed, want);
+}
+
+/// `check` tries the very line `activate` starts.
+#[test]
+fn check_and_activate_take_the_loaded_parameters_alike() {
+    let call = "words::with_loaded(&decoy, Path::new(\"/sys/module\"))?;";
+    for source in [include_str!("activate.rs"), include_str!("readiness.rs")] {
+        let taken = source.find(call).expect(call);
+        assert!(taken < source.find("cmdline::compose(&decoy").expect("the next line"));
+    }
+}
+
 #[test]
 fn module_names_come_from_the_file_names() {
     let paths = ["kernel/drivers/block/virtio_blk.ko.xz".to_string(), "x/dm-crypt.ko".to_string()];
