@@ -259,7 +259,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "iommu-off",
-        "This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware. With AMD graphics on Linux 7.4 or newer, start an older kernel instead, as the text says.",
+        "The IOMMU does not guard every device of this computer. If the text says that this kernel leaves one out by its own choice, or names a word to take away or an older kernel, do what it says. Otherwise add intel_iommu=on (on AMD amd_iommu=force_isolation) to the kernel command line and turn on VT-d or the IOMMU in the firmware.",
     ),
     (
         "journal-write",

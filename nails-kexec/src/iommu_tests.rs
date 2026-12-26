@@ -8,6 +8,9 @@ use std::path::PathBuf;
 /// The address of the fake machine's graphics.
 const GRAPHICS: &str = "0000:c1:00.0";
 
+/// The command line of a system whose operator did what the general text says.
+const LINE: &str = "BOOT_IMAGE=/vmlinuz ro quiet intel_iommu=on amd_iommu=force_isolation";
+
 /// A PCI function of the fake sysfs at `root`: `address` below `parent` (a
 /// path under `devices`), with its `vendor`, its `class` and a group of its
 /// own of type `kind`.
@@ -49,7 +52,7 @@ fn apu() -> (tempfile::TempDir, PathBuf) {
 
 /// The refusal's text on a kernel of release `release`.
 fn text(sys: &Path, disk: &Path, release: &str) -> String {
-    let refusal = check_on(sys, disk, release).expect_err("a refusal");
+    let refusal = check_on(sys, disk, release, Some(LINE)).expect_err("a refusal");
     assert_eq!(refusal.id, "iommu-off", "{release}");
     refusal.to_string()
 }
@@ -163,7 +166,7 @@ fn another_iommu_keeps_the_general_text() {
 fn translated_graphics_are_accepted_and_another_refusal_keeps_its_text() {
     // With memory encryption active the kernel translates the graphics.
     let (dir, disk) = machine("ivhd0", "0x1002", "0x030000", "DMA-FQ");
-    assert_eq!(check_on(dir.path(), &disk, "7.4.0"), Ok(()));
+    assert_eq!(check_on(dir.path(), &disk, "7.4.0", Some(LINE)), Ok(()));
     assert_eq!(check(dir.path(), &disk), Ok(()));
     // The USB controller in passthrough is the command line's doing.
     function(dir.path(), "pci0000:00", "0000:00:14.0", "0x1022", "0x0c0330", "identity");
@@ -325,4 +328,261 @@ fn a_volume_s_kernel_is_refused_where_the_computer_does_not_read() {
             assert!(named, "{missing}: {text}");
         }
     }
+}
+
+/// The address of the integrated graphics of a fake Intel machine.
+const INTEL_GRAPHICS: &str = "0000:00:02.0";
+
+/// The address of its camera unit.
+const CAMERA: &str = "0000:00:05.0";
+
+/// The group's directory of the function at `address`.
+fn group_of(root: &Path, address: &str) -> PathBuf {
+    root.join("kernel/iommu_groups").join(address.replace([':', '.'], ""))
+}
+
+/// Take the function at `address` out of its group.
+fn ungroup(root: &Path, address: &str) {
+    let link = root.join("devices/pci0000:00").join(address).join("iommu_group");
+    std::fs::remove_file(link).expect("rm");
+}
+
+/// A fake sysfs of an Intel laptop as Ubuntu's kernel leaves it: one IOMMU
+/// unit, the graphics in no group, a bridge and a translated USB controller
+/// and NVMe controller with the disk.
+fn intel() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("class/iommu/dmar1")).expect("mkdir");
+    function(root, "pci0000:00", "0000:00:00.0", "0x8086", "0x060000", "DMA-FQ");
+    function(root, "pci0000:00", INTEL_GRAPHICS, "0x8086", "0x030000", "DMA-FQ");
+    ungroup(root, INTEL_GRAPHICS);
+    function(root, "pci0000:00", "0000:00:14.0", "0x8086", "0x0c0330", "DMA-FQ");
+    function(root, "pci0000:00", "0000:00:1d.0", "0x8086", "0x060400", "DMA-FQ");
+    function(root, "pci0000:00/0000:00:1d.0", "0000:01:00.0", "0x144d", "0x010802", "DMA-FQ");
+    let disk = root.join("devices/pci0000:00/0000:00:1d.0/0000:01:00.0/nvme/nvme0/nvme0n1");
+    std::fs::create_dir_all(&disk).expect("mkdir");
+    (dir, disk)
+}
+
+/// The same laptop with its graphics guarded and a camera unit of class
+/// `class` in a group of type `kind`.
+fn camera(vendor: &str, class: &str, kind: &str) -> (tempfile::TempDir, PathBuf) {
+    let (dir, disk) = intel();
+    let place = dir.path().join("devices/pci0000:00").join(INTEL_GRAPHICS);
+    symlink(group_of(dir.path(), INTEL_GRAPHICS), place.join("iommu_group")).expect("symlink");
+    function(dir.path(), "pci0000:00", CAMERA, vendor, class, kind);
+    (dir, disk)
+}
+
+/// The refusal's text on Ubuntu's kernel started with `cmdline`.
+fn ubuntu_text(sys: &Path, disk: &Path, cmdline: Option<&str>) -> String {
+    let refusal = check_on(sys, disk, "7.0.0-56-generic", cmdline).expect_err("a refusal");
+    assert_eq!(refusal.id, "iommu-off");
+    refusal.to_string()
+}
+
+/// Whether a text is one for a device the kernel leaves out by its choice.
+fn names_the_choice(text: &str) -> bool {
+    text.contains("by its own choice")
+}
+
+/// Whether a text is the general one, with its remedy.
+fn is_general(text: &str) -> bool {
+    !names_the_choice(text) && text.contains("add intel_iommu=on amd_iommu=force_isolation")
+}
+
+#[test]
+fn intel_graphics_the_kernel_leaves_out_are_refused_with_what_works() {
+    for class in ["0x030000", "0x038000"] {
+        let (dir, disk) = intel();
+        let place = dir.path().join("devices/pci0000:00").join(INTEL_GRAPHICS);
+        std::fs::write(place.join("class"), class).expect("write");
+        let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+        for words in [
+            INTEL_GRAPHICS,
+            "7.0.0-56-generic",
+            "by its own choice, so they reach all memory",
+            "no setting of the kernel command line changes that",
+            "for this system and for the volume's",
+            "a volume made as a copy of this system keeps this kernel",
+            "Ubuntu's kernel leaves out",
+            "the 5th generation and some older ones are left out by every kernel",
+            "only another computer helps",
+        ] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+        // The general remedy sends the user in a circle here.
+        assert!(!text.contains("intel_iommu=on") && !text.contains("igfx_off"), "{text}");
+    }
+}
+
+/// The check of the running kernel reads its command line: both texts for
+/// left-out graphics hold these words, whatever the line of this computer says.
+#[test]
+fn the_check_of_the_running_kernel_names_the_choice_too() {
+    let (dir, disk) = intel();
+    let text = check(dir.path(), &disk).expect_err("a refusal").to_string();
+    assert!(names_the_choice(&text), "{text}");
+}
+
+#[test]
+fn graphics_left_out_by_the_command_line_are_refused_with_the_word_to_remove() {
+    let (dir, disk) = intel();
+    for line in [
+        "ro intel_iommu=igfx_off",
+        "ro intel_iommu=on,igfx_off quiet",
+        "ro intel_iommu=on intel_iommu=igfx_off",
+        "ro intel-iommu=igfx_off",
+        "ro intel_iommu=\"on,igfx_off\"",
+    ] {
+        let text = ubuntu_text(dir.path(), &disk, Some(line));
+        for words in [INTEL_GRAPHICS, "remove igfx_off", "have intel_iommu=on", "all memory"] {
+            assert!(text.contains(words), "{line}: {words}: {text}");
+        }
+        assert!(!text.contains("no setting of the kernel command line"), "{text}");
+    }
+    // Words that do not reach the driver change nothing.
+    for line in ["ro igfx_off", "ro iommu=igfx_off", "ro intel_iommu=on -- intel_iommu=igfx_off"] {
+        let text = ubuntu_text(dir.path(), &disk, Some(line));
+        assert!(text.contains("no setting of the kernel command line"), "{line}: {text}");
+    }
+}
+
+#[test]
+fn an_intel_camera_the_kernel_lets_through_is_refused_with_what_works() {
+    let (dir, disk) = camera("0x8086", "0x048000", "identity");
+    for line in [LINE, "ro intel_iommu=on,igfx_off"] {
+        let text = ubuntu_text(dir.path(), &disk, Some(line));
+        for words in [
+            CAMERA,
+            "7.0.0-56-generic",
+            "camera unit",
+            "reach all memory by its own choice",
+            "no setting of the kernel command line changes that",
+            "off in the firmware's settings",
+            "for this system and for the volume's",
+        ] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+        assert!(!text.contains("intel_iommu=on") && !text.contains("graphics"), "{text}");
+    }
+}
+
+#[test]
+fn graphics_are_named_before_a_camera() {
+    let (dir, disk) = intel();
+    function(dir.path(), "pci0000:00", CAMERA, "0x8086", "0x048000", "identity");
+    let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+    assert!(names_the_choice(&text) && text.contains(INTEL_GRAPHICS), "{text}");
+    assert!(!text.contains(CAMERA), "{text}");
+}
+
+#[test]
+fn a_kernel_that_guards_graphics_and_camera_is_accepted() {
+    let (dir, disk) = camera("0x8086", "0x048000", "DMA-FQ");
+    assert_eq!(check_on(dir.path(), &disk, "7.0.14", Some(LINE)), Ok(()));
+}
+
+#[test]
+fn a_release_of_a_kernel_that_leaves_a_device_out_is_printed_escaped() {
+    for (dir, disk) in [intel(), camera("0x8086", "0x048000", "identity")] {
+        let text = text(dir.path(), &disk, "7.0.0\u{1b}[2J");
+        assert!(names_the_choice(&text) && !text.contains('\u{1b}'), "{text:?}");
+    }
+}
+
+#[test]
+fn a_second_device_out_of_translation_keeps_the_general_text() {
+    // A USB controller in passthrough or in no group: the command line or
+    // the firmware is at fault, also when a device of the two kinds is out.
+    for (dir, disk) in [intel(), camera("0x8086", "0x048000", "identity")] {
+        std::fs::write(group_of(dir.path(), "0000:00:14.0").join("type"), "identity\n")
+            .expect("write");
+        let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+        assert!(is_general(&text), "{text}");
+        ungroup(dir.path(), "0000:00:14.0");
+        let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+        assert!(is_general(&text), "{text}");
+    }
+}
+
+#[test]
+fn nothing_translated_keeps_the_general_text() {
+    // Only bridges translate, which the check does not judge.
+    for (dir, disk) in [intel(), camera("0x8086", "0x048000", "identity")] {
+        for address in ["0000:00:14.0", "0000:01:00.0", INTEL_GRAPHICS] {
+            let entry = dir.path().join("bus/pci/devices").join(address);
+            if entry.join("iommu_group").exists() {
+                std::fs::remove_file(entry).expect("rm");
+            }
+        }
+        let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+        assert!(is_general(&text), "{text}");
+    }
+}
+
+#[test]
+fn intel_graphics_in_passthrough_and_other_functions_keep_the_general_text() {
+    // Graphics in an identity group come from the command line.
+    let (dir, disk) = camera("0x8086", "0x048000", "DMA");
+    std::fs::write(group_of(dir.path(), INTEL_GRAPHICS).join("type"), "identity\n").expect("write");
+    let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+    assert!(is_general(&text) && text.contains(INTEL_GRAPHICS), "{text}");
+    // Another vendor's graphics in no group.
+    let (dir, disk) = intel();
+    let place = dir.path().join("devices/pci0000:00").join(INTEL_GRAPHICS);
+    std::fs::write(place.join("vendor"), "0x10de\n").expect("write");
+    assert!(is_general(&ubuntu_text(dir.path(), &disk, Some(LINE))));
+    // Another vendor's unit, sound, and a group that blocks.
+    for (vendor, class, kind) in [
+        ("0x1022", "0x048000", "identity"),
+        ("0x8086", "0x040300", "identity"),
+        ("0x8086", "0x048000", "blocked"),
+    ] {
+        let (dir, disk) = camera(vendor, class, kind);
+        let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+        assert!(is_general(&text) && text.contains(CAMERA), "{vendor} {class} {kind}: {text}");
+    }
+    // A camera unit in no group is not what that rule does.
+    let (dir, disk) = camera("0x8086", "0x048000", "DMA");
+    ungroup(dir.path(), CAMERA);
+    assert!(is_general(&ubuntu_text(dir.path(), &disk, Some(LINE))));
+}
+
+#[test]
+fn no_intel_iommu_unit_keeps_the_general_text() {
+    for unit in [None, Some("ivhd0")] {
+        for (dir, disk) in [intel(), camera("0x8086", "0x048000", "identity")] {
+            std::fs::remove_dir(dir.path().join("class/iommu/dmar1")).expect("rmdir");
+            if let Some(unit) = unit {
+                std::fs::create_dir(dir.path().join("class/iommu").join(unit)).expect("mkdir");
+            }
+            assert!(is_general(&ubuntu_text(dir.path(), &disk, Some(LINE))), "{unit:?}");
+        }
+    }
+}
+
+#[test]
+fn a_fact_of_the_intel_rules_that_does_not_read_keeps_the_general_text() {
+    // The command line.
+    for (dir, disk) in [intel(), camera("0x8086", "0x048000", "identity")] {
+        assert!(is_general(&ubuntu_text(dir.path(), &disk, None)));
+    }
+    // A class, a vendor and a group's type.
+    let functions = "devices/pci0000:00";
+    for missing in [
+        format!("{functions}/{INTEL_GRAPHICS}/vendor"),
+        format!("{functions}/{INTEL_GRAPHICS}/class"),
+        format!("{functions}/0000:00:14.0/vendor"),
+        "kernel/iommu_groups/000000140/type".to_string(),
+    ] {
+        let (dir, disk) = intel();
+        std::fs::remove_file(dir.path().join(&missing)).expect("rm");
+        let text = ubuntu_text(dir.path(), &disk, Some(LINE));
+        assert!(is_general(&text), "{missing}: {text}");
+    }
+    let (dir, disk) = camera("0x8086", "0x048000", "identity");
+    std::fs::remove_file(dir.path().join(functions).join(CAMERA).join("vendor")).expect("rm");
+    assert!(is_general(&ubuntu_text(dir.path(), &disk, Some(LINE))));
 }
