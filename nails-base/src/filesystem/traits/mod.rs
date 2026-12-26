@@ -86,7 +86,8 @@ pub struct MountSource {
 /// on a `systemd-private-*` directory it is not allowed to enter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PatternScan {
-    /// Files whose name contains the pattern.
+    /// Files, directories and sockets whose name contains the pattern, never
+    /// a link.
     pub matches: Vec<PathBuf>,
     /// Directories that existed but could not be read (permission denied).
     pub unreadable: Vec<PathBuf>,
