@@ -2,13 +2,14 @@
 
 This page lists what a stock install of each distribution must change before
 `nails init` and `nails activate` go on. After that it lists every identifier
-they can print and what to do about it. The install steps are in
+a refusal can have and what to do about it. The install steps are in
 [kexec-install.md](kexec-install.md). The reasons behind the decoy's rules are
 in [decoy-requirements.md](decoy-requirements.md).
 
 ## How a refusal reads
 
-A refusal is one line that ends with its identifier in parentheses:
+Most commands print a refusal as one line that ends with its identifier in
+parentheses:
 
 ```text
 the hardware clock does not read (/dev/rtc0: ...) (clock)
@@ -19,11 +20,19 @@ prints its name first instead. Its line reads `<name>: refused: <message>`
 (or `warning:`) and has its own `fix:` line. Then `activate` ends with
 `kept-check`.
 
-`sudo <mount>/nails check` runs every check `activate` makes before the close.
-It enters nothing and prints a `fix:` line under each refusal. Fix what it
-refuses and check again. One run shows everything it finds about the computer
-and the volume's disk. A check of the volume's system that needs an earlier
-one's answer is left out until that one passes. The window's "Enter by Restart"
+`sudo <mount>/nails check` runs every check `activate` makes before the close
+and enters nothing. It puts the identifier first and a `fix:` line under each
+refusal:
+
+```text
+refused  clock: the hardware clock does not read (/dev/rtc0: ...)
+```
+
+Fix what it refuses and check again. One run finds most of it. A
+line that starts with `skipped` means that checks were left out because of an
+earlier refusal. After a `crypt-` or `stack-` refusal, `init-missing` or
+`init-version` those can be the checks of the disks, the IOMMU and the display.
+The window's "Enter by Restart"
 page shows the same identifiers with the remedy for each.
 
 Some fixes change a file on the volume, such as its NixOS configuration or its settings
@@ -99,14 +108,14 @@ the record. Set up a decoy's logging before the first unlock.
 | A hardware watchdog runs (the chipset's `iTCO_wdt`, systemd's `RuntimeWatchdogSec=`) | `hardware-watchdog` | Set `RuntimeWatchdogSec=off`, stop the program that holds `/dev/watchdog` or disable the watchdog in the firmware. |
 | A watchdog kept armed across the restart (`systemd.watchdog_sec=`, `KExecWatchdogSec=`) | `watchdog` | Remove the setting the text names and restart. |
 | smartd keeps an attribute log or saved state. Either there are files in `/var/lib/smartmontools`, or smartd was started with `-A` or `-s`, or it was built with a default place for them (Debian, Ubuntu). | `smartd-log` | Start smartd with `-A -` and `-s -`, or disable it. Then remove those files and restart. On Debian and Ubuntu set `smartd_opts="-A - -s -"` in `/etc/default/smartmontools`. On Fedora use `smartd_opts` in `/etc/sysconfig/smartmontools` and on NixOS `services.smartd.extraOptions`. |
-| The desktop saved the volume's passphrase in a GNOME keyring or KWallet | `secret-store` | Remove the saved passphrase from the keyring. |
+| The desktop saved the passphrase of any encrypted disk in a GNOME keyring or KWallet | `secret-store` | Remove the saved passphrase from the keyring. |
 | A terminal stands in a folder of the volume, or a program runs from it or has a file of it open | `volume-busy` | Type `cd /` in that terminal. Close the program. |
 | A file manager window, an indexer or another program watches the volume's files | `watch-mark` | Close the window or end the program. |
 | The hardware clock is held open or was set back, or its convention was switched between UTC and local time since the start | `clock` | End the program that holds `/dev/rtc0` (hwclock, a clock sync writing the RTC). After a switch of the convention, restart once. |
 | A program blocks the shutdown, or a shutdown or sleep is under way | `shutdown-blockers`, `shutdown-under-way` | `systemd-inhibit --list` names it. Close it or wait. |
 | `activate` runs in a service. That is so under `systemd-run -t`, under `run0` where it opens no login session, or from a desktop's service. | `unit` | Run it from a terminal of a local login, a text console or ssh. Or run it with `systemd-run --scope`. |
 | A disk swap, or a resume device for hibernation | `swap` | Run `sudo swapoff -a` and `sudo systemctl mask swap.target`. The mask keeps it off after a restart. Without it systemd can turn on a swap partition that is no longer in `/etc/fstab`. On NixOS set no `swapDevices`. For a resume device, remove `resume=` from the kernel command line. On Debian and Ubuntu with initramfs-tools also put `RESUME=none` in `/etc/initramfs-tools/conf.d/resume` and run `sudo update-initramfs -u -k all`. Then restart. `/sys/power/resume` must read `0:0`. zram without a backing disk is fine. |
-| A shell that writes each command as it starts | `incremental-history-flush` warns | Turn off zsh's `INC_APPEND_HISTORY`, and `history -a` or `history -w` in bash's `PROMPT_COMMAND`. |
+| A shell that writes or may write each command as it runs | `incremental-history-flush` warns | Type the decoy commands in a shell whose history is off. Use `set +o history` in bash, `unset HISTFILE` in zsh or a new shell started with `fish --private` ([more](operator-guide.md#history-off-on-the-decoy)). In bash and zsh the warning can stay, because the check does not see what you typed. |
 | An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | Under Secure Boot or lockdown, the decoy was updated to a kernel the copy has no modules for | `kernel-modules` | Install that kernel in the volume's system, or start the decoy on a kernel the copy has. |
 
@@ -207,9 +216,10 @@ as [kexec-install.md](kexec-install.md#nixos) shows:
 
 ## Every identifier
 
-The tables list every identifier the program prints, grouped by where it comes
+The tables list every identifier a refusal can have, grouped by where it comes
 from. A test of the repository checks that the list is complete. It does not
-check the advice.
+check the advice. `check` also prints lines with other names, such as `battery`
+or `update`. Those never stop an entry.
 
 ### Setting up the volume
 
@@ -221,7 +231,7 @@ check the advice.
 | `clone-image-based` | The system is image-based (Silverblue, Kinoite, CoreOS, a bootc image). | There is no fix. Use a system installed from packages. |
 | `clone-not-empty` | The volume already holds what the copy writes (`etc`, `usr`, `var`, `home` and the like). | Clone onto an empty file system. Write the settings file after the clone. |
 | `clone-password` | The new password was not taken in three tries. It was empty, the two differed or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with. Nothing was copied, unless setting the password failed after the copy. | Clone again, on a new file system if the copy was made. Choose a password that opens no account of this computer and type it twice the same. |
-| `clone-source` | The system cannot be copied as it is. There is an automount point where the copy reads, or there is no systemd, or there is no image and module index of the running kernel. | Mount the automount point. Restart into an upgraded kernel. |
+| `clone-source` | The system cannot be copied as it is. There is an automount point where the copy reads, or there is no systemd, or there is no image and module index of the running kernel. NixOS is not copied either. | Mount the automount point. Restart into an upgraded kernel. On NixOS run `init <flake directory>#<configuration>`. |
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
 | `init-evaluate` | Nix could not evaluate the configuration, or did not start. | Nix's output above the line names the error in the configuration, or the line gives the reason. Correct it [without an editor on the decoy](#how-a-refusal-reads) and run `init` again. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
@@ -231,7 +241,7 @@ check the advice.
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
 | `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`, or one that is a link or missing on this system. | Change what the text names. Change the configuration [without an editor on the decoy](#how-a-refusal-reads). |
 | `init-password` | A password was not taken because it opens an account of the decoy, the two differ or none was read. | Choose one that opens no account of this computer and type it twice the same. |
-| `init-source` | The source is not one `init` takes. | Give `<flake directory>#<configuration>`. |
+| `init-source` | The source is not one `init` takes, this system has no Nix, or the path of the volume's mount point has unusual characters. | Give `<flake directory>#<configuration>`. On Debian, Ubuntu, Fedora and Arch run `init --clone`. Mount the volume at a plain path such as `/run/data`. |
 | `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space or use a larger volume. |
 | `init-unfinished` | `<mount>/nails` is not the link that `init` makes at its end. The set-up was stopped, or the program there was replaced since. | On NixOS run `init` again. If `init --clone` was stopped, make a new file system and run it again. For a copy you entered before, put the programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. Emptying the volume erases its files. |
 | `init-version` | `nails-init` beside the program is of another version. | Copy both programs from one build. |
@@ -256,7 +266,7 @@ check the advice.
 | `settings-line` | The settings file has a line this version does not read. | Correct that line [without an editor on the decoy](#how-a-refusal-reads). Remove it only if you do not want that setting. |
 | `settings-unreadable` | The settings file could not be read. | Make it readable as root. |
 | `signals` | The program could not set its signal handlers. | Run it from a terminal where it may. |
-| `tools` | `busctl` or `systemctl` is missing from the system's directories. | Install systemd's `busctl` and `systemctl`. |
+| `tools` | `busctl`, `systemctl` or `ip` is missing from the system's directories. | Install the one the text names. `ip` is in the package `iproute2` (Fedora: `iproute`). |
 | `unit` | It runs inside a service, or in a login whose programs logind ends with it. | Run it from a local login, a text console or ssh. Or run it with `systemd-run --scope`. |
 | `unreadable` | Something a check needs could not be read. | Make it readable as root. |
 | `volume-full` | The volume has no free space, or can hold no more files, for the entry's line in its journal. | Delete files you no longer need on the volume, then check again. |
@@ -274,8 +284,8 @@ check the advice.
 | `crash-reporter` | apport runs, kerneloops runs while every user may read the kernel log, or abrt did not stop. | Stop and disable the reporter the text names. |
 | `decoy-persistence` | A journal, syslog or audit log on the disk, a tuned log file, an armed kdump, or unattended-upgrades set to install at shutdown. Its warnings (core dumps, sssd, firewalld, ABRT, sudo logs, atime) do not block. | Make the decoy amnesic as the text says. There is no override. |
 | `fapolicyd` | fapolicyd runs, or systemd starts it at boot. | Turn it off for good and restart. Unlock the volume only after that. |
-| `hidden-volume` | The volume is mounted a second time. | Unmount the other mount. |
-| `incremental-history-flush` | This is a warning. The shell writes or may write each command as it starts it. | Turn that option off for the shell you type into. |
+| `hidden-volume` | The volume is mounted a second time, cannot be written or is not mounted as NAILS needs it. The text says which. | Unmount the other mount. Mount the volume read-write at a place of its own. |
+| `incremental-history-flush` | This is a warning. The shell writes or may write each command as it runs. | Type the decoy commands in a shell whose history is off ([how](operator-guide.md#history-off-on-the-decoy)). Lines the shell already wrote are in its history file, and [deleting them is not enough](bash-history-forensics.md#why-deletion-alone-is-not-enough). |
 | `locate-database` | An updatedb runs now, or a unit, cron or at job could start one. | Remove plocate or mlocate, or mask its timer and service. |
 | `log-accounting` | Process accounting (`acct`, `psacct`) is on, or atop's daemon keeps its lists on a disk. Or sysstat or another program has saved the disks' counters since the start. | Turn it off for good or remove it. Delete the records it kept. Those in `/var/log/account`, `/var/account` and `/var/log/atop` date the programs that ran, `nails` too. Those in `/var/log/sysstat` or `/var/log/sa` can show every earlier opening of the volume. Restart and unlock the volume only after that. |
 | `log-audit` | An audit daemon runs, or a program that gets the audit records writes to a disk. | Turn it off, restart and delete the records it kept. Unlock the volume only after that. |
@@ -316,7 +326,7 @@ check the advice.
 |---|---|---|
 | `clock` | The hardware clock is held open, does not read, stands, runs slow or was set back. | End the program that holds `/dev/rtc0`. After a switch between UTC and local time, restart once. |
 | `close-align` | The volume's range does not lie on whole blocks. | Check the partition table. Recreate the volume aligned. |
-| `crypt-cipher` | A crypt layer uses a mode the entry refuses (LRW). | Use a volume with another mode, such as `aes-xts-plain64`. |
+| `crypt-cipher` | A crypt layer uses LRW mode or a cipher this version does not read. | Use a volume with another mode, such as `aes-xts-plain64`. |
 | `crypt-feature` | A crypt layer uses an option this version does not map. | Open it without that feature. |
 | `crypt-iv` | A crypt layer uses an IV mode the entry cannot carry. | Use a volume with another mode. |
 | `crypt-keyring` | A crypt layer's key is in the kernel keyring. | Open with `--disable-keyring`, or run on a terminal so `activate` can refresh it. |
@@ -350,13 +360,13 @@ check the advice.
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module. In a finished copy, if the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one there. |
 | `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system. Under lockdown you can also start the decoy on a kernel the copy has. |
-| `kernel-none` | No kernel with an image and a module index is on the volume. | If the volume holds no system yet, run `init --clone`, or `init` on NixOS. Otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
+| `kernel-none` | No kernel with an image and a module index is on the volume. If the text says `the running kernel`, the decoy lacks them for its own kernel, which the entry boots under Secure Boot or lockdown. | For the running kernel, restart the decoy into its installed kernel. If the volume holds no system yet, run `init --clone`, or `init` on NixOS. Otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one that builds `pci-stub` in. |
 | `kernel-release` | The release `--kernel` names is not there, or cannot boot in lockdown. | Name one that is there. In lockdown only the running release can boot. |
 | `kernel-storage` | The kernel builds the NVMe or VMD driver in. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install the distribution's generic kernel, which has them as modules. |
 | `kernel-unreadable` | The kernel could not be read. | Read the text. |
 | `module-missing` | A module the entry needs is missing. | Install the distribution's extra kernel modules for that kernel (on Ubuntu `linux-modules-extra-<kernel version>`). |
-| `module-name` | A module name could not be read. | Read the text. |
+| `module-name` | Two modules the entry needs have the same file name. | Use another kernel in the volume's system. |
 | `module-unreadable` | A module could not be read. | Read the text. |
 | `network-mode` | The settings ask for a network mode the system was not built with. | Run `init` again. |
 

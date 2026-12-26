@@ -84,6 +84,10 @@ sudo tar -xzf $release.tar.gz -C /media/amnesia/data \
 directory must be root's too. If your account owns it, run
 `sudo chown root:root /media/amnesia/data`.
 
+For a NixOS decoy, write [the volume's flake](kexec-install.md#the-volumes-system) now too.
+Make the folder `nixos` on the volume with `sudo` and put `flake.nix` in it. On the decoy that
+folder is then `/run/data/nixos`.
+
 ## 6. Close the volume and shut down
 
 Eject the volume with the eject button next to it in the sidebar of Files, then shut down Tails.
@@ -93,4 +97,5 @@ Eject the volume with the eject button next to it in the sidebar of Files, then 
 Prepare the decoy as [its distribution's section](kexec-install.md#what-the-decoy-needs)
 says and restart it. Then unlock and mount the volume there
 ([backends.md](backends.md#per-backend-summary)),
-[run `check`](kexec-install.md#check-before-you-install) and continue with `init`.
+[run `check`](kexec-install.md#check-before-you-install) and continue with `init` on NixOS or
+`init --clone` on the others.

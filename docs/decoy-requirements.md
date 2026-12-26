@@ -2,8 +2,8 @@
 
 This page explains what the decoy system must keep, and must not keep, before
 you enter a hidden session. The commands for each distribution are in
-[kexec-install.md](kexec-install.md). Every identifier `check` and `activate`
-can print is in [kexec-refusals.md](kexec-refusals.md) with its fix.
+[kexec-install.md](kexec-install.md). Every refusal of `check` and `activate`
+is in [kexec-refusals.md](kexec-refusals.md) with its fix.
 
 **Contents:** [Why the decoy matters](#why-the-decoy-matters) ·
 [What is refused](#fail-closed-activation-is-refused) ·

@@ -1547,7 +1547,8 @@ program allows by number and denies the rest. A disk plugged in or found
 later is therefore denied from the moment the kernel adds it and gets no node in `/dev`.
 As root in the session you have two commands.
 
-`nails media` lists every whole disk, one line each:
+On a terminal `nails media` shows each whole disk's name and size, whether it is open
+and how to open it. A program gets one line for each disk instead:
 `media <identity> <state> <bytes> <name>`.
 
 - The identity is `<major>:<minor>:<diskseq>`. The kernel gives each disk it adds the

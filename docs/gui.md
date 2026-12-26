@@ -13,14 +13,17 @@ the command line. The window only shows what the helper answers.
 
 The release archive, `nails-<version>-x86_64-unknown-linux-musl.tar.gz`, holds
 `nails` and the window's folder `gui/`. Verify the archive as
-[verify-release.md](verify-release.md) says. Then unpack `gui/` as root straight onto the
-mounted hidden volume, into the folder that holds `nails`. That way nothing of it touches
-the decoy's disk:
+[verify-release.md](verify-release.md) says. Never download, copy or unpack the archive on
+the decoy, because a deleted copy can be recovered. Use the other computer or live system
+where you put `nails` on the volume. There, unpack `gui/` as root straight onto the mounted
+hidden volume, into the folder that holds `nails`:
 
 ```bash
 sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz \
   -C /run/data --strip-components=1 nails-<version>-x86_64-unknown-linux-musl/gui
 ```
+
+You can also do it in a hidden session, with `/` in place of `/run/data`.
 
 `nails gui` looks for the window at `<root>/gui/bin/session`, beside `nails`.
 Root must own every file the window runs and every folder above it, and nobody
@@ -484,7 +487,7 @@ The marker holds no words. It is written only into the volume's system and never
 Its settings are locked, so a wallpaper change cannot remove it. It does not prove where you are,
 because anyone can give the decoy a wallpaper of the same colour.
 
-- **Installed NixOS system** (`init`): where dconf is on (GNOME). Choose the
+- **Installed NixOS system** (`init`): with GNOME (dconf on) or KDE Plasma 6. Choose the
   colour with the NixOS option `desktop.colour`: `teal` (the default), `green`,
   `blue`, `purple`, `red` or `slate`.
 - **Copied system** (`init --clone`): always dark teal (`#0b4f4a`). GNOME gets a locked dconf
