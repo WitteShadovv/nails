@@ -177,7 +177,7 @@ check the decoy, scan its disk
 `activate`, `check`, `deactivate`, `emergency`, `status`, `init`, `media` and
 `unfence` exit with 0 on success, with 1 on any failure and with 2 for a line they do
 not take. They print text for a terminal and have no `--json`. A
-refusal ends with its identifier in parentheses.
+refusal has an identifier ([how it reads](kexec-refusals.md#how-a-refusal-reads)).
 
 The other commands use these codes, each only its own:
 

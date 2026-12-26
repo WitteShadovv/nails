@@ -89,9 +89,10 @@ parentheses is what it prints when one is missing.
   the display to other graphics. An AMD Raven, Raven2, Dali or Picasso APU
   (`display-no-reset`) cannot run the entry at all. Those are in Ryzen 2000 and 3000
   laptops and in Ryzen 2200G to 3400G desktops.
-- **No hardware watchdog left running** (`hardware-watchdog`, `watchdog`). Set
+- **No hardware watchdog left running.** For `hardware-watchdog` set
   `RuntimeWatchdogSec=off` in systemd's settings or disable the watchdog in the
-  firmware.
+  firmware. For `watchdog` remove `KExecWatchdogSec=` from systemd's settings and
+  `systemd.watchdog_sec=` from the kernel command line. Then restart.
 - **No Intel VMD** driving other disks while the volume's disk is not behind it (`vmd`).
   Turn VMD off in the firmware.
 - **No firmware event log in flash** (`firmware-log`). Machines whose firmware logs
@@ -221,7 +222,7 @@ While the volume is mounted, other accounts on this computer can read files on i
 let nobody else be logged in then.
 
 The [window](gui.md#installing-the-window) is optional. Its folder `gui/` goes beside
-`nails`.
+`nails`. Unpack it where you unpacked `nails`, never on the decoy.
 
 Always run `nails` as root by the path of its own file on the mounted volume
 (`binary-location`, `volume-mount`). Run it from a terminal of a local login, a text
@@ -279,9 +280,10 @@ unlock the volume. Change them, restart and unlock only after that.
   running smartd writes one (`smartd-log`). Debian's and Ubuntu's smartd writes both by
   default. Start it with `-A -` and `-s -` or disable it. Add `-j -` if your smartd has
   that option, because it saves its state as JSON too.
-- The shell writes no command as it starts it (`incremental-history-flush`, a warning
-  only). That means no `INC_APPEND_HISTORY` in zsh and no `history -a` or `history -w` in
-  bash's `PROMPT_COMMAND`.
+- The shell saves no command as it runs it (`incremental-history-flush`, a warning
+  only). Some settings of bash and zsh do that, and fish does it outside private mode
+  ([the list](decoy-requirements.md#shell-history-hardening)). In zsh the warning always
+  appears, also when you turned the history off.
 
 **Crash dumps and swap**
 
@@ -710,13 +712,13 @@ It checks these things before the copy:
 - There is no idle automount point where it reads (`clone-source`).
 - The system's kernels start the lockdown module (`kernel-lockdown-lsm`).
 
-It then asks for one new password for root and every normal account. You type it twice
+When the volume has a visible LUKS or BitLocker header, it then says what that shows and
+asks whether you accept it. `yes` writes `accept-visible-header` for you. Any other answer stops
+with nothing copied.
+
+After that it asks for one new password for root and every normal account. You type it twice
 and get up to three tries. The decoy's passwords do not open the copy, and a new one that
 opens an account of the decoy is refused (`clone-password`).
-
-When the volume has a visible LUKS or BitLocker header, it says what that shows and asks
-whether you accept it. `yes` writes `accept-visible-header` for you. Any other answer stops
-with nothing copied.
 
 During the copy it says every ten seconds how much is copied.
 
@@ -768,9 +770,11 @@ On NixOS write the file before `init`. For a clone write it **after** `init --cl
 because the clone refuses a volume that already holds an `etc` directory.
 `accept-visible-header` is there already when you typed `yes` to the clone's question.
 
-`check` and `activate` name everything these `accept-` lines cover in one run. They end with
-a block that has the file and every line to add. `init` and `init --clone` show the same
-block as a warning before they build or copy.
+`check` and `activate` name everything these `accept-` lines cover in one run. One block in
+their output has the file and every line to add. In `check` it starts with
+`warning  settings:`. `init` shows the same block as a warning before it builds.
+`init --clone` shows it before it copies but without `accept-visible-header`, because it asks
+you about that.
 
 ```bash
 sudo mkdir -p /run/data/etc/nails
@@ -805,6 +809,9 @@ stays dark, wait about ten minutes and then hold the power button. Wait two hour
 `activate` said that an update or an SELinux relabel is waiting
 ([why](operator-guide.md#the-first-entry)).
 
+Log in as your normal user within ten minutes. The session powers off when nobody has
+logged in by then, also while the login screen waits.
+
 Inside the session, `/nails` is the program. This is an orderly power-off:
 
 ```bash
@@ -833,7 +840,10 @@ is loaded.
 ## After an update
 
 - **Outside lockdown** the entry boots the newest kernel on the volume or the one
-  `activate --kernel <release>` names (`kernel-release`).
+  `activate --kernel <release>` names (`kernel-release`). If the last start with the newest
+  kernel did not finish, `activate` can offer one that worked before
+  ([when](kexec-preview.md#the-entry-journal-and-status)). Press Enter to take it or type
+  `n` to keep the newest.
 - **Under Secure Boot or lockdown** the session runs the decoy's running kernel. After a
   kernel update on the decoy, the copy has no modules for it and `activate` refuses
   (`kernel-modules`). Install that kernel in the volume's system, or start the decoy on a

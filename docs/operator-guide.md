@@ -120,9 +120,13 @@ the volume's system.
 
 `check` changes no file and leaves nothing mounted. It reads the decoy through a
 copy of its mounts that keeps no access times. It starts the decoy's programs there
-too. `activate` does the same up to its question. When no check before it refused, it also makes a trial load of the
+too. When no check before it refused, it also makes a trial load of the
 session's kernel. That load holds no key and is undone at once. As with every `sudo` command, the
 journal gets a line.
+
+`activate` does all of this too before its question. It also stops abrt, turns off the
+kernel's crash store and takes the volume's key out of the kernel keyring if it is there
+([for how long](kexec-refusals.md#how-a-refusal-reads)).
 
 ## In the session
 
@@ -155,7 +159,8 @@ Then run `activate` once more and log in.
 ### Removable media
 
 A disk plugged in during the session stays closed until you open it. The first command
-lists each disk and its identity. The second opens one:
+lists each disk with its name and size. For a disk you can open it also shows the
+identity. The second opens one:
 
 ```bash
 sudo /nails media
@@ -207,8 +212,9 @@ software protects a running session against someone who can read its memory.
   number, [look it up](kexec-preview.md#the-stop-numbers). The decoy's file systems
   replay their journals at its next start. Run `check`, and look at the last entry with
   `sudo /run/data/nails status`.
-- **The session did not arrive.** The next `activate` says so. It offers the newest
-  kernel that did arrive if there is one.
+- **The session did not arrive.** The next `activate` says so. On a terminal it can
+  offer the newest kernel that did arrive
+  ([when](kexec-preview.md#the-entry-journal-and-status)).
 - **A kernel stayed loaded** (`kexec-loaded`). It may hold the volume's keys. Save your
   work and run `sudo /run/data/nails activate --cancel`. It asks for a `yes`, unloads
   the kernel and powers off at once.
@@ -269,7 +275,8 @@ sudo ./nails --config /dev/shm/nails.toml verify --deep --offline --root /mnt/de
 
 The exit code is 0 when it found nothing it knows, 10 for warnings and 11 for critical
 findings. The setup traces count too. A decoy with an encrypted disk has a LUKS
-header, so `--examiner` with `--disk` always ends with 10 there. `verify` knows only
+header, so `--examiner` with `--disk` never ends with 0 there. Without a critical
+finding it ends with 10. `verify` knows only
 the traces it was written for and lists the areas it did not check. A clean result
 does not prove that there are no traces.
 
