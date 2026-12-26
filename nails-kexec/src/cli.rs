@@ -111,6 +111,9 @@ const GONE: [&str; 7] =
 /// options.
 pub const MIGRATION: &str = "docs/migration.md";
 
+/// The guide that says how a volume is made.
+pub const INSTALL: &str = "docs/kexec-install.md";
+
 /// What a line that stops short still needs: a new operator's slip, which has
 /// nothing to do with the options of the soft-reboot engine.
 fn unfinished(args: &[OsString]) -> Option<&'static str> {

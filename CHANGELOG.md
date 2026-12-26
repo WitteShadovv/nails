@@ -22,6 +22,9 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
+- `init`, `init --clone`, `check` and `activate` refuse a volume whose file system is not ext4 and
+  name the one they found (`volume-filesystem`). An xfs volume passed every check, and the computer
+  then powered off at each start of the session.
 - `init --clone` refuses a system without a normal account before it copies anything
   (`clone-source`). A session where only root logs in is powered off after ten minutes, and the copy
   did not say so.

@@ -244,16 +244,15 @@ pub fn remedy(id: &str) -> Text {
                 "mount the volume read-write and run the program from it by its path below the mount point, not through a link outside the volume"
             )
         }
-        "journal-write" => {
-            terminal!(
-                "mount the volume read-write, and see that var/lib/entry/journal on it is a file root can write"
-            )
-        }
-        "volume-full" => {
-            terminal!(
-                "free space on the volume: delete files you no longer need there, then check again"
-            )
-        }
+        "volume-filesystem" => terminal!(
+            "mount the volume and run the program from it; a volume needs ext4, and docs/kexec-install.md says how to make one"
+        ),
+        "journal-write" => terminal!(
+            "mount the volume read-write, and see that var/lib/entry/journal on it is a file root can write"
+        ),
+        "volume-full" => terminal!(
+            "free space on the volume: delete files you no longer need there, then check again"
+        ),
         "init-missing" | "init-version" => {
             terminal!(
                 "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/migration.md says how to set it up"

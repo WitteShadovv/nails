@@ -459,6 +459,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Intel VMD drives other disks on this computer, and the volume's disk is not behind it. Turn VMD off in the firmware.",
     ),
     (
+        "volume-filesystem",
+        "The program does not run from a volume with ext4. The text says where it runs. Mount the volume and start the window from it. docs/kexec-install.md says how to make a volume.",
+    ),
+    (
         "volume-full",
         "The volume is full. Delete files you no longer need on it, then try again.",
     ),
