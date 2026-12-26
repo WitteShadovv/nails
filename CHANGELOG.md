@@ -77,6 +77,8 @@ of this changelog for that version becomes the release notes word for word, and
 - `check`, `activate` and the session work on an NVMe drive that Linux runs with its own multipath,
   and beside one. A drive with more than one controller is still refused.
 - `nails unfence` shows the partitions of a USB hard disk. Before, such a disk opened without them.
+- `nails deactivate` does nothing outside a hidden session and says so (`not-session`). On the decoy
+  it shut the computer down without a question, and unsaved work was lost.
 - In the window, Back no longer leaves the page of a copy that is about to start. The copy went on
   and nothing showed how it ended.
 - On the decoy, closing the window ends a running Verify or Scan an Image. The scan went on and kept
