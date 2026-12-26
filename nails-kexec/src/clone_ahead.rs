@@ -153,13 +153,13 @@ const SHELLS: &str = "Give the account a shell of the system first (sudo usermod
                       /usr/local or --with /opt instead";
 
 /// The bytes the entries of `list` (paths below `from`, each ended by a NUL)
-/// take on the disk, a file with several names counted once. One that is
-/// gone since the walk counts nothing.
-pub fn needed(from: &Path, list: &[u8]) -> io::Result<u64> {
+/// take on the disk and how many inodes, a file with several names counted
+/// once. One that is gone since the walk counts nothing.
+pub fn needed(from: &Path, list: &[u8]) -> io::Result<(u64, u64)> {
     use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
     let flags = AtFlags::NO_AUTOMOUNT | AtFlags::SYMLINK_NOFOLLOW;
     let want = StatxFlags::BLOCKS | StatxFlags::INO | StatxFlags::NLINK;
-    let (mut bytes, mut linked) = (0_u64, BTreeSet::new());
+    let (mut bytes, mut inodes, mut linked) = (0_u64, 0, BTreeSet::new());
     for path in list.split(|b| *b == 0).filter(|path| !path.is_empty()) {
         let at = from.join(std::ffi::OsStr::from_bytes(path));
         let stat = match statx(CWD, &at, flags, want) {
@@ -169,9 +169,10 @@ pub fn needed(from: &Path, list: &[u8]) -> io::Result<u64> {
         let id = (stat.stx_dev_major, stat.stx_dev_minor, stat.stx_ino);
         if stat.stx_nlink < 2 || linked.insert(id) {
             bytes = bytes.saturating_add(stat.stx_blocks.saturating_mul(512));
+            inodes += 1;
         }
     }
-    Ok(bytes)
+    Ok((bytes, inodes))
 }
 
 /// Refuse a volume with too little room for a copy of `need` bytes: with a
@@ -184,6 +185,26 @@ pub fn enough(need: u64, space: Space) -> Result<(), Refusal> {
              larger volume, or remove what this system does not need",
             size(want),
             size(space.free)
+        );
+        return Err(Refusal::new("init-space", text));
+    }
+    Ok(())
+}
+
+/// Inodes a copy leaves beside what it needs, at the least: for the homes, the
+/// programs and the session's first files.
+const SPARE_INODES: u64 = 10_000;
+
+/// Refuse a volume with too few free inodes for a copy of `need` files and
+/// directories, with a twentieth more and [`SPARE_INODES`]. ext4 sets their
+/// number when it is made. A file system with a `total` of 0 has no such limit.
+pub fn enough_inodes(need: u64, free: u64, total: u64) -> Result<(), Refusal> {
+    let want = need.saturating_add(need / 20).saturating_add(SPARE_INODES);
+    if total != 0 && free < want {
+        let text = format!(
+            "the copy needs about {want} inodes, one for each file and directory, and the volume \
+             has {free} free; nothing was copied: use a larger volume, or make this one's file \
+             system again with plain mkfs.ext4, without -T, -i or -N, which erases everything on it"
         );
         return Err(Refusal::new("init-space", text));
     }
@@ -285,8 +306,10 @@ pub fn with_progress<T>(root: &Path, every: Duration, work: impl FnOnce() -> T) 
 /// The refusal for a copy of `list` from `/` onto the volume at `root` that
 /// does not fit.
 pub fn fits(root: &Path, list: &[u8]) -> Result<u64, Refusal> {
-    let need = needed(Path::new("/"), list).map_err(refused("clone-source"))?;
+    let (need, inodes) = needed(Path::new("/"), list).map_err(refused("clone-source"))?;
     enough(need, space(root).map_err(refused("init-space"))?)?;
+    let volume = rustix::fs::statvfs(root).map_err(|e| refused("init-space")(e.into()))?;
+    enough_inodes(inodes, volume.f_ffree, volume.f_files)?;
     Ok(need)
 }
 

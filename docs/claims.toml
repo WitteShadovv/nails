@@ -1130,10 +1130,10 @@ note = "Each piece is tested apart; no VM cell answers the question on a termina
 [[claim]]
 id = "kx3-clone-room-before-the-copy"
 doc = "docs/kexec-preview.md"
-anchor = "Before it asks for the password, `init --clone` refuses a volume without room for the copy"
+anchor = "Before it asks for the password, `init --clone` refuses a volume without room or free inodes for the copy"
 kind = "rust-test"
-proof = ["nails-kexec/src/clone_ahead_tests.rs::a_volume_too_small_for_the_copy_is_refused_with_both_sizes", "nails-kexec/src/clone_ahead_tests.rs::a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
-note = "The size is an estimate from the source's blocks with a margin; the file system's inode count is not looked at."
+proof = ["nails-kexec/src/clone_ahead_tests.rs::a_volume_too_small_for_the_copy_is_refused_with_both_sizes", "nails-kexec/src/clone_ahead_tests.rs::a_volume_with_too_few_inodes_is_refused_before_the_copy", "nails-kexec/src/clone_ahead_tests.rs::a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all", "nails-kexec/src/clone_tests.rs::everything_that_can_be_known_or_asked_comes_before_the_copy"]
+note = "Both numbers are estimates from the source with a margin."
 
 [[claim]]
 id = "kx3-clone-lockdown-before-the-copy"
