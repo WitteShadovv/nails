@@ -41,6 +41,8 @@ of this changelog for that version becomes the release notes word for word, and
   `/etc/passwd` that is a link before it copies (`clone-source`).
 - `init --clone` counts the free inodes of the volume before it copies (`init-space`). A file system
   made with `mkfs.ext4 -T largefile` has few of them, and the copy failed on it near the end.
+- `init --clone` says at its end when `check` will refuse the copy for a setting that came with it,
+  such as `/etc/systemd/system/service.d`. The note names the full path to delete on the volume.
 - `init --clone` looks for the login shells before it copies. It refuses when no normal account has
   one that the copy will hold, for example one built into `/usr/local` or installed by Homebrew
   (`clone-source`). When only some accounts lack their shell, it names them and goes on.

@@ -814,6 +814,9 @@ enters nothing. Each refusal has a `fix:` line under it:
 sudo /run/data/nails check
 ```
 
+The clone may already have said that `check` will refuse a setting it copied. Delete the
+path it names, such as `/run/data/etc/systemd/system/service.d`. No new copy is needed.
+
 Fix what it refuses and run it again until the last line starts with `Ready`. Then run:
 
 ```bash

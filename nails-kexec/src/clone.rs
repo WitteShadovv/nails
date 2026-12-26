@@ -914,6 +914,7 @@ fn init_by(
     check(&root, &init)?;
     settle(&root, &top, program).map_err(partial)?;
     say("done: the volume holds a copy of this system");
+    ahead::refused_later(&root).iter().for_each(|note| say(note));
     if kind.is_some() && !accept {
         crate::terminal::say(crate::terminal::terminal!(
             "next: add the line accept-visible-header to etc/nails/kexec.conf on the volume, if you accept its visible header"

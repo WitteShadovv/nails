@@ -262,6 +262,30 @@ fn what_a_copy_needs_is_counted_from_the_root() {
 }
 
 #[test]
+fn a_setting_check_refuses_is_told_when_the_copy_is_done() {
+    let copy = tempfile::tempdir().expect("a directory");
+    let at = |path: &str| copy.path().join(path);
+    std::fs::create_dir_all(at("usr/lib/udev/rules.d")).expect("mkdir");
+    assert_eq!(refused_later(copy.path()), None);
+    std::fs::create_dir_all(at("etc/systemd/system/service.d")).expect("mkdir");
+    let note = refused_later(copy.path()).expect("a note");
+    let place = format!("refuse the copy at {} as it is", copy.path().display());
+    let path = format!(" has {}, which", at("etc/systemd/system/service.d").display());
+    for part in [&place, &path, "Delete it on the mounted volume"] {
+        assert!(note.contains(part), "{note}");
+    }
+    // A vendor daemon's rule is named the same way.
+    std::fs::create_dir_all(at("etc/udev/rules.d")).expect("mkdir");
+    std::fs::write(at("etc/udev/rules.d/99-asusd.rules"), "").expect("write");
+    let note = refused_later(copy.path()).expect("a note");
+    let rule = format!(" rule {} of", at("etc/udev/rules.d/99-asusd.rules").display());
+    assert!(note.contains(&rule), "{note}");
+    let source = include_str!("clone.rs");
+    let done = source.find("say(\"done: ").expect("the end");
+    assert!(done < source.find("ahead::refused_later(&root)").expect("the note"));
+}
+
+#[test]
 fn a_device_that_is_no_volume_has_no_header_to_tell() {
     assert!(header_of(nails_fence::sysfs::DevNum { major: 0, minor: 0 }).is_err());
 }
