@@ -190,7 +190,7 @@ EXAMPLES:
     /// In a hidden session: list the disks and whether each is open
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo /nails media                   Each disk, its identity and whether it is open")]
+  sudo /nails media                   Each disk, its size and how to open it")]
     Media,
     /// In a hidden session: open the removable disk of this identity
     #[command(after_long_help = "\

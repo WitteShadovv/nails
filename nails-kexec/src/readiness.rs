@@ -373,7 +373,7 @@ pub fn remedy(id: &str) -> Text {
         }
         "kexec-load" => terminal!("use a kernel this computer's Secure Boot and lockdown accept"),
         "close-align" => terminal!("the disk's layout does not read: check the partition table"),
-        "tools" => terminal!("install systemd's busctl and systemctl"),
+        "tools" => terminal!("install it (ip is in the package iproute2, on Fedora iproute)"),
         "fapolicyd" => {
             terminal!("turn fapolicyd off for good, restart, and unlock the volume only after that")
         }
@@ -453,7 +453,10 @@ fn system_remedy(id: &str) -> Option<Text> {
         "identity" => Some(terminal!(
             "run `init` again, or accept a computer of its own on the network with the line `identity own` in etc/nails/kexec.conf on the volume"
         )),
-        "kernel-none" | "kernel-init" => Some(terminal!(
+        "kernel-none" => Some(terminal!(
+            "if the volume holds no system yet, make one: `init --clone` copies this system, and on NixOS `init` with a configuration builds one; if the text says `the running kernel`, restart this system into its installed kernel; otherwise install a kernel with its modules in the volume's system"
+        )),
+        "kernel-init" => Some(terminal!(
             "if the volume holds no system yet, make one: `init --clone` copies this system, and on NixOS `init` with a configuration builds one; otherwise install a kernel with its modules in the volume's system"
         )),
         "kernel-lockdown" => Some(terminal!(
@@ -488,9 +491,12 @@ fn system_remedy(id: &str) -> Option<Text> {
         "kernel-pci-stub" => Some(terminal!(
             "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install one there that builds pci-stub in"
         )),
-        "disk-driver" | "module-name" => {
+        "disk-driver" => {
             Some(terminal!("build the volume's kernel with the drivers the text names as modules"))
         }
+        "module-name" => Some(terminal!(
+            "if the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`; otherwise install another one there"
+        )),
         _ => None,
     }
 }

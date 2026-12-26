@@ -131,7 +131,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "crypt-cipher",
-        "The volume uses a cipher mode the entry refuses (LRW). Use a volume with another mode.",
+        "The volume uses LRW mode or a cipher this version does not read. Use a volume with another mode, such as aes-xts-plain64.",
     ),
     (
         "crypt-feature",
@@ -303,7 +303,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-none",
-        "No kernel was found on the volume. If it holds no system yet, install one. Otherwise install a kernel in its system. Emptying a volume erases its files.",
+        "No kernel was found. If the text says \"the running kernel\", restart this computer into its installed kernel. If the volume holds no system yet, install one. Otherwise install a kernel in its system. Emptying a volume erases its files.",
     ),
     (
         "kernel-pci-stub",
@@ -364,7 +364,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "module-name",
-        "A module name could not be read. See the text.",
+        "Two modules the entry needs have the same file name. Use another kernel in the volume's system.",
     ),
     (
         "module-unreadable",
@@ -444,7 +444,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "tools",
-        "busctl or systemctl was not found in the system's directories.",
+        "busctl, systemctl or ip was not found in the system's directories. Install the one the text names. ip is in the package iproute2 (on Fedora iproute).",
     ),
     (
         "unit",
