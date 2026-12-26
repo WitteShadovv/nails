@@ -14,7 +14,9 @@ N1's states: the boot (as soon as the test driver's shell answers), tor
 running (rules and tor up, the network configured), tor killed (SIGKILL,
 then the unit stopped so it does not restart, and no tor process left),
 the fence unit stopped (the rules must stay: the unit has
-no stop action) and started again. tor never bootstraps in the cell (its
+no stop action) and started again. N1 ends with rules that do not load
+(:data:`BROKEN`): the cell asks for no power-off and fails when none follows.
+It does not read what powered the guest off. tor never bootstraps in the cell (its
 directory authority does not answer), so every state is "tor is starting"
 or "tor is gone".
 
@@ -68,6 +70,21 @@ ROUTES = (
     "ip -6 addr replace fec0::15/64 dev $dev nodad",
     f"ip -6 neigh replace fec0::2 lladdr {GATEWAY_MAC} nud permanent dev $dev",
     "ip -6 route replace default via fec0::2 dev $dev",
+)
+#: The cell's own end.
+OFF = "(sleep 1; systemctl poweroff) </dev/null >/dev/console 2>&1 &"
+#: N1's end: a file that ferm cannot read over the unit's rules, then its
+#: start. Nothing here asks for a power-off, so the run times out when the guest
+#: makes none. What made it is not read. The wait gives a power-off for the file
+#: alone, which the tripwire may see, time to come before the start.
+BROKEN = (
+    "rules=$(systemctl show -P ExecStart ferm.service"
+    " | grep -o -m 1 '/nix/store/[^ ;]*ferm.conf' | head -n 1)",
+    'test -f "$rules"',
+    "echo 'table filter {' > /run/broken-ferm.conf",
+    'mount --bind /run/broken-ferm.conf "$rules"',
+    "sleep 5",
+    "{ (sleep 1; systemctl restart ferm.service) </dev/null >/dev/console 2>&1 & }",
 )
 RESOLVER = "rm -f /etc/resolv.conf && echo 'nameserver 10.0.2.3' > /etc/resolv.conf"
 #: The tor mode's rules, as its nftables-backed iptables tools print them.
@@ -225,6 +242,14 @@ def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> No
     rounds.run("restarted")
 
 
+def _end(machine: Any, broken: bool) -> None:
+    """Ask the guest to power off, or where ``broken`` start rules that fail."""
+    if broken:
+        machine.succeed(" && ".join(BROKEN))
+    else:
+        machine.execute(OFF, check_return=False)
+
+
 def _bridge_session(machine: Any, failures: list[str]) -> bool:
     stop = fence._wait_for_nails_init(machine)
     if stop is not None:
@@ -278,10 +303,7 @@ def run(
             wrote = _bridge_session(machine, failures)
         else:
             _session(machine, tor, rounds, failures)
-        machine.execute(
-            "(sleep 1; systemctl poweroff) </dev/null >/dev/console 2>&1 &",
-            check_return=False,
-        )
+        _end(machine, broken=tor and not inputs.networkmanager)
         _wait_paused(qmp, POWER_OFF)
     except Exception as e:  # noqa: BLE001 - the dump is judged all the same
         failures.append(f"the run broke off: {type(e).__name__}: {e}")

@@ -136,6 +136,19 @@ class NetTest(unittest.TestCase):
                 self.assertEqual(len(failures), 0 if words is None else 1)
                 self.assertIn(words or "", "".join(failures))
 
+    def test_the_tor_cell_ends_by_rules_that_do_not_load(self) -> None:
+        # Its own power-off would hide a failed unit that does nothing.
+        for broken in (True, False):
+            machine = mock.Mock()
+            net._end(machine, broken)
+            sent = " ".join(str(call) for call in machine.mock_calls)
+            with self.subTest(broken=broken):
+                self.assertEqual("systemctl restart ferm.service" in sent, broken)
+                self.assertEqual("mount --bind" in sent, broken)
+                self.assertEqual("poweroff" in sent, not broken)
+                # The guest is asked whether the rules' file was found.
+                self.assertEqual(machine.succeed.called, broken)
+
     def test_marks_stop_a_retry(self) -> None:
         # ci/e2e/run.py never retries a log with these (KEXEC_WINDOW_MARKS).
         self.assertTrue(net.WINDOW_OPENED.startswith("kexec oracle: window opened"))
