@@ -4,6 +4,7 @@
 //! Deep scan of user homes: shell histories, desktop recent-file lists and temp directories.
 
 use super::*;
+use nails_base::next_step::shell_word;
 
 impl<F: Filesystem> Verifier<F> {
     /// Perform deep scan of temporary directories, user homes and shell history.
@@ -51,7 +52,10 @@ impl<F: Filesystem> Verifier<F> {
                     let (found, fix) = if matches!(self.filesystem.is_directory(&file), Ok(true)) {
                         ("directory", self.directory_guidance(&file))
                     } else {
-                        ("file", format!("Delete file: rm {shown}"))
+                        (
+                            "file",
+                            format!("Delete file: rm {}", shell_word(file.as_os_str())),
+                        )
                     };
                     findings.push(
                         Finding::new(
@@ -86,14 +90,14 @@ impl<F: Filesystem> Verifier<F> {
     /// How to delete the directory `path`. One that holds something, or that
     /// cannot be listed, may be somebody's own, so its text says to look first.
     fn directory_guidance(&self, path: &Path) -> String {
-        let shown = path.display();
+        let path_word = shell_word(path.as_os_str());
         let held = self.filesystem.list_directory(path);
         if held.is_ok_and(|held| held.is_empty()) {
-            format!("Delete the empty directory: rmdir {shown}")
+            format!("Delete the empty directory: rmdir {path_word}")
         } else {
             format!(
-                "Look inside first: ls -lA {shown}. Delete it only if nothing in it is yours: \
-                 rm -r {shown}"
+                "Look inside first: ls -lA {path_word}. Delete it only if nothing in it is yours: \
+                 rm -r {path_word}"
             )
         }
     }

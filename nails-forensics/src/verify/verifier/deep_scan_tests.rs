@@ -218,7 +218,11 @@ fn a_name_cannot_change_how_the_report_is_shown() {
             "NAILS-related file found: {}/var/tmp/{SHOWN}",
             root.path().display()
         ),
-        format!("rm {}/var/tmp/{SHOWN}", root.path().display()),
+        format!(
+            "rm '{}/var/tmp/{}'",
+            root.path().display(),
+            SHOWN.replace('\'', r"'\''")
+        ),
         format!("/etc/lvm/backup/{SHOWN}, read for the LVM metadata"),
         format!("/home/alice/{SHOWN}"),
         "command: cryptsetup open nails\\u{1b}[2J".to_string(),
@@ -281,6 +285,32 @@ fn a_directory_that_holds_something_is_looked_into_before_it_is_deleted() {
         advice.starts_with(&format!("Look inside first: ls -lA {shown}.")),
         "{advice}"
     );
+}
+
+/// Pasted without quotes, a path with a blank would name two other files.
+#[test]
+fn the_commands_that_delete_quote_a_path_with_a_blank() {
+    let root = image();
+    let at = root.path().join("var/tmp");
+    std::fs::create_dir_all(at.join("nails empty")).unwrap();
+    std::fs::create_dir_all(at.join("nails held")).unwrap();
+    std::fs::write(at.join("nails held/photo.jpg"), "x").unwrap();
+    std::fs::write(at.join("nails file"), "x").unwrap();
+    let mut advice: Vec<_> = named(&scan(root.path()))
+        .into_iter()
+        .map(|found| found.1)
+        .collect();
+    advice.sort();
+    let at = at.display();
+    let want = [
+        format!("Delete file: rm '{at}/nails file'"),
+        format!("Delete the empty directory: rmdir '{at}/nails empty'"),
+        format!(
+            "Look inside first: ls -lA '{at}/nails held'. Delete it only if nothing in it is \
+             yours: rm -r '{at}/nails held'"
+        ),
+    ];
+    assert_eq!(advice, want);
 }
 
 /// Browsers and desktops keep folders called thumbnails.
