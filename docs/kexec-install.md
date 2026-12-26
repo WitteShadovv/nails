@@ -117,8 +117,8 @@ parentheses is what it prints when one is missing.
 
 The volume is an empty ext4 file system on dm-crypt over a partition or a whole disk
 with nothing else between (`stack-not-crypt`). It can't be in a container file or on
-software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`). With
-another file system than ext4 the session does not start.
+software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`). Any other
+file system than ext4 is refused (`volume-filesystem`).
 
 The simplest place is a USB disk of its own. An examiner who gets it sees the LUKS header,
 or only random data if there is none, and the computer's own disk holds no volume.
@@ -135,17 +135,19 @@ The cipher must be one the entry carries, such as LUKS2's default `aes-xts-plain
 (`crypt-cipher`, `crypt-iv`). There can't be an integrity layer (`stack-not-crypt`). Other volume types are in
 [backends.md](backends.md).
 
-Some disks need an option for their driver, which you may have in `/etc/modprobe.d`. The
-session finds the volume's disk before it reads that folder. Put the option on the
-decoy's kernel command line instead, next to `intel_iommu=on` and in lowercase letters:
+Some disks need an option for their driver. The session takes these over from the decoy when
+they stand in `/etc/modprobe.d` or on its kernel command line:
 
-- `usb_storage.quirks=152d:0578:u` for a USB enclosure that needs UAS off, with the
-  numbers `lsusb` shows for yours
-- `nvme_core.default_ps_max_latency_us=0` for an NVMe drive that must not enter its
-  power-saving states
+- `options usb-storage quirks=152d:0578:u` for a USB enclosure that needs UAS off, with the
+  numbers `lsusb` shows for yours. On the command line it is
+  `usb_storage.quirks=152d:0578:u`.
+- `options nvme_core default_ps_max_latency_us=0` for an NVMe drive that must not enter its
+  power-saving states. On the command line it is `nvme_core.default_ps_max_latency_us=0`.
 
-What stands after `quirks=` can be up to 64 characters long. It stays in the decoy's
-boot settings, so they name your enclosure.
+Restart the decoy after you add one. Write the quirks in lowercase letters and with at most 64
+characters. They stay in the decoy's settings, so they name your enclosure. A
+`libata.force` counts on the command line only
+([the whole list](kexec-preview.md#how-the-entry-ends)).
 
 #### With the script
 

@@ -319,7 +319,8 @@ each account of the new system. The [install guide](kexec-install.md#nixos) has 
 This page runs `nails init --clone`, which copies this Debian, Ubuntu, Fedora or Arch system
 onto the volume and gives the copy's accounts a new password. Do this once before the first
 Enter by Restart, and [run `check`](kexec-install.md#check-before-you-install) in a terminal
-before it.
+before it. The program checks this computer again before it copies. If it is not ready, the
+volume stays as it is.
 
 - **Also copy (optional)** takes any of `/opt`, `/usr/local` and `/var/lib/sss` separated by
   spaces. Each becomes a `--with`.

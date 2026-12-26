@@ -46,7 +46,8 @@ The website is [nails.run](https://nails.run).
 ## How it works
 
 1. You make an encrypted volume on another computer, with LUKS or VeraCrypt.
-   NAILS encrypts nothing itself.
+   NAILS encrypts nothing itself. The release archive has a
+   [script](docs/kexec-install.md#with-the-script) that makes a LUKS volume with `cryptsetup`.
 2. You put NAILS on the volume and run `nails init` once. On NixOS it builds a
    configuration of yours into the volume. On the other distributions it copies
    the running system.

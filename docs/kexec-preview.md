@@ -438,6 +438,9 @@ refusal names its fix:
 - `activate` refuses unattended-upgrades while its daily run holds the lock
   (`unattended-upgrade-run`: wait for it), or with `InstallOnShutdown` on
   (`decoy-persistence`).
+
+`init --clone` makes these checks too before it copies (`init-not-ready`). Only the daily run
+of unattended-upgrades is a warning there.
 - `activate` refuses plocate while its updatedb units are not masked
   (`locate-database`). Run `apt purge plocate`, or mask its timer and service.
 
@@ -1312,16 +1315,16 @@ not help, [report the number](../SUPPORT.md).
 | 12 | The write fence could not be loaded. | Try again. |
 | 13 | The write fence or another protection failed its test. The number after the dot is the test. | Try again. |
 | 14 | The disk's counters could not be read or saved. | Try again. |
-| 15 | The volume's file system did not mount. | It must be ext4. If it is, open and mount it on the decoy. If that works, the volume is fine, so try again. If it does not, you need your [backup](operator-guide.md#backups). |
+| 15 | The volume's file system did not mount. | Open and mount it on the decoy. If that works, the volume is fine, so try again. If it does not, you need your [backup](operator-guide.md#backups). |
 | 16 | `nails-init` or the power-off hook in the volume's system is not the version that started. | Follow [After an update](kexec-install.md#after-an-update). |
-| 17 | The session's own settings could not be written, or the volume's system overrides them. | Run `check`, which names some causes. It does not name a folder `service.d` in the volume's `/etc/systemd/system`. Remove that one yourself. |
+| 17 | The session's own settings could not be written, or the volume's system overrides them. | Run `check`. It names what overrides them, such as a folder `service.d` in the volume's `/etc/systemd/system`, and says how to remove it (`platform`). If it names nothing, try again. |
 | 18 | The change into the volume's system failed. | Try again. |
 | 19 | `nails-init` crashed. | Try again. |
 | 20 | An NVMe drive or an NVIDIA device is not as `activate` found it, or has a driver it must not have. | Run `activate` again and do not plug or unplug anything meanwhile. |
-| 21 | A disk of the right size holds something else where the volume should be. | Unplug other disks of the same size. If you changed the partitions, run `activate` again. |
+| 21 | The volume did not appear within 60 seconds, and a disk of the right size holds something else in its place. | Do what stands at 6 and unplug other disks of the same size. If you changed the partitions, run `activate` again. |
 | 22 | The hardware clock could not be read. | Try again. |
 | 23 | More than 15 minutes passed since `activate` prepared the start, or the hardware clock went back by more than a minute. | Run `activate` again. |
-| 24 | The volume's kernel is older than Linux 6.3. | Install a newer kernel in the volume's system. |
+| 24 | The volume's kernel is older than Linux 6.3. | `check` and `activate` refuse such a kernel (`kernel-too-old`). Install a newer one in the volume's system. |
 | 25 | The decoy's time zone could not be written to the volume. | Make sure the volume has free space and its `/etc/adjtime` is an ordinary file. |
 
 ### The units of the restart
@@ -1440,8 +1443,8 @@ lid on GNOME, with a dock present.
 - A shutdown that somebody else starts in the last moment before the restart is
   asked for. The guard takes it for the entry's own.
 - A power-off that does not happen. `activate` then unloads the kernel and says
-  to switch the computer off by hand. A power-off that hangs in the kernel
-  needs the power button.
+  to switch the computer off by hand. A power-off that hangs in the kernel restarts the
+  computer after about 30 seconds ([when](threat-model.md#how-a-session-ends)). Turn it off then.
 - A trial kernel left loaded by a kill during the trial load. It holds no key.
 
 ## The entry journal and `status`
