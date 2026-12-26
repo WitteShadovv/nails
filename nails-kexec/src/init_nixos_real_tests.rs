@@ -50,4 +50,8 @@ fn real_nix_does_not_honour_a_hostile_nix_conf_in_the_decoy_places() {
     assert_eq!(shown(control, "post-build-hook"), "/evil/hook");
     assert_eq!(shown(started(&nix), "post-build-hook"), "");
     assert_eq!(shown(started(&nix), "builders"), "");
+    // A setting this Nix did not know would fail here.
+    for synced in ["fsync-store-paths", "sync-before-registering"] {
+        assert_eq!(shown(started(&nix), synced), "true", "{synced}");
+    }
 }
