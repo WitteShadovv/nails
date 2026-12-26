@@ -113,7 +113,8 @@ parentheses is what it prints when one is missing.
 
 The volume is an empty ext4 file system on dm-crypt over a partition or a whole disk
 with nothing else between (`stack-not-crypt`). It can't be in a container file or on
-software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`).
+software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`). With
+another file system than ext4 the session does not start.
 
 The simplest place is a USB disk of its own. An examiner who gets it sees the LUKS header,
 or only random data if there is none, and the computer's own disk holds no volume.
@@ -142,6 +143,18 @@ apart have no such header.
 The cipher must be one the entry carries, such as LUKS2's default `aes-xts-plain64`
 (`crypt-cipher`, `crypt-iv`). There can't be an integrity layer (`stack-not-crypt`). Other volume types are in
 [backends.md](backends.md).
+
+Some disks need an option for their driver, which you may have in `/etc/modprobe.d`. The
+session finds the volume's disk before it reads that folder. Put the option on the
+decoy's kernel command line instead, next to `intel_iommu=on` and in lowercase letters:
+
+- `usb_storage.quirks=152d:0578:u` for a USB enclosure that needs UAS off, with the
+  numbers `lsusb` shows for yours
+- `nvme_core.default_ps_max_latency_us=0` for an NVMe drive that must not enter its
+  power-saving states
+
+What stands after `quirks=` can be up to 64 characters long. It stays in the decoy's
+boot settings, so they name your enclosure.
 
 ### The programs
 
@@ -565,6 +578,9 @@ sudo /run/data/nails init --clone
 
 For a LUKS volume it asks whether you accept the visible header. Type `yes` and it writes
 that into [the settings file](#the-settings-file). Any other answer stops the clone.
+
+Programs installed as snaps, such as Firefox and the App Center, do not start in the copy.
+It has `/snap` and `/var/snap` without their contents.
 
 ## Fedora 44 and 45
 

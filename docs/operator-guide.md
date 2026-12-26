@@ -90,7 +90,10 @@ before you start.
    to `/var/lib/upower` on the decoy. After a session on battery the charge has
    fallen while the computer seems to have been off, and NAILS cannot undo that.
    `activate` warns you when the battery is discharging.
-3. Save your work on the decoy. Then:
+3. Do not count on a Thunderbolt 3 dock. Thunderbolt devices are not authorised in a
+   session, so a keyboard, mouse or network behind the dock may not work. Use the
+   laptop's own keyboard or a USB port.
+4. Save your work on the decoy. Then:
 
    ```bash
    sudo /run/data/nails activate
@@ -98,14 +101,14 @@ before you start.
 
    It checks again and lists the start settings it will not carry over. It goes on
    only when you type `yes`.
-4. The decoy shuts down and the screen changes. The first entry with a new kernel or
+5. The decoy shuts down and the screen changes. The first entry with a new kernel or
    firmware is a trial. If the screen stays dark, **wait**. When the session's
    system started but nobody logged in, the computer turns itself off after about
    ten minutes. A kernel that crashed or hung leaves it on with the keys in memory.
    So if it has not turned off after about ten minutes, hold the power button. When
    `activate` said that an update or an SELinux relabel is waiting, give it two
    hours instead ([below](#in-the-session)).
-5. Log in as your normal user with the password of the volume's system. A login as
+6. Log in as your normal user with the password of the volume's system. A login as
    root alone does not stop the ten-minute limit, not even with `su - <user>` after
    it. A domain user whose UID is below 1000 does not stop it either.
 
@@ -200,8 +203,9 @@ software protects a running session against someone who can read its memory.
 - **A refusal.** Nothing was entered. Fix what the line names and try again. Most
   refusals leave the volume open, and the text says so when it is closed.
 - **The computer turned off during the entry.** After the final kernel load every
-  failure powers off at once and prints nothing. The decoy's file systems replay
-  their journals at its next start. Run `check`, and look at the last entry with
+  failure that NAILS sees powers off at once. If you saw `nails-init: stop` with a
+  number, [look it up](kexec-preview.md#the-stop-numbers). The decoy's file systems
+  replay their journals at its next start. Run `check`, and look at the last entry with
   `sudo /run/data/nails status`.
 - **The session did not arrive.** The next `activate` says so. It offers the newest
   kernel that did arrive if there is one.

@@ -893,12 +893,13 @@ clock:
 - reads more than a minute earlier
 - does not read at all
 
-Its one line on the screen names only the stop's number. So a restart into a kernel an
-entry left loaded, more than 15 minutes after `activate` formed it, ends in that
-power-off and not in the volume's system. Both readings come from the hardware clock
-(the RTC) and neither from the system clock. A hardware clock kept in local time, as
-on a computer that also starts Windows, therefore counts as one kept in UTC. The 15
-minutes are fixed in `nails-init`, and nothing read when it runs changes them.
+Its one line on the screen names only [the stop's number](#the-stop-numbers). So a
+restart into a kernel an entry left loaded, more than 15 minutes after `activate` formed
+it, ends in that power-off and not in the volume's system. Both readings come from the
+hardware clock (the RTC) and neither from the system clock. A hardware clock kept in
+local time, as on a computer that also starts Windows, therefore counts as one kept in
+UTC. The 15 minutes are fixed in `nails-init`, and nothing read when it runs changes
+them.
 
 The power-off has a price. Unsaved work in the running system is lost. Its file
 systems replay their journals at its next start, which dates an abrupt stop. Nothing
@@ -1252,6 +1253,44 @@ to 262 give the same answer without the line.
 The interrupt key (`Ctrl-C`) stops `activate` at its next step. Before the
 final load that is a refusal, and from it on a power-off. The quit key (`Ctrl-\`)
 does nothing.
+
+### The stop numbers
+
+When `nails-init` stops, it writes one line such as `nails-init: stop 6` and powers the
+computer off. The line may stand for a moment only, so take a photo or a video of the
+screen. Delete it afterwards, because it shows that you use NAILS.
+
+"Try again" in the table means to run `activate` once more. If the same number comes
+back, try another kernel of the volume with `activate --kernel <release>`. If that does
+not help, [report the number](../SUPPORT.md).
+
+| Number | What it means | What to do |
+|---|---|---|
+| 1 | A system folder such as `/proc` or `/run` could not be mounted. | Try again. |
+| 2 | The kernel's command line is not the one NAILS wrote, or the kernel of a copied system is not locked down. | Try again. |
+| 3 | The settings `activate` put into the RAM disk are missing or damaged. | Try again. |
+| 4 | A kernel module did not load. The number after the dot is its place in the list, as in `4.3`. | Try again. |
+| 5 | A driver whose devices the fence must block did not register them. | Try again. |
+| 6 | The volume's disk did not appear within 60 seconds. | Plug it straight into the computer or use another port. Its driver may need [an option](kexec-install.md#the-volume). |
+| 7 | Two disks hold the same volume. | Unplug the one you do not want to use. |
+| 8 | A device-mapper, RAID or loop device was there before NAILS made its own. | Try again. |
+| 9 | The volume's place on the disk could not be claimed. | Try again. |
+| 10 | A disk could not be made read-only. | Try again. |
+| 11 | The volume's encryption could not be set up. | Try again. |
+| 12 | The write fence could not be loaded. | Try again. |
+| 13 | The write fence or another protection failed its test. The number after the dot is the test. | Try again. |
+| 14 | The disk's counters could not be read or saved. | Try again. |
+| 15 | The volume's file system did not mount. | It must be ext4. If it is, open and mount it on the decoy. If that works, the volume is fine, so try again. If it does not, you need your [backup](operator-guide.md#backups). |
+| 16 | `nails-init` or the power-off hook in the volume's system is not the version that started. | Follow [After an update](kexec-install.md#after-an-update). |
+| 17 | The session's own settings could not be written, or the volume's system overrides them. | Run `check`, which names some causes. It does not name a folder `service.d` in the volume's `/etc/systemd/system`. Remove that one yourself. |
+| 18 | The change into the volume's system failed. | Try again. |
+| 19 | `nails-init` crashed. | Try again. |
+| 20 | An NVMe drive or an NVIDIA device is not as `activate` found it, or has a driver it must not have. | Run `activate` again and do not plug or unplug anything meanwhile. |
+| 21 | A disk of the right size holds something else where the volume should be. | Unplug other disks of the same size. If you changed the partitions, run `activate` again. |
+| 22 | The hardware clock could not be read. | Try again. |
+| 23 | More than 15 minutes passed since `activate` prepared the start, or the hardware clock went back by more than a minute. | Run `activate` again. |
+| 24 | The volume's kernel is older than Linux 6.3. | Install a newer kernel in the volume's system. |
+| 25 | The decoy's time zone could not be written to the volume. | Make sure the volume has free space and its `/etc/adjtime` is an ordinary file. |
 
 ### The units of the restart
 
