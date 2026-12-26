@@ -97,6 +97,21 @@ fn a_system_where_only_root_logs_in_is_refused_before_the_copy() {
     assert_eq!(someone(&normal, &[]), Ok(()));
 }
 
+#[test]
+fn a_passwd_file_that_is_a_link_is_refused_before_the_copy() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (file, link) = (dir.path().join("accounts"), dir.path().join("passwd"));
+    std::fs::write(&file, b"op:x:1000:1000:J\xfcrg:/home/op:/bin/bash\n").expect("write");
+    assert!(passwd(&file).expect("a file").starts_with("op:x:1000:"));
+    std::os::unix::fs::symlink("accounts", &link).expect("a link");
+    let refusal = passwd(&link).expect_err("a link");
+    assert_eq!(refusal.id, "clone-source");
+    for part in ["passwd is a link", "nothing was copied"] {
+        assert!(refusal.text.contains(part), "{}", refusal.text);
+    }
+    assert_eq!(passwd(&dir.path().join("gone")).expect_err("none").id, "clone-source");
+}
+
 /// A system with bash in `/usr/bin`, fish in `/usr/local/bin` and in a home,
 /// links to them, and what the walk of a copy without `--with` lists of it.
 fn system_with_shells() -> (tempfile::TempDir, Vec<u8>) {

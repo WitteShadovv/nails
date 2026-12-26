@@ -36,6 +36,9 @@ of this changelog for that version becomes the release notes word for word, and
 - `init --clone` refuses a system without a normal account before it copies anything
   (`clone-source`). A session where only root logs in is powered off after ten minutes, and the copy
   did not say so.
+- `init --clone` copies a system whose `/etc/passwd` or `/etc/login.defs` has a character that is not
+  UTF-8, such as an umlaut in an old Latin-1 file. It failed after the whole copy. It refuses a
+  `/etc/passwd` that is a link before it copies (`clone-source`).
 - `init --clone` looks for the login shells before it copies. It refuses when no normal account has
   one that the copy will hold, for example one built into `/usr/local` or installed by Homebrew
   (`clone-source`). When only some accounts lack their shell, it names them and goes on.
