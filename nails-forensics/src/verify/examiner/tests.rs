@@ -372,6 +372,31 @@ fn a_clean_disk_reports_nothing() {
     assert!(report.checks_run.contains(&"examiner-disk"));
 }
 
+/// The logical partitions of an extended one are not read, and the report says
+/// so. A disk without one says nothing of them.
+#[test]
+fn an_extended_partition_is_named_as_not_checked() {
+    use crate::forensic::layout::tests::mbr_image;
+    let logical = |kind: u8| {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, file) = mbr_image(&dir, 64 << 20, &[(0x83, 2048, 16384), (kind, 32768, 16384)]);
+        file.sync_all().unwrap();
+        let options = ExaminerOptions {
+            disk: Some(path),
+            ..ExaminerOptions::default()
+        };
+        let mut lines = examine(clean_root().path(), &options).not_checked;
+        lines.retain(|line| line.contains("logical partitions"));
+        lines
+    };
+    for kind in [0x05, 0x0f, 0x85] {
+        let lines = logical(kind);
+        assert_eq!(lines.len(), 1, "{kind:#x}: {lines:?}");
+        assert!(lines[0].contains("inside partition 2 of"), "{lines:?}");
+    }
+    assert_eq!(logical(0x83), Vec::<String>::new());
+}
+
 #[test]
 fn a_home_that_leads_out_of_the_image_is_not_read() {
     // On the machine running verify each link leads beside the image, to a

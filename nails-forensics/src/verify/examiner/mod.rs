@@ -145,7 +145,7 @@ pub fn examine(root: &Path, options: &ExaminerOptions) -> ExaminerReport {
     checks_run.push("examiner-history");
 
     if let Some(disk) = &options.disk {
-        match disk::audit(disk, options) {
+        match disk::audit(disk, options, &mut not_checked) {
             Ok(disk_findings) => {
                 findings.extend(disk_findings);
                 checks_run.push("examiner-disk");
