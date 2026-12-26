@@ -13,6 +13,14 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Added
+
+- The release archive has a script that makes a LUKS2 volume and puts `nails` and `nails-init` on it
+  (`prepare/volume.sh`). It offers the USB disks and shows what is on the one you choose. It refuses
+  a disk that is in use and asks for the name again before it erases anything. The
+  [install guide](docs/kexec-install.md#with-the-script) keeps the commands to do it by hand.
+- The release archive also holds `docs/backends.md`, which describes the kinds of volume.
+
 ### Fixed
 
 - `init --clone` refuses a system without a normal account before it copies anything

@@ -7,7 +7,7 @@ files:
 |---|---|
 | `nails` | The static `x86_64-unknown-linux-musl` binary |
 | `nails-init` | The first program of the volume's system, static too, which `nails` needs beside it from the same release |
-| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same two programs with `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
+| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same two programs with the script that makes a volume (`prepare/volume.sh`), `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
 | `THIRD-PARTY-LICENSES.txt` | The licence notices of the code linked into the programs |
 | `checksums.txt` | SHA-256 of the two programs, the archive and `THIRD-PARTY-LICENSES.txt` |
 | `provenance.sigstore.json` | The signed build provenance of the two programs and the archive |
@@ -41,7 +41,8 @@ newest release, because only that one [gets fixes](../SECURITY.md#supported-vers
 ## 1. Download
 
 Take the release archive, `checksums.txt` and `provenance.sigstore.json`. The archive holds
-everything you install: both programs, the guides and the window. Download the three files from
+everything you install: both programs, the guides and the window. It also holds the script that
+makes a volume. Download the three files from
 the release page with the browser of the live environment into a new folder, or:
 
 ```bash
