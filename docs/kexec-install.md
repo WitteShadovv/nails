@@ -130,8 +130,8 @@ parentheses is what it prints when one is missing.
 
 The volume is an empty ext4 file system on dm-crypt over a partition or a whole disk
 with nothing else between (`stack-not-crypt`). It can't be in a container file or on
-software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`). Any other
-file system than ext4 is refused (`volume-filesystem`).
+software RAID (`stack-disk`). Do not allow discards on it (`backend-detect`). NAILS also
+takes ext2 and ext3 but refuses any other file system (`volume-filesystem`).
 
 The simplest place is a USB disk of its own. An examiner who gets it sees the LUKS header,
 or only random data if there is none, and the computer's own disk holds no volume.
@@ -237,7 +237,8 @@ sudo tar -xzf out/$release.tar.gz -C /run/data \
   --strip-components=1 $release/nails $release/nails-init
 ```
 
-They must come from one build (`init-version`), and `nails-init` must be beside `nails`
+Take both from one build. NAILS refuses a `nails-init` of another release (`init-version`)
+but does not notice two builds of one release. `nails-init` must be beside `nails`
 (`init-missing`). Root must own them. Nobody else may be able to write them or a
 directory above them. `tar`, run as root, gives them that owner and mode.
 
@@ -914,8 +915,8 @@ is loaded.
   kernel update on the decoy, the copy has no modules for it and `activate` refuses
   (`kernel-modules`). Install that kernel in the volume's system, or start the decoy on a
   kernel the copy has.
-- **A new release of NAILS.** The new `nails` needs the `nails-init` of the same
-  build beside it (`init-version`), and the volume's system must hold both, or
+- **A new release of NAILS.** The new `nails` needs its own `nails-init` beside it. One of
+  another release is refused (`init-version`). The volume's system must hold both, or
   `activate` refuses (`kernel-hook`).
   - On NixOS unpack both onto the volume again, as in
     [The programs](#the-programs), and run `init` again. Use `tar` and not a plain
