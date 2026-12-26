@@ -53,8 +53,9 @@ or a live system such as [Tails](install-from-tails.md).
 [Installing NAILS](kexec-install.md) has every step. This is the short form. Prepare the
 computer and the decoy first.
 
-1. On another computer or a live system, mount the volume at `/run/data` and unpack the
-   [verified](verify-release.md) archive onto it:
+1. On another computer or a live system, get the [verified](verify-release.md) archive. Its
+   [script](kexec-install.md#with-the-script) can make a LUKS2 volume with both programs on
+   it. For a volume you made yourself, mount it at `/run/data` and unpack the programs onto it:
 
    ```bash
    release=nails-<version>-x86_64-unknown-linux-musl
@@ -128,12 +129,15 @@ There is no way back to the decoy without a power-off.
 
 ## Safety notes
 
-- NAILS does not make, unlock or hide the volume. The encryption tool does that,
-  and whether you can deny the volume depends on it.
+- `nails` does not make, unlock or hide the volume. The encryption tool does that,
+  and whether you can deny the volume depends on it. The script for a LUKS2 volume only
+  runs that tool for you.
 - Run `nails` by its full path on the volume. Never put a copy, a link or a `PATH`
   entry on the decoy.
 - Every session ends in a power-off. RAM keeps data for a while after it, so leave
-  the computer off for a few minutes. A restart does not clear RAM.
+  the computer off for a few minutes. A restart does not clear RAM. When a driver holds up the
+  power-off the computer restarts instead, so turn it off then
+  ([after how long](operator-guide.md#ending-the-session)).
 - Do not suspend during a session. The keys and your work stay in RAM.
 - A sync client or an account you use on both sides can bring hidden files back to
   the decoy.
@@ -163,7 +167,8 @@ In the session, `verify` without `--offline` looks at the volume's system. To
 check the decoy, scan its disk
 [from another system](operator-guide.md#checking-the-decoy-for-traces).
 
-**On the decoy, `emergency` powers the decoy off** at once, with no question.
+**On the decoy, `emergency` powers the decoy off** at once, with no question. `deactivate`
+does nothing there and says so (`not-session`).
 
 [cli.md](cli.md) lists every option, generated from the program's help. It is also the
 `nails.1` man page.
