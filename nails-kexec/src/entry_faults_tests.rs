@@ -201,6 +201,13 @@ const FAULTS: &[Row] = &[
         None,
     ),
     (
+        "kernel_age::check(&k.release)?",
+        "the kernel's release",
+        "order only",
+        "kernel-too-old",
+        None,
+    ),
+    (
         "iommu::check_volume(",
         "the IOMMU units and the PCI functions",
         "ENOTDIR, ENOENT",

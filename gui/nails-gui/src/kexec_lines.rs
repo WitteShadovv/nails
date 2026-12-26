@@ -318,6 +318,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The volume's kernel cannot drive the volume's disk. If the volume's system holds another kernel, name its release above. See the text.",
     ),
     (
+        "kernel-too-old",
+        "The volume's kernel is older than Linux 6.3, and the computer would power off at its start. If the volume's system holds another kernel, name its release above. Otherwise install a newer one there.",
+    ),
+    (
         "kernel-unreadable",
         "The volume's kernel could not be read. See the text.",
     ),

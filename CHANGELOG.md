@@ -25,6 +25,9 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
+- `check`, `activate`, `init` and `init --clone` refuse a kernel older than Linux 6.3
+  (`kernel-too-old`). The session needs 6.3, and the computer powered off at its start after the
+  decoy had shut down.
 - `init`, `init --clone`, `check` and `activate` refuse a volume whose file system is not ext4 and
   name the one they found (`volume-filesystem`). An xfs volume passed every check, and the computer
   then powered off at each start of the session.

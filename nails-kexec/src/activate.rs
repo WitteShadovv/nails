@@ -961,6 +961,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let ((k, start, view), told) =
         offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
+    crate::kernel_age::check(&k.release)?;
     iommu::check_volume(&sys.root, &k.release)?;
     network::check(root.as_fd(), settings.network, &start)?;
     crate::installed::check_finished(root.as_fd())?;
