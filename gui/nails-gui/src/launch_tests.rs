@@ -222,6 +222,42 @@ fn a_backend_asked_for_no_clipboard_makes_none() {
     assert!(!i_slint_backend_winit::makes_clipboard());
 }
 
+/// Beside the decoy's desktop the window asks for no clipboard before it
+/// opens, and the backend asked for none connects to none.
+#[test]
+fn the_window_opens_without_a_clipboard_where_it_keeps_none() {
+    let main = include_str!("main.rs");
+    let at = |text: &str| main.find(text).unwrap_or_else(|| panic!("{text}"));
+    let asked = "if !launch::keeps_clipboard(kexec_session) {\n        \
+                 i_slint_backend_winit::without_clipboard();";
+    assert!(at(asked) < at("match open(connect, engine, kexec_session)"));
+    let backend = include_str!("../../patches/i-slint-backend-winit/clipboard.rs");
+    let at = |text: &str| backend.find(text).unwrap_or_else(|| panic!("{text}"));
+    let none = "if !makes_clipboard() {\n        \
+                return (Box::new(SilentClipboardContext), Box::new(SilentClipboardContext));";
+    assert!(at(none) < at("arboard::Clipboard::new()"));
+}
+
+/// In a hidden session either, the backend's part of a copy, a cut or a
+/// selection does nothing, and no other part of it calls the writer that
+/// clipboard.rs defines.
+#[test]
+fn the_backend_writes_no_clipboard() {
+    let backend = include_str!("../../patches/i-slint-backend-winit/lib.rs");
+    assert!(backend.contains(
+        "fn set_clipboard_text(&self, _text: &str, \
+         _clipboard: i_slint_core::platform::Clipboard) {}"
+    ));
+    for part in [
+        backend,
+        include_str!("../../patches/i-slint-backend-winit/clipboard.rs"),
+        include_str!("../../patches/i-slint-backend-winit/event_loop.rs"),
+        include_str!("../../patches/i-slint-backend-winit/winitwindowadapter.rs"),
+    ] {
+        assert!(!part.contains(".set_contents("));
+    }
+}
+
 /// pkexec is never asked to run an engine the desktop session could swap.
 #[test]
 fn an_engine_root_does_not_own_alone_is_not_handed_to_pkexec() {
