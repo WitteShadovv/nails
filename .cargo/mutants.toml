@@ -61,11 +61,10 @@ exclude_re = [
     # The clone reads the running system (clone.rs) with flags that are each
     # one distinct bit: look's statx mask (TYPE, MODE), entries' and
     # listing's opens (RDONLY, which is 0, DIRECTORY, NOFOLLOW, CLOEXEC, and
-    # the NOATIME or nothing they add), automount's (PATH, NOFOLLOW,
-    # CLOEXEC), check_idle_in's (RDONLY, NOFOLLOW, CLOEXEC) and the terminal
-    # modes silenced takes away (ECHO, ISIG). `^` in place of a `|` between
-    # them gives the same flags.
-    'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with \^ in (look|entries|listing|automount|check_idle_in|silenced)$',
+    # the NOATIME or nothing they add), automount's (PATH, NOFOLLOW, CLOEXEC)
+    # and the terminal modes silenced takes away (ECHO, ISIG). `^` in place
+    # of a `|` between them gives the same flags.
+    'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with \^ in (look|entries|listing|automount|silenced)$',
 
     # nix_run's started waits with `EXITED | NOHANG | NOWAIT`, three distinct
     # bits, so `^` in place of either `|` passes the same options.
@@ -77,15 +76,6 @@ exclude_re = [
     # already, so a non-directory there was refused before this open (and
     # the empty path is the copy's root, a directory).
     'nails-kexec/src/clone_inroot\.rs:70:\d+: replace \| with & in InRoot::dir$',
-
-    # root_set_in opens the configuration with `NOFOLLOW | NONBLOCK`, two
-    # distinct bits, so `^` in place of the `|` passes the same flags.
-    'nails-core/src/app/config_edit\.rs:\d+:\d+: replace \| with \^ in root_set_in$',
-
-    # root_set_in reads only a regular file. Without that check a directory
-    # fails the read, and a FIFO (opened non-blocking) or a device gives no
-    # configuration that sets a root: each still answers None.
-    'nails-core/src/app/config_edit\.rs:\d+:\d+: replace match guard meta\.is_file\(\) with true in root_set_in$',
 
     # The `ExecStart=` splitter's unescape() joins the digits of a `\x`,
     # `\u` or `\U` escape four bits at a time and those of an octal escape
