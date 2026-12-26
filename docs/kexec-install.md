@@ -941,8 +941,8 @@ is loaded.
     Use `cp` here and not `install`. On Fedora `install` gives files below `/run` an
     SELinux label that takes away rights they need in the session. `nails-kexec` is the
     program's name in an earlier preview. The last line leaves the volume, because it
-    can't be closed while a shell is in it. No VM test covers this. Run `check`
-    afterwards.
+    can't be closed while a shell is in it. Run `check` afterwards. If the update
+    stopped halfway, run these lines again.
   - If you use the window, unpack `gui/` of the same release again too, as
     [Installing the window](gui.md#installing-the-window) says. `nails` refuses a window
     of another release.

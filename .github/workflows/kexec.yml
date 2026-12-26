@@ -73,6 +73,8 @@ on:
       - "ci/kexec_calamares.py"
       - "ci/kexec_decoy.py"
       - "ci/kexec_distro.py"
+      - "ci/kexec_guide.py"
+      - "ci/kexec_person.py"
       - "ci/e2e/run.py"
       - "flake.nix"
       - "flake.lock"
@@ -195,7 +197,7 @@ jobs:
           fi
           case "$group" in
             fence)
-              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)' ;;
+              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/kexec_guide\.py$|ci/kexec_person\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)' ;;
             # The nails binary is the entry: every crate it links, nails-init
             # the cells boot, cargo's manifests, and whatever builds or runs
             # the cells. nails-oracle is a CI tool: only its manifest.
@@ -203,7 +205,7 @@ jobs:
             # window group; no change to a pull request does.
             window) relevant='^$' ;;
             flow | clone | '')
-              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-sys/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
+              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-sys/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/kexec_guide\.py$|ci/kexec_person\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
             *) echo "::error::No such group: $group"; exit 1 ;;
           esac
           # Only a clone cell runs the archive's scripts.

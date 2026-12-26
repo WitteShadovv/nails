@@ -896,9 +896,9 @@ proof = ["nails-kexec/src/header_tests.rs::a_read_that_fails_or_a_partition_that
 id = "kx2-header-after-keyring-refresh"
 doc = "docs/kexec-preview.md"
 anchor = "The check runs after the keyring refresh, so a LUKS2 volume opened with its key in the keyring is refreshed first"
-kind = "unproven"
-proof = []
-note = "The order is only in code (activate.rs:840 stack::refresh before :845 header::check); no test asserts it and no flow cell opens with the key in the keyring."
+kind = "kexec-cell"
+proof = ["kexec-clone-arch-deactivate"]
+note = "The cell opens the volume with its key in the keyring (ci/kexec_guide.py). Without the line in the settings activate asks for the passphrase, takes the key out of the table and then refuses the header. With the line it enters the same way."
 
 [[claim]]
 id = "kx2-kept-out-module-built-in"
@@ -1613,6 +1613,7 @@ doc = "docs/kexec-install.md"
 anchor = "The volume's system must hold both, or `activate` refuses (`kernel-hook`)."
 kind = "rust-test"
 proof = ["nails-kexec/src/activate_tests.rs::only_executable_copies_of_this_nails_init_pass_the_hook_check", "nails-kexec/src/activate_tests.rs::an_fhs_system_is_checked_for_the_hook_its_systemd_runs", "nails-kexec/src/installed_tests.rs::a_volume_that_does_not_hold_the_running_program_where_its_units_run_it_is_refused", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+note = "The cell kexec-clone-f44-deactivate updates a copy by the guide's commands, stops after each one and in the middle of each file, and check never calls a copy with programs of two releases ready."
 
 [[claim]]
 id = "ki-window-release"

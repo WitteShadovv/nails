@@ -89,7 +89,10 @@ Whatever needs a booted system runs as a *cell* under
 - the **flow cells** run `nails init` or `nails activate` on a NixOS decoy, most of
   them beside a control that restarts by kexec with stock tools
 - the **clone cells** boot a distribution's cloud image as the decoy, copy it with
-  `init --clone` and enter the copy.
+  `init --clone` and enter the copy. Three of them also run commands they read out of
+  the [install guide](kexec-install.md). They hold that `check` changes nothing, enter
+  from a volume whose key is in the kernel's keyring and update a copy by hand
+  (`ci/kexec_guide.py`).
 
 The host watches the drives from outside the VM, block by block. A cell that sees
 a write it cannot explain fails and is never retried. Every end of a session has to

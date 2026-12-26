@@ -62,6 +62,12 @@ checks cell clones and enters nothing: it runs
 ``check``, ``activate`` and ``verify`` on a decoy with faults and leftovers
 (``ci/kexec_decoy.py``).
 
+Three cells also hold what docs/kexec-install.md says to its own commands
+(``ci/kexec_guide.py``): that ``check`` changes nothing
+(``kexec-clone-d13``), a volume whose key is in the kernel's keyring
+(``kexec-clone-arch-deactivate``) and the update of a copy by hand
+(``kexec-clone-f44-deactivate``).
+
 Every cell that enters also compares the firmware's variable store before
 ``activate`` with the one after the session's power-off: not one byte may
 differ, so neither the decoy's shutdown nor the session wrote a variable.
@@ -98,7 +104,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from ci import kexec_calamares, kexec_decoy
+from ci import kexec_calamares, kexec_decoy, kexec_guide
 
 #: Makes the decoy's card one of ifupdown's ``allow-hotplug`` cards, which
 #: Debian's installer writes: ``ifup@<card>.service`` is bound to the device,
@@ -174,6 +180,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "verbs": True,
         "moved": True,
         "volume_script": True,
+        "unchanged": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
@@ -220,6 +227,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": ARCH,
         "packages": "cryptsetup perl",
         "arch": True,
+        "keyring": True,
     },
     # Fedora's cloud images, SELinux enforcing: the newest image of each
     # release directory. As on Arch, each forced end of the session
@@ -257,6 +265,8 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": FEDORA_PACKAGES,
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        # SELinux labels a copied program by how it was put there.
+        "update": True,
     },
     # A driver that hangs at the session's end (the harness's scsi_debug
     # disk): the power-off hook must open the kernel's last resort under
@@ -437,6 +447,12 @@ SPEC_KEYS = {
     "running",
     # The image's sysstat stays on until `check` has refused it.
     "collector",
+    # What docs/kexec-install.md says, by its own commands (ci/kexec_guide.py):
+    # `check` changes nothing; the volume's key is in the kernel's keyring; the
+    # copy is one of an older release and updated by hand.
+    "unchanged",
+    "keyring",
+    "update",
 }
 
 #: Where the project's desktop test images are published
@@ -2920,6 +2936,10 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         snapd = vm.ssh("systemctl is-active snapd.service").stdout.strip()
         senders = vm.must(AUDIT_SENDERS).split()
         log(f"snapd is {snapd}, ports of audit senders: {senders}")
+    # Before any other `check`: a first one could leave what a second does not.
+    if spec.get("unchanged") and not images:
+        if wrong := kexec_guide.unchanged(vm, DECOY_PASSWORD, work):
+            raise CellFailed("; ".join(wrong))
     # The readiness report first, as the guide says: it must say ready.
     ready = vm.ssh(f"systemd-run --scope --quiet {MNT}/nails check 2>&1", timeout=600)
     (work / "check.log").write_text(ready.stdout)
@@ -2927,6 +2947,8 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         raise CellFailed(f"check ended {ready.returncode}: {ready.stdout.strip()}")
     if spec.get("daily"):
         daily(vm, work)
+    if not images and (wrong := guide(vm, spec, archive, work)):
+        raise CellFailed("; ".join(wrong))
     # The session window: cleared from the serial reader the moment the
     # kexec shows, read once the hidden system has powered off (QEMU stays
     # with -no-shutdown), so it cannot be missed.
@@ -2956,6 +2978,9 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     if spec.get("daily"):
         entry = f"{daily_command('activate', 'yes' + chr(10))}; echo activate-ended=$?"
         enter = f"nohup sh -c {shlex.quote(entry)}"
+    if spec.get("keyring") and not images:
+        entry = kexec_guide.keyring_entry(vm, DECOY_PASSWORD, DAILY_PASSPHRASE)
+        enter = f"nohup sh -c {shlex.quote(f'{entry}; echo activate-ended=$?')}"
     vm.on_line.append(at_kexec)
     # The ending: the host's time of the probe's ready line, and for the
     # chord the keys, twice 0.5 s apart.
@@ -3251,6 +3276,20 @@ def daily(vm: VM, work: Path) -> None:
             "; ".join([*wrong, f"AppArmor: {denied.strip() or 'nothing'}"])
         )
     daily_held(vm, work)
+
+
+def guide(vm: VM, spec: Mapping[str, object], archive: Path, work: Path) -> list[str]:
+    """What fails of the guide's volume in the keyring and of its update, where the
+    cell is marked for them. The volume ends open and ready for the entry."""
+    wrong = []
+    if spec.get("keyring"):
+        disk = vm.must("lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'")
+        wrong += kexec_guide.keyring(
+            vm, disk.strip(), DECOY_PASSWORD, DAILY_PASSPHRASE, work
+        )
+    if spec.get("update"):
+        wrong += kexec_guide.update(vm, programs(archive), DECOY_PASSWORD, work)
+    return wrong
 
 
 def restart(vm: VM, before: str) -> None:
