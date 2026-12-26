@@ -1028,6 +1028,9 @@ fn scan_files_with_pattern_recurses_skips_links_and_records_unreadable_directori
     fs::create_dir_all(root.join("nested/deeper")).unwrap();
     fs::write(root.join("nested/deeper/App.NAILS.log"), "x").unwrap();
     fs::write(root.join("nested/other.txt"), "x").unwrap();
+    // An empty directory and a socket of that name are left by a program too.
+    fs::create_dir(root.join("nails-empty")).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(root.join("nails.sock")).unwrap();
     // Neither a link to a matching file nor a link to a directory counts.
     std::os::unix::fs::symlink(
         root.join("nested/deeper/App.NAILS.log"),
@@ -1039,13 +1042,17 @@ fn scan_files_with_pattern_recurses_skips_links_and_records_unreadable_directori
     fs::create_dir(&locked).unwrap();
     fs::write(locked.join("nails.hidden"), "x").unwrap();
 
-    let Some(scan) = with_mode(&locked, 0o000, || {
+    let Some(mut scan) = with_mode(&locked, 0o000, || {
         fs.scan_files_with_pattern(root, "Nails").unwrap()
     }) else {
         return;
     };
 
-    assert_eq!(scan.matches, vec![root.join("nested/deeper/App.NAILS.log")]);
+    scan.matches.sort();
+    assert_eq!(
+        scan.matches,
+        ["nails-empty", "nails.sock", "nested/deeper/App.NAILS.log"].map(|name| root.join(name))
+    );
     assert_eq!(scan.unreadable, vec![locked]);
 
     let missing = fs

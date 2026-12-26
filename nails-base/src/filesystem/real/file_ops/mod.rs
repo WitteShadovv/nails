@@ -598,8 +598,9 @@ pub(super) fn scan_files_with_pattern(dir: &Path, pattern: &str) -> Result<Patte
     Ok(scan)
 }
 
-/// Walk `dir` recursively, collecting files whose name contains `pattern` and
-/// recording directories that cannot be read instead of failing on them.
+/// Walk `dir` recursively, collecting everything but links whose name contains
+/// `pattern`, directories and sockets too, and recording directories that
+/// cannot be read instead of failing on them.
 ///
 /// `pattern` is already lowercased by the caller. A directory that cannot be
 /// opened (permission denied, or a race that removes it mid-walk) is appended to
@@ -620,18 +621,20 @@ fn scan_files_tolerant(dir: &Path, pattern: &str, scan: &mut PatternScan) {
 
     for entry in entries {
         let path = dir.join(&entry.name);
+        let named = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().to_lowercase().contains(pattern));
         // The entry type comes from `d_type` (an `lstat` only when the filesystem
         // leaves it unknown) and does not follow symlinks, so a symlinked
         // directory is never recursed into.
         match entry.resolved_type(dir) {
-            Ok(EntryType::Directory) => scan_files_tolerant(&path, pattern, scan),
-            Ok(EntryType::File) => {
-                if let Some(name) = path.file_name()
-                    && name.to_string_lossy().to_lowercase().contains(pattern)
-                {
-                    scan.matches.push(path);
+            Ok(EntryType::Directory) => {
+                if named {
+                    scan.matches.push(path.clone());
                 }
+                scan_files_tolerant(&path, pattern, scan);
             }
+            Ok(EntryType::File | EntryType::Other) if named => scan.matches.push(path),
             _ => {}
         }
     }

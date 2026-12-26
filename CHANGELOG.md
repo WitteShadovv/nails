@@ -63,6 +63,8 @@ of this changelog for that version becomes the release notes word for word, and
   information and exited with 0, as for a clean system.
 - `verify --examiner --disk` says that it does not look into the logical partitions of an old MBR
   disk. Name each of them with `--disk` in a run of its own.
+- `verify` also finds an empty folder or a socket named after NAILS in `/tmp`, `/var/tmp` and
+  `/var/log`. It looked at the names of files alone. A name such as `thumbnails` no longer counts.
 - `verify` warns when it cannot list a folder it knows to hold traces. It counted such a folder as
   empty and said nothing.
 - `verify --examiner` finds a container in a desktop's recent files when its path has a blank, an
