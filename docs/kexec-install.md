@@ -160,7 +160,7 @@ they stand in `/etc/modprobe.d` or on its kernel command line:
 Restart the decoy after you add one. Write the quirks in lowercase letters and with at most 64
 characters. They stay in the decoy's settings, so they name your enclosure. A
 `libata.force` counts on the command line only
-([the whole list](kexec-preview.md#how-the-entry-ends)).
+([the whole list](kexec-preview.md#settings-taken-from-the-decoy)).
 
 #### With the script
 
@@ -803,8 +803,8 @@ What is in the copy:
 - On GNOME and KDE Plasma the copy shows a locked dark teal pattern on the
   desktop and the lock screen, so you can tell it from the decoy at a glance.
   GNOME's login screen shows only a small tile of it, and KDE Plasma's shows nothing.
-- The copy boots locked down (`lockdown=integrity`), so modules from outside the kernel's
-  package such as DKMS or NVIDIA's do not load in it.
+- The copy boots locked down (`lockdown=integrity`), so modules built on your computer
+  (DKMS) do not load in it. NVIDIA's driver loads in no session.
 - System-wide autostart entries and user units from `/etc` are copied and not listed. Look
   through `/etc/xdg/autostart` and `/etc/systemd/user` in the copy for programs that
   contact other computers.

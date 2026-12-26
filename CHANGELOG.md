@@ -39,7 +39,7 @@ of this changelog for that version becomes the release notes word for word, and
   restarts into the decoy about 30 seconds after an emergency power-off began. After an orderly
   power-off or a closed lid it can take up to two minutes. Turn the computer off then, because a
   restart does not clear the memory. The threat model lists the few power-offs without this limit.
-- `check`, `activate`, `init` and `init --clone` refuse a kernel older than Linux 6.3
+- `check`, `activate` and `init --clone` refuse a kernel older than Linux 6.3
   (`kernel-too-old`). The session needs 6.3, and the computer powered off at its start after the
   decoy had shut down.
 - `init`, `init --clone`, `check` and `activate` refuse a volume whose file system is not ext4,

@@ -602,11 +602,18 @@ running kernel instead. There a newer installed kernel without the module makes
 `init --clone` refuse although `activate` would enter.
 
 Debian, Ubuntu, Fedora and Arch sign their kernels' own modules with a key built
-into the kernel, so those load. A module from outside the kernel's package carries no
-such signature and does not load in a clone. That goes for one built on the machine
-(DKMS) and for packaged ones such as Arch's `nvidia-open`. A hybrid laptop's discrete
-NVIDIA graphics stays off there (`activate` already refuses a machine whose only
-display needs NVIDIA).
+into the kernel, so those load. Two of these kernels hold more certificates of their
+distribution. Ubuntu's has Canonical's for separate modules and for live patches. Fedora's
+has the one for its file signatures (IMA). A module signed with one of them loads too.
+
+A module with no such signature does not load in a clone. That goes for one built on the
+machine (DKMS) and for Arch's `nvidia-open`. Enrolling your own key with `mokutil` does
+not help. The session starts with `efi=noruntime`, and then the kernel takes no keys from
+the firmware. This was read in the source and the build files of these kernels.
+
+NVIDIA's driver loads in no session, whoever signed it, because the command line keeps it
+out. A hybrid laptop's discrete NVIDIA graphics stays off (`activate` already refuses a
+machine whose only display needs NVIDIA).
 
 When you start the clone through `sudo`, it cannot keep the command line out of the
 journal and the shell's history.
@@ -976,6 +983,13 @@ younger to `nails-init` than it is. A clock switched between UTC and local time 
 a restart reads that way too, since the running kernel keeps writing UTC to it. Restart
 once after changing that setting.
 
+`activate` refuses a volume whose kernel is older than Linux 6.3 (`kernel-too-old`).
+`nails-init` would stop at it ([number 24](#the-stop-numbers)). Older kernels count a
+write to an encrypted volume when it is sent and not when it is done, and the session's
+watch over the disks compares those counts. A release that names no version counts as too
+old, because `nails-init` stops there as well. `check` looks at this too, and
+`init --clone` does before it copies.
+
 `activate` refuses while a disk that can be unplugged holds media and is not
 the volume's own disk (`storage-attached`). That covers:
 
@@ -1140,30 +1154,8 @@ volume's drive can be the one kept unbound. The other drive is bound until its d
 not found (up to 60 seconds), and the session powers off. A drive re-plugged during
 the session comes back without the override, and the hidden kernel binds it.
 
-The next kernel boots with NAILS's own command line. Of the decoy's command
-line it keeps the words that only select output and these storage drivers'
-parameters:
-
-- `usb_storage.quirks`, `usbcore.quirks` and `libata.force`, which take 1 to 64 digits,
-  lowercase letters, `:`, `.` and `,`
-- `nvme_core.default_ps_max_latency_us` and `nvme_core.io_timeout`, which take 1 to 9
-  digits
-
-A setting in `/etc/modprobe.d` counts too. When the command line does not name one of these
-parameters, `activate` takes the value the loaded driver shows below `/sys/module`. That
-does not work for `libata.force`, which the kernel does not show. Put that one on the
-decoy's kernel command line.
-
-Any other value (a quoted one too) is dropped. A built-in driver reads them from the
-command line, `nails-init` passes them to the modules it loads, and modprobe reads them
-for a later load. `check` warns about the words and driver options it drops
-(`start-settings`), and `activate` lists them before it asks. The keyboard driver's (`i8042.debug`,
-`i8042.unmask_kbd_data`) are among them. Left out of the list are the words NAILS sets
-itself and those that only the decoy's own start needs, such as `BOOT_IMAGE=`, `root=`,
-`resume=`, `rd.luks.uuid=` and `splash`.
-It also keeps the words that choose how udev names the network cards. These are
-`net.ifnames` (alone or with a yes or no), `biosdevname` (`0` or `1`) and
-`net.naming_scheme`.
+The next kernel boots with NAILS's own command line. It takes over
+[a few settings of the decoy](#settings-taken-from-the-decoy).
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`). It does
 so in any of these cases:
@@ -1316,6 +1308,33 @@ to 262 give the same answer without the line.
 The interrupt key (`Ctrl-C`) stops `activate` at its next step. Before the
 final load that is a refusal, and from it on a power-off. The quit key (`Ctrl-\`)
 does nothing.
+
+### Settings taken from the decoy
+
+Of the decoy's command line the next kernel keeps the words that only select output
+and these storage drivers' parameters:
+
+- `usb_storage.quirks`, `usbcore.quirks` and `libata.force`, which take 1 to 64 digits,
+  lowercase letters, `:`, `.` and `,`
+- `nvme_core.default_ps_max_latency_us` and `nvme_core.io_timeout`, which take 1 to 9
+  digits
+
+A setting in `/etc/modprobe.d` counts too. When the command line does not name one of these
+parameters, `activate` takes the value the loaded driver shows below `/sys/module`. That
+does not work for `libata.force`, which the kernel does not show. Put that one on the
+decoy's kernel command line.
+
+Any other value (a quoted one too) is dropped. A built-in driver reads them from the
+command line, `nails-init` passes them to the modules it loads, and modprobe reads them
+for a later load. `check` warns about the words and driver options it drops
+(`start-settings`), and `activate` lists them before it asks. The keyboard driver's (`i8042.debug`,
+`i8042.unmask_kbd_data`) are among them. Left out of the list are the words NAILS sets
+itself and those that only the decoy's own start needs, such as `BOOT_IMAGE=`, `root=`,
+`resume=`, `rd.luks.uuid=` and `splash`.
+
+The next kernel also keeps the words that choose how udev names the network cards. These are
+`net.ifnames` (alone or with a yes or no), `biosdevname` (`0` or `1`) and
+`net.naming_scheme`.
 
 ### The stop numbers
 

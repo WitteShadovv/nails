@@ -466,6 +466,14 @@ kind = "rust-test"
 proof = ["nails-kexec/src/checks_tests.rs::each_kexec_fact_refuses_with_its_own_id", "nails-kexec/src/checks_tests.rs::the_entry_runs_only_in_a_scope_that_outlives_the_shell", "nails-kexec/src/activate_tests.rs::a_clock_that_does_not_read_refuses_and_names_a_program_that_holds_it"]
 
 [[claim]]
+id = "kx-kernel-too-old"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses a volume whose kernel is older than Linux 6.3 (`kernel-too-old`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/kernel_age_tests.rs::a_kernel_the_start_program_would_stop_at_is_refused", "nails-kexec/src/kernel_age_tests.rs::every_verb_that_judges_a_kernel_asks_its_age", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+note = "The first test holds the answer to the one nails-init gives for the same release. No VM test starts a kernel this old."
+
+[[claim]]
 id = "kx-crash-stores-read-again"
 doc = "docs/kexec-preview.md"
 anchor = "Both times it also reads the crash stores again and refuses if one is no longer muted."
@@ -875,7 +883,7 @@ doc = "docs/kexec-preview.md"
 anchor = "`activate` already refuses a machine whose only display needs NVIDIA"
 kind = "rust-test"
 proof = ["nails-enter/src/gpu_tests.rs::a_monitor_on_the_nvidia_card_alone_refuses", "nails-enter/src/gpu_tests.rs::a_desktop_with_only_an_nvidia_vga_card_refuses"]
-note = "Proves the refusal; that the unsigned NVIDIA module stays off in a clone is the kernel's lockdown module-signature rule, not tested here."
+note = "Proves the refusal. The names of NVIDIA's modules on the command line are pinned in nails-fence/src/cmdline_tests.rs::the_constant_holds_every_word_once_and_nothing_that_selects_output."
 
 [[claim]]
 id = "kx2-visible-header"
