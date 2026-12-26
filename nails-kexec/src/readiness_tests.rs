@@ -7,6 +7,7 @@ use super::*;
 const CHECKED: &[&str] = &[
     "root",
     "memory",
+    "volume-filesystem",
     "volume-mount",
     "copy",
     "binary-location",

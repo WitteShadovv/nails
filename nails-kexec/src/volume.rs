@@ -32,8 +32,13 @@ fn refused(text: &str) -> Refusal {
     Refusal::new("volume-mount", text)
 }
 
+/// What `nails-init` can mount, which mounts the volume as ext4: that driver
+/// takes ext2 and ext3 too.
+const MOUNTED: [&str; 3] = ["ext2", "ext3", "ext4"];
+
 /// The mount of `entries` that holds `file`, whose device is `dev`: the
-/// deepest mount point above it, the last one mounted there.
+/// deepest mount point above it, the last one mounted there. Its file system
+/// must be one of [`MOUNTED`].
 pub fn find(entries: &[MountEntry], file: &Path, dev: DevNum) -> Result<Volume, Refusal> {
     let above = |entry: &&MountEntry| file.starts_with(&entry.mount_point);
     let deepest = entries.iter().filter(above).map(|entry| entry.mount_point.components().count());
@@ -45,10 +50,25 @@ pub fn find(entries: &[MountEntry], file: &Path, dev: DevNum) -> Result<Volume, 
         .ok_or_else(|| refused("no mount holds the program"))?;
     let mounted =
         DevNum::parse(&entry.dev).map_err(|_| refused("the program's mount has no device"))?;
+    let systems = entry.mount_point == Path::new("/") || entry.root != Path::new("/");
+    // Before the numbers are compared: btrfs gives a file another one than its
+    // mount has, and the refusal is to name the file system. Whether this mount
+    // is the volume is not known here: it may be a disk with the user's files.
+    // So the text never tells to make a new file system on it.
+    if !systems && !MOUNTED.contains(&entry.fstype.as_str()) {
+        own_place(&entry.mount_point)?;
+        let (at, kind) = (entry.mount_point.display(), entry.fstype.escape_debug());
+        let text = format!(
+            "the program runs from {at}, where the file system is {kind}, and a volume needs \
+             ext4: mount the volume and run the program from it ({} says how to make one)",
+            crate::cli::INSTALL
+        );
+        return Err(Refusal::new("volume-filesystem", text));
+    }
     if mounted != dev {
         return Err(refused("the program's file is not on the mount that holds its path"));
     }
-    if entry.mount_point == Path::new("/") || entry.root != Path::new("/") {
+    if systems {
         return Err(refused("run the program from the volume's own mount, not from this system's"));
     }
     Ok(Volume { root: entry.mount_point.clone(), dev })
@@ -64,7 +84,7 @@ pub fn of_program(origin: &Path) -> Result<Volume, Refusal> {
 
 /// Where a system keeps its own file systems, by the hierarchy every
 /// distribution follows. A volume mounted there is one of them.
-const SYSTEM_PLACES: [&str; 17] = [
+const SYSTEM_PLACES: [&str; 20] = [
     "/bin",
     "/boot",
     "/boot/efi",
@@ -75,13 +95,16 @@ const SYSTEM_PLACES: [&str; 17] = [
     "/nix/store",
     "/opt",
     "/root",
+    "/run",
     "/srv",
+    "/tmp",
     "/usr",
     "/usr/local",
     "/var",
     "/var/home",
     "/var/lib",
     "/var/log",
+    "/var/tmp",
 ];
 
 /// Refuse to set up a volume mounted at `root` where the system keeps a
