@@ -206,6 +206,8 @@ jobs:
               relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-sys/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_calamares\.py$|ci/kexec_decoy\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
             *) echo "::error::No such group: $group"; exit 1 ;;
           esac
+          # Only a clone cell runs the archive's scripts.
+          if [ "$group" = clone ]; then relevant="$relevant|^prepare/"; fi
           cells=${CELLS_INPUT:-}
           if [ -z "$cells" ]; then
             case "$EVENT_NAME" in

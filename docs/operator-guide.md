@@ -48,7 +48,8 @@ another device too.
    [its distribution's section](kexec-install.md#what-the-decoy-needs) says and
    restart it.
 3. Make the volume on another computer. It is an empty ext4 file system on dm-crypt
-   over a partition or a whole disk ([backends.md](backends.md)).
+   over a partition or a whole disk ([backends.md](backends.md)). The release archive has
+   [a script](kexec-install.md#with-the-script) for a LUKS2 volume, which does step 4 too.
 4. On that other computer, unpack `nails` and `nails-init` from one release archive
    onto the volume ([the command](kexec-install.md#the-programs)). For NixOS, write
    the volume's flake there too. Don't write it in an editor on the decoy.

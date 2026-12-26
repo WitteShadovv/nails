@@ -173,6 +173,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "atimes": True,
         "verbs": True,
         "moved": True,
+        "volume_script": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
@@ -418,6 +419,8 @@ SPEC_KEYS = {
     # The session runs `config` and `verify` too.
     "verbs",
     "moved",
+    # The archive's prepare/volume.sh makes the volume (:func:`volume_by_script`).
+    "volume_script",
     # What must hold before the ordinary power-off and before the entry.
     "running",
     # The image's sysstat stays on until `check` has refused it.
@@ -2242,6 +2245,98 @@ def unpack_command(archive: str) -> str:
     )
 
 
+#: Where the cell unpacks the archive for ``prepare/volume.sh``: in RAM.
+UNPACKED = "/run/cell-release"
+
+#: Answers ``prepare/volume.sh`` on a terminal, as a person does. The passphrase
+#: is what /root/key holds. With ``hangup`` the terminal closes as soon as the
+#: open volume gets its file system.
+VOLUME_TERMINAL = """\
+import os, pty, sys, time
+script, device, *how = sys.argv[1:]
+key = open("/root/key").read()
+steps = [
+    ("(yes or no)", "no"),
+    ("type its name again:", device),
+    ("in capital letters", "YES"),
+    ("Enter passphrase for", key),
+    ("Verify passphrase", key),
+    ("Enter passphrase for", key),
+]
+if how:
+    steps.append(("mke2fs", None))
+child, terminal = pty.fork()
+if child == 0:
+    os.execvp("sh", ["sh", script, device])
+seen = ""
+while True:
+    try:
+        got = os.read(terminal, 4096).decode(errors="replace")
+    except OSError:
+        break
+    sys.stdout.write(got)
+    seen += got
+    if steps and steps[0][0] in seen:
+        seen = ""
+        answer = steps.pop(0)[1]
+        if answer is None:
+            os.close(terminal)
+            break
+        # cryptsetup drops what is typed before it turns the echo off.
+        time.sleep(1)
+        os.write(terminal, answer.encode() + b"\\n")
+code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+sys.exit(f"questions left: {steps}" if steps else code)
+"""
+
+#: No volume of the script's is open or mounted.
+SCRIPT_CLOSED = (
+    "! ls /dev/mapper/data-* 2>/dev/null && ! grep /dev/mapper/data- /proc/mounts"
+)
+
+
+def volume_by_script(vm: VM, archive: Path) -> None:
+    """Make the volume with the ``archive``'s ``prepare/volume.sh``, after it
+    refused the decoy's own disk and after a terminal that closed halfway. The
+    volume ends open and mounted, as :data:`OPEN` does it."""
+    script = f"{UNPACKED}/{archive.name.removesuffix('.tar.gz')}/prepare/volume.sh"
+    disk = vm.must("lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'").strip()
+    # A passphrase that can be typed: cryptsetup takes the key file's bytes for
+    # the same one.
+    vm.must(
+        f"set -e; mkdir -p {UNPACKED}; "
+        "head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n' > /root/key"
+    )
+    vm.put(archive.read_bytes(), f"{UNPACKED}/release.tar.gz")
+    vm.must(f"tar -xzf {UNPACKED}/release.tar.gz -C {UNPACKED}")
+    root = vm.must("findmnt -no SOURCE /").strip()
+    for own in (root, f"/dev/{vm.must(f'lsblk -dnro PKNAME {root}').strip()}"):
+        done = vm.ssh(f"sh {script} {own} 2>&1", 60, stdin="no\n")
+        log("the script on the decoy's disk", own, done.stdout.strip())
+        if done.returncode != 1 or " is in use: " not in done.stdout:
+            raise CellFailed(f"volume.sh did not refuse {own}: {done}")
+    vm.must(f"cat > {UNPACKED}/terminal.py", stdin=VOLUME_TERMINAL)
+    typed = f"timeout 300 python3 {UNPACKED}/terminal.py {script} {disk}"
+    cut = vm.ssh(f"{typed} hangup 2>&1", 400)
+    log("the script on a terminal that closes", str(cut.returncode), cut.stdout)
+    if cut.returncode != 1 or "questions left" in cut.stdout:
+        raise CellFailed(f"volume.sh on a closed terminal: {cut}")
+    vm.must(SCRIPT_CLOSED)
+    vm.must(f"{typed} 2>&1", 400)
+    vm.must(SCRIPT_CLOSED)
+    vm.must(f"cryptsetup isLuks --type luks2 {disk}")
+    vm.must(OPEN)
+    unpacked = script.removesuffix("/prepare/volume.sh")
+    vm.must(
+        f"set -e; cmp {unpacked}/nails {MNT}/nails; "
+        f"cmp {unpacked}/nails-init {MNT}/nails-init; "
+        f'test "$(stat -c %u:%g:%a {MNT}/nails {MNT}/nails-init | sort -u)" = 0:0:755; '
+        'test "$(blkid -p -s TYPE -o value /dev/mapper/data)" = ext4; '
+        'test -z "$(blkid -p -s LABEL -o value /dev/mapper/data)"; '
+        f"rm -r {UNPACKED}"
+    )
+
+
 def programs(archive: Path) -> dict[str, bytes]:
     """The two programs of the release ``archive``, by name."""
     directory = archive.name.removesuffix(".tar.gz")
@@ -2602,15 +2697,18 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
             "mkdir -p /usr/local/sbin && chown op:op /usr/local /usr/local/sbin && "
             "chmod 775 /usr/local /usr/local/sbin"
         )
-    vm.must(
-        "set -e; D=$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'); "
-        "head -c 64 /dev/urandom > /root/key; "
-        "cryptsetup -q luksFormat --type luks2 --key-file /root/key $D; "
-        "cryptsetup open --key-file /root/key $D data; "
-        "cryptsetup refresh --disable-keyring --key-file /root/key data; "
-        f"mkfs.ext4 -q /dev/mapper/data; mkdir -p {MNT}; "
-        f"mount /dev/mapper/data {MNT}"
-    )
+    if spec.get("volume_script"):
+        volume_by_script(vm, archive)
+    else:
+        vm.must(
+            "set -e; D=$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'); "
+            "head -c 64 /dev/urandom > /root/key; "
+            "cryptsetup -q luksFormat --type luks2 --key-file /root/key $D; "
+            "cryptsetup open --key-file /root/key $D data; "
+            "cryptsetup refresh --disable-keyring --key-file /root/key data; "
+            f"mkfs.ext4 -q /dev/mapper/data; mkdir -p {MNT}; "
+            f"mount /dev/mapper/data {MNT}"
+        )
     if spec.get("before"):
         vm.must(str(spec["before"]))
     if spec.get("ending") == "lid":
@@ -2628,8 +2726,9 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         archive.name,
         run(["sha256sum", str(archive)], capture_output=True).stdout.split()[0],
     )
-    vm.put(archive.read_bytes(), f"{MNT}/release.tar.gz")
-    vm.must(unpack_command(archive.name))
+    if not spec.get("volume_script"):
+        vm.put(archive.read_bytes(), f"{MNT}/release.tar.gz")
+        vm.must(unpack_command(archive.name))
     if spec.get("collector"):
         collector(vm)
     if spec.get("ubuntu"):

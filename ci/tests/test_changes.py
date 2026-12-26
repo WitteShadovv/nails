@@ -380,6 +380,7 @@ class SelectTest(unittest.TestCase):
         self.assertEqual(changes.select(["flake.lock"]), only("nix", "sbom"))
         # The release archive carries it.
         self.assertEqual(changes.select(["LICENSE"]), only("nix"))
+        self.assertTrue(changes.select(["prepare/volume.sh"])["nix"])
 
     def test_ci_tooling_runs_the_tooling_checks(self) -> None:
         for path in (

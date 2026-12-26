@@ -53,6 +53,9 @@ On another computer, or on this one started from a live system such as Tails:
    NixOS, write the volume's flake there too
    ([The volume's system](#the-volumes-system)).
 
+The release archive has a [script](#with-the-script) that makes the volume and puts the
+programs on it.
+
 On the computer you will use:
 
 3. Prepare its firmware ([The computer](#the-computer)).
@@ -134,20 +137,7 @@ The simplest place is a USB disk of its own. An examiner who gets it sees the LU
 or only random data if there is none, and the computer's own disk holds no volume.
 
 Make it once, on another computer or a live system. Never make it on the decoy, where
-that leaves traces ([why](operator-guide.md#where-setup-happens)). These commands use
-LUKS2 and erase everything on `/dev/sdX2`:
-
-```bash
-sudo cryptsetup luksFormat --type luks2 /dev/sdX2
-sudo cryptsetup open /dev/sdX2 data
-sudo mkfs.ext4 /dev/mapper/data
-sudo mkdir -p /run/data
-sudo mount /dev/mapper/data /run/data
-```
-
-Leave it mounted for the next step. Never run this block again, because it erases the
-volume. To open the volume later, use the commands of
-[Opening the volume on the decoy](#opening-the-volume-on-the-decoy).
+that leaves traces ([why](operator-guide.md#where-setup-happens)).
 
 A LUKS volume keeps its header at the start of its partition, where anyone who reads
 the disk sees it. `activate` refuses it (`visible-header`) until the settings file
@@ -170,6 +160,52 @@ decoy's kernel command line instead, next to `intel_iommu=on` and in lowercase l
 What stands after `quirks=` can be up to 64 characters long. It stays in the decoy's
 boot settings, so they name your enclosure.
 
+#### With the script
+
+The script makes a LUKS2 volume with a visible header. Get the release archive first
+([The programs](#the-programs)). On the other computer or in the live system, unpack it in
+the folder it is in and start the script:
+
+```bash
+release=nails-<version>-x86_64-unknown-linux-musl
+tar -xzf $release.tar.gz
+sudo sh $release/prepare/volume.sh
+```
+
+If you built the archive with Nix, stay in the `nails` folder and write
+`out/$release.tar.gz` in the `tar` line.
+
+The script first asks if the running system is the one you will use NAILS on. It stops if
+you answer `yes`. Then it lists the USB disks and shows what is on the one you choose.
+Type its name again and answer `cryptsetup` with `YES` and the new passphrase. That
+erases the whole disk.
+At the end `nails` and `nails-init` are on the volume and the volume is closed.
+
+To use another disk or only a partition, add its name, as in
+`sudo sh $release/prepare/volume.sh /dev/sdX2`. The script refuses a disk when any part of
+it is mounted or in use.
+
+For a NixOS decoy, open the volume again with the commands of
+[Opening the volume on the decoy](#opening-the-volume-on-the-decoy) on this same computer.
+Write [its flake](#the-volumes-system) and close it as [The programs](#the-programs)
+shows. For the others go on with [the computer you will use](#the-steps-in-short).
+
+#### By hand
+
+These commands use LUKS2 and erase everything on `/dev/sdX2`:
+
+```bash
+sudo cryptsetup luksFormat --type luks2 /dev/sdX2
+sudo cryptsetup open /dev/sdX2 data
+sudo mkfs.ext4 /dev/mapper/data
+sudo mkdir -p /run/data
+sudo mount /dev/mapper/data /run/data
+```
+
+Leave it mounted for the next step. Never run this block again, because it erases the
+volume. To open the volume later, use the commands of
+[Opening the volume on the decoy](#opening-the-volume-on-the-decoy).
+
 ### The programs
 
 NAILS is two programs, `nails` and `nails-init`. Get them on another computer or a live
@@ -190,7 +226,8 @@ nix --extra-experimental-features 'nix-command flakes' build .#nails-release -o 
 If you made the volume on a different computer than the one that builds, carry the
 volume's disk or the archive over. Don't go by way of the decoy.
 
-Unpack the two programs straight onto the top of the mounted volume:
+[The script](#with-the-script) puts both programs on the volume. By hand, unpack them
+straight onto the top of the mounted volume:
 
 ```bash
 release=nails-<version>-x86_64-unknown-linux-musl
