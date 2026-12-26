@@ -43,10 +43,7 @@ pub fn parse(text: &str) -> Option<Clock> {
         "utc" => false,
         _ => return None,
     };
-    if zone.is_some_and(|zone| !zone_name(zone)) {
-        return None;
-    }
-    Some(Clock { local, zone: zone.map(String::from) })
+    zone.is_none_or(zone_name).then(|| Clock { local, zone: zone.map(String::from) })
 }
 
 /// The clock convention the RAM disk carries at [`FILE`] (under `root`):

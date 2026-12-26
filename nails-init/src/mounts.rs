@@ -62,10 +62,8 @@ pub fn specials(k: &impl Kernel) -> Result<(), Why> {
     let nails = at(k, NAILS);
     std::fs::DirBuilder::new().mode(0o700).create(&nails).map_err(|_| Why::Mount)?;
     k.mount("tmpfs", &nails, "tmpfs", nosuid | noexec, "mode=0700").map_err(|_| Why::Mount)?;
-    let (file, text) = RELABEL;
-    let file = at(k, file);
-    let dir = file.parent().ok_or(Why::Mount)?;
-    std::fs::create_dir_all(dir).map_err(|_| Why::Mount)?;
+    let (file, text) = (at(k, RELABEL.0), RELABEL.1);
+    std::fs::create_dir_all(file.parent().ok_or(Why::Mount)?).map_err(|_| Why::Mount)?;
     std::fs::write(&file, text).map_err(|_| Why::Mount)
 }
 

@@ -25,11 +25,9 @@
 //! layers mapped (stop 11) and the hidden root mounted (stop 15).
 
 use crate::exit::{Kernel, Why, stop_if};
-use crate::guard::SYSROOT_LOOK;
 use crate::{at, majors};
 use nails_fence::conf::Conf;
 use nails_fence::providers::PROVIDERS;
-use rustix::fs::{CWD, StatxFlags, statx};
 use std::path::{Path, PathBuf};
 
 /// Whether the module file at `path` is compressed, which the kernel then
@@ -122,8 +120,7 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
         stop_if(loaded.as_ref().is_err_and(|e| !fine(e)), Why::Module(line + 1))?;
     }
     for line in &conf.nobind {
-        let look = statx(CWD, function(k, line)?.0.join("driver"), SYSROOT_LOOK, StatxFlags::TYPE);
-        stop_if(!matches!(look, Err(rustix::io::Errno::NOENT)), Why::Storage)?;
+        stop_if(!held(&function(k, line)?.0, &[]), Why::Storage)?;
     }
     for entry in std::fs::read_dir(at(k, "/sys/bus/pci/devices")).map_err(|_| Why::Storage)? {
         let dir = entry.map_err(|_| Why::Storage)?.path();

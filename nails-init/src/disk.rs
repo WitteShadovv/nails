@@ -111,11 +111,10 @@ fn look(k: &impl Kernel, conf: &Conf) -> io::Result<(Vec<Hidden>, bool)> {
     let sys = sysfs(k);
     let (mut found, mut differs) = (Vec::new(), false);
     for disk in whole_disks(&sys)? {
-        let capacity = sys.number(disk, "size")?;
-        if capacity != conf.disk.capacity {
+        if sys.number(disk, "size")? != conf.disk.capacity {
             continue;
         }
-        match holds(k, &sys, conf, disk, capacity)? {
+        match holds(k, &sys, conf, disk)? {
             Shows::Holds(range) => found.push(Hidden { disk, range }),
             Shows::Absent => {}
             Shows::Differs => differs = true,
@@ -124,14 +123,8 @@ fn look(k: &impl Kernel, conf: &Conf) -> io::Result<(Vec<Hidden>, bool)> {
     Ok((found, differs))
 }
 
-/// What `disk` shows of the hidden range.
-fn holds(
-    k: &impl Kernel,
-    sys: &Sysfs,
-    conf: &Conf,
-    disk: DevNum,
-    capacity: u64,
-) -> io::Result<Shows> {
+/// What `disk`, of the configuration's capacity, shows of the hidden range.
+fn holds(k: &impl Kernel, sys: &Sysfs, conf: &Conf, disk: DevNum) -> io::Result<Shows> {
     let node = node(k, true, disk)?;
     if conf.disk.partition == 0 {
         // A range on the whole disk needs a disk with no partition table,
@@ -154,7 +147,8 @@ fn holds(
         },
     };
     let want = Span { start: conf.disk.start, len: conf.disk.len };
-    let Ok(range) = range::inside(want, partition, capacity, !partitions.is_empty()) else {
+    let Ok(range) = range::inside(want, partition, conf.disk.capacity, !partitions.is_empty())
+    else {
         return Ok(Shows::Differs);
     };
     let offset = range.span().start.checked_mul(SECTOR);
