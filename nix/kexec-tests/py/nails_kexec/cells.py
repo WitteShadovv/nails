@@ -54,6 +54,7 @@ STOPS = (
     "stale-image",
     "clock-back",
     "no-clock-driver",
+    "no-iommu",
 )
 #: The number on nails-init's console line of each stop that powers off
 #: (``nails-init: stop <n>``): the stop must be the one its cell provokes,
@@ -71,11 +72,18 @@ STOP_LINES = {
     "stale-image": "23",
     "clock-back": "23",
     "no-clock-driver": "22",
+    "no-iommu": "26",
 }
 #: How far a stop moves its configuration's clock reading from the clock's
 #: start, in seconds: an hour before it (the image is an hour old) or an
 #: hour after it (the clock reads an hour earlier than at the formation).
 RTC_OFFSETS = {"stale-image": -3600, "clock-back": 3600}
+
+#: The IOMMU of every cell but the ``no-iommu`` stop, as the flow cells'
+#: machines have it: nails-init stops (26) where the session's kernel does not
+#: translate a device. Interrupt remapping stays off: with KVM it needs a split
+#: irqchip.
+IOMMU = "intel-iommu,intremap=off"
 
 #: The device-mapper devices nails-init makes, by name, in sorted order:
 #: ``d0`` over the hidden range and ``nails-root`` on it, the one crypt
@@ -474,7 +482,7 @@ def start_command(
 ) -> str:
     """The QEMU command the driver starts the cell with (``create_machine``):
     the hidden kernel with the cell's initrd and command line, the hardware
-    clock started at the lane's reading, each drive from ``images`` (by id)
+    clock started at the lane's reading, an IOMMU, each drive from ``images`` (by id)
     with ``discard=unmap``, the cell's other PCI functions, no default
     devices, and a pause at the guest's
     power-off so the window can be read; ``paused`` holds the first
@@ -505,6 +513,8 @@ def start_command(
     ]
     if paused:
         argv.append("-S")
+    if cell.stop != "no-iommu":
+        argv += ["-device", IOMMU]
     for index, drive in enumerate(cell.drives):
         argv += [
             "-drive",

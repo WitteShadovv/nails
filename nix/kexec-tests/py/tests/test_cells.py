@@ -19,7 +19,7 @@ class TableTest(unittest.TestCase):
         lane = cells.load(LAYOUT)
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
-        self.assertEqual(kinds.count("stop"), 12)
+        self.assertEqual(kinds.count("stop"), 13)
         self.assertEqual(kinds.count("end"), 29)
 
     def test_every_end_row_has_its_cell(self) -> None:
@@ -178,6 +178,23 @@ class NewCellsTest(unittest.TestCase):
         self.assertTrue(e10.jobs)
         self.assertEqual(e10.end_row, "end-poweroff-hung")
         self.assertFalse(lane.cells["kexec-fence-e1"].jobs)
+
+    def test_every_cell_has_an_iommu_but_the_stop_without_one(self) -> None:
+        lane = cells.load(LAYOUT)
+        for cell in lane.cells.values():
+            images = {d.id: d.id for d in cell.drives}
+            argv = shlex.split(cells.start_command(lane, cell, "q", "k", "i", images))
+            devices = [argv[i + 1] for i, a in enumerate(argv) if a == "-device"]
+            iommus = [d for d in devices if d.startswith("intel-iommu")]
+            want = [] if cell.name == "kexec-fence-w13" else [cells.IOMMU]
+            self.assertEqual(iommus, want, cell.name)
+
+    def test_w13_stops_on_a_machine_without_an_iommu(self) -> None:
+        lane = cells.load(LAYOUT)
+        w13 = lane.cells["kexec-fence-w13"]
+        self.assertEqual((w13.kind, w13.stop), ("stop", "no-iommu"))
+        self.assertEqual(cells.STOP_LINES[w13.stop], "26")
+        self.assertEqual(w13.drives, lane.cells["kexec-fence-f1"].drives)
 
     def test_e11_to_e13_end_through_nails_kexec_and_a_hung_mount(self) -> None:
         lane = cells.load(LAYOUT)
