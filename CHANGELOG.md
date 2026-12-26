@@ -19,6 +19,9 @@ of this changelog for that version becomes the release notes word for word, and
   anything. Where `activate` would refuse them, they stop with `init-not-ready` and print the lines
   and fixes of `check`. The text says what to delete when this system's logs already hold the
   commands. The clone judges the newest installed kernel, even when an older one runs.
+- When the start after `activate` cannot load a driver or does not find the volume, the number of
+  the stop stays on the screen for ten seconds before the computer powers off. It was gone at once.
+  The [preview guide](docs/kexec-preview.md#the-stop-numbers) lists the numbers.
 
 ### Fixed
 
