@@ -117,7 +117,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     ),
     "nails-kexec/src/init_nixos.rs": (5, VOLUME),
     "nails-kexec/src/installed.rs": (4, "/proc/self/exe and the volume"),
-    "nails-kexec/src/iommu.rs": (7, KERNEL),
+    "nails-kexec/src/iommu.rs": (9, KERNEL),
     "nails-kexec/src/journal.rs": (
         2,
         "the volume's free space, and its own directory as a path only",

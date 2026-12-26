@@ -27,7 +27,9 @@
 //! default; `amd_iommu=force_isolation` stops that up to Linux 7.3. From
 //! 7.4 on the kernel keeps AMD graphics in passthrough whatever the word
 //! says: still refused here, and the caller gives that refusal a text of
-//! its own, which names the older kernels.
+//! its own, which names the older kernels. It does the same for Intel
+//! graphics and an Intel camera unit that a kernel leaves out by its own
+//! choice.
 
 use crate::Refusal;
 use nails_sys::boot_words::iommu_on;
@@ -35,7 +37,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The group types that translate every access.
-const TRANSLATED: [&str; 2] = ["DMA", "DMA-FQ"];
+pub const TRANSLATED: [&str; 2] = ["DMA", "DMA-FQ"];
 
 fn refused(what: String) -> Refusal {
     Refusal::new("iommu-off", format!("{what}; {}", iommu_on()))
@@ -74,7 +76,7 @@ pub fn is_pci_address(name: &str) -> bool {
 
 /// The type of the IOMMU group of the PCI function `function`, and the
 /// group's name; `None` when the function is in no group.
-fn group(sys: &Path, function: &Path) -> Result<Option<(String, String)>, Refusal> {
+pub fn group(sys: &Path, function: &Path) -> Result<Option<(String, String)>, Refusal> {
     let link = match std::fs::read_link(function.join("iommu_group")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         link => link.map_err(unreadable("an IOMMU group"))?,
@@ -122,7 +124,7 @@ fn controller(disk: &Path) -> Result<PathBuf, Refusal> {
 /// forwards what the functions below it send and starts nothing itself
 /// (those functions are judged), and an IOMMU (`0x0806`), which is the
 /// translator, not a device behind it.
-fn judged(class: &str) -> bool {
+pub fn judged(class: &str) -> bool {
     !(class.starts_with("0x06") || class.starts_with("0x0806"))
 }
 

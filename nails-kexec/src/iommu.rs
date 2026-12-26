@@ -15,8 +15,18 @@
 //! it. Linux 7.3 and the long-term 6.18 and 6.12 do not hold the
 //! rule: there the word still works.
 //!
+//! Two more kinds of device a kernel leaves out by a rule of its own, both
+//! on Intel's IOMMU (`drivers/iommu/intel/iommu.c`). `quirk_iommu_igfx`
+//! ignores the unit of the integrated graphics, which are then in no group.
+//! Linux has it for the 5th generation (Broadwell) and some older than the
+//! 2nd. Ubuntu's kernels add the 6th, 7th and 10th (Skylake, Kaby Lake,
+//! Comet Lake). `quirk_iommu_ipu`, which only Ubuntu has, gives the camera
+//! unit (IPU) an `identity` group. No word of the command line undoes
+//! either. They are judged by what the kernel did ([`left_out`]) and not by
+//! a list of devices, which differs from kernel to kernel.
+//!
 //! Such a machine is refused as before. This module only replaces the text
-//! of that refusal by one that names what does work, an older kernel. It
+//! of that refusal by one that names what does work, another kernel. It
 //! chooses the text of a refusal that already stands: what
 //! [`nails_enter::iommu::check`] accepts is accepted, what it refuses is
 //! refused, and a fact of the rule that does not read leaves the refusal
@@ -29,12 +39,17 @@
 //! (`kernel-amd-graphics`), and there whatever does not read refuses too.
 
 use crate::Refusal;
+use nails_core::preflight::checks::kernel_cmdline;
 pub use nails_enter::iommu::is_pci_address;
+use nails_enter::iommu::{TRANSLATED, group, judged};
 use std::path::Path;
 
 /// The PCI vendor ID of AMD's graphics, and of the bridges of a card that
 /// carries a switch of its own.
 const AMD_GRAPHICS: &str = "0x1002";
+
+/// The PCI vendor ID of Intel.
+const INTEL: &str = "0x8086";
 
 /// The classes the kernel's rule takes: VGA and "other display".
 const CLASSES: [&str; 2] = ["0x0300", "0x0380"];
@@ -105,17 +120,127 @@ fn graphics_kept_out(sys: &Path, release: &str) -> Option<String> {
         .min()
 }
 
+/// The device of Intel's that the running kernel leaves out of translation
+/// by a rule of its own, by its PCI address.
+enum LeftOut {
+    /// The graphics, in no group.
+    Graphics(String),
+    /// The camera unit, in an `identity` group.
+    Camera(String),
+}
+
+/// What the running kernel leaves out by a rule of its own, on a machine
+/// with an Intel IOMMU (its units are `dmar<n>`): an Intel display function
+/// in no group, or else an Intel camera unit (class "other multimedia") in
+/// an `identity` group. Only when every other function the check judges
+/// translates, and at least one does: a second one out of translation, a USB
+/// controller for one, means that the command line or the firmware is at
+/// fault, and the general text says what to do there. `None` for that, for
+/// nothing left out and when a fact does not read.
+fn left_out(sys: &Path) -> Option<LeftOut> {
+    let mut units = std::fs::read_dir(sys.join("class/iommu")).ok()?.flatten();
+    if !units.any(|unit| unit.file_name().to_string_lossy().starts_with("dmar")) {
+        return None;
+    }
+    let (mut graphics, mut cameras, mut guarded) = (Vec::new(), Vec::new(), false);
+    for entry in std::fs::read_dir(sys.join("bus/pci/devices")).ok()? {
+        let entry = entry.ok()?;
+        let function = entry.path();
+        let class = attribute(&function, "class")?;
+        if !judged(&class) {
+            continue;
+        }
+        let intel = attribute(&function, "vendor")? == INTEL;
+        let address = entry.file_name().to_string_lossy().into_owned();
+        match group(sys, &function).ok()? {
+            Some((_, kind)) if TRANSLATED.contains(&kind.as_str()) => guarded = true,
+            None if intel && class.starts_with("0x03") => graphics.push(address),
+            Some((_, kind)) if intel && class.starts_with("0x0480") && kind == "identity" => {
+                cameras.push(address);
+            }
+            _ => return None,
+        }
+    }
+    if !guarded {
+        return None;
+    }
+    let graphics = graphics.into_iter().min().map(LeftOut::Graphics);
+    graphics.or_else(|| cameras.into_iter().min().map(LeftOut::Camera))
+}
+
+/// Whether the kernel command line `cmdline` tells the Intel IOMMU driver to
+/// leave the graphics out (`intel_iommu=igfx_off`, also in a list such as
+/// `intel_iommu=on,igfx_off`), read as that driver reads it.
+fn igfx_off(cmdline: &str) -> bool {
+    kernel_cmdline::parameters(cmdline)
+        .filter(|(name, _)| name == "intel_iommu")
+        .any(|(_, value)| value.split(',').any(|word| word.starts_with("igfx_off")))
+}
+
+/// The text of a refusal for `device`, on a kernel of release `release` that
+/// was started with `cmdline`.
+fn left_out_text(device: &LeftOut, release: &str, cmdline: &str) -> String {
+    let release = release.escape_debug();
+    match device {
+        LeftOut::Graphics(address) if igfx_off(cmdline) => format!(
+            "the Intel graphics at {address} are left out of the IOMMU and reach all memory, \
+             because this system was started with intel_iommu=igfx_off; remove igfx_off from the \
+             kernel command line, have intel_iommu=on there, and restart; a kernel that leaves \
+             these graphics out by its own choice still does so then, and this check says what \
+             to do about that"
+        ),
+        LeftOut::Graphics(address) => format!(
+            "this kernel ({release}) guards the other devices with the IOMMU but leaves out the \
+             Intel graphics at {address} by its own choice, so they reach all memory; no setting \
+             of the kernel command line changes that; use a kernel that guards them, for this \
+             system and for the volume's (a volume made as a copy of this system keeps this \
+             kernel, so copy the new system onto it before you use it, nothing else stops \
+             that); Ubuntu's kernel leaves out many Intel graphics of the \
+             6th, 7th and 10th generation and some of the 8th, and the kernels of Debian, \
+             Fedora, Arch and NixOS guard those; the 5th generation and some older ones are left \
+             out by every kernel, and there only another computer helps"
+        ),
+        LeftOut::Camera(address) => format!(
+            "this kernel ({release}) guards the other devices with the IOMMU but lets the Intel \
+             camera unit at {address} reach all memory by its own choice (its group is \
+             \"identity\"); no setting of the kernel command line changes that; turn the camera \
+             off in the firmware's settings, if they have a switch for it, and restart; \
+             otherwise use a kernel that guards it, for this system and for the volume's (a \
+             volume made as a copy of this system keeps this kernel, so copy the new system onto \
+             it before you use it, nothing else stops that): \
+             Ubuntu's kernel has this rule and Linux itself does not"
+        ),
+    }
+}
+
 /// [`nails_enter::iommu::check`] for the running kernel.
 pub fn check(sys: &Path, disk: &Path) -> Result<(), Refusal> {
-    check_on(sys, disk, &rustix::system::uname().release().to_string_lossy())
+    let release = rustix::system::uname().release().to_string_lossy().into_owned();
+    // Only the text of a refusal depends on it, so one that does not read
+    // leaves the general text.
+    let cmdline = crate::activate::read("/proc/cmdline").ok();
+    check_on(sys, disk, &release, cmdline.as_deref())
 }
 
 /// [`nails_enter::iommu::check`] on a kernel of release `release`: the same
-/// answer, and for AMD graphics that this kernel keeps out of translation
-/// a text that names the kernels that do not.
-pub fn check_on(sys: &Path, disk: &Path, release: &str) -> Result<(), Refusal> {
+/// answer, and for a device that this kernel keeps out of translation by a
+/// rule of its own a text that names what does work. `cmdline` is the
+/// command line the kernel was started with, `None` when it does not read.
+pub fn check_on(
+    sys: &Path,
+    disk: &Path,
+    release: &str,
+    cmdline: Option<&str>,
+) -> Result<(), Refusal> {
     let Err(refusal) = nails_enter::iommu::check(sys, disk) else { return Ok(()) };
-    let Some(address) = graphics_kept_out(sys, release) else { return Err(refusal) };
+    let Some(address) = graphics_kept_out(sys, release) else {
+        return Err(match (left_out(sys), cmdline) {
+            (Some(device), Some(cmdline)) => {
+                Refusal::new("iommu-off", left_out_text(&device, release, cmdline))
+            }
+            _ => refusal,
+        });
+    };
     let release = release.escape_debug();
     Err(Refusal::new(
         "iommu-off",

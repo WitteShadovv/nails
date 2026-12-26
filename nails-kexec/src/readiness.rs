@@ -349,7 +349,7 @@ pub fn remedy(id: &str) -> Text {
                 "plug the volume's disk into a USB port that is not on a Thunderbolt or USB4 controller"
             )
         }
-        "iommu-off" => terminal!("turn the IOMMU on as the text says, and restart"),
+        "iommu-off" => terminal!("do what the text above says about the IOMMU"),
         "display-no-reset" => {
             terminal!("this display hardware cannot start again warm: use another computer")
         }
