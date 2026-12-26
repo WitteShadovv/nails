@@ -710,7 +710,8 @@ It checks these things before the copy:
 
 - The decoy and the computer are ready for `activate` (`init-not-ready`). It runs the same
   checks as `check`, on the newest kernel installed here too.
-- The volume is empty (`clone-not-empty`) and has room for the copy (`init-space`).
+- The volume is empty (`clone-not-empty`) and has room and free inodes for the copy
+  (`init-space`).
 - No package manager is at work and no offline update is pending (`clone-busy`). It
   looks again after the copy and refuses it if a package manager ran meanwhile
   (`clone-copy`).

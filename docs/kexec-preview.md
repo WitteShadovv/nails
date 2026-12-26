@@ -511,8 +511,8 @@ leave a written volume, which the next run refuses as not empty. They are for:
 - a kernel of the copy without a lockdown module that starts (`kernel-lockdown-lsm`)
 - a `setfiles` or `chpasswd` that fails on the copy
 
-Before it asks for the password, `init --clone` refuses a volume without room for the
-copy (`init-space`). It also refuses a system whose copy it could not finish:
+Before it asks for the password, `init --clone` refuses a volume without room or free
+inodes for the copy (`init-space`). It also refuses a system whose copy it could not finish:
 
 - a `login.defs` without a hash method it takes (`clone-password`)
 - an SELinux configuration it cannot read for certain, or one that is on where
