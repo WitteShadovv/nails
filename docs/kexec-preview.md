@@ -438,11 +438,11 @@ refusal names its fix:
 - `activate` refuses unattended-upgrades while its daily run holds the lock
   (`unattended-upgrade-run`: wait for it), or with `InstallOnShutdown` on
   (`decoy-persistence`).
+- `activate` refuses plocate while its updatedb units are not masked
+  (`locate-database`). Run `apt purge plocate`, or mask its timer and service.
 
 `init --clone` makes these checks too before it copies (`init-not-ready`). Only the daily run
 of unattended-upgrades is a warning there.
-- `activate` refuses plocate while its updatedb units are not masked
-  (`locate-database`). Run `apt purge plocate`, or mask its timer and service.
 
 `init` first walks every entry the copy will read. It opens directories without
 changing their access time and enters no automount point and no other file system.

@@ -1475,6 +1475,14 @@ proof = ["nails-kexec/src/pre_entry_tests.rs::a_persistent_journal_refuses_and_o
 note = "What such a log already holds is the reason for the advice. The set ups say the same (readiness_ahead_tests.rs::the_text_names_the_logs_only_where_one_refused)."
 
 [[claim]]
+id = "ki-ubuntu-intel-graphics"
+doc = "docs/kexec-install.md"
+anchor = "`activate` refuses Ubuntu's kernel on computers with many Intel graphics of the 6th, 7th and 10th generation."
+kind = "rust-test"
+proof = ["nails-kexec/src/iommu_tests.rs::intel_graphics_the_kernel_leaves_out_are_refused_with_what_works"]
+note = "The test runs on a fake sysfs; that Ubuntu's kernel leaves these graphics out is read in its source."
+
+[[claim]]
 id = "ki-init-jobs"
 doc = "docs/kexec-install.md"
 anchor = "It refuses a configuration that turns one back on or writes a timer as a raw unit."
