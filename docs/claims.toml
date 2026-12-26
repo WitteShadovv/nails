@@ -812,7 +812,7 @@ doc = "docs/kexec-preview.md"
 anchor = "It fails closed."
 kind = "kexec-cell"
 proof = ["kexec-fence-n1", "kexec-fence-n1-newest"]
-note = "N1 judges every frame the guest sends from the first instruction, tor never bootstrapping; nails-kexec/src/init-check.nix refuses a configuration without the unit's FailureAction=poweroff and its order before basic.target."
+note = "N1 judges every frame the guest sends from the first instruction, tor never bootstrapping, and ends with rules that do not load, after which the computer must power off (what powered it off is not read); nails-kexec/src/init-check.nix refuses a configuration without the unit's FailureAction=poweroff and its order before basic.target."
 
 [[claim]]
 id = "kx-tor-nothing-leaves-without-tor"
