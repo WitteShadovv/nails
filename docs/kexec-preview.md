@@ -343,7 +343,8 @@ volume's store (a `path:` input). Keep the flake where only root writes.
 `init` runs in a terminal only, since it asks for the accounts' passwords. The window's
 page "Install the Volume's System" names the command. A stopped `init` leaves a partly
 filled store and maybe a new profile generation. Run it again to repair that, as every
-step of `init` can run again.
+step of `init` can run again. That holds after a power cut too. `init` has Nix write each
+store path to the disk before its database lists the path.
 
 Before they ask for or write anything, `init` and `init --clone` run the checks of
 `check` that need no system on the volume. What `activate` would refuse the decoy or the

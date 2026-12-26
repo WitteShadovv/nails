@@ -31,6 +31,8 @@ of this changelog for that version becomes the release notes word for word, and
 - A USB or NVMe setting in `/etc/modprobe.d`, such as `options usb-storage quirks=...`, now reaches
   the session. Only the kernel command line counted, and a volume in a USB case that needs such a
   quirk was never found.
+- A power cut while `init` installs a NixOS configuration no longer leaves empty files that a second
+  run takes for finished ones. Nix now writes each store path to the disk before it lists the path.
 - `init --clone` refuses a system without a normal account before it copies anything
   (`clone-source`). A session where only root logs in is powered off after ten minutes, and the copy
   did not say so.
