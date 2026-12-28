@@ -1,0 +1,34 @@
+# The small parts alone, with the real restic and pretended services, without an emulator:
+#   nix-build second-start -A small && ./result/bin/second-start-small [NAME...]
+# It needs about 3 GB of memory. All of it happens in a view of its own that ends with the test.
+{
+  pkgs,
+  files,
+  certs,
+}:
+pkgs.writeShellApplication {
+  name = "second-start-small";
+  runtimeInputs = with pkgs; [
+    bashInteractive
+    coreutils
+    curl
+    dash
+    findutils
+    gawk
+    gnugrep
+    gnused
+    gnutar
+    gzip
+    openssh
+    openssl
+    procps
+    python3
+    restic-rest-server
+    util-linux
+    zsh
+  ];
+  text = ''
+    exec unshare -rmnp --fork --mount-proc --kill-child \
+      python3 -I ${./small.py} ${files} ${certs} ${./internet.py} ${./..} "$@"
+  '';
+}

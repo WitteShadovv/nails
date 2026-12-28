@@ -1,0 +1,3 @@
+shell=bash
+# the names of network cards have no strange signs
+disable=SC2010
