@@ -15,10 +15,7 @@ pkgs.testers.runNixOSTest {
       extraGroups = [ "wheel" ];
       initialPassword = "normal";
     };
-    networking.hosts."127.0.0.1" = [
-      "pub.example"
-      "l1.example"
-    ];
+    networking.hosts."127.0.0.1" = [ "nails.run" ];
     security.pki.certificateFiles = [ "${certs}/ca.crt" ];
     environment.systemPackages = [ pkgs.python3 ];
     virtualisation.memorySize = 1200;

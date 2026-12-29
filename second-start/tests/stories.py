@@ -1,0 +1,372 @@
+# What the two sessions of sessions.py leave out. Every story is a run of its own on the same laptop,
+# and STORY says which one. After each session both whole disks are compared, and at the end the
+# opened disks are searched on an ordinary day.
+#   zsh      Zoe, whose login shell is zsh like that of root. One place of the program is gone, the
+#            first session brings no files, and in the second one the first storage company takes the
+#            call and says nothing
+#   fish     Finn, whose login shell is fish like that of root. The plug is pulled in the middle of a
+#            save, and in the next session one link service is gone
+#   change   new words in the first session, the old files are deleted in the second one
+#   nothing  "new" and no setup. Nothing is saved, and nothing may stay
+#   gone     big files, together more than the hidden home can hold, and files made with sudo. The
+#            place that the big ones come from goes away in the middle, and in the third session it
+#            is back
+import hashlib
+import signal
+
+PERSON, UID = {"zsh": ("zoe", 1001), "fish": ("finn", 1002)}.get(STORY, ("alice", 1000))
+# what the timer does every five minutes. Not with systemd-run, a service sees only the normal home
+TIMER = "setsid /run/second/busybox sh /run/second/save-as-person.sh once > /dev/null 2>&1 &"
+marks = [
+    LINE.split("\n")[3],
+    NAME,
+    "Type your five words",
+    "nails.run",
+    ACCOUNT,
+]
+marks += ["l1.example", "l2.example", "made-up-1", "made-up-2", "ab12cd34", "Dear Mara"]
+
+
+def ordinary_day():
+    start()
+    m.wait_for_unit("multi-user.target", timeout=900)
+    m.succeed(f"install -d -m 700 -o {PERSON} -g users /home/{PERSON}")  # only Alice has one so far
+    login()
+    typed("clear; echo a normal letter > letter.txt")
+    m.wait_until_succeeds(f"grep 'a normal letter' /home/{PERSON}/letter.txt", timeout=60)
+    for x in "house", "backdoor":
+        drop = f"/etc/systemd/system.control/{x}.service.d/second-start.conf"
+        m.succeed(f"install -D -m 644 /dev/null {drop}")
+    m.wait_until_succeeds("nmcli dev wifi connect Home password 'green umbrella'", timeout=900)
+    online()
+    typed("exit")
+
+
+def before(session):
+    "both disks a moment before the public line, to see which files an ordinary power-off changes"
+    m.succeed("sync")
+    m.send_monitor_command("stop")
+    for f in KEPT:
+        shutil.copy(d / f, d / f"before{session}-{f}")
+    m.send_monitor_command("cont")
+
+
+def our_screen(answer):
+    first_page()
+    give(answer, 0.05)
+
+
+def new_session():
+    our_screen("new")
+    m.wait_for_unit("multi-user.target", timeout=900)
+    login()
+    online()
+
+
+def with_words(words, silent=False):
+    our_screen(words)
+    text = ours("You last saved on|open nothing|did not work")
+    assert "You last saved on" in text, text
+    m.screenshot("last-saved")
+    click(1320 if silent else 600, 740)  # "Yes" stands on the right when a place is silent
+    m.wait_for_unit("multi-user.target", timeout=900)
+    login()
+    return text
+
+
+def answer(question, text):
+    screen(question)
+    time.sleep(1)
+    typed(text)
+
+
+def key():
+    "what opens the files, only for the test. It may never lie on a disk"
+    now = re.search(r"key='([^']+)'", m.succeed("cat /run/second/my/key"))[1]
+    if now not in marks:
+        marks.append(now)
+    return now
+
+
+def new_words_and_places(*addresses):
+    screen("Enter takes these five")
+    words = re.search(r"\n +([a-z]+(?:-[a-z]+){4})\s*\n", m.get_tty_text("1"))[1]
+    marks.extend([words, words.replace("-", " "), words.upper()])
+    typed("")
+    answer(r"Step 2 of 3[\s\S]*Your five words:", words)
+    answer("The address:", f"rest:{addresses[0]}/")
+    answer("second address", f"rest:{addresses[1]}" if addresses[1:] else "")
+    screen("Done[.]|Not saved yet|CAREFUL")
+    assert "Done." in show("the end of the setup")
+    return words
+
+
+def save():
+    "like the save every five minutes, with the login shell of the person. What it says comes back"
+    m.succeed("rm -f /run/second/my/count")  # it tells some things only once an hour
+    busybox = "/run/second/busybox"
+    command = f"{busybox} su {PERSON} -c 'cd; exec {busybox} sh /run/second/save.sh once'"
+    said = " ".join(m.succeed(f"{command} < /dev/null 2>&1", timeout=1800).split())
+    print("the save says:", said or "nothing")
+    return said
+
+
+def home(command):
+    return m.succeed(f"cd /home/{PERSON} && {command}")
+
+
+def last_day():
+    "nothing of ours on the opened disks, deleted files and free room too"
+    start()
+    failed = m.succeed("systemctl --failed --plain --no-legend | grep -v wait-online || :")
+    assert not failed.strip(), failed
+    assert home("cat letter.txt") == "a normal letter\n"
+    hosts = f"/home/{PERSON}/.*history /home/{PERSON}/.local/share/fish/fish_history"
+    print("history:", m.execute(f"tail -n 99 /root/.*history {hosts}")[1].split("\n"))
+    search = " ".join(f"-e '{x}'" for x in [*marks, "a normal letter"])
+    found = m.succeed(
+        "sync; cat /dev/mapper/disk /dev/mapper/home /dev/mapper/swap | tr -s '\\000' '\\n' |"
+        f" grep -aoF {search} | sort | uniq -c",
+        timeout=3600,
+    )
+    print("found on the opened disks:", found)
+    assert "a normal letter" in found, "the search itself does not work"
+    assert not any(x in found for x in marks), found
+    m.shutdown()
+
+
+def zsh():
+    global KEY
+    with subtest("the program lies at one place only, and the first session brings no files"):
+        (d / "start.down").touch()
+        before(1)
+        ready_and_click(1, places_gone=True)
+        new_session()
+        typed("clear; sh /run/setup")
+        words = new_words_and_places(FIRST, SECOND)
+        KEY = key()
+        print("the home:", home("ls -lA").split("\n"))
+        end_of(1)
+        for n in 1, 2:
+            print(f"saved at place {n}:", restic(n, "ls", "latest").split("\n"))
+            assert "/Normal files/" not in restic(n, "ls", "latest")
+    with subtest("the first company takes the call and says nothing"):
+        (d / "start.down").unlink()
+        places[1].send_signal(signal.SIGSTOP)
+        start()
+        online()
+        login()
+        typed("exit")
+        ready_and_click(2, places_gone=False)
+        text = with_words(words, silent=True)
+        assert "Your first storage place does not answer" in text, text
+        typed(f"clear; echo '{LETTER}' > letter.txt; ls -A")
+        time.sleep(3)
+        show("the home in the second session")
+        assert "only in one of your two places" in save()
+        end_of(2)
+        assert restic(2, "dump", "latest", "/letter.txt") == LETTER + "\n"
+        places[1].send_signal(signal.SIGCONT)
+        assert "letter.txt" not in restic(1, "ls", "latest")
+
+
+def fish():
+    global KEY
+    with subtest("the plug is pulled in the middle of a save"):
+        before(1)
+        ready_and_click(1)
+        new_session()
+        typed("clear; sh /run/setup")
+        words = new_words_and_places(FIRST, SECOND)
+        KEY = key()
+        typed(f"clear; echo '{LETTER}' > letter.txt; ls -A")
+        time.sleep(3)
+        show("the home in the first session")
+        assert save() in ("", "Now your files are saved.")
+        first = restic(1, "dump", "latest", "/.saved").split("\n")[0]
+        home("head -c 300M /dev/urandom > film; chown finn: film")
+        size = lambda: sum(  # noqa: E731
+            f.stat().st_size for f in (d / "place1").rglob("*") if f.is_file()
+        )
+        saves, empty = sorted(os.listdir(d / "place1" / "snapshots")), size()
+        m.succeed(TIMER)
+        time.sleep(20)
+        show("a save right after another one says")
+        while (arrived := size() - empty) < 60 << 20:
+            time.sleep(0.2)
+        m.crash()
+        print(f"the plug was pulled when {arrived >> 20} MB of 300 had arrived")
+        assert sorted(os.listdir(d / "place1" / "snapshots")) == saves, "the save was done already"
+        print("locks left at the place:", len(os.listdir(d / "place1" / "locks")))
+        unchanged(1)
+    with subtest("the next session has the save before it, and one link service is gone"):
+        (d / "l1.down").touch()
+        start()
+        online()
+        login()
+        typed("exit")
+        ready_and_click(2, places_gone=False)
+        text = with_words(words)
+        assert first in text, (first, text)
+        assert home("cat letter.txt") == LETTER + "\n"
+        print("the home:", home("ls -lA").split("\n"))
+        m.fail(f"test -e /home/{PERSON}/film")
+        typed("clear; echo 'after the plug' >> letter.txt")
+        time.sleep(1)
+        # it saves again, although the pulled plug left a lock
+        assert save() in ("", "Now your files are saved.")
+        end_of(2)
+        for n in 1, 2:
+            assert "after the plug" in restic(n, "dump", "latest", "/letter.txt")
+            restic(n, "check", "--read-data")
+
+
+def change():
+    global KEY
+    with subtest("new words in the first session"):
+        before(1)
+        ready_and_click(1)
+        new_session()
+        typed(f"clear; echo '{LETTER}' > letter.txt; sh /run/setup")
+        old_words = new_words_and_places(FIRST)
+        KEY = old_key = key()
+        assert LETTER in restic(1, "dump", "latest", "/letter.txt")
+        typed("clear; sh /run/setup change")
+        answer("Your five words:", old_words)
+        words = new_words_and_places(SECOND)
+        KEY = new_key = key()
+        assert new_key != old_key and words != old_words
+        assert LETTER in restic(2, "dump", "latest", "/letter.txt")
+        typed("clear; sh /run/setup empty")
+        screen("Not yet[.] First open a session")
+        typed("clear; echo 'after the change' >> letter.txt")
+        time.sleep(1)
+        end_of(1)
+        assert "after the change" in restic(2, "dump", "latest", "/letter.txt")
+        KEY = old_key
+        assert "after the change" not in restic(1, "dump", "latest", "/letter.txt")
+    with subtest("the old files are deleted in the second session"):
+        start()
+        online()
+        login()
+        typed("exit")
+        ready_and_click(2, places_gone=False)
+        with_words(words)
+        KEY = new_key
+        assert key() == new_key
+        assert "after the change" in home("cat letter.txt")
+        typed("clear; sh /run/setup empty")
+        answer("Your five words:", old_words)
+        screen("Three things are left|Not all old files|did not let me|that did not come along")
+        assert "Three things are left" in show("the end of the emptying")
+        left = [str(x.relative_to(d / "place1")) for x in (d / "place1").rglob("*") if x.is_file()]
+        print("files left at the old place:", left)
+        assert not left, left
+        end_of(2)
+        assert "after the change" in restic(2, "dump", "latest", "/letter.txt")
+        restic(2, "check", "--read-data")
+
+
+def nothing():
+    with subtest("new, and then no setup"):
+        before(1)
+        ready_and_click(1)
+        new_session()
+        typed(f"clear; echo '{LETTER}' > letter.txt")
+        assert "Nothing is saved yet" in save()
+        end_of(1)
+        for n in 1, 2:
+            there = (d / f"place{n}").exists() and os.listdir(d / f"place{n}")
+            assert not there, there
+
+
+def film(name, size):
+    "a big file of the person. Gives back its sum"
+    return home(f"head -c {size}M /dev/urandom > {name}; chown {PERSON}: {name}; sha256sum {name}")
+
+
+def saved(n, name):
+    env = dict(os.environ, RESTIC_REPOSITORY=str(d / f"place{n}"), RESTIC_PASSWORD=KEY)
+    dump = [RESTIC, "--no-cache", "-q", "dump", "latest", f"/{name}"]
+    with subprocess.Popen(dump, env=env, stdout=subprocess.PIPE) as p:
+        return f"{hashlib.file_digest(p.stdout, 'sha256').hexdigest()}  {name}\n"
+
+
+def person(command):
+    return m.succeed(f"su - {PERSON} -c '{command}'")
+
+
+def gone():
+    global KEY
+    room = "df -m /home | awk 'END {print $3}'"
+    with subtest("big files, and files made with sudo"):
+        before(1)
+        ready_and_click(1)
+        new_session()
+        typed("clear; sh /run/setup")
+        words = new_words_and_places(FIRST, SECOND)
+        KEY = key()
+        typed(f"clear; echo '{LETTER}' > letter.txt")
+        sums = [film("one", 500), film("two", 100)]
+        sudo = "echo normal | sudo -S sh -c"
+        person(f'{sudo} "echo from root > by-root; mkdir folder; echo inside > folder/inside"')
+        person(f'{sudo} "umask 077; echo closed > closed"')
+        assert re.search("not allowed to read them: .*closed", save())
+        end_of(1)
+        for n in 1, 2:
+            assert saved(n, "one") + saved(n, "two") == "".join(sums)
+    with subtest("the place of the big files goes away in the middle"):
+        start()
+        online()
+        login()
+        typed("exit")
+        ready_and_click(2, places_gone=False)
+        assert "Big files come when you open them" in with_words(words)
+        print("the home:", home("ls -lAR . | head -40; df -m /home; free -m"))
+        assert int(m.succeed(room)) < 10
+        text = person("echo more >> folder/inside; cat by-root folder/inside closed; rm by-root")
+        assert text == "from root\ninside\nmore\nclosed\n", text
+        assert home("sha256sum one") == sums[0]
+        whole = int(m.succeed("df -m /home | awk 'END {print $2}'"))
+        sums.append(film("three", whole - 500))  # 100 MB more than the hidden home can hold
+        assert save() in ("", "Now your files are saved.")
+        print("memory:", m.succeed("df -m /home; free -m"))
+        places[1].send_signal(signal.SIGSTOP)
+        begun = time.time()
+        code, text = m.execute(f"cd /home/{PERSON}; timeout 300 sha256sum two 2>&1", timeout=400)
+        print(f"a big file without its place: {code} after {time.time() - begun:.0f} s, {text}")
+        assert code not in (0, 124), text
+        typed("clear; echo 'without the first place' >> letter.txt")
+        time.sleep(1)
+        assert "only in one of your two places" in save()
+        places[1].send_signal(signal.SIGCONT)
+        m.wait_until_succeeds(f"cd /home/{PERSON}; sha256sum two | grep '{sums[1].strip()}'", 300)
+        places[1].kill()
+        end_of(2)
+        assert "without the first place" in restic(2, "dump", "latest", "/letter.txt")
+        assert [saved(2, x) for x in ("one", "two", "three")] == sums
+        assert "by-root" not in restic(2, "ls", "latest")
+    with subtest("the place is back and gets what it missed"):
+        storage(1, ("ab12cd34", "made-up-1"))
+        start()
+        online()
+        login()
+        typed("exit")
+        ready_and_click(3, places_gone=False)
+        with_words(words)
+        assert "without the first place" in home("cat letter.txt")
+        assert int(m.succeed(room)) < 10
+        assert save() in ("", "Now your files are saved.")
+        assert [home(f"sha256sum {x}") for x in ("one", "two", "three")] == sums
+        end_of(3)
+        for n in 1, 2:
+            assert [saved(n, x) for x in ("one", "two", "three")] == sums
+            restic(n, "check", "--read-data")
+
+
+with subtest("an ordinary day before"):
+    ordinary_day()
+{"zsh": zsh, "fish": fish, "change": change, "nothing": nothing, "gone": gone}[STORY]()
+with subtest("an ordinary day afterwards"):
+    last_day()
+print(f"RESULT the story {STORY} passed, with {memory} MB of memory")

@@ -12,5 +12,7 @@ Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=infinity
 TimeoutStopSec=infinity
+# else the laptop goes off when Linux ends one of our programs because memory is full
+OOMPolicy=continue
 ExecStart=/run/second/busybox sh -eu /run/second/before-login.sh
 ExecStop=/run/second/busybox sh /run/second/save-as-person.sh last

@@ -1,10 +1,14 @@
-"""The pretended internet: pub.example and pub2.example with the files, l1.example and l2.example as
-link services that never change or delete a link. Both know the way from the public number to the
-first file.   internet.py FOLDER CERTS [ADDRESS PORT]
-In the folder: a, b and c, or pub2/b when one place has another one. l1.json, l2.json (the links),
-l1.down (l1 does not answer), l1.endless (it never stops sending), l1.silent (it takes the call and
-says nothing), house.conf (the Wi-Fi of the house, given out on port 4431).
+"""The pretended internet, never the real one. nails.run gives out only the first file, under the public
+words. start.nails.run and raw.githubusercontent.com have it too, and the program and the tools beside
+it. l1.example and l2.example are link services that never change or delete a link.
+  internet.py FOLDER CERTS [ADDRESS PORT]
+In the folder: a, b and c, or raw/b when one place has another one. other.example has only what lies
+in other. name (the public words), l1.json, l2.json (the links), l1.down (l1 does not answer),
+l1.endless (it never stops sending), l1.silent (it takes the call and says nothing), start.slow (one
+byte a second), start.moved (the address of the place that it sends everybody to), house.conf (the
+Wi-Fi of the house, given out on port 4431).
 When there is a file "stranger", every host gives it for every address."""
+
 import contextlib
 import http.server
 import json
@@ -18,6 +22,9 @@ import urllib.parse
 
 FOLDER, CERTS = sys.argv[1:3]
 LOCK = threading.Lock()
+# what stands before every name at raw.githubusercontent.com, out of the first file
+SEEN = re.search(r"githubusercontent\.com/(\S+)/b; do", open(f"{FOLDER}/a").read())
+GITHUB = f"{SEEN[1]}/" if SEEN else "none/"  # shells.py has a small first file of its own
 
 
 class Internet(http.server.BaseHTTPRequestHandler):
@@ -54,13 +61,34 @@ class Internet(http.server.BaseHTTPRequestHandler):
                 while True:
                     self.wfile.write(bytes(65536))
             return None
-        for file in f"{FOLDER}/{host}/{name}", f"{FOLDER}/{name}":
-            if name in ("a", "b", "c") and os.path.exists(file):
-                return self.say(200, open(file, "rb").read())
-        if host in ("pub", "pub2"):
+        if host == "raw":
+            if not name.startswith(GITHUB):
+                return self.say(404)
+            name = name.removeprefix(GITHUB)
+        if os.path.exists(f"{FOLDER}/{host}.moved"):
+            return self.say(302, to=open(f"{FOLDER}/{host}.moved").read() + "/" + name)
+        if os.path.exists(f"{FOLDER}/name") and name == open(f"{FOLDER}/name").read():
+            name = "a"
+        elif host == "nails":
             return self.say(404)
-        if re.fullmatch(r"1\d{19}", name):
-            return self.say(301, to=f"https://pub{host[1:].strip('1')}.example/a")
+        for file in f"{FOLDER}/{host}/{name}", f"{FOLDER}/{name}":
+            if (
+                re.fullmatch("[abc][0-9]?", name)
+                and os.path.exists(file)
+                and (host != "other" or "other/" in file)
+            ):
+                text = open(file, "rb").read()
+                if not os.path.exists(f"{FOLDER}/{host}.slow"):
+                    return self.say(200, text)
+                self.send_response(200)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    for i in range(len(text)):
+                        self.wfile.write(text[i : i + 1])
+                        time.sleep(1)
+                return None
+        if host not in ("l1", "l2"):
+            return self.say(404)
         with LOCK:
             file = f"{FOLDER}/{host}.json"
             links = json.load(open(file)) if os.path.exists(file) else {}

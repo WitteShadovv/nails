@@ -22,5 +22,8 @@ Slint toolkit, Copyright (C) SixtyFPS GmbH, with changes marked "NAILS:" in
 place. SixtyFPS offers it under version 3 of the License only or under
 licences of its own (its LICENSES directory), and NAILS uses it, as all of
 Slint, under version 3 of the License only.
+The letters of the page in second-start/window are outlines of the font Inter,
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
+under the SIL Open Font License 1.1 (https://openfontlicense.org).
 Per-file copyright and licensing is recorded with SPDX headers and REUSE.toml,
 following the REUSE specification (https://reuse.software).

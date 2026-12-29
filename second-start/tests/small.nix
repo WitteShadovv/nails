@@ -28,7 +28,9 @@ pkgs.writeShellApplication {
     zsh
   ];
   text = ''
-    exec unshare -rmnp --fork --mount-proc --kill-child \
+    # only the real root can test the files that stay online
+    [ "$(id -u)" = 0 ] && root="" || root=r
+    exec unshare "-''${root}mnp" --fork --mount-proc --kill-child \
       python3 -I ${./small.py} ${files} ${certs} ${./internet.py} ${./..} "$@"
   '';
 }

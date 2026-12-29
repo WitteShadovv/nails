@@ -3,24 +3,35 @@
 WAIT=600   # seconds until the waiting program forgets itself
 LEAST=2600 # MB of memory
 
-say() { printf '  %s\n' "$@" > /dev/tty; }
+unset LC_ALL # the first file sets it for its own tools
+umask 022 # careful people have a stricter one, but the person has to read some of our files
+say() { printf '%s\n' "$@" | fold -s -w 76 | sed 's/^/  /' > /dev/tty; }
 no() { say "$@" 'Nothing was changed.'; exit 1; }
 waiting() { pgrep -f '^@wait' > /dev/null; }
 
 look() {
   person=${SUDO_USER:-root}
-  [ "$(id -u)" = 0 ] && [ "$person" != root ] || no 'Type  sudo bash  first, then the four lines again.'
-  known_system || no 'This needs NixOS 26.05 or newer.'
+  [ "$(id -u)" = 0 ] && [ "$person" != root ] || no 'Type  sudo -i  first, then  sh  and the other four lines again.'
+  known_system && [ -d /run/systemd/system ] || no "$NEEDS"
+  for p in findmnt lsblk dmsetup; do # without one of them the questions below would find nothing wrong
+    command -v $p > /dev/null || no "Your Linux has no $p."; done
+  home=$(getent passwd "$person" | cut -d: -f6)
+  case $home in /home/?*) ;; *) no "Your home is $home. Only one below /home works here." ;; esac
+  ! findmnt -rno TARGET,FSTYPE | grep -q "^$home " ||
+    no "$home comes from the network or is a drive of its own." 'That does not work here.'
+  ! grep -qs 1 /sys/kernel/kexec_crash_loaded ||
+    no 'When Linux crashes this laptop writes its memory to a disk (kdump).' \
+      'Switch that off in your normal system first.'
   ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home)? ' | grep -qv ' ext4$' ||
     no 'This needs ext4 disks. Yours is another kind.'
   # Linux itself still writes to the parts of a RAID after they are closed, so only plain disks
   [ ! -d /sys/module/zfs ] && [ -z "$(
     lsblk -rno NAME,TYPE | awk '/^bcache/ || $2 !~ /^(disk|part|crypt|lvm|rom|loop)$/'
     dmsetup table | awk 'NF > 3 && $4 !~ /^(crypt|linear|striped)$/')" ] ||
-    no 'This laptop has a RAID, ZFS, a cache or thin volumes. I can not close those safely.'
+    no 'This laptop has a RAID, ZFS, a cache or thin volumes.' 'I can not close those safely.'
   more=$(findmnt -rno TARGET,SOURCE |
     awk '$2 ~ /^\/dev\// && $1 !~ /^\/(nix\/store|home|boot|boot\/efi|efi)?$/ {print $1}')
-  [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject it and type the lines again.'
+  [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject or unmount it, then type the lines again.'
   systemctl -q is-active NetworkManager || no 'This needs NetworkManager.'
   [ $(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024)) -ge $LEAST ] ||
     no 'This laptop has too little memory.'
@@ -32,12 +43,13 @@ warn_about_wifi() { # a password that only the desktop knows is out of reach aft
   kept=$(nmcli -g connection.permissions,802-11-wireless-security.psk-flags con show "$id")
   case $(echo "$kept" | tr -d '\n') in '' | 0*) return ;; esac
   say '' 'Only your desktop knows the password of this Wi-Fi.' \
-    'You will type it once after the click. Have it ready before you click.'; }
+    'You will type it once after the click. Have it ready, then press Enter.'
+  read -r _ < /dev/tty; }
 
 # The keyboards of the desktop as "layout+variant", the last used one first. Gnome keeps its own
 # list. For any other desktop it is the one of the system.
 desktop_keyboards() {
-  gnome=$(getent passwd "$person" | cut -d: -f6)/.config/dconf/user
+  gnome=$home/.config/dconf/user
   [ ! -s "$gnome" ] || tr '\0' '\n' < "$gnome" | sed -n '/xkb$/{n;p;}'
   cat /etc/X11/xorg.conf.d/00-keyboard.conf 2> /dev/null | tr -d '"' |
     awk '$2 == "XkbLayout" {n = split($3, l, ",")} $2 == "XkbVariant" {split($3, v, ",")}
@@ -51,34 +63,74 @@ keyboards() { # the text screen has other names for them
 # Runs in a view of its own (a mount namespace), nobody else sees what is mounted here. The memory
 # is a ramfs, because Linux never moves that to the swap area.
 fetch() {
+  # Out of the group of this terminal (its cgroup). Else the log of systemd counts what we fetch, and
+  # systemd would not let the waiting program live to the end
+  echo $$ > /sys/fs/cgroup/cgroup.procs
   mkdir -p /run/second && mount -t ramfs -o mode=700 r /run/second && cd /run/second ||
     no 'No memory.'
   whole() { [ "$(cat tools 2> /dev/null | sha256sum)" = "$FINGERPRINT  -" ]; }
-  for t in $TOOLS; do # a place that sends almost nothing for 20 seconds is left for the next one
-    curl -fsS -m 600 --connect-timeout 20 -y 20 -Y 1000 --max-filesize $SIZE -o tools "$t" 2> /dev/null; ! whole || break
+  # P is an address that the person gave, see first.sh. The tools lie beside it. A place that sends
+  # almost nothing for 20 seconds is left for the next one
+  for t in ${P:+${P%/*}/c} $TOOLS; do
+    timeout --foreground 600 curl -qfsS --connect-timeout 20 -y 20 -Y 1000 --max-filesize $SIZE \
+      -- "$t" > tools 2> /dev/null; ! whole || break
   done; whole || no 'The tools did not come whole. Type the lines again.'
   tar xzf tools busybox wait shutdown || no 'No memory.'
   echo "$1" > person; echo "$2" > keyboards
   # these disks have to stay unlocked until the end: all that hold a part of the normal system
   disks=$(findmnt -vrno SOURCE | grep '^/dev/' | sort -u | tr '\n' ' ')
   export WAIT disks
-  # The waiting program leaves the group of this terminal (its cgroup) and has only our memory as
-  # its root.
-  # So systemd lets it live to the end, and it never holds the normal system open.
+  # The waiting program has only our memory as its root, so it never holds the normal system open
   # shellcheck disable=SC2016 # the inner shell fills these in
   unshare -m sh -ec '
     mkdir -p proc dev old; mount --bind /dev dev; mount -t proc p proc
-    echo $$ > /sys/fs/cgroup/cgroup.procs; pivot_root . old; cd /
+    pivot_root . old; cd /
     exec /busybox sh -ec "/busybox umount -l /old; exec /busybox setsid /wait $WAIT $disks"
   ' < /dev/null > /dev/null 2>&1 &
 }
 
+desktop_asks() { # the call that a click on "Power off" makes. Gnome, Cinnamon and Mate, then KDE
+  # without a desktop the question itself would start this program, and the log would tell
+  pgrep -u "$1" '^dbus-' > /dev/null || return
+  for call in 'gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager Shutdown' \
+    'kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt promptShutDown'; do
+    # shellcheck disable=SC2086 # these are several words
+    setpriv --reuid "$1" --regid "$2" --init-groups env -i "XDG_RUNTIME_DIR=/run/user/$1" \
+      "$(command -v busctl)" --user call org.$call > /dev/null 2>&1 && return
+  done; }
+
+trap '' QUIT # Ctrl \ would write the command of curl into the log
 if [ "$1" = fetch ]; then fetch "$2" "$3"; exit; fi
+# When memory is short Linux writes parts of it to the swap disk, but from now on not of this terminal
+echo 0 2> /dev/null > "/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/memory.swap.max"
+# what every place sent still lies here, see first.sh
+n=0 same=0
+for w in w*; do
+  n=$((n + 1))
+  [ "$(sed '1,/^-----END/d' $w | sed '1,/^-----END/d' | sha256sum)" != "$(sha256sum < "$0")" ] ||
+    same=$((same + 1))
+done
+say "Version $VERSION of $DATE."
+[ $same = $n ] || say "Only $same of $n places had this program, so it may be an old one."
+# where the lines were typed. A file in between hands it on, see maker/new-key.sh
+[ "${CAME-$OLDPWD}" = /run ] || say '' "The first file lay in ${CAME-$OLDPWD} for a moment and not in memory." \
+  'Somebody could find it there. Compare the line with  cd  with your paper.'
 look; warn_about_wifi
+# A slip like one & too few leaves the first file on the disk, a failed try too. This asks for the one
+# name and lists no folder, because Linux writes down when a folder was listed
+for f in "/$NAME" "/root/$NAME" "$home/$NAME"; do
+  [ ! -f "$f" ] || { rm -f "$f" && say '' "An earlier try left the file $f on your disk. It is deleted \
+now, but a search of the whole disk can still find it."; }; done
 trap 'stty echo < /dev/tty' EXIT; stty -echo < /dev/tty # keys pressed meanwhile do not show
 say '' 'Fetching the tools ...'
-unshare -m sh ./b fetch "$person" "$(keyboards | awk '!seen[$0]++' | tr '\n' ' ')" || exit 1
+unshare -m sh "$0" fetch "$person" "$(keyboards | awk '!seen[$0]++' | tr '\n' ' ')" || exit 1
 i=0; while [ $i -lt 100 ] && ! waiting; do sleep .2; i=$((i + 1)); done
 waiting || no 'The waiting program did not start. Type the lines again.'
+# Who mistyped HISTFILE= would find the lines on the disk. So no other shell of root in this terminal
+# can open a file any more. What runs here is a group of its own
+ps -t "$(ps -o tty= $$)" -o pgid=,user=,pid=,comm= | awk -v ours="$(ps -o pgid= $$)" '
+  $1 != ours + 0 && $2 == "root" && $4 ~ /sh$/ {print $3}' | xargs -rn 1 prlimit -n0 -p
 say '' 'Ready. Click "Power off" now. After ten minutes this is forgotten.' \
+  'For another try open a new terminal.' \
   'Never type your five words here, another screen asks for them.'
+desktop_asks "$(id -u "$person")" "$(id -g "$person")" &

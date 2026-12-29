@@ -1,0 +1,699 @@
+# Two sessions the way a person has them, typed on the keyboard of the emulator.
+import base64
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import time
+
+memory = os.environ.get("MEMORY", "3072")  # MB, for a run with another laptop
+PERSON, UID = "alice", 1000  # who types, another one in stories.py
+m = create_machine(QEMU.replace("-m 3072", f"-m {memory}"), name="laptop")
+machines_qemu.append(m)  # so it also ends when the test fails
+d = m.state_dir
+
+
+def place(name, word):
+    "the address of a made-up storage place with its login, as a company would show it"
+    login = f"{name}:{word}"
+    return f"https://{login}@{name}.repo.example"
+
+
+FIRST = place("ab12cd34", "made-up-1")
+SECOND = place("ef56gh78", "made-up-2")
+LETTER = "Dear Mara, the violet teapot arrives on Thursday."
+places = {}
+
+
+# ---- the pretended internet beside the emulator
+def storage(number, *users):
+    "a storage place, open for these users"
+    if number in places:
+        places[number].kill()
+        places[number].wait()
+    (d / f"users{number}").write_text(
+        "".join(
+            f"{u}:{{SHA}}{base64.b64encode(hashlib.sha1(p.encode()).digest()).decode()}\n"
+            for u, p in users
+        )
+    )
+    places[number] = subprocess.Popen(
+        [REST_SERVER, "--path", d / f"place{number}", "--htpasswd-file", d / f"users{number}"]
+        + ["--listen", f"127.0.0.1:443{number + 2}", "--tls"]
+        + ["--tls-cert", f"{CERTS}/cert.pem", "--tls-key", f"{CERTS}/key.pem"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def restic(number, *command):
+    "the ordinary program with nothing but the key, to see what lies at a place"
+    env = dict(os.environ, RESTIC_REPOSITORY=str(d / f"place{number}"), RESTIC_PASSWORD=KEY)
+    return subprocess.run(
+        [RESTIC, "--no-cache", "-q", *command], env=env, text=True, check=True, capture_output=True
+    ).stdout
+
+
+LINE = open(f"{FILES}/line").read().strip()
+NAME = LINE.split("\n")[1][-24:]
+# the account and the repository, as they stand in the first file
+ACCOUNT = "/".join(re.search(r"githubusercontent\.com/(\S+)/b; do", open(f"{FILES}/a").read())[1].split("/")[:2])
+for f in "a", "b", "b2", "c", "day1", "day3":
+    shutil.copyfile(f"{FILES}/{f}", d / f)
+    (d / f).chmod(0o600)
+
+
+def publish(version, date):
+    "another version. The second key is lost meanwhile, and the line stays the same"
+    version, tools = f"VERSION={version} DATE={date}\n", io.BytesIO()
+    with (
+        tarfile.open(d / "c") as old,
+        tarfile.open(fileobj=tools, mode="w:gz", format=tarfile.GNU_FORMAT) as new,
+    ):
+        for part in old:
+            data = old.extractfile(part).read() if part.isreg() else b""
+            if part.name.endswith("/version.sh"):
+                data = version.encode()
+            part.size = len(data)
+            new.addfile(part, io.BytesIO(data))
+    tools = tools.getvalue()
+    program = open(f"{FILES}/program").read()
+    program = re.sub(r"^VERSION=.*\n", version, program, flags=re.M)
+    print_of = hashlib.sha256(tools).hexdigest()
+    print_of = f"FINGERPRINT={print_of} SIZE={len(tools)}"
+    program = re.sub("^FINGERPRINT=.*", print_of, program, flags=re.M)
+    seals = b"".join(
+        subprocess.run(
+            [SSH_KEYGEN, "-Y", "sign", "-f", d / key, "-n", "second-start-2"],
+            input=program.encode(),
+            check=True,
+            capture_output=True,
+        ).stdout
+        for key in ("day1", "day3")
+    )
+    (d / "b2").write_bytes(seals + program.encode())
+    (d / "c").write_bytes(tools)
+
+
+(d / "name").write_text(NAME)
+(d / "house.conf").write_text("""interface=CARD
+driver=nl80211
+ssid=Home
+hw_mode=g
+channel=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=green umbrella
+""")
+subprocess.Popen([PYTHON, "-I", INTERNET, str(d), CERTS])
+storage(1, ("ab12cd34", "made-up-1"))
+storage(2, ("ef56gh78", "made-up-2"))
+for f in "disk", "two":  # what the laptop writes lies in small files of its own
+    subprocess.run(
+        [QEMU_IMG, "create", "-q", "-f", "qcow2", "-F", "qcow2"]
+        + ["-b", f"{DISKS}/{f}.qcow2", str(d / f"{f}.qcow2")],
+        check=True,
+    )
+shutil.copyfile(f"{DISKS}/vars.fd", d / "vars.fd")
+KEPT = ("disk.qcow2", "two.qcow2", "vars.fd")
+seen = 0
+
+
+# ---- hands and eyes
+def console(text, limit=900):
+    "waits for a new line of Linux on the serial console"
+    global seen
+    end = time.time() + limit
+    while time.time() < end:
+        for i in range(seen, len(m.full_console_log)):
+            if text in m.full_console_log[i]:
+                seen = i + 1
+                return
+        time.sleep(0.1)
+    raise Exception(f"'{text}' did not come")
+
+
+def typed(text, delay=0.02):
+    m.send_chars(text + "\n", delay)
+
+
+def connect():
+    "the driver gives a slow computer five minutes to start, that is not always enough"
+    for _ in range(4):
+        try:
+            return m.connect()
+        except RuntimeError:
+            print("still starting")
+    raise Exception("it does not start")
+
+
+def screen(text, tty="1", limit=900):
+    m.wait_until_tty_matches(tty, text, timeout=limit)
+
+
+def ours(text, limit=900):
+    """Waits until our own screen says this and waits for an answer, and gives all that it says. The
+    window (then "window" holds its answers) shows its page only as a picture. Linux knows the page"""
+    global window
+    look = """p=$(pgrep -nx window) && grep -q '^23 ' /proc/$p/syscall && {
+      tr '\\0' '\\n' < /proc/$p/environ | sed 's/^PAGE=//' | grep -vE '^(PATH|PWD|WORDS)='
+      grep -zq ^PAGE= /proc/$p/environ || cat /run/second/my/page
+      echo '<ANSWERS>'; tr '\\0' '\\n' < /proc/$p/cmdline; }"""
+    said, end = "", time.time() + limit
+    while time.time() < end:
+        code, said = m.execute(look)
+        said, _, window = said.partition("<ANSWERS>\n")
+        window = window.split("\n")[1:-1] if code == 0 else None
+        if not window:
+            said = m.get_tty_text("9").strip()
+        if re.search(text, said) and (window or said.endswith((":", "?"))):
+            how = "the window" if window else "text"
+            print(f"OUR SCREEN, {how}:", *filter(str.strip, said.split("\n")), window, sep="\n    | ")
+            time.sleep(1)
+            return said
+        time.sleep(0.5)
+    raise Exception(f"'{text}' did not come on our screen, but {said}")
+
+
+def give(answer, delay=0.02):
+    "an answer for our own screen. In the window the button that has it, Tab goes from one to the next"
+    names = [x.split(":")[0].lstrip(".") for x in window or ()]
+    if answer and answer in names:  # names[0] is the kind, and before the buttons come five words
+        for _ in range(names.index(answer) + 5 * (names[0] == "words")):
+            m.send_key("tab")
+        answer = ""
+    typed(answer, delay)
+
+
+def click(x, y):
+    "a real mouse from the corner to this point of the design, until the page is gone"
+    page = m.succeed("pgrep -nx window").strip()
+    wide, high = map(int, m.succeed("cat /sys/class/graphics/fb0/virtual_size").split(","))
+    scale = min(wide / 1300, high / 1080)
+    x, y = int(wide / 2 + (x - 960) * scale), int(high / 2 + (y - 540) * scale)
+    for wait in range(1, 10):  # a slow laptop loses steps that come too fast
+        for _ in range(25):
+            m.send_monitor_command("mouse_move -60 -60")
+            time.sleep(0.05 * wait)
+        time.sleep(2)
+        a, b = x, y
+        while a > 1 or b > 1:  # two steps of the mouse are three points
+            m.send_monitor_command(f"mouse_move {min(20, a * 2 // 3)} {min(20, b * 2 // 3)}")
+            a, b = a - min(20, a * 2 // 3) * 3 // 2, b - min(20, b * 2 // 3) * 3 // 2
+            time.sleep(0.05 * wait)
+        m.screenshot("pointer")
+        for button in 1, 0:
+            time.sleep(1)
+            m.send_monitor_command(f"mouse_button {button}")
+        time.sleep(2)
+        if m.execute(f"kill -0 {page}")[0]:
+            return print("a real click was taken")
+    raise Exception("the window takes no click")
+
+
+def first_page():
+    "NixOS starts the Wi-Fi again for each card. Who looks in that moment sees none and presses Enter"
+    for _ in range(20):
+        said = ours("Type your five words|sees no Wi-Fi yet")
+        if "sees no" not in said:
+            return said
+        time.sleep(5)
+        give("")
+        time.sleep(5)
+    raise Exception("no Wi-Fi on our screen")
+
+
+def show(what, tty="1"):
+    lines = [x.rstrip() for x in m.get_tty_text(tty).splitlines() if x.strip()]
+    print(f"SCREEN, {what}:", *lines, sep="\n    | ")
+    return "\n".join(lines)
+
+
+def start():
+    m.start()
+    global seen
+    seen = 0
+    console("Starting Cryptography Setup for disk")
+    for _ in range(5):  # the start picture asks without a word on the console, and it listens late
+        time.sleep(5)
+        typed(DISK_PASSWORD)
+        with contextlib.suppress(Exception):
+            console("Finished Cryptography Setup for disk", 60)
+            break
+    connect()
+    m.wait_for_unit("multi-user.target", timeout=900)
+    settled()
+
+
+def settled():
+    "on a busy server Linux still finds devices, and restarts the Wi-Fi and the keyboard for them"
+    m.succeed("udevadm settle --timeout=900; systemctl start systemd-vconsole-setup", timeout=1000)
+
+
+def prompt(who):
+    screen(f"{who}@|keys in parentheses")
+    if "keys in parentheses" in m.get_tty_text("1"):  # zsh asks somebody whose home is empty
+        show("zsh has a question")
+        m.send_chars("0")  # it writes an empty file of settings and never asks again
+        screen(f"{who}@")
+
+
+def login():
+    screen("login: ")
+    typed(PERSON)
+    screen("Password: ")
+    typed("normal")
+    prompt(PERSON)
+
+
+def private_wifi():
+    "from now on only alice's own session knows the password of the Wi-Fi, as desktops like it"
+    m.succeed("nmcli con modify Home connection.permissions user:alice wifi-sec.psk-flags 1")
+    for _ in range(6):
+        typed("clear; nmcli --ask connection up Home; echo rc=$?")
+        screen(r"assword|rc=\d")
+        if "assword" in m.get_tty_text("1"):
+            time.sleep(1)
+            typed("green umbrella")
+            screen(r"rc=\d")
+        if "rc=0" in m.get_tty_text("1"):
+            return
+        time.sleep(5)
+    raise Exception("no Wi-Fi")
+
+
+def power_off():
+    # on a busy server Linux finds the power button late, and a press before that is lost
+    button = "grep -l 'Power Button' /sys/class/input/event*/device/name | cut -d/ -f5"
+    listens = f"ls -l /proc/$(pidof systemd-logind)/fd | grep -q \"/$({button})$\""
+    m.wait_until_succeeds(listens, timeout=900)
+    m.send_monitor_command("system_powerdown")
+    m.connected = False
+
+
+def timers():
+    mine = m.execute("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1000 systemctl --user list-timers'")
+    return m.succeed("systemctl list-timers --no-legend"), mine[1]
+
+
+def ready_and_click(session, private=False, line=LINE, places_gone=None):
+    "the public line, 'Power off', and both disks are copied in the moment they are closed"
+    places_gone = session == 2 if places_gone is None else places_gone
+    login()
+    if private:
+        private_wifi()
+    typed("clear; sudo -i")
+    screen(f"password for {PERSON}")
+    time.sleep(1)
+    typed("normal")
+    prompt("root")
+    typed("sh")
+    screen("sh-5")
+    typed("clear")
+    *first, get, last = line.split("\n")
+    for x in first:
+        typed(x)
+        time.sleep(1)
+    for _ in range(5):  # like a person who sees that nothing came and types it once more
+        typed(get, 0.05)
+        if not m.execute(f"timeout 60 sh -c 'until test -s /run/{NAME}; do sleep 1; done'")[0]:
+            break
+        show("the first file does not come")
+        m.send_key("ctrl-c")
+        time.sleep(2)
+    time.sleep(2)
+    typed(last)
+    if private:
+        screen("then press Enter")
+        typed("")
+    screen("Ready[.]|Nothing was changed", limit=900)
+    text = show("the public line")
+    assert "Ready." in text and ("Only your desktop knows" in text) == private
+    group = f"/sys/fs/cgroup/user.slice/user-{UID}.slice"
+    m.succeed(f"cat {group}/session-*.scope/memory.swap.max | grep -x 0")
+    assert ("Only 1 of 2 places had this program" in text) == places_gone, text
+    left = m.succeed("ls -A /run").split()
+    assert not [x for x in left if x == NAME or x.startswith("y.")], left
+    power_off()
+    console("second-start: the disks are closed")
+    m.send_monitor_command("stop")
+    for f in KEPT:
+        shutil.copy(d / f, d / f"closed{session}-{f}")
+    m.send_monitor_command("cont")
+    connect()
+    settled()
+
+
+def refused():
+    "with full rights: nothing writes to the disks and nothing switches swap on"
+    disks = "vda", "vda2", "nvme0n1", "nvme0n1p2", "mapper/disk", "mapper/home"
+    tries = [f"dd if=/dev/zero of=/dev/{x} bs=512 count=1 oflag=direct conv=nocreat" for x in disks]
+    tries += [
+        "swapon /dev/nvme0n1p1",
+        "swapoff /dev/zram0",
+        "echo 1 > /sys/block/zram0/reset",
+        "blockdev --setrw /dev/nvme0n1",
+        "blockdev --setrw /dev/vda2",
+        "echo 0 100 linear /dev/nvme0n1 2000000 | dmsetup create more",
+        f"echo -n '{DISK_PASSWORD}' | cryptsetup open --key-file - /dev/nvme0n1p2 more",
+        "mount -o remount,rw /run/second/low",
+        "partx -a /dev/nvme0n1",
+        "mount /dev/vda1 /mnt",
+        "dd if=/dev/zero of=/root/s bs=1M count=16; mkswap /root/s; swapon /root/s",
+        "fallocate -l 16M /home/s; mkswap /home/s; swapon $(losetup -f --show /home/s)",
+        "grep 0 /proc/sys/kernel/kexec_load_disabled",
+        "cd /proc/sys/kernel/usermodehelper; echo 4294967295 511 > bset; grep 4294967295 bset",
+    ]
+    for command in tries:
+        code, text = m.execute(f"({command}) 2>&1")
+        print(f"REFUSED? {command} -> {code} {text.strip()[-100:]!r}")
+        assert code != 0, command
+    m.succeed("rm -f /root/s; losetup -D; rm -f /home/s")
+    # the only swap lies in memory, pressed together, and nobody can switch it off to lay it elsewhere
+    print("SWAP:", m.succeed("cat /proc/swaps /sys/block/zram0/mm_stat; free -m").split("\n"))
+    assert m.succeed("awk 'NR > 1 {print $1}' /proc/swaps").split() == ["/dev/zram0"]
+    print("disks left in Linux:", m.succeed("lsblk -rno NAME,RO,MOUNTPOINTS").split("\n"))
+
+
+def linux_helps():
+    "a program that falls over is written down, and Linux still loads its own parts when needed"
+    falls = "sleep 999 & echo $!; sleep 1; kill -SEGV $!; wait $!"
+    code, number = m.execute(f"su - alice -c '{falls}' 2> /dev/null")
+    assert code == 139, (code, number)
+    written = f"coredumpctl info --no-pager {number.strip()}"
+    m.wait_until_succeeds(f"{written} | grep 'Signal: 11'", timeout=300)
+    print("the crash in the log:", m.succeed(written).split("\n"))
+    m.execute("rmmod udf || :; mount -t udf none /tmp")  # there is no such disk, but Linux looks
+    m.succeed("lsmod | grep '^udf'")
+
+
+def services():
+    "a sync or a backup of the normal system runs here too, but it sees the normal home, only to read"
+    failed = m.succeed("systemctl --failed --plain --no-legend | grep -v wait-online || :")
+    assert not failed.strip(), failed
+    look = "cat /home/alice/letter.txt; ls -A /home/alice; ! touch /home/alice/x"
+    assert LETTER in m.succeed("su alice -c 'cat ~/letter.txt; touch ~/x; rm ~/x'")
+    run = 'systemd-run -q --wait --pipe -E PATH="$PATH"'
+    for who in "User=alice", "User=root", "DynamicUser=yes":
+        code, text = m.execute(f"{run} -p {who} sh -c '{look}' 2>&1")
+        print(f"A SERVICE, {who} -> {code} {text!r}")
+        assert code == 0 and "teapot" not in text and "dotfiles" not in text, text
+        assert ("a normal letter" in text) == ("alice" in who or "root" in who), text
+    drop = "/run/systemd/system/plain.service.d/second-start.conf"
+    m.succeed(f"install -D -m 644 /dev/null {drop}; systemctl daemon-reload")
+    text = m.succeed(f"{run} --unit plain -p User=alice cat /home/alice/letter.txt")
+    assert LETTER in text, "without our file a service sees the hidden letter, else this test is blind"
+
+
+def rebuilt():
+    "nixos-rebuild test with another plan of the disks. Linux must not wait for disks that are closed"
+    new = "cat /etc/fstab; echo /dev/disk/by-label/ESP /boot vfat defaults 0 2; "
+    new += "echo /dev/mapper/swap none swap defaults 0 0; "
+    new += "echo /dev/mapper/home /home ext4 defaults 0 2"
+    m.succeed(f"({new}) > /etc/new; mv /etc/new /etc/fstab; systemctl daemon-reload")
+    print(m.succeed("timeout 60 systemctl start local-fs.target swap.target; systemctl list-jobs"))
+    assert m.succeed("findmnt -no FSTYPE /home").strip() == "tmpfs"
+
+
+def fill():
+    "/ and the hidden home take no more, and a save goes through all the same"
+    m.succeed("install -d -o alice /home/alice/.cache")
+    # with real programs, because Linux has a short way for zeros
+    much = "while tar -C /nix -c store 2> /dev/null; do :; done"
+    for place in ["/home/alice/.cache", "/"]:
+        m.execute(f"{much} | dd of={place}/fill bs=1M iflag=fullblock", timeout=1800)
+    print(m.succeed("df -m / /home; free -m"))
+    free = [int(x) for x in m.succeed("stat -f -c %a / /home").split()]
+    assert max(free) < 1000, ("pieces of 4 KB that are still free", free)
+    # and a program takes 400 MB more than there is. It goes on, because what lies still is pressed together
+    more = int(m.succeed("awk '/^MemAvailable/ {print int($2 / 1024) + 400}' /proc/meminfo"))
+    full = "dd bs=1 count=1 status=none | wc -c; free -m >&2; cat /sys/block/zram0/mm_stat; wc -c"
+    took = m.succeed(f"({much}) | head -c {more}M | tail -c {more}M | ({full})", timeout=1800).split()
+    print(f"SWAP: a program took {more} MB more. The compressed memory held", end=" ")
+    print(f"{int(took[1]) >> 20} MB in {int(took[3]) >> 20} MB", took)
+    assert int(took[-1]) == more * 2**20 - 1, took
+    saves = os.listdir(d / "place1" / "snapshots")
+    said = m.succeed("su -s /bin/sh alice -c 'cd; /run/second/busybox sh /run/second/save.sh once' 2>&1", timeout=900)
+    print("the save with full memory says:", said)
+    assert set(os.listdir(d / "place1" / "snapshots")) - set(saves), said
+
+
+def end_of(session, meanwhile=lambda: None):
+    "power off in the hidden session. Then both disks have to be the same as when they were closed"
+    power_off()
+    meanwhile()
+    for i in range(300):
+        if m.process.poll() is not None:
+            break
+        try:
+            m.send_key("ret")  # the last screen waits for it when it has something to say
+            m.screenshot(f"end{session}-{i:02}")
+        except Exception:  # it went off in this moment
+            break
+        time.sleep(2)
+    m.wait_for_shutdown()
+    unchanged(session)
+
+
+def unchanged(session):
+    for f in KEPT[:2]:
+        pair = [str(d / f"closed{session}-{f}"), str(d / f)]
+        subprocess.run([QEMU_IMG, "compare", *pair], check=True)
+    assert (d / f"closed{session}-vars.fd").read_bytes() == (d / "vars.fd").read_bytes()
+    print(f"RESULT session {session}: both whole disks and the firmware are unchanged")
+
+
+def online():
+    # not a name of ours, because those are looked for on the disks afterwards
+    m.wait_until_succeeds("curl -skI https://nowhere.example/ -o /dev/null", timeout=900)
+
+
+# ---- the sessions
+publish(2, "2026-12-01")  # so that there is an older one with a number for the second session
+with subtest("an ordinary day before"):
+    start()
+    login()
+    typed("clear; echo a normal letter > letter.txt")
+    # the house and the shell of this test are no part of the laptop: no units/services.conf for them
+    for x in "house", "backdoor":
+        drop = f"/etc/systemd/system.control/{x}.service.d/second-start.conf"
+        m.succeed(f"install -D -m 644 /dev/null {drop}")
+    m.wait_until_succeeds("nmcli dev wifi connect Home password 'green umbrella'", timeout=900)
+    online()
+    m.succeed("timedatectl set-timezone Europe/Berlin")
+    assert "systemd-tmpfiles-clean" in timers()[0], "the normal system has its timers"
+    linux_helps()
+
+with subtest("the first session: new"):
+    typed("exit")
+    ready_and_click(1)
+    assert "Program: version 2 of " in first_page()
+    assert window, "it is only text"
+    m.screenshot("our-screen")
+    give("new")
+    m.wait_for_unit("multi-user.target", timeout=900)
+    assert "overlay" in m.succeed("findmnt -no FSTYPE /")
+    login()
+    online()
+    m.succeed("systemctl is-active second-start-save.service")
+    print("timers in the hidden session:", timers())
+    assert not timers()[0].strip() and "0 timers" in timers()[1], timers()
+    # what a desktop starts at the login. Here a program with the name of a terminal stands for it
+    m.succeed("mkdir -p /tmp/t; printf '#!/bin/sh\\nshift; exec \"$@\"' > /tmp/t/xterm; chmod 755 /tmp/t/xterm")
+    opens_it = m.succeed("sed -n s/^Exec=//p /etc/xdg/autostart/second-start.desktop").strip()
+    typed(f"clear; PATH=/tmp/t:$PATH {opens_it}")
+    screen("Enter takes these five")
+    words = re.search(r"\n +([a-z]+(?:-[a-z]+){4})\s*\n", m.get_tty_text("1"))[1]
+    typed("")
+    screen("Your five words:")
+    time.sleep(1)
+    typed("tulip-zzz")
+    screen("Not in the list: zzz")
+    time.sleep(1)
+    typed(words)
+    screen("The address:")
+    time.sleep(1)
+    typed("www.repo.example")
+    screen(">> This is not the address")
+    time.sleep(1)
+    typed(f"rest:{FIRST}/")
+    screen("second address")
+    time.sleep(1)
+    typed(f"rest:{SECOND}")
+    screen("Done[.]|Not saved yet")
+    assert "Done." in show("the end of the setup")
+    KEY = re.search(r"key='([^']+)'", m.succeed("cat /run/second/my/key"))[1]
+    links = [json.loads((d / f"{k}.json").read_text()) for k in ("l1", "l2")]
+    assert links[0] == links[1] and len(links[0]) == 1, links
+
+    typed(f"clear; echo '{LETTER}' > letter.txt; mkdir dotfiles setup; ln -s dotfiles .config")
+    film = m.succeed("cd /home/alice; head -c 40000000 /dev/urandom > 'a film'; sha256sum 'a film'")
+    m.succeed("chown alice '/home/alice/a film'")
+    m.succeed("echo planted | tee /etc/planted /var/lib/planted /planted; sync")
+    before = os.listdir(d / "place1" / "snapshots")
+    refused()
+    linux_helps()
+    services()
+    rebuilt()
+    for _ in range(100):  # the save every five minutes comes by itself
+        if set(os.listdir(d / "place1" / "snapshots")) - set(before):
+            break
+        time.sleep(5)
+    else:
+        raise Exception("no save came by itself")
+    print("a save came by itself")
+    time.sleep(10)
+    # the last save once by hand, to see that it makes room first and that all services go on
+    m.succeed("echo x | tee /tmp/left /var/tmp/left")
+    m.succeed("/run/second/busybox sh /run/second/save-as-person.sh last", timeout=900)
+    m.screenshot("saved")
+    m.succeed("/run/second/window end < /dev/tty9; chvt 1")
+    assert not m.succeed("ls -A /tmp /var/tmp | grep left || :"), "it still takes memory"
+    print("left in /tmp and /var/tmp:", m.succeed("ls -A /tmp /var/tmp").split("\n"))
+    online()
+    typed("echo 'And bring the green umbrella.' >> letter.txt")
+    time.sleep(1)
+    fill()
+    end_of(1)
+    for n in 1, 2:
+        files = restic(n, "ls", "latest")
+        assert "green umbrella" in restic(n, "dump", "latest", "/letter.txt")
+        assert "/Normal files/" not in files, files
+    saved = restic(1, "dump", "latest", "/.saved").split("\n")
+    clock = time.strftime("%H:%M", time.gmtime(int(saved[1]) + 3600))
+    assert saved[0].endswith(clock), ("not the clock of Berlin", saved, clock)
+
+with subtest("between them: the first company closes the account"):
+    storage(1)
+    for host in "nails", "raw":
+        (d / f"{host}.down").touch()
+    publish(1, "2026-01-02")  # somebody sends an old version, and all of GitHub is gone
+
+with subtest("the second session: only the desktop knows the password of the Wi-Fi"):
+    start()
+    online()
+    m.fail("ls /planted /etc/planted /var/lib/planted")
+    # with HISTFILE= mistyped, so only our program keeps the lines away from the disk
+    line = LINE.replace("nails.run", "start.nails.run").replace("HISTFILE", "HISTFLE")
+    ready_and_click(2, private=True, line=line)
+    ours("For .Home")
+    m.screenshot("password")
+    give("green umbrela")
+    ours("not right")
+    assert window, "it is only text"
+    m.succeed("pkill -9 -x window")  # it breaks. The same page comes as text, and all goes on
+    ours("not right")
+    assert not window
+    give("green umbrella")
+    assert "this program is old" in first_page()
+    give("tulip-zzz")
+    ours("Not in the list: zzz")
+    give(words.upper(), 0.05)
+    screen("Right words|open nothing", tty="9")
+    text = show("while the files come", tty="9")
+    assert "Right words" in text and "Your five words" not in text, "the words still stand there"
+    assert "You had one of 2026-12-01 before" in " ".join(ours("Which one").split())
+    give("on")
+    text = ours("You last saved on")
+    assert saved[0] in text, (saved, text)
+    # the first company is gone, so newer files could lie there. Enter alone does not go on
+    assert "If you go on with old files" in " ".join(text.split()), text
+    give("")
+    time.sleep(5)
+    ours("Which one")
+    m.fail("systemctl is-active multi-user.target")
+    give("on")
+    m.wait_for_unit("multi-user.target", timeout=900)
+    login()
+    typed("clear; cat letter.txt; ls -A")
+    screen("Dear Mara.*\n.*green umbrella")
+    show("the letter in the second session")
+    # the film shows its name and lies at the storage company until somebody opens it
+    room = "df -m /home | awk 'END {print $3}'"
+    why = m.succeed("cat /run/second/shown; df -m /home; findmnt; dmesg | tail")
+    assert int(m.succeed(room)) < 10, why
+    print("the home:", m.succeed("findmnt -no FSTYPE,OPTIONS /home/alice"))
+    print(m.succeed("systemctl show home-alice.mount -p Before; pgrep -af 'restic -q mount'"))
+    assert m.succeed("cd /home/alice; sha256sum 'a film'") == film
+    assert int(m.succeed(room)) < 10
+    # Linux ends one of our programs because memory is full. The laptop stays on, the film opens
+    unit = "/sys/fs/cgroup/system.slice/second-start.service"
+    # the emulated NixOS stops at full memory, an ordinary one ends a program
+    m.succeed(f"echo 0 > /proc/sys/vm/panic_on_oom; echo 300M > {unit}/memory.max")
+    m.execute(f"sh -c 'echo $$ > {unit}/cgroup.procs; exec tail /dev/zero'")
+    assert m.succeed(f"grep '^oom_kill ' {unit}/memory.events").split()[1] != "0"
+    time.sleep(30)
+    m.succeed(f"echo max > {unit}/memory.max; systemctl is-active second-start.service")
+    m.succeed("echo 3 > /proc/sys/vm/drop_caches")
+    assert m.succeed("cd /home/alice; sha256sum 'a film'") == film
+    m.fail("ls /planted")
+    m.fail("ls /etc/planted")
+    m.fail("ls /var/lib/planted")
+    alice = "su - alice -c "
+    assert m.succeed(alice + "'cat \"Normal files/letter.txt\"'") == "a normal letter\n"
+    m.fail(alice + "'echo more >> \"Normal files/letter.txt\"'")
+    assert m.succeed("readlink /home/alice/.config").strip() == "dotfiles"
+    refused()
+    # what the program has to say during the session is told once an hour
+    m.succeed("rm -f /run/second/my/count")
+    m.execute("/run/second/busybox sh /run/second/save-as-person.sh once")
+    screen("only in one of your two places. Your first storage place")
+    # the film gets a new name, and the program that shows it ends
+    m.succeed("su - alice -c 'mv \"a film\" \"the film\"'; pkill -9 -f '[r]estic -q mount'")
+    m.fail("cat '/home/alice/the film' > /dev/null")
+    m.execute("/run/second/busybox sh /run/second/save-as-person.sh once")
+    screen("do not open any more in this session")
+    typed("clear; echo 'written in the second session' >> letter.txt")
+    # No place answers at the end, for longer than systemd waits. Here that is one minute, not 30
+    limit = "/run/systemd/system/poweroff.target.d/overrides.conf"
+    m.succeed(f"printf '[Unit]\\nJobTimeoutSec=60s\\n' > {limit}; systemctl daemon-reload")
+    limits = m.succeed("systemctl show poweroff.target reboot.target -p JobTimeoutUSec")
+    assert limits.count("infinity") == 2, limits
+    places[2].kill()
+
+    def nobody_answers():
+        time.sleep(150)
+        assert m.process.poll() is None, "it went off without the last save"
+        m.screenshot("not-saved-yet")
+        storage(2, ("ef56gh78", "made-up-2"))
+
+    end_of(2, nobody_answers)
+    assert "second session" in restic(2, "dump", "latest", "/letter.txt")
+    assert "/a film" not in restic(2, "ls", "latest")
+    env = dict(os.environ, RESTIC_REPOSITORY=str(d / "place2"), RESTIC_PASSWORD=KEY)
+    dump = [RESTIC, "--no-cache", "-q", "dump", "latest", "/the film"]
+    dump = subprocess.run(dump, env=env, check=True, capture_output=True).stdout
+    assert hashlib.sha256(dump).hexdigest() == film.split()[0], len(dump)
+
+with subtest("an ordinary day afterwards"):
+    start()
+    failed = m.succeed("systemctl --failed --plain --no-legend | grep -v wait-online || :")
+    assert not failed.strip(), failed
+    bad_end = "journalctl -b -q --no-pager | grep -iE 'recover|unclean|corrupt|not properly|dirty'"
+    print("words about a bad end in the log:", m.execute(bad_end)[1].strip() or "none")
+    traffic = m.execute("journalctl -q --no-pager -g 'incoming IP traffic'")[1]
+    print("traffic in the log:", traffic.split("\n"))
+    assert not re.search(r"\d(\.\d+)?M incoming", traffic), "the log tells of each session by its traffic"
+    m.succeed("grep -q 'normal letter' /home/alice/letter.txt")
+    print("history:", m.execute("cat /root/.bash_history /home/alice/.bash_history")[1].split("\n"))
+    # the raw opened disks, deleted files and free room too
+    marks = [KEY, words, words.replace("-", " "), words.upper(), "made-up-1", "ab12cd34"]
+    marks += ["Dear Mara", LINE.split("\n")[3], NAME, "HISTFLE", "Type your five words", "nails.run"]
+    marks += [ACCOUNT, "l1.example", "l2.example"]
+    search = " ".join(f"-e '{x}'" for x in [*marks, "a normal letter"])
+    found = m.succeed(
+        "sync; cat /dev/mapper/disk /dev/mapper/home /dev/mapper/swap | tr -s '\\000' '\\n' |"
+        f" grep -aoF {search} | sort | uniq -c",
+        timeout=3000,
+    )
+    print("found on the opened disks:", found)
+    assert "a normal letter" in found, "the search itself does not work"
+    assert not any(x in found for x in marks), found
+    m.shutdown()
+print(f"RESULT two whole sessions passed, with {memory} MB of memory")

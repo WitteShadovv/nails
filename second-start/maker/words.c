@@ -1,11 +1,12 @@
-// A tool of the maker, no part of the program. The public line needs a first file whose 20 signs are
-// a number that begins with 1. This looks for a comment at its end that does it, and for a number
-// that can be remembered as five years, like 1292 1395 2005 1054 1401.
-//   cc -O3 -march=native -pthread number.c -o number
-//   ./number FILE THREADS SECONDS        prints every number of five years and its comment
-//   ./number FILE THREADS SECONDS any    any number that fits, that takes a moment only
-// The first file is then FILE with that comment as its last line. Look at it with b2sum -l80 before
-// you publish it.
+// A tool of the maker, no part of the program. The public lines need a first file whose fingerprint is
+// made of ordinary words. Its 24 signs are 0 to 9 and a to f, and the last line turns 0 to 9 into l
+// to u. So this looks for a comment at the end of the file that makes words of the list out of them.
+//   cc -O3 -march=native -pthread words.c -o words
+//   ./words FILE LIST THREADS SECONDS [MOST [LETTERS]]
+// It prints every name of at most MOST words (5) with its comment. For a trial only the first LETTERS
+// of the 24 have to be words, 12 take minutes. All 24 take a graphics card and another program. The
+// first file is then FILE with that comment as its last line. Look at it before you publish it with
+//   b2sum -l96 FILE|tr 0-9 l-u
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -16,7 +17,7 @@
 
 typedef uint64_t u64;
 typedef u64 four __attribute__((vector_size(32))); // four tries at once
-enum { SIGNS = 20 };
+enum { SIGNS = 24 };
 
 static const u64 start[8] = {0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b,
                              0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f,
@@ -33,8 +34,12 @@ static const uint8_t order[10][16] = {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
                                       {10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0}};
 
 static u64 before[8], block[16], length; // all of the file but its last block, that block, its size
-static int last, place, any;              // "place" is where the comment lies in the last block
-static uint8_t begins[65536];            // which first four signs fit
+static int last, place;                   // "place" is where the comment lies in the last block
+static int most = 5, letters_of_words = SIGNS;
+static uint8_t begins[1 << 24];  // which first six signs can become words
+static int next[70000][16], nodes = 1; // the list as a tree, one step for each letter
+static uint8_t word_ends[70000];
+static const char sign_of[] = "lmnopqrstuabcdef";
 static char comment[200] = "# ";         // what the new last line begins with
 static volatile int stop;
 static u64 tries;
@@ -64,13 +69,27 @@ static void hash(four *h, const four *m) {
   for (int i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
 }
 
-static int fits(const char *s, int signs) { // digits after a 1, and in fours they are years
-  if (*s != '1' || strspn(s, "0123456789") < (size_t)signs) return 0;
-  for (int i = 0; i < signs && !any; i += 4) {
-    int year = (s[i] - '0') * 1000 + (s[i + 1] - '0') * 100 + (s[i + 2] - '0') * 10 + s[i + 3] - '0';
-    if (year < 1000 || year > 2026) return 0;
+// How many words the first letters make, 0 for none. No letter comes twice where two words meet, and
+// there is only one way to read it. With "text" it writes the words there. "open" asks if six letters
+// can become words, whatever comes behind them.
+static int words_in(const u64 *h, char *text, int open) {
+  int s[SIGNS], ways[SIGNS + 1] = {1}, count[SIGNS + 1] = {0}, from[SIGNS + 1];
+  int end = open ? 6 : letters_of_words;
+  for (int i = 0; i < end; i++) s[i] = h[i / 16] >> (i % 16 ^ 1) * 4 & 15;
+  for (int i = 0; i < end; i++) {
+    if (!ways[i] || (i && s[i] == s[i - 1])) continue;
+    for (int k = i, at = 0; (at = next[at][s[k]]);) {
+      if (++k == end && open) return 1;
+      if (word_ends[at]) ways[k] += ways[i], count[k] = count[i] + 1, from[k] = i;
+      if (k == end) break;
+    }
   }
-  return 1;
+  if (open || ways[end] != 1 || count[end] > most) return 0;
+  for (int k = end; text && k; k = from[k]) {
+    for (int i = from[k]; i < k; i++) text[i + count[k] - 1] = sign_of[s[i]];
+    if (k < end) text[k + count[k] - 1] = '-';
+  }
+  return count[end];
 }
 
 static u64 letters(u64 number) { // eight letters or digits for 40 bits
@@ -86,20 +105,23 @@ static u64 letters(u64 number) { // eight letters or digits for 40 bits
 
 static void *search(void *who) {
   four m[16], h[8];
-  u64 mine = letters((u64)time(0) << 8 | (u64)(uintptr_t)who);
   for (int i = 0; i < 16; i++) m[i] = (four){} + block[i];
-  m[place] = (four){} + mine;
-  for (u64 n = 0; !stop; n += 4) {
+  // 12 letters count, so no try comes twice. It begins so far on in every second that a later start
+  // never does the tries of an earlier one again. The first 4 letters are those of the thread
+  u64 mine = 0;
+  for (u64 n = (u64)time(0) << 28; !stop; n += 4) {
+    if (!(n & 0xfffffff)) m[place] = (four){} + (mine = letters(n >> 40 << 20 | (u64)(uintptr_t)who));
     m[place + 1] = (four){letters(n), letters(n + 1), letters(n + 2), letters(n + 3)};
     for (int i = 0; i < 8; i++) h[i] = (four){} + before[i];
     hash(h, m);
     for (int k = 0; k < 4; k++) {
-      if (!begins[(uint16_t)h[0][k]]) continue;
-      char s[SIGNS + 1];
-      for (int i = 0; i < SIGNS / 2; i++)
-        sprintf(s + 2 * i, "%02x", (int)(h[i / 8][k] >> i % 8 * 8 & 255));
-      if (!fits(s, SIGNS)) continue;
-      printf("%s  %s%.8s%.8s\n", s, comment, (char *)&m[place][k], (char *)&m[place + 1][k]);
+      if (!begins[h[0][k] & 0xffffff]) continue;
+      u64 both[2] = {h[0][k], h[1][k]};
+      char name[SIGNS + 1] = "", words[2 * SIGNS] = "";
+      if (!words_in(both, words, 0)) continue;
+      for (int i = 0; i < SIGNS; i++) name[i] = sign_of[both[i / 16] >> (i % 16 ^ 1) * 4 & 15];
+      u64 end[2] = {mine, letters(n + k)};
+      printf("%s  %s%.16s  %s\n", name, comment, (char *)end, words);
       fflush(stdout);
     }
     if (!(n & 0xfffff)) __atomic_fetch_add(&tries, 1 << 20, __ATOMIC_RELAXED);
@@ -109,10 +131,20 @@ static void *search(void *who) {
 
 int main(int argc, char **argv) {
   static char file[100000];
-  FILE *f = argc > 3 ? fopen(argv[1], "r") : 0;
-  if (!f) return fprintf(stderr, "number FILE THREADS SECONDS [any]\n"), 1;
-  int n = fread(file, 1, 90000, f), threads = atoi(argv[2]), seconds = atoi(argv[3]);
-  any = argc > 4;
+  FILE *f = argc > 4 ? fopen(argv[1], "r") : 0, *list = f ? fopen(argv[2], "r") : 0;
+  if (!list) return fprintf(stderr, "words FILE LIST THREADS SECONDS [MOST [LETTERS]]\n"), 1;
+  int n = fread(file, 1, 90000, f), threads = atoi(argv[3]), seconds = atoi(argv[4]);
+  if (argc > 5) most = atoi(argv[5]);
+  if (argc > 6) letters_of_words = atoi(argv[6]);
+  for (char w[100]; fscanf(list, "%99s", w) == 1;) {
+    if (strlen(w) < 4 || strspn(w, sign_of) < strlen(w)) continue;
+    int at = 0;
+    for (char *c = w; *c; c++) {
+      int *to = &next[at][strchr(sign_of, *c) - sign_of];
+      at = *to ? *to : (*to = nodes++);
+    }
+    word_ends[at] = 1;
+  }
   // the comment gets dots until its last 16 letters lie well: together with the end of the line in
   // the last block, and at a multiple of 8
   while ((n + strlen(comment)) % 8 || (n + strlen(comment)) % 128 > 104) strcat(comment, ".");
@@ -133,11 +165,7 @@ int main(int argc, char **argv) {
   }
   last = 1, length = all;
   memcpy(block, file + full, 128);
-  for (int i = 0; i < 65536; i++) {
-    char s[5];
-    sprintf(s, "%02x%02x", i & 255, i >> 8);
-    begins[i] = fits(s, 4);
-  }
+  for (u64 i = 0; i < 1 << 24; i++) begins[i] = words_in(&i, 0, 1);
   pthread_t t[256];
   for (long i = 0; i < threads; i++) pthread_create(t + i, 0, search, (void *)(i + 1));
   sleep(seconds), stop = 1;

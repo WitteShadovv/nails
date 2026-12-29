@@ -14,8 +14,8 @@ for p in /proc/[0-9]*/root/tools; do
   tar xzf $p -C /second && cp ${p%tools}person ${p%tools}keyboards /second/run/second/ && break
 done; ours=/second/run/second
 [ -s $ours/keyboards ] || off 'the tools are missing'
-. $ours/nixos.sh; . $ours/disks.sh
-for w in /sys/class/watchdog/*; do # else it switches off in the middle of the evening
+. $ours/linux.sh; . $ours/disks.sh
+for w in /sys/class/watchdog/*; do # else it switches off in the middle of the session
   [ "$(cat $w/state)" != active ] || printf V > /dev/${w##*/}; done
 
 #=== the normal system is taken down completely
@@ -25,7 +25,9 @@ home=$(awk '$2 == "/home" {print $1}' /second/plan)
 for i in 1 2 3 4 5; do
   awk '$2 ~ /^\/oldroot/ {print $2}' /proc/mounts | tac | while read -r m; do umount "$m"; done
   grep -q ' /oldroot' /proc/mounts || break
-  # these have no disk behind them, so they may go later
+  # A program can stay to the end like ours, with an @ in its name. Plymouth does, the start picture.
+  # The last four have no disk behind them, so they may go later
+  fuser -k -m $(grep '^/dev/' /proc/mounts | cut -d ' ' -f 2)
   for m in dev proc sys run; do umount -l /oldroot/$m 2> /dev/null; done; sleep 1
 done
 ! grep -q ' /oldroot' /proc/mounts || off 'the normal system is still in use'
@@ -56,18 +58,26 @@ for b in /sys/block/*; do
 echo 3 > /proc/sys/vm/drop_caches
 
 #=== memory on top. From here on our files lie in /run/second of the second system
-grep -q overlay /proc/filesystems || load_overlay || off 'no overlay in this Linux'
-mount -t tmpfs -o mode=755,size=60% m /mem; mkdir -m 755 /mem/up /mem/work
+# / gets 35 % of the memory and the home 45 %, both less when that leaves no 1500 MB for programs.
+# Full they would freeze the laptop else
+room=$(awk '/^MemTotal/ {m = $2 / 1024; print int(m * .2 < 1500 ? m - 1500 : m * .8)}' /proc/meminfo)
+load overlay; grep -q overlay /proc/filesystems || off 'no overlay in this Linux'
+mount -t tmpfs -o mode=755,size=$((room * 35 / 80))m m /mem; mkdir -m 755 /mem/up /mem/work
 mount -t overlay -o lowerdir=/low,upperdir=/mem/up,workdir=/mem/work o /new || off 'no memory'
 mount -t tmpfs -o mode=755,nosuid,nodev r /new/run; cp -a /second/run/. /new/run/
 ours=/new/run/second; mkdir -p $ours/low $ours/bin
 for f in $(/busybox --list); do ln -s /run/second/busybox $ours/bin/$f; done
 # the hidden home, still empty. The normal one is seen through a window (a bind mount) that
 # can only be read
-mount -t tmpfs -o mode=755,nosuid,nodev,size=60% h /new/home || off 'no memory for the home'
+mount -t tmpfs -o mode=755,nosuid,nodev,size=$((room * 45 / 80))m h /new/home || off 'no memory for the home'
 mount --rbind /low $ours/low
 
 #=== what the first start left in Linux itself
+# A program that Linux itself starts, for example after a crash, does not run under our lock. It
+# loses the rights to open a disk, to look into other programs and to start another Linux (17, 19,
+# 21 and 22 of the list in linux/capability.h). Nobody gets them back before the laptop is off
+echo '4288020479 511' > /proc/sys/kernel/usermodehelper/bset || off 'Linux keeps its rights'
+echo 1 > /proc/sys/kernel/kexec_load_disabled # another Linux would have no lock at all
 # the network program would take the old addresses for foreign ones
 for i in /sys/class/net/*; do [ "${i##*/}" = lo ] || ip addr flush dev "${i##*/}"; done
 for k in m s q; do # shared memory without a program
@@ -78,8 +88,15 @@ find /sys/fs/cgroup -mindepth 1 -depth -type d -exec rmdir {} \; 2> /dev/null; c
 mount -t proc -o nosuid,noexec,nodev proc /new/proc
 mount -t sysfs -o nosuid,noexec,nodev sysfs /new/sys
 mount -t devtmpfs -o nosuid,mode=755 devtmpfs /new/dev
+# What does not fit is pressed together inside the memory (zram), never on a disk. The one of the
+# normal system goes away first. A Linux that has no zram goes on without it
+rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
+  mkswap /dev/zram0 && chroot /new /run/second/busybox swapon /dev/zram0
+# when even that is not enough, Linux ends the biggest program and does not stand still
+echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 prepare_system /second/plan > /dev/kmsg 2>&1
 for m in /low /mem /run /sys /dev /proc; do umount -l $m; done
 /busybox touch /init # switch_root wants to see one
-exec /busybox env -i HOME=/ TERM=linux /busybox switch_root -c /dev/console \
-  /new /run/second/lock "$system/init"
+# with the plan of this session for all of it, also after a "nixos-rebuild test"
+exec /busybox env -i HOME=/ TERM=linux SYSTEMD_FSTAB="$plan" /busybox switch_root \
+  -c /dev/console /new /run/second/lock "$FIRST"

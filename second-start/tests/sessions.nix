@@ -1,9 +1,14 @@
-# Two whole evenings on an ordinary NixOS that has nothing of ours in it. The laptop has two
+# Two whole sessions on an ordinary NixOS that has nothing of ours in it. The laptop has two
 # encrypted disks (system, swap and home) and only Wi-Fi. The second disk is an NVMe drive of the
 # kind that has a second, hidden name in Linux. "house" is a pretended access point with a router. It
 # has to live in the same Linux, because that is how the kernel pretends Wi-Fi cards.
-# The page, both link services and two storage places run beside the emulator, see internet.py.
-{ pkgs, files }:
+# The pretended internet and two storage places run beside the emulator, see internet.py.
+# With "story" it is another run of the same laptop, see stories.py.
+{
+  pkgs,
+  files,
+  story ? null,
+}:
 let
   inherit (pkgs) lib path;
   disk = "5a1b7c3e-1111-4222-8333-000000000002";
@@ -16,8 +21,9 @@ let
     mkdir $out && cd $out
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=test-ca -keyout ca.key -out ca.crt
     openssl req -newkey rsa:2048 -nodes -subj /CN=x.example -keyout key.pem -out csr
-    printf 'subjectAltName=DNS:%s,DNS:%s,DNS:%s,DNS:%s,DNS:%s,DNS:%s\n' pub.example pub2.example \
-      l1.example l2.example ab12cd34.repo.example ef56gh78.repo.example > ext
+    printf 'subjectAltName=DNS:x.example' > ext
+    for name in nails.run start.nails.run raw.githubusercontent.com other.example l1.example l2.example \
+      ab12cd34.repo.example ef56gh78.repo.example; do printf ',DNS:%s' $name; done >> ext
     openssl x509 -req -in csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out cert.pem
   '';
 
@@ -80,6 +86,12 @@ let
       loader.systemd-boot.enable = true;
       loader.efi.canTouchEfiVariables = true;
       kernelModules = [ "mac80211_hwsim" ];
+      # a start picture stays to the end like our waiting program, and it covers the last screen
+      plymouth.enable = true;
+      kernelParams = [
+        "splash"
+        "plymouth.ignore-serial-consoles"
+      ];
       initrd.luks.devices = {
         disk.device = "/dev/disk/by-uuid/${disk}";
         home.device = "/dev/disk/by-uuid/${home}";
@@ -116,15 +128,64 @@ let
     };
     system.stateVersion = "26.11";
   };
+  # two more people for the stories, with other shells at the login. Root has the same one there
+  people =
+    { pkgs, ... }:
+    let
+      person = uid: shell: {
+        inherit uid shell;
+        isNormalUser = true;
+        extraGroups = [ "wheel" ];
+        initialPassword = "normal";
+      };
+    in
+    {
+      programs.zsh.enable = true;
+      programs.fish.enable = true;
+      users.users = {
+        root.shell = { inherit (pkgs) zsh fish; }.${story} or pkgs.bashInteractive;
+        alice.uid = 1000;
+        zoe = person 1001 pkgs.zsh;
+        finn = person 1002 pkgs.fish;
+      };
+    };
+  # The same rules for udev, but every file under its own name and none of them empty. Only for the slow
+  # emulator: systemd 262 looks every three seconds if its rules have changed, and on NixOS it always
+  # thinks so, because it knows each file by two names (/etc/udev/rules.d is a link) and counts an empty
+  # one only once. Then it reads all of them again. That is 13 ms on a real processor and up to 5
+  # seconds in the emulator, so there it read them before every device and found none for minutes
+  one_by_one =
+    config:
+    let
+      files =
+        folder:
+        lib.filterAttrs (name: _: builtins.readFile "${folder}/${name}" != "") (builtins.readDir folder);
+      each =
+        prefix: folder:
+        lib.mapAttrs' (name: _: lib.nameValuePair "${prefix}/${name}" { source = "${folder}/${name}"; }) (
+          files folder
+        );
+      early = "/etc/udev/rules.d";
+    in
+    {
+      boot.initrd.systemd.contents = {
+        ${early}.enable = lib.mkForce false;
+      }
+      // each early config.boot.initrd.systemd.contents.${early}.source;
+      environment.etc = {
+        "udev/rules.d".enable = lib.mkForce false;
+      }
+      // each "udev/rules.d" config.environment.etc."udev/rules.d".source;
+    };
+  system =
+    more:
+    (import (path + "/nixos/lib/eval-config.nix") {
+      system = "x86_64-linux";
+      modules = [ laptop ] ++ lib.optional (story != null) people ++ more;
+    }).config;
   image = import (path + "/nixos/lib/make-disk-image.nix") {
     inherit pkgs lib;
-    inherit
-      (import (path + "/nixos/lib/eval-config.nix") {
-        system = "x86_64-linux";
-        modules = [ laptop ];
-      })
-      config
-      ;
+    config = system [ (one_by_one (system [ ])) ];
     partitionTableType = "efi";
     touchEFIVars = true;
     copyChannel = false;
@@ -137,7 +198,7 @@ let
     name = "second-start-disks";
     nodes.installer = {
       virtualisation.emptyDiskImages = [
-        6500
+        (if story == null then 6500 else 7500)
         2200
       ];
       virtualisation.memorySize = 1500;
@@ -173,7 +234,7 @@ let
   };
 in
 pkgs.testers.runNixOSTest {
-  name = "second-start-evenings";
+  name = "second-start-${if story == null then "sessions" else "story-${story}"}";
   skipTypeCheck = true;
   skipLint = true;
   globalTimeout = 2 * 3600;
@@ -189,6 +250,7 @@ pkgs.testers.runNixOSTest {
     QEMU = " ".join("""
       ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg -cpu max -smp 3 -m 3072
       -nodefaults -vga std -device virtio-rng-pci
+      -smbios type=11,value=io.systemd.boot.kernel-cmdline-extra=systemd.default_device_timeout_sec=1800
       -drive if=pflash,format=raw,unit=0,readonly=on,file=${pkgs.OVMF.firmware}
       -drive if=pflash,format=raw,unit=1,file=vars.fd
       -drive if=none,id=a,format=qcow2,file=disk.qcow2 -device virtio-blk-pci,drive=a,bootindex=5
@@ -197,5 +259,13 @@ pkgs.testers.runNixOSTest {
       -netdev user,id=n,ipv6=off -device virtio-net-pci,netdev=n,id=cable
     """.split())
   ''
-  + builtins.readFile ./evenings.py;
+  + (
+    if story == null then
+      builtins.readFile ./sessions.py
+    else
+      # the hands and eyes of sessions.py, and then another story
+      builtins.head (lib.splitString "# ---- the sessions\n" (builtins.readFile ./sessions.py))
+      + "STORY = \"${story}\"\n"
+      + builtins.readFile ./stories.py
+  );
 }

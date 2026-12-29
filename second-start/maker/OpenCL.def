@@ -1,0 +1,16 @@
+LIBRARY OpenCL.dll
+EXPORTS
+clBuildProgram
+clCreateBuffer
+clCreateCommandQueue
+clCreateContext
+clCreateKernel
+clCreateProgramWithSource
+clEnqueueNDRangeKernel
+clEnqueueReadBuffer
+clEnqueueWriteBuffer
+clGetDeviceIDs
+clGetDeviceInfo
+clGetPlatformIDs
+clGetProgramBuildInfo
+clSetKernelArg

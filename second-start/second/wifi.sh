@@ -1,13 +1,16 @@
 # Wi-Fi on our own screen, after the click and before the login. A net that the laptop may join by
 # itself needs nothing. A password that only the desktop keeps is typed once. All else is a list.
 
-net_state() { nmcli -t -f TYPE,STATE,CONNECTION dev | grep -E '^(wifi|ethernet):'; }
+# A stranger chooses the name of a net. So nothing in it may be an order for our screen, also not
+# U+0080 to U+009F, and we never begin a line with it
+harmless() { LC_ALL=C sed 's/\xc2[\x80-\x9f]/?/g; s/[\x01-\x1f\x7f]/?/g'; }
+net_state() { nmcli -t -f TYPE,STATE,CONNECTION dev | grep -E '^(wifi|ethernet):' | harmless; }
 joined() { net_state | grep -q ':connected'; }
-internet() { for l in $LINKS $TOOLS; do curl -sI -m 8 -o /dev/null "$l" && return; done; return 1; }
+internet() { for l in $LINKS $TOOLS; do curl -q -sI -m 8 -o /dev/null "$l" && return; done; return 1; }
 
 look_around() { # every net once, as SECURITY:NAME, the strongest first
-  nmcli -e no -t -f SECURITY,SSID dev wifi list --rescan ${1:-no} |
-    awk '{name = substr($0, index($0, ":") + 1)} name != "" && !had[name]++' | head -9 > $ours/nets
+  nmcli -e no -t -f SECURITY,SSID dev wifi list --rescan ${1:-no} | harmless |
+    awk '{name = substr($0, index($0, ":") + 1)} name != "" && !had[name]++' | head -8 > $ours/nets
 }
 saved_for() { # what this laptop knows about the net $1
   for id in $(nmcli -t -f UUID,TYPE con show | sed -n 's/:802-11-wireless$//p'); do
@@ -23,51 +26,64 @@ one_joins_by_itself() {
     [ -z "$(saved_for "${net#*:}")" ] || only_desktop "${net#*:}" || return 0
   done < $ours/nets; return 1; }
 
-choose() { # sets "net". The one kept by the desktop comes first, any other from the list
+pick_net() { # sets "net". The one kept by the desktop comes first, any other from the list
   if [ -z "$list" ]; then
-    list=1; look_around
-    while IFS= read -r net; do
-      only_desktop "${net#*:}" || continue
-      say "\"${net#*:}\" is here. Its password is kept by your desktop, and that is not open yet." \
-        'Type it here once. It is forgotten when you switch off.' ''; return
-    done < $ours/nets; say 'None of the Wi-Fi here lets this laptop in by itself.' ''
+    look_around; [ ! -s $ours/nets ] || list=1
+    while IFS= read -r net; do ! only_desktop "${net#*:}" || return 0; done < $ours/nets
   fi
-  look_around yes; awk '{print "  " NR "  " substr($0, index($0, ":") + 1)}' $ours/nets
-  [ -s $ours/nets ] || say 'This laptop sees no Wi-Fi at all. A cable works too.'
-  say ''; ask 'Number, Enter to look again, x to switch off:'; [ "$answer" != x ] || gone
-  case $answer in [1-9]) net=$(sed -n "${answer}p" $ours/nets) ;; *) net= ;; esac; [ "$net" ]; }
+  look_around yes; late=none; one_joins_by_itself; known=$?
+  # it may be joining at this moment, so it looks again by itself
+  [ "$tried_net" ] || [ $known != 0 ] || late=n10
+  if [ "$note" ]; then set -- 'That Wi-Fi did not work' "$note"
+  elif [ $known = 0 ]; then set -- 'Choose your Wi-Fi' 'A cable works too.'
+  else set -- 'Choose your Wi-Fi' 'None of the Wi-Fi here lets this laptop in by itself. A cable works too.'; fi
+  # on a slow laptop Linux finds the card late
+  [ -s $ours/nets ] || { late=n10; set -- 'No Wi-Fi here' 'This laptop sees no Wi-Fi yet. A cable works too.' ''; }
+  top "$@" 'A Wi-Fi that opens a web page first does not work. The internet of a phone does.'
+  note=; set --; while IFS= read -r net; do set -- "$@" "$(($# + 1)):${net#*:}"; done < $ours/nets
+  choose $late 'Type the number. Enter looks again:' "$@" ':Look again' '.off:Switch off'
+  [ "$answer" != off ] || gone
+  case $answer in [1-8]) net=$(sed -n "${answer}p" $ours/nets) ;; *) net= ;; esac; [ "$net" ]; }
 # only in memory, the disk keeps what it knows
-forget() { for id in $(saved_for "$name"); do nmcli con delete "$id" > /dev/null; done; }
+forget() { for id in $(saved_for "$ssid"); do nmcli con delete "$id" > /dev/null; done; }
 pick() { # one try to join. "again" is set when only the password was wrong
   [ "$(nmcli radio wifi)" = enabled ] || nmcli radio wifi on
-  [ "$again" ] || choose || return 1
-  again= answer= name=${net#*:} id=$(saved_for "${net#*:}" | head -1)
-  note="\"$name\" does not answer."
+  [ "$again" ] || pick_net || return 1
+  answer= ssid=${net#*:} id=$(saved_for "${net#*:}" | head -1)
   # what the laptop knows is tried once. When that fails the password is asked
-  [ -z "$id" ] || [ "$name" = "$tried" ] || only_desktop "$name" ||
-    { say "Joining \"$name\" ..."; tried=$name; nmcli -w 45 con up "$id" > /dev/null 2>&1; return; }
+  [ -z "$id" ] || [ "$ssid" = "$tried_net" ] || only_desktop "$ssid" || { tried_net=$ssid
+    top 'One moment' "Joining \"$ssid\"."; note="\"$ssid\" does not answer."
+    nmcli -w 45 con up "$id" > /dev/null 2>&1; return; }
   case $net in
     *802.1X*) note='Only the desktop can join a Wi-Fi that wants a name.'; return 1 ;;
     :*) ;; # an open net
-    *) ask "Password of \"$name\" (Enter for the list, x to switch off):"
-      case $answer in x) gone ;; '') note= tried=; return 1 ;; esac ;;
-  esac; say '' "Joining \"$name\" ..."; forget
-  error=$(nmcli -w 45 dev wifi connect "$name" ${answer:+password "$answer"} 2>&1) && return
+    *) [ "$again" ] || ! only_desktop "$ssid" ||
+        again='Only your desktop knows this password. It is not open yet, so type it here once.'
+      while
+        top 'Wi-Fi password' "For \"$ssid\". It is forgotten when you switch off." "${again:+>> $again}"
+        choose text "Password of \"$ssid\":" ':Join' 'list:Another Wi-Fi' \
+          ${other_keys:+"$other_keys"} '.off:Switch off'
+        [ "$answer" = keyboard ]
+      do keyboard; done
+      case $answer in off) gone ;; list | =) again= note= tried_net=; return 1 ;; esac ;;
+  esac
+  top 'One moment' "Joining \"$ssid\"."; again= note="\"$ssid\" does not answer."; forget
+  error=$(nmcli -w 45 dev wifi connect "$ssid" ${answer:+password "${answer#=}"} 2>&1) && return
   forget; case $error in
-    *ecret* | *assword* | *802-11-wireless-security*) note='That password is not right.' again=1 ;;
-    *'No network'*) note="\"$name\" is not there any more." ;;
+    *ecret* | *assword* | *802-11-wireless-security*) again='That password is not right.' ;;
+    *'No network'*) note="\"$ssid\" is not there any more." ;;
     *'not be found'*) # so says a net of the newer kind (WPA3) when the password is wrong
-      [ -z "$answer" ] || { note="\"$name\" does not let us in. Is the password right?" again=1; } ;;
+      [ -z "$answer" ] || again='It does not let us in. Is the password right?' ;;
   esac; return 1; }
 
 wifi() { # ends when there is a net. $1 is set when the person wants another one
-  note= again= list=$1 quiet=0 i=0; title
+  note= again= tried_net= list=$1 quiet=0 i=0
   if [ "$1" ]; then pick && return
   else # as long as the laptop itself still tries. When nothing here is known, only four looks
-    printf '  Looking for the internet '
+    top 'One moment' 'Looking for the internet.'
     while ! joined && [ $quiet -lt 30 ] && [ $i -lt 60 ]; do
       if net_state | grep -q ':connecting'; then quiet=0; else quiet=$((quiet + 1)); fi
       [ $quiet -lt 4 ] || { look_around; [ ! -s $ours/nets ] || one_joins_by_itself || break; }
       printf .; sleep 1; i=$((i + 1)); done
   fi
-  while ! joined; do title "${note:+>> $note}"; note=; pick && break; done; }
+  while ! joined; do pick && break; done; }

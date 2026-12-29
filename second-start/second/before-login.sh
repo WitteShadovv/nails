@@ -6,33 +6,39 @@ off() { echo "<1>second-start: $*, switching off" > /dev/kmsg; sleep 3; exit 1; 
 open=$(open_disks); [ -z "$open" ] || off "still open: $open"
 [ "$(findmnt -no FSTYPE /)" = overlay ] || off 'no memory on top'
 [ "$(findmnt -no FSTYPE /home)" = tmpfs ] || off 'no memory for the home'
-[ "$(wc -l < /proc/swaps)" = 1 ] || off 'swap is on'
+! sed '1d; /^\/dev\/zram0 /d' /proc/swaps | grep . || off 'swap is on' # that one is only memory
 read -r person < $ours/person
 home=$(getent passwd "$person" | cut -d: -f6); [ "$home" ] || off 'nobody to log in'
 mkdir -p "$home" $my; : > $my/key
 mount -o remount,ro /sys/firmware/efi/efivars || : # not every laptop has these
 
-# dark red in place of black, on the text screens too. One line each for red, green and blue
-printf '%s\n' 90,170,0,170,0,170,0,170,85,255,85,255,85,255,85,255 \
-  0,0,170,85,0,0,170,170,85,85,255,255,85,85,255,255 \
-  0,0,0,0,170,170,170,170,85,85,85,85,255,255,255,255 > $ours/colors; setvtrgb $ours/colors
+color=2c4f40 # of the hidden session, its text screens and its desktop, written as on a web page
+set -- $(echo $color | sed 's/../0x& /g')
+# the text screens have it in place of black. One line each for red, green and blue
+printf '%s\n' $(($1)),170,0,170,0,170,0,170,85,255,85,255,85,255,85,255 \
+  $(($2)),0,170,85,0,0,170,170,85,85,255,255,85,85,255,255 \
+  $(($3)),0,0,0,170,170,170,170,85,85,85,85,255,255,255,255 > $ours/colors
+setvtrgb $ours/colors
+# a graphics card that is found late makes Linux set the letters and the keyboard once more
+udevadm settle -t 20 || :; systemctl start systemd-vconsole-setup || :
 # neither Linux nor systemd writes over our lines
-setlogcons 1; kill -55 1; chvt 9
-$busybox setsid -c $busybox sh $ours/screen.sh "$home" "$person" < /dev/tty9 > /dev/tty9 || exit 1
+setlogcons 1; kill -55 1; chvt 9; setfont -d -C /dev/tty9 || : # letters twice as big
+on_screen $busybox sh $ours/screen.sh "$home" "$person" || exit 1
 
 # Only now, because nothing of ours may stand in the way of what the person keeps in the home.
 mkdir -p "$home/Normal files" || :
-# All of it, because on another laptop the same person can have another number
-chown -hR "$person:$(id -g "$person")" "$home" $my || :
+# All of it, because on another laptop the same person can have another number. But nothing that
+# the plan of the normal system has mounted there from the network
+find "$home" $my -xdev -exec chown -h "$person:$(id -g "$person")" {} + || :
 chmod 700 "$home" $my
 [ ! -d "$ours/low$home" ] || mount --bind "$ours/low$home" "$home/Normal files" || :
 
-# Every desktop starts what lies here
-mkdir -p /etc/xdg/autostart
-printf '[Desktop Entry]\nType=Application\nName=Hidden\nExec=sh %s/red.sh\n' $ours \
-  > /etc/xdg/autostart/second-start.desktop || :
+# Every desktop starts what lies here. The picture is one point
+mkdir -p /etc/xdg/autostart; echo "P3 1 1 255 $(($1)) $(($2)) $(($3))" > $ours/color.ppm
+printf '[Desktop Entry]\nType=Application\nName=Desktop color\nExec=sh %s %s\n' \
+  $ours/desktop.sh $color > /etc/xdg/autostart/second-start.desktop || :
 
 # A Wi-Fi of one person only would end with the desktop, before the last save. In memory it
 # belongs to everybody.
 install -D -m 755 $ours/wifi-for-all.sh /etc/NetworkManager/dispatcher.d/50-second-start
-$busybox sh $ours/save-as-person.sh timer; chvt 1; setlogcons 0
+$busybox sh $ours/save-as-person.sh timer; leave_screen

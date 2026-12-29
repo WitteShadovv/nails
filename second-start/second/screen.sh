@@ -4,111 +4,168 @@
 . /run/second/common.sh; . $ours/words.sh; . $ours/wifi.sh; home=$1 salt=$2
 trap '' INT TSTP QUIT HUP
 
-title() { top 'Your hidden files' '' "$@"; }
-gone() { say '' 'Switching off. Nothing was changed.'; exit 1; }
-keyboard() { # the ones of the desktop, found before the click. "k" takes the next one
-  set -- $(cat $ours/keyboards) us; [ "${turn:-0}" -lt $# ] || turn=0
+gone() { top 'Switching off' 'Nothing was changed.'; exit 1; }
+keyboard() { # the ones of the desktop, found before the click. "keyboard" takes the next one
+  set -- $(printf '%s\n' $(cat $ours/keyboards) us | awk '!had[$0]++')
+  many=$#; [ "${turn:-0}" -lt $many ] || turn=0
   shift ${turn:-0}; turn=$((${turn:-0} + 1))
-  loadkeys -q "$1" 2> /dev/null && layout=$1 || { loadkeys -q us; layout=us; }; }
+  loadkeys -q "$1" 2> /dev/null && layout=$1 || { loadkeys -q us; layout=us; }
+  other_keys=; [ $many = 1 ] || other_keys=".keyboard:Keyboard: $layout"; }
+sure() { # Enter alone is no answer here. $1 is what stands at "on"
+  until choose none 'Which one?' 'off:Switch off' "on:$1"; [ "$answer" = on ]; do
+    [ "$answer" != off ] || gone
+  done; }
 
-program_age() {
-  echo "Program: version $VERSION of $DATE. Days since then:" \
-    "$((($(date +%s) - $(date -d "$DATE 0:00" +%s)) / 86400))."; }
-warn_when_older() { # a genuine old program can be sent again, only this tells it, every evening
-  highest=$(sed -n '3s/^program \([0-9]* [0-9-]*\)$/\1/p' "$home/.saved")
-  [ -z "$highest" ] || [ "${highest% *}" -le $VERSION ] || say '' \
-    "CAREFUL. This program is OLDER than one that you had before, version ${highest% *} of" \
-    "${highest#* }. Somebody may have sent you an old one with a known fault. x switches off."; }
-
-type_words() { # fails when the person wants another Wi-Fi first
-  say 'Your first evening? Type  new.  Else type your five words with hyphens between them.' \
-    'x switches off, w is another Wi-Fi, k another keyboard.' ''
-  until ask_words; do
+welcome() { # sets "words", the five or "new". Fails when the person wants another Wi-Fi first
+  while :; do
+    # before the words, because an old program with a fault would already have them after
+    days=$((($(date +%s) - $(date -d "$DATE 0:00" +%s)) / 86400)) notice=$note
+    [ $days -lt 90 ] || notice="${note:+$note }CAREFUL, this program is old. \
+Somebody may keep a newer one from you."
+    third='.new:First time here?'; [ -z "$tried" ] || third='.login:Another login name'
+    # nothing here says what this is, others see it too
+    top Welcome 'Type your five words.' "${notice:+>> $notice}" \
+      "~Program: version $VERSION of $DATE. Days since then: $days."
+    ask_words ':Open my files' ".wifi:Net: $(net_state | sed -n 's/.*:connected[^:]*://p' | head -1)" \
+      ${other_keys:+"$other_keys"} "$third" '.off:Switch off' && return
     case $answer in
-      x) gone ;; w) return 1 ;;
-      k) keyboard; say "Keyboard: $layout" ;;
-      new) words=new; return ;;
-      login) ask 'Your login name in the setup:'
-        salt=$(printf %s "$answer" | tr -cd 'A-Za-z0-9._-') derived= ;;
+      off) gone ;; wifi) return 1 ;; new) words=new; return ;; keyboard) keyboard ;;
+      login) top 'Your login name' 'The one that you had when you got your five words. It is on your slip.'
+        choose text 'Your login name in the setup:' ':Go on' 'back:Back' '.off:Switch off'
+        case $answer in off) gone ;; =?*) ;; *) continue ;; esac
+        salt=$(printf %s "${answer#=}" | tr -cd 'A-Za-z0-9._-') derived= words=$tried
+        [ -z "$words" ] || return 0 ;;
     esac
   done; }
+warn_when_older() { # a genuine old program can be sent again, only this tells it, every session
+  highest=$(sed -n '3s/^program \([0-9]* [0-9-]*\)$/\1/p' "$home/.saved")
+  [ "$highest" ] && [ "${highest% *}" -gt $VERSION ] || return 0
+  top 'This program is OLDER than last time' '' \
+    ">> You had one of ${highest#* } before. This one is of $DATE. An old program can \
+have known faults, and somebody may have sent it to you on purpose." \
+    'It is safer to switch off and to try another Wi-Fi.'
+  sure 'Go on all the same'; }
 look_up() { # the way to the files. 3 when the key could not be made, else like find_places
   [ "$words" = "$derived" ] || { derive "$words" && derived=$words; } || return 3
   find_places; }
 
-restic_read() { timeout 40 $restic -q "$@" --no-cache --no-lock --host home 2> /dev/null; }
 newest_place() { # sets "best". One that has just failed is left out when there is another
   best= newest=-1 lost=
   for p in $places; do
-    [ "$p" != "$failed" ] || [ "$p" = "$places" ] || continue
-    use "$p"; reach || { lost="$lost $(name_of "$p")"; continue; }
+    [ "$p" != "$failed" ] || [ "$p" = "$places" ] || { lost=$(name_of "$p"); continue; }
+    use "$p"; reach || { lost=$(name_of "$p"); continue; }
     saved=$(restic_read dump latest $which /.saved | sed -n 2p)
+    [ "$saved" ] || [ "$which" ] || lost=$(name_of "$p")
     [ "${saved:-0}" -le $newest ] || best=$p newest=${saved:-0}
   done; [ "$best" ] || { failed=; return 1; }; }
-show_files() { # x is taken while the files come
-  [ $((i % 25)) != 0 ] ||
-    printf '\r  %s MB are here. x and Enter switch off. ' "$(du -sm "$home" | cut -f1)"
-  ! read -t 0 || { IFS= read -r answer; [ "$answer" != x ] || { kill $job; gone; }; }; }
-bring_files() { # all of them or none. A second try writes over what the first one left
-  newest_place || return; use "$best"
-  # a service of the normal system can have made something here meanwhile
-  [ "$emptied" ] || find "$home" -xdev -mindepth 1 -delete; emptied=1
-  $restic -q restore latest $which --sparse --no-cache --no-lock --host home --target "$home" \
-    > $ours/said 2>&1 &
+show_files() { # off is taken while the files come
+  answer=; tick '' "Here so far: $(mb $(df -m "$up" | awk 'END {print $3}'))" '.off:Switch off'
+  [ "$answer" != off ] || { kill $job; gone; }; }
+# A big file comes when it is opened. Until then its name, size and date lie in memory and say where
+# the rest is, in the save that restic shows as a folder. Linux puts both under the home (overlay).
+# So a save sees every file, also without internet. If this fails all files come before the login.
+lay_names() {
+  t=t$newest d=$up/.second net=$ours/net o=metacopy=on,redirect_dir=on,xino=on
+  rm -rf $d; mkdir -m 700 $d; mkdir -p $d/names $d/work $d/work2 $d/all $net
+  $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s --host home \
+    --path-template %t $net > $ours/shown 2>&1 4>&- 5>&- 6>&- & # not our screen for the whole session
+  shows=$!; echo -1000 2> /dev/null > /proc/$shows/oom_score_adj # full memory does not end it
+  until mountpoint -q $net; do sleep .2; kill -0 $shows 2> /dev/null || { # one more try
+    umount -l $net 2> /dev/null; [ "$1" ] || lay_names again; return; }; done
+  mount -t overlay -o lowerdir=$net,upperdir=$d/names,workdir=$d/work,$o o $d/all \
+    2>> $ours/shown && (cd $d/all &&
+    find $t -type f \( -size +1000k ! -path '*/.*' -o -size +50000k \) | while IFS= read -r f; do
+      mkdir -p "x/${f%/*}"; mv "$f" "x/$f"; done; cd /; umount $d/all)
+  # what containers delete (a device 0/0) can not lie in an overlay. Then all files come now
+  [ "$(find $net/$t -type c)" ] || mount -t overlay -o \
+    "nosuid,nodev,lowerdir=$d/names/x/$t::$net,upperdir=$home,workdir=$d/work2,$o" o "$home" 2>> $ours/shown
+  umount -l $net; }
+clear_home() { # a service of the normal system can have made something here meanwhile
+  umount -l "$home" 2> /dev/null; shows=
+  [ "$(stat -f -c %T "$home")" = tmpfs ] || gone # nothing but memory, whatever lies there
+  find "$home" -xdev -mindepth 1 -delete; }
+bring_files() { # all of them or none. A second try goes on where the first one ended
+  older=; newest_place || return; use "$best"
+  top 'Your files are loading' 'Right words. You can leave it alone, the next step waits for you.'
+  [ "$begun" = "$best$newest" ] || { clear_home; begun=$best$newest; }
+  [ "$shows" ] || lay_names; [ "$(stat -f -c %T "$home")" = overlayfs ] || shows=
+  $restic -q restore latest $which --sparse --overwrite if-changed --cache-dir $ours/cache \
+    --no-lock --host home --target "$home" > $ours/said 2>&1 &
   job=$!; attend show_files && [ -f "$home/.saved" ] && return
+  ! grep -q '^ignoring error' $ours/said || begun= # a file with a hole has the right size and date
+  # what was away for a moment is no longer in the list of the place. The next try finds it again
+  ! grep -q '^Unknown blob' $ours/said || { begun=
+    (timeout 60 $restic -q unlock --remove-all; exec $restic -q repair index) > /dev/null 2>&1 &
+    job=$!; attend show_files; }
   reach || { note="$note Nothing is lost."; return 1; }
-  failed=$best note="$(name_of "$best") does not give all your files.
-     Type  old  to get the save before this one."
-  ! grep -q 'no space' $ours/said || note='Your files are bigger than the memory of this laptop.
-     Type  old  to get the save before this one.'
+  failed=$best older=1 note="$(name_of "$best") does not give all your files. \
+Often it is only a weak Wi-Fi. Nothing is lost there."
+  ! grep -q 'no space' $ours/said || { begun= failed=
+    note='Your files are bigger than the memory of this laptop. Nothing is lost.'
+    [ "$shows" ] || older= note="The big files could not stay online this time. \
+All files together are bigger than the memory. Nothing is lost."; }
   return 1; }
-older() { # the save before the one that does not come. Every save has its time as a tag
-  before=$(for p in $places; do use "$p"; restic_read snapshots --json; done |
-    grep -o '"t[0-9]*"' | tr -d 't"' | sort -nu |
+take_older() { # the save before the one that does not come
+  before=$(saves_at "$places" |
     awk -v t="${which#--tag t}" 't && $1 >= t {exit} {b = a; a = $1} END {print t ? a : b}')
   [ "$before" ] || { note='I find no older save.'; return 1; }
-  which="--tag t$before" failed= note=; find "$home" -xdev -mindepth 1 -delete; }
+  which="--tag t$before" failed= note=; }
 
 why_no_links() {
-  if internet; then note='Both link services are gone tonight. Without them the way to your files
-     is not known. Your files are not lost, and your words may be right.'
+  if internet; then note="Two websites know the way to your files, and neither answers. \
+Your files are not lost, and your words may be right. Try again in a few minutes."
   elif ! joined; then note='The Wi-Fi is gone.'
-  else note='The Wi-Fi is joined, but the internet does not answer.
-     If this place wants a page in a browser first, take another Wi-Fi.'; fi; }
+  else note="The Wi-Fi is joined, but the internet does not answer. \
+If this place wants a page in a browser first, take another Wi-Fi."; fi; }
 
-keyboard; wifi; note= words= failed= which=
+keyboard; wifi; tried= note= words= failed= which= begun= shows= older= up=${home%/*}
 while :; do
-  if [ -z "$words" ]; then
-    title "Net: $(net_state | sed -n 's/.*:connected[^:]*://p' | head -1).  Keyboard: $layout." \
-      "$(program_age)" "${note:+>> $note}"
-    type_words || { wifi other; note=; continue; }
-  fi
-  [ "$words" != new ] || exit 0
-  title 'A moment ...' # the words do not stay on the screen
+  until [ "$words" ] || welcome; do wifi other; note=; done
+  [ "$words" != new ] || { clear_home; exit 0; }
+  tried=$words; top 'One moment' 'Your words are being checked.' # they do not stay on the screen
   look_up; case $? in
-    0) say 'Right words. Fetching your files ...'
-      [ -z "$no_answer" ] || say "${no_answer# } does not answer. After a move these may be the" \
-        'old files, so look at the date.'
-      bring_files && break ;;
-    1) note='These words open nothing. Type all five again. Was your login name another one in the
-     setup? Then type  login  first.' words=
-      [ -z "$changed" ] || note='Your words are right, but somebody changed your links.
-     Your files are still at the storage company.'
-      [ -z "$no_answer" ] || note="$note
-     ${no_answer# } does not answer, so perhaps the words are right."
-      continue ;;
+    0) put_links "$places" & # a link service that did not get the link in the setup gets it now
+      bring_files && break
+      [ "$code" != 404 ] ||
+        note="$note There are no files any more. Were these the words of an old slip?" ;;
+    1) if [ "$changed" ]; then note="Your words are right, but somebody changed your links. \
+Your files are still at the storage company. Try again, or switch off and try later."
+      elif [ "$no_answer" ]; then
+        note="These words open nothing so far. \
+${no_answer# } does not answer, so perhaps they are right."
+      else
+        words= note="These words open nothing. One of them may be wrong, or their order. \
+If your login name was another one in the setup, change it first."
+        continue
+      fi ;;
     2) why_no_links ;;
     3) note='There is too little free memory to make the key from your words.' ;;
   esac
   until
-    title ">> $note"; ask 'Enter to try again, w for another Wi-Fi, x to switch off:'
-    case $answer in x) gone ;; w) wifi other; note= ;; old) older ;; esac
+    top 'That did not work yet' '' ">> $note"
+    choose none 'Only Enter tries again:' ':Try again' 'words:Type other words' \
+      ${older:+'old:Open an older save'} '.wifi:Another Wi-Fi' '.off:Switch off'
+    case $answer in
+      off) gone ;; wifi) wifi other; note= ;; old) take_older ;;
+      words) words= note= which= failed= ;;
+    esac
   do :; done
 done
-umask 077
-printf "places='%s' key='%s' number=%s salt='%s'\n" "$places" "$key" "$number" "$salt" > $my/key
-say '' "Here they are. Last saved: $(head -1 "$home/.saved")."
-[ -z "$lost" ] || say "This place does not answer:$lost."
+base=${shows:+t$newest}; keep
+# The big files and their numbers. With it a save knows which ones never came, see online.go
+{ printf '%s\0' t$newest; find "$home" -type f -size +1000k -printf '%T@ %s %P\0%i\0'; } > $my/online
 warn_when_older
-ask 'Look at the date. Is it right? Then press Enter and log in as always:'
-[ "$answer" != x ] || gone
+saved="    $(head -1 "$home/.saved")"
+if [ "$lost" ]; then
+  top 'You last saved on' "$saved" ">> $lost does not answer. Newer files can lie there. \
+When the date is wrong, switch off and try again later. Nothing is lost then." \
+    'If you go on with old files, your next save takes the place of the newer ones.'
+  sure 'Yes, go to the login'
+else
+  top 'You last saved on' "$saved" "Is that right? Then log in as always.${shows:+ Big files come when you open them.}" '' \
+    "Did you save later than this? Then these are old files, and somebody may have sent \
+them to you on purpose. Switch off and try another Wi-Fi."
+  choose none 'Look at the date. When it is right, press Enter and log in as always:' \
+    ':Yes, go to the login' 'off:No, switch off'
+  [ "$answer" != off ] || gone
+fi

@@ -1,25 +1,25 @@
 # Every way is typed on the keyboard, once for each shell of root. Then the terminal is closed the
 # way a power-off closes it, and every new line in the two homes and in the log is shown.
 import hashlib
-import itertools
 import re
 
+QUIET = "export HISTFILE="
 BECOME = {  # what is typed to become administrator, and what comes before the other three lines
     "ordinary": ("sudo -i", []),
-    "HISTFILE= alone": ("sudo -i", ["HISTFILE="]),
-    "sudo -i bash": ("sudo -i bash", ["HISTFILE="]),
-    "sudo -i, then bash": ("sudo -i", ["bash", "HISTFILE="]),
-    "sudo bash": ("sudo bash", ["HISTFILE="]),
+    "sudo -i alone": ("sudo -i", [QUIET]),
+    "sudo -i bash": ("sudo -i bash", [QUIET]),
+    "sudo -i, then bash": ("sudo -i", ["bash", QUIET]),
+    "sudo bash": ("sudo bash", [QUIET]),
+    "sudo -i sh": ("sudo -i sh", [QUIET]),
+    "sudo -i, then sh": ("sudo -i", ["sh", QUIET]),
 }
-FIRST, NUMBER = next(  # a first file whose number has only digits and begins with 1
-    (text, number)
-    for n in itertools.count()
-    for text in [f"echo it ran\n# {n}\n"]
-    for number in [hashlib.blake2b(text.encode(), digest_size=10).hexdigest()]
-    if re.fullmatch(r"1\d{19}", number)
-)
-GET, RUN = f"curl -LO https://l1.example/{NUMBER}", "sh `b2sum 1* -l80`"
-OURS = "HISTFILE|/run|curl|b2sum|example|" + NUMBER
+FIRST = "echo it ran\n"
+NAME = hashlib.blake2b(FIRST.encode(), digest_size=12).hexdigest()
+NAME = NAME.translate(str.maketrans("0123456789", "lmnopqrstu"))
+CD, GET = f"cd /run&&a={NAME}", "rm -f $a;curl -qsm25 https://nails.run/$a>$a"
+RUN = "b2sum -l96<$a|tr 0-9 l-u|xargs sh"
+WORDS = "tulip-agency-gullible-unusual-ajar"
+OURS = "HISTFILE|/run|curl|b2sum|nails.run|tulip|" + NAME
 found = {}
 
 
@@ -32,17 +32,17 @@ def marks():
     return set(laptop.succeed(f"{files} -exec grep -aH . {{}} + || :").splitlines())
 
 
-def evening(shell, way, become, lines):
-    laptop.succeed("find /root -name '*hist*' -type f -delete; rm -f /run/1*; sync")
+def session(shell, way, become, lines):
+    laptop.succeed(f"find /root -name '*hist*' -type f -delete; rm -f /run/{NAME}; sync")
     before = marks()
     cursor = laptop.succeed("journalctl -q -n1 -o cat --show-cursor | tail -1").strip()
     cursor = cursor.split("cursor: ")[1]
     typed(f"clear; {become}")
-    laptop.wait_until_tty_matches("1", "password for alice|root@", timeout=300)
+    laptop.wait_until_tty_matches("1", "password for alice|root@|sh-5", timeout=300)
     if "password for" in laptop.get_tty_text("1"):
         laptop.sleep(1)
         typed("normal")
-        laptop.wait_until_tty_matches("1", "root@", timeout=300)
+        laptop.wait_until_tty_matches("1", "root@|sh-5", timeout=300)
     laptop.sleep(3)
     for text in lines:
         if callable(text):
@@ -58,6 +58,8 @@ def evening(shell, way, become, lines):
     new = sorted(marks() - before)
     log = laptop.succeed(f"journalctl -q --no-pager -o cat --after-cursor='{cursor}'")
     found[shell, way] = new
+    # nobody else becomes administrator with "-c sh", so in the log it would tell of every session
+    assert become != "sudo -i" or " -c" not in log.split("COMMAND=")[1].split("\n")[0], log
     print(f"RESULT root has {shell}, {way}:")
     for name, part in ("screen", screen), ("on the disk", new), ("in the log", log.splitlines()):
         print(f"RESULT    {name}:", *(part or ["nothing"]), sep="\nRESULT       ")
@@ -74,10 +76,11 @@ for _ in range(4):  # the driver gives a slow computer five minutes to start
 laptop.wait_for_unit("multi-user.target", timeout=1800)
 laptop.succeed("mkdir /tmp/net; touch /tmp/net/house.conf")
 laptop.succeed(f"printf '{FIRST}' > /tmp/net/a".replace("\n", "\\n"))
+laptop.succeed(f"printf {NAME} > /tmp/net/name")
 laptop.succeed(
     f"systemd-run python3 -I {INTERNET} /tmp/net {CERTS} 127.0.0.1 443; touch /root/.zshrc"
 )
-laptop.wait_until_succeeds(f"curl -sfL https://l1.example/{NUMBER}", timeout=120)
+laptop.wait_until_succeeds(f"curl -sfL https://nails.run/{NAME}", timeout=120)
 laptop.wait_until_tty_matches("1", "login: ", timeout=900)
 typed("alice")
 laptop.wait_until_tty_matches("1", "Password: ", timeout=300)
@@ -87,11 +90,21 @@ for shell in "bash", "zsh", "fish":
     path = f"/run/current-system/sw/bin/{shell}"
     laptop.succeed(f"sed -i 's|^\\(root:.*:\\)[^:]*$|\\1{path}|' /etc/passwd")
     for way, (become, first) in BECOME.items():
-        ran = evening(shell, way, become, [*first, "cd /run", GET, RUN] if first else ["ls"])
-        assert ran == (way != "ordinary") or (shell, way) == ("fish", "HISTFILE= alone"), way
-    # the internet is away at the first try, and only the last two lines are typed again
-    away = lambda: laptop.succeed("touch /tmp/net/l1.down")  # noqa: E731
-    back = lambda: laptop.succeed("rm /tmp/net/l1.down")  # noqa: E731
-    for name, run in ("", RUN), (" with ./", RUN.replace("sh ", "sh ./")):
-        lines = ["HISTFILE=", "cd /run", away, GET, run, back, GET, run]
-        evening(shell, "sudo bash, no internet at first" + name, "sudo bash", lines)
+        ran = session(shell, way, become, [*first, CD, GET, RUN] if first else ["ls"])
+        assert ran == (way != "ordinary") or (shell, way) == ("fish", "sudo -i alone"), way
+    # the internet is away at the first try. Two lines alone would do too, the guide says all four
+    away = lambda: laptop.succeed("touch /tmp/net/nails.down")  # noqa: E731
+    back = lambda: laptop.succeed("rm /tmp/net/nails.down")  # noqa: E731
+    # and Enter comes too early behind sh, or bash is typed once more. Then the words by mistake
+    for name, lines in {
+        "no internet at first": [away, GET, RUN, back, GET, RUN],
+        "Enter too early behind sh": [GET, "sh", CD, RUN],
+        "bash once more": [GET, "bash", CD, RUN],
+        "wrong words first": [GET + "1", RUN, GET, RUN],
+    }.items():
+        for way in "sudo bash", "sudo -i, then sh":
+            become, first = BECOME[way]
+            assert session(shell, f"{way}, {name}", become, [*first, CD, *lines, WORDS]), name
+    sure = "sudo bash", "sudo -i sh", "sudo -i, then sh"
+    kept = {k: v for k, v in found.items() if k[0] == shell and k[1].startswith(sure)}
+    assert not re.search(OURS, str(kept.values())), kept

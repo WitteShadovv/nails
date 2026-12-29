@@ -9,14 +9,16 @@ ip addr replace 10.0.2.15/24 dev "$cable"
 ip addr flush dev "$card"
 for n in 1 2 3 4; do ip addr add "192.168.1.$n/24" dev "$card"; done
 again() { while :; do "$@"; sleep 1; done; }
-# .2 is the page with both link services, .3 and .4 are the storage places
+# .2 is the pretended internet with every name there is, .3 and .4 are the storage places. This file
+# and the log of dnsmasq lie on the disks that are searched for our addresses. So only the second
+# storage place has its whole name here
 for n in 2 3 4; do
   again socat "TCP-LISTEN:443,bind=192.168.1.$n,fork,reuseaddr" \
     "TCP:10.0.2.2:443$n,connect-timeout=5" &
 done
 again dnsmasq -k -C /dev/null -u root --pid-file= --leasefile-ro --no-hosts --no-resolv \
   --interface="$card" --bind-interfaces --dhcp-range=192.168.1.100,192.168.1.150,12h \
-  --dhcp-option=option:router,192.168.1.1 --address=/example/192.168.1.2 \
+  --dhcp-option=option:router,192.168.1.1 '--address=/#/192.168.1.2' \
   --address=/repo.example/192.168.1.3 --address=/ef56gh78.repo.example/192.168.1.4 &
 old=
 while :; do
