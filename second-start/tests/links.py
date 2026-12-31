@@ -128,7 +128,7 @@ def test_program():
     for host in one, two:
         host.put(*new())
     time.sleep(1)
-    name, put = new()[0], f'put_links "{PLACES}"'
+    name, put = new()[0], f'locked "{PLACES}"; put_links'
     assert program(one, two, name=name) == ["1", "", "", "", ""], "nothing known"
     for _ in range(2):
         assert program(one, two, name=name, run=put) == ["0", "", "", "", ""], "twice is good too"
@@ -136,6 +136,26 @@ def test_program():
     assert {len(x) for x in one.all().values()} == {276}, (
         "one place or two, the text is always as long"
     )
+    new_ones = PLACES.replace("two.example", "x" * 200 + ".example")
+    more = f'find_places; locked "{new_ones}"; put_links'
+    assert program(one, two, name=name, run=more)[0] == "0", (
+        "three pieces, although it takes one name a second"
+    )
+    assert (
+        program(one, two, name=name)[:2] == ["0", new_ones]
+        and len(one.all()) == len(two.all()) == 5
+    )
+    assert len({x[:40] for x in one.all().values()}) == 5, (
+        "the same address, never locked with the same signs"
+    )
+    third = program(name=name, run='hash "$name++ links2/" 28')[0].split()[0]
+    with sqlite3.connect(two.list) as there:  # this one never got the last piece
+        assert there.execute("DELETE FROM links WHERE name = ?", [third]).rowcount == 1
+    assert program(two, name=name)[:2] == ["0", PLACES], "a half line does not count"
+    assert program(two, one, name=name)[:2] == ["0", new_ones], "the longer one counts"
+    name = new()[0]
+    time.sleep(1)
+    assert program(one, two, name=name, run=put)[0] == "0"
     code, _, changed, *_ = program(one, two, name=name, lock="other")
     assert (code, changed) == ("1", "1"), "somebody else's text under our name"
     code, *_, missing = program(one, two, name=name, lock="other", run=put)
@@ -155,7 +175,7 @@ def test_program():
 def test_dishonest():
     "who runs one service can't put anything under the names that the same person has at the other"
     one, two = Host("one"), Host("two", "links2")
-    name, put = new()[0], f'put_links "{PLACES}"'
+    name, put = new()[0], f'locked "{PLACES}"; put_links'
     two.put(*new())
     while program(one, name=name, run=put)[0] != "0":
         time.sleep(0.2)
@@ -182,7 +202,7 @@ def test_other_page():
     ):
         assert program(server, name=name)[0] == "2", Page.page[:20]
     Page.code, Page.page = 200, None
-    code, *_, missing = program(server, name=name, run=f'put_links "{PLACES}"')
+    code, *_, missing = program(server, name=name, run=f'locked "{PLACES}"; put_links')
     assert code == "1" and missing, "find_places does not take this either"
     server.shutdown()
 
@@ -193,7 +213,7 @@ def test_copy():
         "^(?:umask 077.*|php -r .*ATTACH.*)$", (SOURCE / "maker/README.md").read_text(), re.M
     )
     copy, put_back = commands
-    old, name, put = Host("old"), new()[0], f'put_links "{PLACES}"'
+    old, name, put = Host("old"), new()[0], f'locked "{PLACES}"; put_links'
     while program(old, name=name, run=put)[0] != "0":
         time.sleep(0.2)
     before, end = old.all(), time.time() + 4

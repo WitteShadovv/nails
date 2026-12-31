@@ -67,7 +67,7 @@ The words are good for one or two decades against a big state, not for ever. The
 
 Every file says in its first lines what it does. The public lines fetch `first.sh`. Its fingerprint is the end of the address and the name of the file, so it only starts when all 24 letters are right. It asks both places for the program at the same time, that is `version.sh` to `start.sh` in one file. It runs the one with the highest number that two of the three keys have signed, and the program tells you when not every place had the same one. The program fetches and checks all the others.
 
-The words are never sent anywhere. They make a name at each of two link services, the lock on the text under it and the key of your files. The text is the address of your storage place. A link service is the one small file `links/index.php`. It gives the text to anybody who knows the name. It never changes a text and never tells which names there are.
+The words are never sent anywhere. They make the names at two link services, the lock on the text under it and the key of your files. The text is the address of your storage place. A link service is the one small file `links/index.php`. It gives the text to anybody who knows the name. It never changes a text and never tells which names there are.
 
 Most Linuxes of today are too old for it. The signature of the program is of a new kind that is made to hold against quantum computers, and only OpenSSH 10.6 of October 2026 and newer ones can check it. No old kind counts in its place. NixOS 26.05 has it with its updates, and NixOS 26.11 from the start.
 
@@ -83,7 +83,7 @@ nix-build second-start -A lock      # that the ways to a closed disk that we shu
 sh second-start/tests/linuxes.sh docker.io/library/archlinux   # the public lines on another Linux, as root
 nix-build second-start -A shells    # what a real sudo and three shells of root keep, in an emulator
 nix-build second-start -A sessions  # two whole sessions in an emulator
-# the same sessions on Arch, Fedora and Debian: see tests/image.sh, it needs a rented computer too
+nix-build second-start -A laptop && sudo ./result/bin/second-start-laptop arch   # or fedora, or debian
 nix-build second-start -A window    # the page with the mouse, alone and in an emulator
 ```
 

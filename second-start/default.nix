@@ -15,15 +15,17 @@ let
     env = (o.env or { }) // {
       CGO_ENABLED = "0";
     };
+    # It knows clouds with WebDAV too, see dav.go.
     # Without the storages that nobody can choose here, they are three quarters of the program. The
     # files that restic shows give errors after 20 to 40 seconds, their names never run out, a save
     # knows them under a new name, and it ends when one of them can not be read, see online.go. A file
     # with an unknown piece does not keep the others away. Our key is random already, so restic does not
     # work half a second for it at every start. If one of these does not fit any more, the building stops
     preBuild = ''
-      chmod -R u+w vendor; cp ${./online.go} internal/archiver/online.go
+      chmod -R u+w vendor; cp ${./online.go} internal/archiver/online.go; cp ${./dav.go} internal/backend/rest/dav.go
       new() { substituteInPlace $1 --replace-fail "$2" "$3"; }
       sed -i -E '/azure|b2|gs|rclone|s3|sftp|swift/d' internal/backend/all/all.go
+      new internal/backend/rest/rest.go 'Transport: rt}' 'Transport: either(rt, cfg.URL)}'
       new internal/global/global.go '15*time.Minute' gopts.StuckRequestTimeout
       new internal/repository/key.go '500 * time.Millisecond' time.Millisecond
       new internal/backend/retry/backend_retry.go '= time.Hour' '= 20 * time.Second'
@@ -65,6 +67,12 @@ let
         }
         if len(snapshotTrees) == 0 {
           return errors.Fatal("there is no save")'
+      # one spoilt save does not hide all others. The page before the login shows the date of what opens
+      new internal/data/snapshot_find.go 'return errors.Errorf("Error loading snapshot %v: %v", id.Str(), err)' \
+        'if errors.Is(err, restic.ErrInvalidData) {
+          return nil
+        }
+        return errors.Errorf("Error loading snapshot %v: %v", id.Str(), err)'
       # it writes the names of the laptop and of the person in the open, so they get others
       new internal/repository/key.go 'password, "", "", nil)' 'password, "root", "home", nil)'
       new cmd/restic/cmd_backup.go 'errors.IsFatal(err) {' '(errors.IsFatal(err) || archiver.Lost(item, err)) {'
@@ -81,6 +89,7 @@ let
         ./NEW-WORDS.md
         ./README.md
         ./WHEN-NOTHING-COMES.md
+        ./dav.go
         ./default.nix
         ./links
         ./maker
@@ -191,6 +200,15 @@ files
       files = signed;
     }
   );
+  # the sessions on Arch, Fedora and Debian. ./result/bin/second-start-laptop NAME
+  laptop = import ./tests/laptop.nix {
+    pkgs = linux;
+    sessions = import ./tests/sessions.nix {
+      pkgs = linux;
+      files = signed;
+      other = true;
+    };
+  };
   lock = import ./tests/lock.nix {
     inherit programs;
     pkgs = linux;

@@ -36,8 +36,9 @@ save_to() { # one place. It counts when it opens there the way the next session 
     rm -f $my/pack-*; [ ! -e $list ] || ! reach || mv $list $list.stays; }
   # what lies in memory is read every time, because who writes to an open file through memory (mmap)
   # changes no date, see online.go
-  watched backup --tag t$now --time "$(date -u -d @$now '+%F %T')" --one-file-system \
-    --host home --exclude "$PWD/.cache" .
+  # The caches: of ordinary programs, of Flatpak and of snap
+  watched backup --tag t$now --time "$(date -u -d @$now '+%F %T')" --one-file-system --host home \
+    --exclude "$PWD/.cache" --exclude "$PWD/.var/app/*/cache" --exclude "$PWD/snap/*/*/.cache" .
   case $? in
     0) ;;
     3) # some files were left out. Those that just vanished meanwhile are nothing to tell
@@ -58,11 +59,13 @@ save_to() { # one place. It counts when it opens there the way the next session 
       [ -z "$names" ] || [ "$2" ] || { save_to "$1" again; return; }
       return 1 ;;
   esac
-  there=$(restic_read dump latest /.saved)
-  [ "$there" = "$(cat .saved)" ] && watched -q check --no-lock --tag t$now && return
+  watched -q check --no-lock --tag t$now && [ "$(restic_read dump latest /.saved)" = "$(cat .saved)" ] && return
+  spoilt=$(sed -n 's/^restic repair snapshots --forget \(.*\)/\1/p' $said)
   reach || return
   [ "$2" ] && { note="$(name_of "$place") gives back something that does not open."; return 1; }
-  # a piece is missing there. What this laptop has goes there once more
+  # a piece is missing there. What this laptop has goes there once more. A save that nobody can read
+  # goes away, else restic stops at it each time
+  [ -z "$spoilt" ] || watched -q repair snapshots --no-cache --forget $spoilt
   watched -q repair index; save_to "$1" again; }
 make_room() { # the place itself says that it is full. All old saves go but the last
   note="$(name_of "$place") is full, and deleting your old saves did not help. Get more room."
@@ -127,7 +130,7 @@ once() { # every five minutes. In the first save of the session and then once an
   else rm $my/unsaved; [ -z "$unsaved" ] || echo 'Now your files are saved.'; fi
   count=$(cat $my/count 2> /dev/null || echo 0); echo $((count + 1)) > $my/count
   [ $((count % 12)) = 0 ] || return 0
-  put_links "$places" || echo 'Two websites should know the way to your files, and not both do.
+  put_links || echo 'Two websites should know the way to your files, and not both do.
   It tries again in an hour.'
   [ -z "$note" ] || echo "Saved, but only in one of your two places. $note"
   tidy || echo 'The storage place does not let me tidy up old saves, or one of them has a hole. It fills up.'; }

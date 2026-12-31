@@ -20,6 +20,15 @@ jobs:
     permissions:
       contents: read
 
+  again: # what depends on the moment, 20 times each with other moments
+    uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
+    with:
+      orders: |
+        ["again 20 pulled_plug plug_in_the_change",
+         "again 20 closed_window window_closed_meanwhile ctrl_c stopped_change saves_beside_the_change vpn_that_ends"]
+    permissions:
+      contents: read
+
   program: # can it still be built with the newest restic, Rust and busybox?
     name: the program of tomorrow
     runs-on: ubuntu-24.04

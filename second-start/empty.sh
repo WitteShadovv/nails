@@ -17,9 +17,14 @@ echo 0 > $vm/watermark_boost_factor; echo 1024 > $vm/min_free_kbytes
 # each other. With "&" and "wait" it never goes on here, because systemd has blocked the signal for that
 echo 99999999 > $vm/nr_overcommit_hugepages; mount -t hugetlbfs z /zeros; fallocate -l 128M /zeros/0
 fill() { fallocate -l 999G /zeros/$1; }; fill 1 | fill 2 | fill 3 | fill 4
-# Then what is smaller, but for 8 MB. Those get their turn when there is room again, because Linux
-# takes the smallest pieces first
-dd if=/dev/zero of=/small bs=1M count=$(awk '/^MemFree/ {print int($2 / 1024) - 8}' /proc/meminfo)
-rm /zeros/0; dd if=/dev/zero of=/last bs=1M count=128
+# Then what is smaller, but for 8 MB, or Linux would end us. Each processor keeps some free pieces for
+# itself and gives them back when it is switched off, so only the first one stays on
+for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done
+room() { awk '/^MemFree/ {print int($2 / 1024) - 8}' /proc/meminfo; }
+zeros() { dd if=/dev/zero of="$1" bs=1M count="$2"; }; zeros /small "$(room)"
+# What was in pipes lies mostly in those 8 MB, also the five words. Linux keeps it apart by kind and by
+# place. So 128 MB come back from both ends of the memory, and a file of each kind takes them by turns
+rm /zeros/0; truncate -s $(($(du -m /zeros/1 | cut -f1) - 128))M /zeros/1
+mkdir /ram; mount -t ramfs z /ram; half=$(($(room) / 2)); zeros /ram/z $half | zeros /last $half
 rm /zeros/1 # switching off needs some memory too
-exec "$1" -f
+"$1" -f # without "exec", see the labels in power-off.sh

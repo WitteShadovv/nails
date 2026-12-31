@@ -16,9 +16,8 @@ look() {
   # not into this shell, because it has a VERSION too
   linux=$(. /etc/os-release; echo "$ID")
   case " $LINUXES " in *" $linux "*) ;; *) no "This does not work on your Linux ($linux) yet." ;; esac
-  # NixOS has this program since 26.05
-  [ -d /run/systemd/system ] && { [ $linux != nixos ] || [ -x /run/booted-system/prepare-root ]; } ||
-    no 'Your Linux is too old for this.'
+  # NixOS has it since 26.05. A Debian 13 can have a new ssh-keygen and still an old systemd
+  [ "$(systemctl show -P Version | cut -c1-3)" -ge 260 ] 2> /dev/null || no 'Your Linux is too old for this.'
   # it only looks, the power-off loads it. After an update of Linux it is often gone until the next start
   modprobe -nq overlay || no 'A part of Linux is missing (overlay). Restart the laptop, then type the lines again.'
   for p in findmnt lsblk dmsetup tar ip; do # without one of them the questions below would find nothing wrong
@@ -30,7 +29,7 @@ look() {
   ! grep -qs 1 /sys/kernel/kexec_crash_loaded ||
     no 'When Linux crashes this laptop writes its memory to a disk (kdump).' \
       'Switch that off in your normal system first.'
-  ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home)? ' | grep -qvE ' (ext4|btrfs)$' ||
+  ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home|nix|var)? ' | grep -qvE ' (ext4|btrfs)$' ||
     no 'This needs ext4 or btrfs disks. Yours is another kind.'
   # Linux itself still writes to the parts of a RAID after they are closed, so only plain disks
   [ ! -d /sys/module/zfs ] && [ -z "$(
@@ -39,10 +38,10 @@ look() {
     dmsetup table | awk 'NF > 3 && $4 !~ /^(crypt|linear|striped)$/')" ] ||
     no 'This laptop has a RAID, ZFS, a cache or thin volumes.' 'I can not close those safely.'
   more=$(findmnt -vrno TARGET,SOURCE | awk '$2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" {next}
-    $1 ~ "^/(home)?$" {own[$2]} !($2 in own) {print $1}') # another part of the same disk is fine
+    $1 ~ "^/(home|nix|var)?$" {own[$2]} !($2 in own) {print $1}') # another part of the same disk is fine
   [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject or unmount it, then type the lines again.'
   # A home on an encrypted disk of its own. Linux wants to lock it before the log ends, and the log would
-  # tell that it could not, because ours holds it. For the disk of / no Linux even tries
+  # tell that it could not, because ours holds it. The one of / is in use at every power-off, also without us
   late=$(lsblk -rnso NAME,TYPE "$(findmnt -vno SOURCE /home)" 2> /dev/null | awk '$2 == "crypt" {print $1}')
   [ -z "$late" ] || lsblk -rnso NAME "$(findmnt -vno SOURCE /)" | grep -qx "$late" ||
     ! systemctl show -P Conflicts "systemd-cryptsetup@$(systemd-escape "$late").service" | grep -q umount ||

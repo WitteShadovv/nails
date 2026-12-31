@@ -1,0 +1,26 @@
+# Both sessions on laptops with the packages that Arch, Fedora 45 and Debian sid have today, after every
+# change and every morning. This is no part of the check "all", because a mirror or Debian can have a bad
+# day and no change should wait for that. So look at why it is red: "just laptop" makes the laptop first,
+# and only what comes after "is ready" can be a fault of ours.
+name: laptops
+on:
+  push:
+    branches: [main, "**second-start"]
+  pull_request:
+  schedule:
+    - cron: "53 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: # a newer commit in a pull request stops the run of the older one
+  group: laptops-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  laptops:
+    uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
+    with:
+      orders: '["laptop arch", "laptop fedora", "laptop debian"]'
+    permissions:
+      contents: read

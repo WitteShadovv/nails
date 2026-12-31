@@ -35,7 +35,7 @@ leave_screen() { chvt 1; setlogcons 0; }
 # One storage place. restic and curl never get its login or a link as words of a command, because
 # everybody can read those. -q keeps the settings of the person (.curlrc) out.
 use() { place=$1; export RESTIC_REPOSITORY="rest:$1" RESTIC_PASSWORD="$key"; }
-spoilt_at() { echo "$my/spoilt$(echo "$1" | cksum | cut -c 1-9)"; } # a list of pieces for each place
+spoilt_at() { echo "$my/spoilt$(echo "$1" | cksum | cut -d' ' -f1)"; } # a list of pieces for each place
 web() { a=$1; shift; printf 'url = "%s"\n' "$a" | curl -q -sS -K - "$@" 2> /dev/null; }
 name_of() { # never the address. At some companies it is the login name, and others see the desktop
   case $places in

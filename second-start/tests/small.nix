@@ -1,5 +1,5 @@
 # The small parts alone, with the real restic and pretended services, without an emulator:
-#   nix-build second-start -A small && ./result/bin/second-start-small [NAME...]
+#   nix-build second-start -A small && ./result/bin/second-start-small [NUMBER] [NAME...]
 # It needs about 3 GB of memory. All of it happens in a view of its own that ends with the test.
 {
   pkgs,
@@ -24,6 +24,7 @@ pkgs.writeShellApplication {
     openssl
     procps
     python3
+    rclone
     restic-rest-server
     util-linux
     zsh

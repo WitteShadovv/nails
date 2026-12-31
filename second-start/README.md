@@ -72,7 +72,7 @@ You can look around before you decide anything. Do steps 1 to 5 and type `stop` 
 
    Write the five words on paper, and below them the login name that the setup shows. On another laptop you need both, and it has to run a Linux that this program knows. Whoever finds this paper can open your files. Learn the words before you cross a border and destroy the paper then. If you forget the words your files are gone. Then type the words once from memory.
 7. Open the browser and make a new mailbox, for example at proton.me or tuta.com. Take a name that says nothing about you and a password of its own. Then make an account at borgbase.com, which is free up to 10 GB and wants no card. The password that the setup shows is for borgbase.com. A mail comes with a link. Click it and log in. That company keeps your files and can't read them.
-8. At borgbase.com click "New Repository", type any name, choose the format Restic and click "Add Repository". This is the place for your files. Now copy the address that begins with `rest:` and paste it into the setup with a right click. Copying is fine here. At the question for a second address press Enter, because we know of no second company for everybody yet.
+8. At borgbase.com click "New Repository", type any name, choose the format Restic and click "Add Repository". This is the place for your files. Now copy the address that begins with `rest:` and paste it into the setup with a right click. Copying is fine here. At the question for a second address press Enter, because we know of no second company for everybody yet. You can add a place in any later session, see [NEW-WORDS.md](NEW-WORDS.md).
 9. Wait for "Done". Work. `stop` ends the setup before that, then the words on the paper are worth nothing.
 10. Click "Power off" and stay with the laptop until it is off. It shows "Saved" with a date. Remember the date for the next session. Then it empties its memory and switches itself off, which takes some seconds. If it says that something is missing, read it and press Enter. When you switch the laptop on again your normal system starts.
 
@@ -122,7 +122,7 @@ The first one also brings your normal background. Choose another one, so that yo
 
 If only your desktop knows the password of the Wi-Fi, our screen asks for it first. All other ways stand on each page, like another Wi-Fi, another keyboard or "Switch off". "Open an older save" is the last way when the newest one does not come. Everything you did after that save is missing then. If it says "Not saved yet" it tries again until it works. If you give up there twice, everything after your last save is gone. If one file can't be read, "Save everything else" does so.
 
-If somebody saw your words, get new ones: [NEW-WORDS.md](NEW-WORDS.md).
+A second storage place, or new words when somebody saw yours: [NEW-WORDS.md](NEW-WORDS.md).
 
 ## With a VPN
 

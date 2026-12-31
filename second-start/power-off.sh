@@ -36,6 +36,8 @@ done
 [ "$(wc -l < /proc/swaps)" = 1 ] || off 'swap is on'
 
 #=== every disk is closed and looked at again
+# Linux can't close a drive for discs that holds none. The hidden session gets no such drive
+for b in /sys/block/sr*/device/delete; do [ ! -e "$b" ] || echo 1 > "$b"; done
 sync; for disk in $(disks); do blockdev --setro "/dev/$disk"; done
 open=$(open_disks); [ -z "$open" ] || off "still open: $open"
 echo '<5>second-start: the disks are closed' > /dev/kmsg
@@ -71,7 +73,7 @@ load() { # a part of Linux (a module) from the own system, so it fits this kerne
 load overlay; grep -q overlay /proc/filesystems || off 'no overlay in this Linux'
 mount -t tmpfs -o mode=755,size=$((room * 35 / 80))m m /mem; n=0
 while read -r where _; do
-  [ "$where" != /home ] || continue
+  case $where in /home | /home/*) continue ;; esac
   n=$((n + 1)); mkdir -m "$(stat -c %a "/low$where")" /mem/up$n; mkdir /mem/work$n
   mount -t overlay -o "lowerdir=/low$where,upperdir=/mem/up$n,workdir=/mem/work$n" o "/new$where" ||
     off 'no memory'
@@ -109,10 +111,11 @@ rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
 echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 [ -z "$nixos" ] || env -i IN_NIXOS_SYSTEMD_STAGE1=true "$(which chroot)" /new "$nixos/prepare-root" \
   > /dev/kmsg 2>&1
-# the labels of the folders that are new. Our programs are programs like all others
+# the labels of the folders that are new. Our programs are programs like all others. The last step
+# itself is not in it, because SELinux lets the first program start nothing with another label
 [ ! -e $selinux ] || { mount -t selinuxfs s /new/sys/fs/selinux
   for f in /new/etc/selinux/*/contexts/files; do
-    echo '/run/second(/.*)? system_u:object_r:bin_t:s0' >> "$f/file_contexts.local"; done
+    echo '/run/(second|initramfs/busybox)(/.*)? system_u:object_r:bin_t:s0' >> "$f/file_contexts.local"; done
   chroot /new /sbin/restorecon -F $(cut -d ' ' -f 1 $ours/mounts) /home
   chroot /new /sbin/restorecon -RF /run; }
 for m in /low /mem /run /sys /dev /proc; do umount -l $m; done

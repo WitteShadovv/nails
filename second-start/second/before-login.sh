@@ -34,7 +34,7 @@ mkdir -p "$home/Normal files" || :
 # a service of the normal system has mounted there from the network
 find "$home" $my -xdev -exec chown -h "$person:$(id -g "$person")" {} + || :
 chmod 700 "$home" $my
-[ ! -d "$ours/low$home" ] || mount --bind "$ours/low$home" "$home/Normal files" || :
+[ ! -d "$ours/low$home" ] || mount --rbind "$ours/low$home" "$home/Normal files" || :
 
 # Every desktop starts what lies here. The picture is one point
 mkdir -p /etc/xdg/autostart; echo "P3 1 1 255 $(($1)) $(($2)) $(($3))" > $ours/color.ppm

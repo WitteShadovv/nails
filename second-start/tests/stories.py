@@ -90,6 +90,7 @@ def key():
     "what opens the files, only for the test. It may never lie on a disk"
     now = re.search(r"key='([^']+)'", m.succeed("cat /run/second/my/key"))[1]
     if now not in marks:
+        SECRETS.append(now.encode())
         marks.append(now)
     return now
 
@@ -98,6 +99,7 @@ def new_words_and_places(*addresses):
     screen("Enter takes these five")
     words = re.search(r"\n +([a-z]+(?:-[a-z]+){4})\s*\n", m.get_tty_text("1"))[1]
     marks.extend([words, words.replace("-", " "), words.upper()])
+    SECRETS.append(words.encode())
     typed("")
     answer(r"Step 2 of 3[\s\S]*Your five words:", words)
     answer("The address:", f"rest:{addresses[0]}/")

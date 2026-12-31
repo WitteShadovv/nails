@@ -126,6 +126,7 @@ for f in "disk", "two":  # what the laptop writes lies in small files of its own
     )
 KEPT = ("disk.qcow2", "two.qcow2", "vars.fd")
 seen = 0
+SECRETS = []  # as bytes: half of the key of the normal disk, the five words, what opens the files
 
 
 # ---- hands and eyes
@@ -257,7 +258,7 @@ def show(what, tty="1"):
 
 def start():
     m.start()
-    global seen, DISK_KEY
+    global seen
     seen = 0
     # Linux itself writes in the middle of these lines at times, so more than one of them counts
     asks = r"Cryptography Setup for (disk|home|swap)|Password Requests to Plymouth\."
@@ -278,7 +279,7 @@ def start():
     settled()
     of_disk = "$(cryptsetup status disk | awk '$1 == \"device:\" {print $2}')"
     dump = f"printf %s '{DISK_PASSWORD}' | cryptsetup luksDump -q --dump-volume-key --key-file - {of_disk}"
-    DISK_KEY = bytes.fromhex("".join(m.succeed(dump).split("MK dump:")[1].split()))
+    SECRETS.append(bytes.fromhex("".join(m.succeed(dump).split("MK dump:")[1].split()))[:32])
 
 
 def settled():
@@ -540,7 +541,7 @@ def unchanged(session):
 
 def emptied():
     "the memory of the emulator is a file, and it is still there when the laptop is off"
-    left = dict.fromkeys([b"a piece of the film", b"Dear Mara", b"made-up-1", DISK_KEY[:32]], 0)
+    left = dict.fromkeys([b"a piece of the film", b"Dear Mara", b"made-up-1", *SECRETS], 0)
     with open(d / "ram", "rb") as ram:
         while piece := ram.read(2**24):
             for text in left:
@@ -549,9 +550,12 @@ def emptied():
     assert not any("the memory is not emptied" in x for x in m.full_console_log), (
         "it came to no end"
     )
+    assert not any('comm="fallocate"' in x for x in m.full_console_log), (
+        "SELinux keeps it from the fast way"
+    )
     # some of the 10000 pieces of 4 KB that the film has may stay, each has 205 of these lines
     film, *secrets = left.values()
-    assert film < 2000 and sum(secrets) < 3 and not left[DISK_KEY[:32]], left
+    assert film < 2000 and sum(secrets) < 3 and not any(left[x] for x in SECRETS), left
 
 
 def online():
@@ -600,6 +604,7 @@ with subtest("the first session: new"):
     words = re.search(r"\n +([a-z]+(?:-[a-z]+){4})\s*\n", m.get_tty_text("1"))[1]
     typed("")
     screen("Your five words:")
+    SECRETS.append(words.encode())
     time.sleep(1)
     typed("tulip-zzz")
     screen("Not in the list: zzz")
@@ -617,6 +622,7 @@ with subtest("the first session: new"):
     screen("Done[.]|Not saved yet")
     assert "Done." in show("the end of the setup")
     KEY = re.search(r"key='([^']+)'", m.succeed("cat /run/second/my/key"))[1]
+    SECRETS.append(KEY.encode())
     links = [json.loads((d / f"{k}.json").read_text()) for k in ("start", "nailsrun")]
     assert [*links[0].values()] == [*links[1].values()] and len(links[0]) == 1, links
     assert not links[0].keys() & links[1].keys(), "each service knows another name"
@@ -627,6 +633,8 @@ with subtest("the first session: new"):
     )
     m.succeed("chown alice '/home/alice/a film'")
     m.succeed("echo planted | tee /etc/planted /var/lib/planted /planted; sync")
+    if not DISKS:  # the normal NixOS has a folder of its own there, and a save would leave it out
+        m.fail("mountpoint /home/alice/Work")
     before = os.listdir(d / "place1" / "snapshots")
     refused()
     linux_helps()
@@ -688,9 +696,13 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     give("tulip-zzz")
     ours("Not in the list: zzz")
     give(words.upper(), 0.05)
-    screen("Right words|open nothing", tty="9")
+    screen(
+        "Right words|open nothing|Which one", tty="9"
+    )  # a fast laptop shows the first of them very shortly
     text = show("while the files come", tty="9")
-    assert "Right words" in text and "Your five words" not in text, "the words still stand there"
+    assert "open nothing" not in text and "Your five words" not in text, (
+        "the words still stand there"
+    )
     assert "You had one of 2026-12-01 before" in " ".join(ours("Which one").split())
     give("on")
     text = ours("You last saved on")
@@ -719,10 +731,12 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     unit = "/sys/fs/cgroup/system.slice/second-start.service"
     # the emulated NixOS stops at full memory, an ordinary one ends a program
     m.succeed(f"echo 0 > /proc/sys/vm/panic_on_oom; echo 300M > {unit}/memory.max")
+    m.succeed(f"echo 0 > {unit}/memory.swap.max")  # it would fill the swap first, for ten minutes
     m.execute(f"sh -c 'echo $$ > {unit}/cgroup.procs; exec tail /dev/zero'")
     assert m.succeed(f"grep '^oom_kill ' {unit}/memory.events").split()[1] != "0"
     time.sleep(30)
-    m.succeed(f"echo max > {unit}/memory.max; systemctl is-active second-start.service")
+    m.succeed(f"echo max | tee {unit}/memory.max {unit}/memory.swap.max")
+    m.succeed("systemctl is-active second-start.service")
     m.succeed("echo 3 > /proc/sys/vm/drop_caches")
     assert m.succeed("cd /home/alice; sha256sum 'a film'") == film
     m.fail("ls /planted")

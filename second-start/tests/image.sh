@@ -16,14 +16,15 @@ root=$PWD/root new=$PWD/new
 
 enter() { # everything that a program expects around it
   mountpoint -q "$1" || mount --bind "$1" "$1"
-  mountpoint -q "$1/proc" || { mount -t proc p "$1/proc"; mount --rbind /sys "$1/sys"
+  mountpoint -q "$1/proc" || { mount -t proc p "$1/proc"
+    mount -t sysfs s "$1/sys" # not the one of this computer, or packages load their AppArmor rules into it
     mount --rbind /dev "$1/dev"; mount -t tmpfs t "$1/run"; mount -t tmpfs t "$1/tmp"; }; }
 within() { # FOLDER COMMAND... with the net of this computer
   local r=$1; shift; enter "$r"
   chroot "$r" /usr/bin/env -i HOME=/root PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C.UTF-8 "$@"; }
 fetch() { curl -fsSL "$1" -o "$2.part" && mv "$2.part" "$2"; }
 
-house="hostapd dnsmasq socat iw wireguard-tools tcpdump tor" # and what the pretended internet around the laptop needs
+house="fuse3 hostapd dnsmasq socat iw wireguard-tools tcpdump tor" # what every desktop has, and what the house needs
 if [ ! -e packages ]; then
   rm -rf --one-file-system maker "$root"; mkdir -p maker "$root"
   case $linux in

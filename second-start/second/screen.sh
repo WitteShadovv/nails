@@ -30,13 +30,14 @@ Somebody may keep a newer one from you."
     top Welcome 'Type your five words.' "${notice:+>> $notice}" \
       "~Program: version $VERSION of $DATE. Days since then: $days."
     ask_words ':Open my files' ".wifi:Net: $(net_state | sed -n 's/.*:connected[^:]*://p' | head -1)" \
-      ${other_keys:+"$other_keys"} "$third" '.off:Switch off' && return
+      ${nowhere:+'place:Type the storage place'} ${other_keys:+"$other_keys"} "$third" '.off:Switch off' && return
     case $answer in
       off) gone ;; wifi) return 1 ;; new) words=new; return ;; keyboard) keyboard ;;
+      place) words=$tried; by_hand && return; words= ;;
       login) top 'Your login name' 'The one that you had when you got your five words. It is on your slip.'
         choose text 'Your login name in the setup:' ':Go on' 'back:Back' '.off:Switch off'
         case $answer in off) gone ;; =?*) ;; *) continue ;; esac
-        salt=$(printf %s "${answer#=}" | tr -cd 'A-Za-z0-9._-') derived= words=$tried
+        salt=$(printf %s "${answer#=}" | tr -cd 'A-Za-z0-9._-') derived= hand= words=$tried
         [ -z "$words" ] || return 0 ;;
     esac
   done; }
@@ -48,7 +49,19 @@ warn_when_older() { # a genuine old program can be sent again, only this tells i
 have known faults, and somebody may have sent it to you on purpose." \
     'It is safer to switch off and to try another Wi-Fi.'
   sure 'Go on all the same'; }
+by_hand() { # no link leads to the files, or the company has another address or password now. The person says it
+  top 'Where are your files?' 'Type the address of your storage place.' \
+    ">> You see it when you log in there on another device. \
+The password that the setup gave you for it is $account"
+  choose text 'The address:' ':Go on' back:Back '.off:Switch off'
+  case $answer in off) gone ;; =?*) ;; *) note=; return 1 ;; esac
+  typed_place "${answer#=}" && use "$address" && reach || return
+  timeout 60 $restic -q --no-cache --no-lock cat config > /dev/null 2>&1 ||
+    { note='Your words do not open this place.'; return 1; }
+  # one that is silent now can still know the real links, and no text ever changes
+  hand=$words places=$address; [ "$no_answer" ] || locked "$places"; }
 look_up() { # the way to the files. 3 when the key could not be made, else like find_places
+  [ "$words" != "$hand" ] || return 0
   [ "$words" = "$derived" ] || { derive "$words" && derived=$words; } || return 3
   find_places; }
 
@@ -70,8 +83,9 @@ show_files() { # off is taken while the files come
 lay_names() {
   t=t$newest d=$up/.second net=$ours/net o=metacopy=on,redirect_dir=on,xino=on
   rm -rf $d; mkdir -m 700 $d; mkdir -p $d/names $d/work $d/work2 $d/all $net
-  $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s --host home \
-    --path-template %t $net > $my/shown 2>&1 4>&- 5>&- 6>&- & # not our screen for the whole session
+  # with our own fusermount3 first, because AppArmor lets the one of the system mount only in some folders
+  PATH=$ours/bin:$PATH $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s \
+    --host home --path-template %t $net > $my/shown 2>&1 4>&- 5>&- 6>&- & # not our screen all the time
   shows=$!; echo -1000 2> /dev/null > /proc/$shows/oom_score_adj # full memory does not end it
   until mountpoint -q $net; do sleep .2; kill -0 $shows 2> /dev/null || { # one more try
     umount -l $net 2> /dev/null; [ "$1" ] || lay_names again; return; }; done
@@ -135,18 +149,18 @@ Your files are not lost, and your words may be right. Try again in a few minutes
   else note="The Wi-Fi is joined, but the internet does not answer. \
 If this place wants a page in a browser first, take another Wi-Fi."; fi; }
 
-keyboard; wifi; tried= note= words= failed= which= begun= shows= older= up=${home%/*}
+keyboard; wifi; tried= note= words= failed= which= begun= shows= older= hand= nowhere= up=${home%/*}
 while :; do
   until [ "$words" ] || welcome; do wifi other; note=; done; vpn
   [ "$words" != new ] || { clear_home; exit 0; }
   tried=$words; top 'One moment' 'Your words are being checked.' # they do not stay on the screen
-  look_up; case $? in
-    0) put_links "$places" & # a link service that did not get the link in the setup gets it now
-      bring_files && break
+  look_up; found=$?; nowhere=1; [ $found != 3 ] || nowhere=
+  case $found in
+    0) bring_files && break
       [ "$code" != 404 ] ||
         note="$note There are no files any more. Were these the words of an old slip?" ;;
-    1) if [ "$changed" ]; then note="Your words are right, but somebody changed your links. \
-Your files are still at the storage company. Try again, or switch off and try later."
+    1) if [ "$changed$pieces" ]; then note="Somebody changed your links, or one of your words is wrong. \
+Your files are still at the storage company. When it stays like this, type the storage place."
       elif [ "$no_answer" ]; then
         note="These words open nothing so far. \
 ${no_answer# } does not answer, so perhaps they are right."
@@ -161,13 +175,15 @@ If your login name was another one in the setup, change it first."
   until
     top 'That did not work yet' '' ">> $note"
     choose none 'Only Enter tries again:' ':Try again' 'words:Type other words' \
-      ${older:+'old:Open an older save'} ${whole:+'rest:Open all the others'} '.wifi:Another Wi-Fi' '.off:Switch off'
+      ${older:+'old:Open an older save'} ${whole:+'rest:Open all the others'} \
+      ${nowhere:+'.place:Type the storage place'} '.wifi:Another Wi-Fi' '.off:Switch off'
     case $answer in
-      off) gone ;; wifi) wifi other; note= ;; old) take_older ;; rest) rest=$whole ;;
+      off) gone ;; wifi) wifi other; note= ;; old) take_older ;; rest) rest=$whole ;; place) by_hand ;;
       words) words= note= which= failed= ;;
     esac
   do :; done
 done
+put_links & # to a service that does not have them yet
 base=${shows:+t$newest}; keep
 # The big files and their numbers. With it a save knows which ones never came, see online.go
 { printf '%s\0' t$newest; find "$home" -type f -size +1000k -printf '%T@ %s %P\0%i\0'; } > $my/online

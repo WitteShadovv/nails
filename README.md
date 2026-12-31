@@ -4,7 +4,7 @@ Your own Linux, a second time, for one session. You type three public lines, cli
 
 It is for journalists, activists and everybody else whose home or laptop can be searched.
 
-**[Read the guide](second-start/README.md)** and in it "What you lose" first. That list is long, because we name every loss that we know.
+**[Read the guide](second-start/README.md)** and in it "What you lose" first. [LOSSES.md](second-start/LOSSES.md) names every loss that we know, so it is long.
 
 ## What it is not yet
 
@@ -28,6 +28,7 @@ The program has about 2,200 lines without comments. Every file says in its first
 |---|---|
 | [`first.sh`](second-start/first.sh) | what the three lines start. It never changes and only checks signatures |
 | [`start.sh`](second-start/start.sh), [`power-off.sh`](second-start/power-off.sh) | get everything ready, close the disks and start your Linux again |
+| [`empty.sh`](second-start/empty.sh) | the last step before the laptop is off. It empties the memory |
 | [`second/`](second-start/second), [`window/`](second-start/window) | what runs in the hidden session: words, Wi-Fi, saving, the page with the mouse |
 | [`links/`](second-start/links) | the link service |
 | [`maker/`](second-start/maker) | the tools of the people who sign a version |

@@ -3,11 +3,13 @@
 # kind that has a second, hidden name in Linux. "house" is a pretended access point with a router. It
 # has to live in the same Linux, because that is how the kernel pretends Wi-Fi cards.
 # The pretended internet and two storage places run beside the emulator, see internet.py.
-# With "story" it is another run of the same laptop, see stories.py.
+# With "story" it is another run of the same laptop, see stories.py. With "other" no NixOS is put on its
+# disks, because image.sh makes them.
 {
   pkgs,
   files,
   story ? null,
+  other ? false,
 }:
 let
   inherit (pkgs) lib path;
@@ -23,7 +25,7 @@ let
     openssl req -newkey rsa:2048 -nodes -subj /CN=x.example -keyout key.pem -out csr
     printf 'subjectAltName=DNS:x.example' > ext
     for name in nails.run start.nails.run raw.githubusercontent.com other.example nailsrun.uber.space \
-      ab12cd34.repo.example ef56gh78.repo.example; do printf ',DNS:%s' $name; done >> ext
+      ab12cd34.repo.example ef56gh78.repo.example cloud.example; do printf ',DNS:%s' $name; done >> ext
     openssl x509 -req -in csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out cert.pem
   '';
 
@@ -99,6 +101,12 @@ let
           "fmask=0077"
           "dmask=0077"
         ];
+      };
+      # impermanence makes such folders in the home. The hidden home may not have them
+      "/home/alice/Work" = {
+        device = "/var/work";
+        fsType = "none";
+        options = [ "bind" ];
       };
     };
     swapDevices = [ { device = "/dev/mapper/swap"; } ];
@@ -219,6 +227,7 @@ let
     additionalSpace = "1024M";
   };
 
+  empty = pkgs.runCommand "no-disks" { } "install -D ${pkgs.OVMF.variables} $out/vars.fd";
   # the same system on encrypted disks, as an installer would leave it
   disks = pkgs.testers.runNixOSTest {
     name = "second-start-disks";
@@ -267,7 +276,9 @@ pkgs.testers.runNixOSTest {
   nodes = { };
   passthru = { inherit disks certs; };
   testScript = ''
-    FILES, DISKS, CERTS, DISK_PASSWORD = "${files}", "${disks}", "${certs}", "${diskPassword}"
+    FILES, DISKS, CERTS, DISK_PASSWORD = "${files}", "${
+      if other then empty else disks
+    }", "${certs}", "${diskPassword}"
     VPN_KEY, VPN_PEER = "${ends.peer0.privateKey}", "${lib.trim ends.peer1.publicKey}"
     QEMU_IMG = "${pkgs.qemu_test}/bin/qemu-img"
     PYTHON, INTERNET = "${pkgs.python3}/bin/python3", "${./internet.py}"

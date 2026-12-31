@@ -5,4 +5,4 @@ What changes, and why?
 
 What did you run, and what did you see? What could you not try?
 
-Does anything get worse for the person? Then it also stands in "What you lose".
+Does anything get worse for the person? Then it also stands in second-start/LOSSES.md.

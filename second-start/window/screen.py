@@ -7,8 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import window  # noqa: E402
 
 program, kernel, initrd, python, folder = sys.argv[1:]
+# with KVM Linux takes the mouse for one of VMware (vmport), and then no step of ours arrives
 laptop = subprocess.Popen(
-    f"qemu-system-x86_64 -M pc,accel=kvm:tcg -cpu max -m 1500 -nodefaults -vga std -nic none -no-reboot -display none "
+    f"qemu-system-x86_64 -M pc,accel=kvm:tcg,vmport=off -cpu max -m 1500 -nodefaults -vga std -nic none -no-reboot -display none "
     f"-serial stdio -qmp unix:q,server,nowait -kernel {kernel} -initrd {initrd} -append".split()
     + ["console=ttyS0 quiet panic=-1"], stdin=-1, stdout=-1, bufsize=0)  # fmt: skip
 atexit.register(laptop.kill)
@@ -144,9 +145,13 @@ while x > 1 or y > 1:  # two steps of the mouse are three points
         break
 shot("mouse")
 click()
-while not sh("cat /said"):  # a busy laptop loses some steps of the mouse
+for _ in range(30):  # a busy laptop loses some steps of the mouse
+    if sh("cat /said"):
+        break
     move(5, 10)
     click()
+else:
+    sys.exit("the window takes no click")
 said = ended()
 assert said == "0 on", said
 print("clicked with a real mouse:", said)

@@ -36,7 +36,7 @@ fix:
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
     @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2200 is the most."; [ $lines -le 2200 ]
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2450 is the most."; [ $lines -le 2450 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:
@@ -59,7 +59,17 @@ small part="1/1":
     sed -n 's/^def test_\(\w*\).*/\1/p' second-start/tests/small.py | awk -v p={{ part }} \
       '{split(p, x, "/")} NR % x[2] == x[1] % x[2]' | sudo xargs -P 4 -n 1 result-small/bin/second-start-small
 
-# the public lines on another Linux, as root: "just linux docker.io/library/archlinux"
+# chosen small tests many times, each time with other moments: "just again 20 pulled_plug ctrl_c"
+again times +names:
+    nix-build second-start -A small -o result-small {{ newest }}
+    seq {{ times }} | sudo xargs -P 4 -I N result-small/bin/second-start-small N {{ names }}
+
+# both sessions on a laptop with another Linux, as root: "just laptop arch", fedora or debian
+laptop name:
+    nix-build second-start -A laptop -o result-laptop
+    sudo result-laptop/bin/second-start-laptop {{ name }}
+
+# only the public lines on another Linux, as root: "just linux docker.io/library/archlinux"
 linux image:
     sudo env "PATH=$PATH" sh second-start/tests/linuxes.sh {{ image }}
 

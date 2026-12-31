@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import hashlib
+import http.server
 import itertools
 import json
 import mmap
@@ -46,7 +47,7 @@ def world():
     os.chdir("/")  # whoever starts the tests may stand below /home, and another one comes there
     hosts = "127.0.0.1 localhost nails.run start.nails.run raw.githubusercontent.com other.example"
     hosts += " nailsrun.uber.space\n"
-    hosts += "127.0.0.3 ab12cd34.repo.example\n127.0.0.4 ef56gh78.repo.example\n"
+    hosts += "127.0.0.3 ab12cd34.repo.example\n127.0.0.4 ef56gh78.repo.example\n127.0.0.5 cloud.example\n"
     for folder in "/run", "/home", "/mnt":
         subprocess.run(["mount", "-t", "tmpfs", "t", folder], check=True)
     os.makedirs("/mnt/net")
@@ -112,6 +113,87 @@ def place(number, *more, on=True, account=True, old_kind=False):
     time.sleep(0.6)
 
 
+CLOUD = "https://cloud.example/dav/My%20Files"
+WHO, SECRET = "mara@mail.example", "made up/3:ü,%@"
+
+
+def cloud(on=True, secret=SECRET):
+    "an ordinary cloud with WebDAV. It keeps the half of a file when the line breaks"
+    place(3, on=False)
+    if not on:
+        return
+    os.makedirs("/mnt/place3", exist_ok=True)
+    server[3] = subprocess.Popen(
+        [
+            "rclone",
+            "serve",
+            "webdav",
+            "/mnt/place3",
+            "--addr",
+            "127.0.0.5:443",
+            "--baseurl",
+            "dav/My Files",
+        ]
+        + [
+            "--user",
+            WHO,
+            "--pass",
+            secret,
+            "--cert",
+            f"{CERTS}/cert.pem",
+            "--key",
+            f"{CERTS}/key.pem",
+        ]
+        + [
+            "--config",
+            "/dev/null",
+            "--cache-dir",
+            "/mnt/rclone",
+            "--dir-cache-time",
+            "0s",
+            "--disable-dir-list",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1.5)
+
+
+def in_cloud(question, secret=SECRET):
+    "what a person types there: the address as the cloud shows it, the name and the password"
+    return [(question, CLOUD), ("Your name:", WHO), ("Your password:", secret)]
+
+
+def setup_in_cloud():
+    "all files are only in a cloud. The first company closed, the links are lost, and the person typed the cloud"
+    setup(FIRST)
+    cloud()
+    assert "both companies" in terminal(f"{SETUP} second", in_cloud("second address"))
+    place(1, on=False)
+    shutil.rmtree("/mnt/place1")
+    place(1)
+    for name in "start", "nailsrun":
+        os.remove(f"/mnt/net/{name}.json")
+    session([*type_words(), (f"open nothing[^$]*{TYPE}", "place"), *in_cloud("The address:")])
+    time.sleep(1)
+    assert text_of() == "hello" and files(3) > 5 and not files(1)
+
+
+def not_whole():
+    "the files in the cloud that are not what their name says. restic would stop at each one"
+    found = [
+        x
+        for k in ("data", "index", "snapshots")
+        for x in pathlib.Path("/mnt/place3").glob(f"*/{k}/*")
+    ]
+    assert found, "there is something in it"
+    return [
+        x
+        for x in found
+        if hashlib.sha256(x.read_bytes()).hexdigest() != x.name and x.suffix != ".half"
+    ]
+
+
 def link_service(name, up):
     if up and os.path.exists(f"/mnt/net/{name}.down"):
         os.remove(f"/mnt/net/{name}.down")
@@ -125,6 +207,7 @@ def fresh():
         place(number, on=False)
         shutil.rmtree(f"/mnt/place{number}", ignore_errors=True)
         place(number)
+    shutil.rmtree("/mnt/place3", ignore_errors=True)
     for name in "start", "nailsrun":
         link_service(name, True)
         if os.path.exists(f"/mnt/net/{name}.json"):
@@ -253,8 +336,8 @@ def opens(typed, *steps):
     "a new session with these words. Gives the text of f, None when they bring nothing"
     words[:] = typed
     stop = (
-        f"Look at the date|tries again|open nothing[^$]*{TYPE}",
-        lambda t: "" if "the date" in t else "off",
+        f"{DATE}|tries again|open nothing[^$]*{TYPE}",
+        lambda t: go_on(t) if re.search(f"({DATE})[^$]{{0,99}}$", t) else "off",
     )
     session([*type_words(), *steps, stop], limit=150)
     return text_of()
@@ -312,8 +395,8 @@ def text_of(name="f"):
     return open(f"{HOME}/{name}").read().strip() if os.path.exists(f"{HOME}/{name}") else None
 
 
-def restic(command, where=FIRST):
-    key = re.search(r"key='([^']*)'", open(f"{OURS}/my/key").read())[1]
+def restic(command, where=FIRST, key=None):
+    key = key or re.search(r"key='([^']*)'", open(f"{OURS}/my/key").read())[1]
     env = f"RESTIC_REPOSITORY=rest:{where} RESTIC_PASSWORD={key}"
     return sh(f"{env} {OURS}/restic -q --no-cache {command} 2>&1; echo rc=$?")
 
@@ -468,23 +551,32 @@ def test_notice_and_tidying():
 
 
 def test_two_laptops():
-    "while one laptop sends, the tidying of another one with the same words leaves the new pieces alone"
-    setup(FIRST)
-    there = lambda: {str(x) for x in pathlib.Path("/mnt/place1/data").glob("*/" + "?" * 64)}  # noqa: E731
-    before = there()
-    big("film", 80)
-    once = f"cd {HOME}; {SAVE} once"
-    sends = subprocess.Popen(once, shell=True, stdout=subprocess.DEVNULL, start_new_session=True)
-    while not (new := there() - before):
-        time.sleep(0.01)
-    os.killpg(sends.pid, signal.SIGSTOP)
-    # the other one has the same key and notes of its own. Its save is done, now it tidies
-    other = f"cp {OURS}/my/key /mnt/key; mount -t tmpfs t {OURS}/my; cp /mnt/key {OURS}/my; "
-    sh(f"unshare -m {OURS}/busybox sh -c '{other} . {OURS}/save.sh; good=$places; tidy'")
-    left = there()
-    os.killpg(sends.pid, signal.SIGCONT)
-    sends.wait()
-    assert new <= left, f"{len(new - left)} of {len(new)} new pieces are gone"
+    """while one laptop sends, the tidying of another one with the same words leaves the lock and the new
+    pieces alone. In a cloud the piece is a half then"""
+    for place in "place1", "place3":
+        if place == "place1":
+            setup(FIRST)
+        else:
+            setup_in_cloud()
+        there = lambda: {str(x) for x in pathlib.Path(f"/mnt/{place}").glob("**/*") if x.is_file()}  # noqa: E731, B023
+        before = there()
+        big("film", 80)
+        once = f"cd {HOME}; {SAVE} once"
+        sends = subprocess.Popen(
+            once, shell=True, stdout=subprocess.DEVNULL, start_new_session=True
+        )
+        while "/data/" not in str(new := there() - before):
+            time.sleep(0.001)
+        os.killpg(sends.pid, signal.SIGSTOP)
+        # the other one has the same key and notes of its own. Its save is done, now it tidies
+        other = f"cp {OURS}/my/key /mnt/key; mount -t tmpfs t {OURS}/my; cp /mnt/key {OURS}/my; "
+        sh(f"unshare -m {OURS}/busybox sh -c '{other} . {OURS}/save.sh; good=$places; tidy'")
+        left = there()
+        os.killpg(sends.pid, signal.SIGCONT)
+        sends.wait()
+        assert new <= left, f"{len(new - left)} of {len(new)} new files are gone from {place}"
+        assert place == "place1" or any(".half" in x for x in new) and not not_whole(), new
+    cloud(on=False)
 
 
 def test_home_below_a_folder():
@@ -496,15 +588,14 @@ def test_home_below_a_folder():
 
 
 def test_long_address():
-    "the login of a company can be a long one. What does not fit is told, and another one can be typed"
-    fresh()
-    asked = [(DRAW, slip), *type_words()]
-    for more, right in (20, True), (90, False):
-        long = f"https://mara:{'0123456789abcdef' * 2}@{'x' * more}.example.com/mara"
-        text = terminal(
-            SETUP, [*asked, ("The address:", f"rest:{long}/"), ("The address:", "stop")]
-        )
-        assert ("This is too long for me" in text) != right, (len(long), text[-600:])
+    "two long ones go to the link services in pieces, and the words alone bring them back"
+    long = [f"{x}/{'folder' * 15}" for x in (FIRST, SECOND)]
+    setup(*long)
+    assert len(links_of("start")) == 2 * 3, "three pieces, each with a name of its own"
+    assert opens(words) == "hello"
+    place(1, on=False)
+    assert opens(words) == "hello"
+    place(1)
 
 
 def test_hiccup_in_the_setup():
@@ -590,9 +681,9 @@ def test_words_and_links():
     find = 'find_places; echo $? "$places" changed=$changed silent=$no_answer'
     assert ask(find)[:2] == ["1", "changed="]
     other = "derive tulip-agency-gullible-ajar-unusual; "
-    assert ask(f'{other} put_links "{FIRST}"; echo $?') == ["0"]
+    assert ask(f'{other} locked "{FIRST}"; put_links; echo $?') == ["0"]
     assert ask(find)[0] == "1" and ask(other + find)[:2] == ["0", FIRST]
-    twice = f'put_links "{FIRST} {SECOND}"; ' * 2
+    twice = f'pieces=; locked "{FIRST} {SECOND}"; put_links; ' * 2
     assert ask(f"{twice} echo $?") == ["0"]
     assert ask(find)[:3] == ["0", FIRST, SECOND]
     links = json.load(open("/mnt/net/start.json"))
@@ -602,6 +693,22 @@ def test_words_and_links():
     link_service("nailsrun", False)
     assert ask(find)[0] == "2"
     link_service("start", True)
+    link_service("nailsrun", True)
+    assert ask(f'{find}; locked "{SECOND} {FIRST}"; put_links; echo $?')[-1] == "0"
+    assert ask(find)[:3] == ["0", SECOND, FIRST], "the last ones count"
+    for name in "start", "nailsrun":
+        links = json.load(open(f"/mnt/net/{name}.json"))
+        one, two = list(links)[1:]
+        json.dump(links | {one: links[two], two: links[one]}, open(f"/mnt/net/{name}.json", "w"))
+    assert ask(find)[0] == "1" and "changed=1" in ask(find), "two pieces that changed their names"
+    lines = []
+    for x in FIRST, SECOND:
+        os.remove("/mnt/net/start.json")
+        ask(f'{other} locked "{x}/{"folder" * 15}"; LINKS=${{LINKS% *}}; put_links')
+        lines.append([*json.load(open("/mnt/net/start.json")).items()])
+    link_service("nailsrun", False)
+    json.dump(dict([lines[0][0], lines[1][1]]), open("/mnt/net/start.json", "w"))
+    assert ask(other + find)[0] == "1", "the beginning of one line and the end of another one"
     link_service("nailsrun", True)
     for name in "start", "nailsrun":
         links = json.load(open(f"/mnt/net/{name}.json"))
@@ -903,19 +1010,22 @@ def test_left_out_without_a_word():
 
 
 def test_holes_and_caches():
-    "a file with a hole stays small, and only the .cache at the top of the home stays out"
+    "a file with a hole stays small. The .cache at the top of the home and those of Flatpak and snap stay out"
     setup(FIRST)
     with open(f"{HOME}/disk of a virtual computer", "wb") as file:
         file.write(b"boot")
         file.truncate(400_000_000)
-    for folder in ".cache", "work/.cache":
+    out = ".cache", ".var/app/org.a.B/cache", "snap/firefox/common/.cache"
+    kept = "work/.cache", ".var/app/org.a.B/data", "snap/firefox/common/.mozilla"
+    for folder in *out, *kept:
         os.makedirs(f"{HOME}/{folder}")
         write(f"{folder}/f", "x")
     need("Saved:", last())
     text = session()
     file = os.stat(f"{HOME}/disk of a virtual computer")
     assert file.st_size == 400_000_000 and memory() < 9, (file, memory(), text[-500:])
-    assert text_of("work/.cache/f") == "x" and not os.path.exists(f"{HOME}/.cache/f")
+    assert [text_of(f"{x}/f") for x in kept] == ["x"] * 3
+    assert not [x for x in out if os.path.exists(f"{HOME}/{x}/f")]
 
 
 def test_somebody_was_there_first():
@@ -1470,6 +1580,26 @@ def test_nothing_of_the_nix_store():
     assert not re.findall(rb"/nix/store/[^\0]*mount", program)
 
 
+def test_mount_of_the_laptop_is_refused():
+    "Ubuntu and Debian have a rule (AppArmor) for their fusermount3. The big files stay online with ours"
+    stub("fusermount3", "echo Permission denied >&2; exit 1")
+    theirs = [
+        x
+        for x in ("/run/current-system/sw/bin/fusermount3", "/usr/bin/fusermount3")
+        if os.path.exists(x)
+    ]
+    for x in theirs:
+        sh(f"mount --bind /mnt/stubs/fusermount3 {x}")
+    setup(FIRST)
+    big("film", 3)
+    need("Saved:", last())
+    session()
+    for x in theirs:
+        sh(f"umount {x}")
+    os.remove("/mnt/stubs/fusermount3")
+    assert layered() and os.path.getsize(f"{HOME}/film") == 3_000_000
+
+
 def test_weak_line():
     "when the line fails while the names come, they get one more try"
     setup(FIRST)
@@ -1657,6 +1787,424 @@ def test_list_is_missing():
     )  # deleted at the company too, so there is no list and that is right
     text = empty(old)
     assert "Only your new words open your files now" in text, text[-600:]
+
+
+def test_second_place_later():
+    "an ordinary cloud comes beside the first place in a later session. The words stay, one place is enough"
+    setup(FIRST)
+    big("film", 30)
+    film = open(f"{HOME}/film", "rb").read()
+    write("f", "one")
+    last()
+    assert opens(words) == "one"
+    cloud()
+    text = terminal(
+        f"{SETUP} second", [("second address", "https://nails.run/page"), ("not the address", "")]
+    )
+    assert "Nothing has changed" in text and len(links_of("start")) == 2, text[-600:]
+    steps = [
+        *in_cloud("second address", "wrong"),
+        *in_cloud("wrong name or password[^$]*second address"),
+    ]
+    text = terminal(f"{SETUP} second", steps)
+    need(
+        "Your files are at both companies now, and your words are the same.", " ".join(text.split())
+    )
+    assert "Delete" not in text and "ab12cd34" not in text[text.index("both companies") :]
+    texts = links_of("start")[1::2]
+    assert len(texts) > 1 and len({*texts}) == len(texts), (
+        "the same address, never locked with the same signs"
+    )
+    write("f", "two")
+    assert "Only in one" not in last()
+    place(1, on=False)
+    text = session()
+    assert text_of() == "two" and open(f"{HOME}/film", "rb").read() == film, text[-600:]
+    need("Your first storage place gives no files now", " ".join(text.split()))
+    place(1)
+    assert opens(words) == "two"
+    need(
+        "the same place again",
+        terminal(f"{SETUP} second", [*in_cloud("second address"), ("place again", "")]),
+    )
+    cloud(on=False)
+
+
+def test_cloud_is_no_first_place():
+    "a cloud is taken as the second place only, whether its login stands in the address or not"
+    fresh()
+    cloud()
+    os.makedirs("/mnt/place3/other")
+    open("/mnt/place3/other/config", "w").write("of somebody else")
+    login = (
+        "".join(f"%{x:02x}" for x in WHO.encode())
+        + ":"
+        + "".join(f"%{x:02x}" for x in SECRET.encode())
+    )
+    cloud_url = CLOUD.replace("//", f"//{login}@")
+    only = "A cloud can only be your second place[^$]*The address:"
+    steps = [("The address:", CLOUD), (only, cloud_url), (only, f"rest:{FIRST}")]
+    steps += [
+        ("second address", f"{cloud_url}/other"),
+        *in_cloud("files in this place already[^$]*second address"),
+    ]
+    text = terminal(SETUP, [(DRAW, slip), *type_words(), *steps])
+    assert "Done." in text and files(1) > 5 and files(3) > 5, text[-600:]
+    assert text.count("Your password:") == 1, "nobody types the login of a cloud before it is taken"
+    cloud(on=False)
+
+
+def test_second_place_goes():
+    "the second company closed. Another one takes its place, also when a service has only the old link"
+    setup(FIRST, SECOND)
+    place(2, on=False)
+    need("Your second storage place gives no files now", " ".join(session().split()))
+    shutil.copy("/mnt/net/start.json", "/mnt/start.old")
+    cloud()
+    text = terminal(f"{SETUP} second", in_cloud("place of  ef56gh78[^$]*second address"))
+    text = " ".join(text.split())
+    need("Delete the old repository there: ef56gh78.repo.example", text)
+    need(
+        "Your second storage place gave no files at your login. When you miss something it can lie there.",
+        text,
+    )
+    assert "lost=''" in open(f"{OURS}/my/key").read(), (
+        "the next company that is replaced was not silent"
+    )
+    assert "Only in one" not in last()
+    shutil.copy("/mnt/start.old", "/mnt/net/start.json")  # its host put an old copy back
+    text = session()
+    assert text_of() == "hello" and "gives no files now" not in text, text[-600:]
+    time.sleep(4)
+    assert len(links_of("start")) == len(links_of("nailsrun")) > 2, "it has the new one again"
+    place(2)
+    text = terminal(
+        f"{SETUP} second", [("place of  cloud.example[^$]*second address", f"rest:{SECOND}/new")]
+    )
+    need("Delete the old repository there: cloud.example", " ".join(text.split()))
+    assert "at your login" not in text, "both gave files there"
+    place(1, on=False)
+    assert opens(words) == "hello"
+    cloud(on=False)
+
+
+def test_second_place_moved():
+    "the company has a new address and the same files. Nobody is told to delete them there"
+    setup(FIRST, f"{SECOND}/old")
+    os.rename("/mnt/place2/old", "/mnt/place2/new")
+    text = terminal(
+        f"{SETUP} second", [("place of  ef56gh78[^$]*second address", f"rest:{SECOND}/new")]
+    )
+    assert "both companies" in text and "Delete" not in text, text[-600:]
+    place(1, on=False)
+    assert opens(words) == "hello"
+    place(1)
+
+
+def test_stopped_second_place():
+    "stop comes when the links are missing. The new place stays, because one service can know it already"
+    for up in False, True:
+        setup(FIRST)
+        cloud()
+
+        def silent(_, up=up):
+            link_service("start", up)
+            link_service("nailsrun", False)
+            return CLOUD
+
+        steps = [
+            ("second address", silent),
+            *in_cloud("")[1:],
+            ("Not saved yet[^$]*tries it now", "stop"),
+        ]
+        need("Perhaps your words lead to the new place already", terminal(f"{SETUP} second", steps))
+        link_service("start", True)
+        link_service("nailsrun", True)
+        if up:
+            text = session()
+            assert "gives no files now" not in text, text[-600:]
+        else:  # nobody knows it, and the same cloud can be taken again
+            text = terminal(f"{SETUP} second", in_cloud("second address"))
+            assert "both companies" in text, text[-600:]
+        place(1, on=False)
+        assert opens(words) == "hello"
+        place(1)
+        cloud(on=False)
+    for name in "start", "nailsrun":
+        link_service(name, False)
+    need("No link service answers. Type this again later.", terminal(f"{SETUP} second"))
+
+
+def test_half_files_in_a_cloud():
+    "the line breaks in the middle, and the cloud keeps the halves. Nothing is called saved before it is"
+    setup_in_cloud()
+    big("big", 60)
+    write("f", "work")
+    halves = []
+
+    def cut():
+        while not any(
+            x.stat().st_size > 1e6 for x in pathlib.Path("/mnt/place3").glob("*/data/*.half")
+        ):
+            time.sleep(0.001)
+        cloud(on=False)
+        halves.extend(pathlib.Path("/mnt/place3").glob("*/*/*.half"))
+        time.sleep(40)  # longer than restic itself waits
+        cloud()
+
+    threading.Thread(target=cut, daemon=True).start()
+    text = terminal(f"{SAVE} last", limit=200)
+    assert halves and "Not saved yet" in text, (halves, text[-600:])
+    assert text.index("Not saved yet") < text.index("Saved:") and not not_whole(), text[-600:]
+    assert opens(words) == "work"
+    new = halves[0].with_name("f" * 64 + ".half")  # another laptop sends it right now
+    shutil.copy(halves[0], new)
+    for x in halves:
+        os.utime(x, (0, time.time() - 4000))
+    as_person("once")
+    assert [*pathlib.Path("/mnt/place3").glob("*/*/*.half")] == [new], "the old halves are gone"
+    # and a cloud that says yes and has lost the end of each file
+    done = threading.Event()
+
+    def lose():
+        while not done.is_set():
+            for x in pathlib.Path("/mnt/place3").glob("*/data/*"):
+                if len(x.name) == 64 and x.stat().st_size > 1e6 and x not in known:
+                    os.truncate(x, 999999)
+
+    known = {*pathlib.Path("/mnt/place3").glob("*/data/*")}
+    write("f", "more work")
+    big("more", 30)
+    threading.Thread(target=lose, daemon=True).start()
+    text = terminal(f"{SAVE} last", GIVE_UP, limit=120)
+    done.set()
+    assert "Given up" in text and "Saved:" not in text, text[-600:]
+    need("Saved:", last())
+    assert opens(words) == "more work" and os.path.getsize(f"{HOME}/more") == 30e6
+    cloud(on=False)
+
+
+class Full(http.server.BaseHTTPRequestHandler):
+    "a cloud that takes a file and then has no room to give it its name. Its first answers get lost"
+
+    asked, lost = [], 2
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.asked.append((self.command, self.path))
+        if len(self.asked) <= self.lost:
+            self.close_connection = True
+            return
+        lists = b"<multistatus/>" if self.command == "PROPFIND" else b""
+        self.send_response({"MOVE": 507, "HEAD": 404, "PROPFIND": 207}.get(self.command, 201))
+        self.send_header("DAV", "1")
+        self.send_header("Content-Length", str(len(lists)))
+        self.end_headers()
+        self.wfile.write(lists)
+
+    do_OPTIONS = do_HEAD = do_MKCOL = do_PROPFIND = do_PUT = do_MOVE = do_DELETE = answer
+
+
+def test_no_room_for_a_name():
+    "what a full cloud took goes again at once. Else each try takes more room and no old save makes enough"
+    full = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Full)
+    threading.Thread(target=full.serve_forever, daemon=True).start()
+    text = restic("init", f"http://mara:x@127.0.0.1:{full.server_port}/n", key="made-up")
+    full.shutdown()
+    put = [x for way, x in Full.asked if way == "PUT"]
+    assert "(507)" in text and put, text
+    assert all(x.endswith(".half") and ("DELETE", x) in Full.asked for x in put), Full.asked
+
+
+def test_cloud_is_emptied():
+    "from a cloud to another company. empty deletes our files there and nothing else"
+    setup_in_cloud()
+    os.makedirs("/mnt/place3/data")
+    open("/mnt/place3/data/own", "w").write("a file of the person")
+    for x in pathlib.Path("/mnt/place3").glob("*/data"):
+        (x / ("f" * 64 + ".half")).write_text("from a line that broke")
+    old = list(words)
+    assert "Done." in change(FIRST)
+    assert opens(words) == "hello"
+    cloud(on=False)
+    text = empty(old)
+    assert "Not all old files are deleted" in text, text[-600:]
+    cloud()
+    text = empty(old)
+    assert "Only your new words open your files now" in text and files(3) == 1, (
+        text[-600:],
+        files(3),
+    )
+    cloud(on=False)
+
+
+PLACE = "Type the storage place[^$]*"
+
+
+def test_no_link_left():
+    "both services lost their lists. The words and the address of the place are enough, and the links come back"
+    setup(FIRST, SECOND)
+    write("f", "work")
+    last()
+    before = links_of("start")
+    for name in "start", "nailsrun":
+        os.remove(f"/mnt/net/{name}.json")
+    steps = [(f"open nothing[^$]*{PLACE}{TYPE}", "place"), ("The address:", f"{FIRST}x")]
+    steps += [(f"can't be reached[^$]*{PLACE}{TYPE}", "place"), ("The address:", "back")]
+    steps += [(f"{PLACE}{TYPE}", "place"), ("The address:", f"rest:{FIRST}")]
+    text = session([*type_words(), *steps])
+    assert text_of() == "work", text[-900:]
+    assert "Type the storage place" not in text[: text.index("checked")], (
+        "only after the words opened nothing"
+    )
+    time.sleep(1)
+    assert len(links_of("start", "nailsrun")) == 4 and opens(words) == "work"
+    name, piece = links_of("start")
+    assert name == before[0] and piece != before[1], "another text under this name has other signs"
+    wrong = [
+        (TYPE, "tulip-agency-gullible-unusual-ajar"),
+        (f"{PLACE}{TYPE}", "place"),
+        ("The address:", FIRST),
+    ]
+    text = session([*wrong, (f"do not open this place[^$]*{TYPE}", "off")])
+    assert "Switching off" in text and len(links_of("start")) == 2, text[-600:]
+
+
+def test_no_link_service():
+    "neither answers. The address of a cloud with name and password is enough, and no link is changed"
+    setup(FIRST)
+    cloud()
+    assert "both companies" in terminal(f"{SETUP} second", in_cloud("second address"))
+    links = links_of("start", "nailsrun")
+    for name in "start", "nailsrun":
+        link_service(name, False)
+    typed = [("neither answers[^$]*tries again", "place"), *in_cloud("The address:")]
+    text = session([*type_words(), *typed])
+    assert text_of() == "hello", text[-900:]
+    for name in "start", "nailsrun":
+        link_service(name, True)
+    assert as_person("once") == "" and links_of("start", "nailsrun") == links
+    cloud(on=False)
+
+
+NOT_YET = "Not saved yet[^$]*tries it now"
+
+
+def without_the_last_piece():
+    for name in "start", "nailsrun":
+        links = json.load(open(f"/mnt/net/{name}.json"))
+        links.popitem()
+        json.dump(links, open(f"/mnt/net/{name}.json", "w"))
+
+
+def test_line_cut_off():
+    "the last piece of a new link never came. The files still open, and another company can be added"
+    setup(FIRST)
+    cloud()
+    assert "both companies" in terminal(f"{SETUP} second", in_cloud("second address"))
+    without_the_last_piece()
+    assert opens(words) == "hello"
+    text = terminal(f"{SETUP} second", [("second address", f"rest:{SECOND}"), (NOT_YET, "stop")])
+    assert "both companies" in text, text[-600:]
+    place(1, on=False)
+    assert opens(words) == "hello"
+    place(1)
+    cloud(on=False)
+    setup(f"{FIRST}/{'folder' * 15}")
+    without_the_last_piece()
+    text = " ".join(session([*type_words(), ("tries again", "off")]).split())
+    need("Somebody changed your links, or one of your words is wrong.", text)
+
+
+def test_line_grew_since_the_login():
+    "one service has the link of a company already when the setup is stopped. Then another one, at once"
+    setup(FIRST)
+    cloud()
+    link_service("nailsrun", False)
+    terminal(f"{SETUP} second", [*in_cloud("second address"), (NOT_YET, "stop")])
+    link_service("nailsrun", True)
+    text = terminal(f"{SETUP} second", [("second address", f"rest:{SECOND}"), (NOT_YET, "stop")])
+    assert "both companies" in text, text[-600:]
+    cloud(on=False)
+
+
+def test_new_password_of_a_cloud():
+    "the links are there, but the login in them is an old one. For the only place and for the second one"
+    setup_in_cloud()
+    cloud(secret="new one")
+    button = r"\(401\)[^$]*place +Type the storage place[^$]*tries again"
+    text = session([*type_words(), (button, "place"), *in_cloud("The address:", "new one")])
+    assert text_of() == "hello", text[-600:]
+    time.sleep(3)
+    assert opens(words) == "hello", "the words alone are enough again"
+    steps = [("second address", CLOUD), ("only be your second place[^$]*second address", "")]
+    need("Nothing has changed.", terminal(f"{SETUP} second", steps))  # this one is a cloud already
+    setup(FIRST)
+    cloud(secret="new one")
+    assert "both companies" in terminal(f"{SETUP} second", in_cloud("second address", "new one"))
+    cloud(secret="newer one")
+    typed, before = in_cloud("second address", "newer one"), files(3)
+    place(1, on=False)
+    text = terminal(f"{SETUP} second", [*typed, (NOT_YET, "stop")])
+    place(1)
+    assert "both companies" not in text and files(3) >= before, "what lay there before stays"
+    text = terminal(f"{SETUP} second", [*typed, (NOT_YET, "stop")])
+    assert "both companies" in text and "Delete" not in text, text[-600:]
+    place(1, on=False)
+    assert opens(words) == "hello"
+    place(1)
+    cloud(on=False)
+
+
+def test_place_half_begun():
+    "the line broke between the key file and the config. The same place can be taken again, but never emptied"
+    setup(FIRST)
+    for name in "start", "nailsrun":
+        shutil.copy(f"/mnt/net/{name}.json", f"/mnt/{name}.old")
+    order, where = f"{SETUP} second", ("second address", f"rest:{SECOND}")
+    assert "both companies" in terminal(order, [where])
+    for name in "start", "nailsrun":
+        shutil.copy(f"/mnt/{name}.old", f"/mnt/net/{name}.json")
+    assert opens(words) == "hello"
+    os.remove("/mnt/place2/config")
+    before = files(2)
+    again = f"already contains keys[^$]*{NOT_YET[14:]}"
+    text = terminal(order, [where, (again, ""), (NOT_YET, "stop")])
+    assert "both companies" not in text and files(2) == before, "there are saves, so nothing goes"
+    for kind in "snapshots", "index", "data":
+        shutil.rmtree(f"/mnt/place2/{kind}")
+    text = terminal(order, [where, (again, ""), (NOT_YET, "stop")])
+    assert "both companies" in text, text[-600:]
+    place(1, on=False)
+    assert opens(words) == "hello"
+    place(1)
+
+
+def test_name_of_the_spoilt_list():
+    "it is made from the address. A short number once left a blank in it, and nothing healed at that place"
+    ask = "for i in $(seq 300); do spoilt_at https://x/$i; done"
+    said = sh(f"{OURS}/busybox sh -c '. {OURS}/common.sh; {ask}'").splitlines()
+    assert len({*said}) == 300 and not [x for x in said if " " in x], said
+
+
+def test_spoilt_save():
+    "the place kept only a half of one save. The one before it opens, and the next save heals the place"
+    setup(FIRST)
+    assert opens(words) == "hello"
+    write("f", "more")
+    old = snapshots()
+    last()
+    os.truncate(f"/mnt/place1/snapshots/{(snapshots() - old).pop()}", 99)
+    assert opens(words) == "hello", "one spoilt file hides all saves"
+    for text in "end", "the end":  # the second time a whole one lies on the laptop, in the cache
+        write("f", text)
+        page = last()
+        assert "does not open" not in page and "Only in one" not in page, page
+        need("rc=0", restic("check"))
+        os.truncate(f"/mnt/place1/snapshots/{snapshots().pop()}", 99)
 
 
 def test_broken_setup():
@@ -3033,9 +3581,11 @@ def test_break_in_a_name():
     setup(FIRST)
     folder = f"{HOME}/Downloads/pack\n{os.path.dirname(victim)}"
     os.makedirs(folder)
+    stub("fusermount3", "exit 1")  # like the one of Ubuntu and Debian, which AppArmor holds back
     big(f"{folder[len(HOME) + 1 :]}/victim", 1.5)
     need("Saved:", last())
     session()
+    os.remove("/mnt/stubs/fusermount3")
     assert layered(), "the big one waits online"
     assert open(victim).read() == "of the system\n", "the file of the system is still there"
     assert os.path.getsize(f"{folder}/victim") > 1000000, "and the one of the archive too"
@@ -4072,13 +4622,12 @@ def test_look():
     look = look.replace("/etc/os-release", "/mnt/os-release").replace("/sys/fs/btrfs", "/mnt/btrfs")
     open("/mnt/os-release", "w").write("ID=arch\nVERSION=9\n")
     stub("modprobe", "true")
-    os.makedirs("/run/systemd/system", exist_ok=True)
     head += "\nno() { echo no: $1; exit 1; }\n"
     mounts = "/ /dev/mapper/a ext4,/home /dev/mapper/b ext4,/boot /dev/sda1 vfat"
 
     def answer(
         mounts=mounts, blocks="sda disk,sda1 part,a crypt", maps="crypt,linear", nm=0, home=HOME,
-        without="", late="shutdown.target",
+        without="", late="shutdown.target", systemd="260.5",
     ):  # fmt: skip
         fields = "$([[ $* = *FSTYPE* ]] && echo 1,3 || echo 1,2)"  # as "findmnt -v" gives them
         one = "case $* in *'SOURCE /home') echo /dev/mapper/b ;; *'SOURCE /') echo /dev/mapper/a ;; *)"
@@ -4087,7 +4636,8 @@ def test_look():
         stub("lsblk", f"{one} tr , '\\n' <<< '{blocks}' ;; esac")
         stub("dmsetup", f"tr , '\\n' <<< '{maps}' | sed 's/.*/x: 0 9 & 1 2/'")
         unit = "show -P Conflicts systemd-cryptsetup@b.service"
-        stub("systemctl", f"[ \"$*\" != '{unit}' ] || echo {late}; exit {nm}")
+        said = f"'{unit}') echo {late} ;; 'show -P Version') echo {systemd} ;;"
+        stub("systemctl", f'case "$*" in {said} esac; exit {nm}')
         stub("ip", "true")
         stub("getent", f"[ $2 = alice ] && echo alice:x:1000:100::{home}:/bin/sh")
         open("/mnt/look", "w").write(f"{head}{look}\nlook; echo fits")
@@ -4105,12 +4655,10 @@ def test_look():
     assert answer() == "fits"
     head = head.replace("LINUXES=arch", "LINUXES='nixos archives'")
     assert answer() == "no: This does not work on your Linux (arch) yet."
-    open("/mnt/os-release", "w").write("ID=nixos\n")
-    assert "too old" in answer(), "a NixOS without the program that prepares the system"
     open("/mnt/os-release", "w").write("ID=archives\n")
-    sh("mount -t tmpfs t /run/systemd")
-    assert "too old" in answer(), "a Linux without systemd"
-    sh("umount /run/systemd")
+    assert answer(systemd="263-1-arch") == "fits"
+    assert "too old" in answer(systemd="257.13-1~deb13u1"), "Debian 13"
+    assert "too old" in answer(systemd=""), "a Linux without systemd"
     stub("modprobe", '[ "$*" != "-nq overlay" ]')
     assert "Restart the laptop" in answer(), "an update took the parts of the running Linux away"
     stub("modprobe", "true")
@@ -4128,6 +4676,8 @@ def test_look():
     os.makedirs("/mnt/btrfs/5a1b-1/devices/sda2")
     assert answer(parts) == "fits"
     assert "one more disk" in answer(parts + ",/data /dev/sda3 btrfs")
+    assert answer(parts + ",/nix /dev/sda3 btrfs,/var /dev/sda4 ext4") == "fits"
+    assert "ext4" in answer(parts + ",/nix /dev/sda3 xfs")
     os.makedirs("/mnt/btrfs/5a1b-1/devices/sdb2")
     assert "RAID" in answer(parts)
     os.rmdir("/mnt/btrfs/5a1b-1/devices/sdb2")
@@ -4392,8 +4942,13 @@ def test_vpn_that_ends():
         said,
     )
     begun = asked()
-    terminal(f"{SETUP} change", [("have now[^$]*" + TYPE, "-".join(words)), (DRAW, slip), *type_words(),
-        ("The address:", f"rest:{SECOND}"), ("Your VPN is not there. When[^$]*The address:", "stop")])  # fmt: skip
+    text = terminal(f"{SETUP} change", [("have now[^$]*" + TYPE, "-".join(words)), (DRAW, slip), *type_words(),
+        ("The address:", CLOUD), ("Your VPN is not there.[^$]*The address:", f"rest:{SECOND}"),
+        ("Your VPN is not there. When[^$]*The address:", "stop")])  # fmt: skip
+    need(
+        "Nothing has changed.", text
+    )  # it came to the last answer, so each page said the right thing
+    need("Your VPN is not there.", terminal(f"{SETUP} second"))
     text = " ".join(terminal(f"{SETUP} empty").split())
     need("Your VPN is not there. When it stays away, this goes on without it: rm", text)
     why = re.search(
@@ -4519,7 +5074,8 @@ def test_window_that_stops_a_download():
         server[1].send_signal(signal.SIGCONT)
         need("<loading> Your files are loading Right words.", w.pages())
         need("MB | .off:Switch off <show> Switching off", w.pages())
-    assert not sh("pgrep -f 'restic -q [r]estore' || :").strip()
+    wait = "while pgrep -f 'restic -q [r]estore'; do sleep .1; done"
+    assert "still there" not in sh(f'timeout 10 sh -c "{wait}" || echo still there')
 
 
 def test_window_that_breaks():
@@ -4717,11 +5273,13 @@ def test_watch():
 
 
 chosen = sys.argv[5:]
+# a number before the names chooses other moments to pull the plug
+number = int(chosen.pop(0)) if chosen and chosen[0].isdigit() else 7
 if wrong := [x for x in chosen if f"test_{x}" not in globals()]:
     sys.exit(f"no test has the name {', '.join(wrong)}, so nothing ran")
 world()
 shutil.copytree("/mnt/stubs", "/mnt/stubs-at-the-start", symlinks=True)
-random.seed(7)
+random.seed(number)
 failed = []
 for name, test in list(globals().items()):
     if name.startswith("test_") and (not chosen or name[5:] in chosen):
@@ -4730,7 +5288,8 @@ for name, test in list(globals().items()):
             test()
             result = "ok"
         except NoLayer:
-            result = "NOT TESTED, start it as root"
+            result = "FAILED: not tested, start it as root"
+            failed.append(name)
         except Exception as error:
             line = traceback.extract_tb(error.__traceback__)[1]
             result = f"FAILED: line {line.lineno}, {type(error).__name__} {str(error)[:1500]}"
@@ -4739,5 +5298,5 @@ for name, test in list(globals().items()):
             shutil.rmtree("/mnt/stubs")  # what it left there would make the next ones fail too
             shutil.copytree("/mnt/stubs-at-the-start", "/mnt/stubs", symlinks=True)
         print(f"{name}: {result} ({time.time() - begin:.0f} s)", flush=True)
-print("all passed" if not failed else f"failed: {failed}")
+print("all passed" if not failed else f"failed with the number {number}: {failed}")
 sys.exit(bool(failed))
