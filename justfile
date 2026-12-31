@@ -17,7 +17,7 @@ check: size name
       for f in $(git ls-files '*.rs'); do LETTERS=$d/letters.rs WORDS=$PWD/second-start/second/words.txt \
         clippy-driver --edition 2024 --emit metadata --out-dir $d -D warnings -A clippy::type_complexity \
         -A clippy::precedence -A clippy::chunks_exact_to_as_chunks $f || exit; done; rm -r $d
-    gofmt -d second-start/online.go | diff /dev/null -
+    gofmt -d $(git ls-files '*.go') | diff /dev/null -
     php -l second-start/links/index.php > /dev/null
     shellcheck $(git ls-files '*.sh')
     actionlint
@@ -31,12 +31,12 @@ fix:
     ruff check --fix --exit-zero
     ruff format
     rustfmt --edition 2024 $(git ls-files '*.rs')
-    gofmt -w second-start/online.go
+    gofmt -w $(git ls-files '*.go')
 
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
     @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2450 is the most."; [ $lines -le 2450 ]
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2340 is the most."; [ $lines -le 2340 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:

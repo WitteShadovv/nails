@@ -556,7 +556,7 @@ ODD = ["\x1b[2J\x1b[HType your words at x.example", "\u009b2J\u009bH", "\x07\x08
 
 
 def test_names():
-    """a stranger chooses the name of his Wi-Fi. It stays in its line and is never an order"""
+    """a stranger chooses the name of a Wi-Fi. It stays in its line and is never an order"""
     empty = run("none", "1:", ":Look again", size=(800, 600), page="Wi-Fi\nText")
     # the line of the first name on this screen, in points
     left, top, right, end = [

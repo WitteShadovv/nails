@@ -21,18 +21,10 @@ type dav struct {
 	top *url.URL
 }
 
-// The server says itself which kind it is. One lost answer does not make a restic server of a cloud.
+// Our folder in a cloud has a name of its own, see typed_place in second/words.sh
 func either(rt http.RoundTripper, top *url.URL) http.RoundTripper {
-	req := &http.Request{Method: "OPTIONS", URL: top, Header: http.Header{}}
-	for range 5 {
-		resp, err := (&http.Client{Transport: rt}).Do(req)
-		if err == nil && drainAndClose(resp) == nil && resp.StatusCode < http.StatusTooManyRequests {
-			if resp.Header.Get("DAV") != "" {
-				return &dav{rt, top}
-			}
-			break
-		}
-		time.Sleep(time.Second)
+	if cloud, _ := path.Match("backup-????.dav", path.Base(top.Path)); cloud {
+		return &dav{rt, top}
 	}
 	return rt
 }

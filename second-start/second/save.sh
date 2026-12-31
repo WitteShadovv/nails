@@ -8,21 +8,29 @@ said=$my/said without="When it stays away, this goes on without it:  rm $my/vpn"
 export TMPDIR=$my RESTIC_ONLINE=$my/online # the big files that were not here at the login
 
 watched() { # restic at this place, in UTC so that a save does not tell where the laptop is
+  ! over 840 || return
   # its notes do not lie in the hidden home, because that can be full
   TZ=UTC RESTIC_PROGRESS_FPS=1 $restic --cache-dir $my/cache "$@" > $said 2>&1 9>&- &
-  job=$!; attend "$show"; }
-show_progress() { # restic tells the percent only when there is much to read
+  job=$!; attend look; } 2> /dev/null # the shell would say "Killed"
+look() { $show; ! over 840 || kill $job; ! over 900 || kill -9 $job; }
+# Another place has all of it already, and its next save must not wait for a slow one. So this one gets
+# 14 minutes, and restic one more to end. In the last save it is over when the person says so
+over() { # is it, since $1 seconds?
+  [ "$since" ] && case ${good# } in '' | "$place"*) false ;;
+    *) [ $(($(cut -d. -f1 /proc/uptime) - since)) -ge $1 ] ;; esac; }
+show_progress() { # restic tells the percent only when there is much to read. $* is a button for the last save
   sent=$(awk 'sub(/.*:/, "") {n += $9} END {printf "%d", n / 1e6}' /proc/net/dev)
   first=${first:-$sent}
   percent=$(grep -o '[0-9.]*%' $said | tail -1)
-  tick "${percent%.*}" "Sent so far: $(mb $((sent - first)))"; }
+  tick "${percent%.*}" "Sent so far: $(mb $((sent - first)))" "${good:+$*}"
+  [ -z "$*" ] || [ "$answer" != off ] || since=-900; }
 is_full() { # says the place so? Not when the word only stands in the name of a file
   grep -vE "^(error: |/|LOST )|$HOME/" $said | grep -qE 'response \((507|413)\)|[Qq]uota'; }
 
 save_to() { # one place. It counts when it opens there the way the next session opens it
   use "$1"; reach || return
   # What a pulled plug has locked. The locks keep the tidying of another laptop away from a save
-  watched -q unlock --remove-all || reach || return
+  watched -q unlock --remove-all || { ! over 840 && reach; } || return
   # A place that missed the last save first gets it from the other one, with all big files
   [ -z "$base" ] || [ "$1" = "$best" ] || saves_at "$1" | grep -qx "${base#t}" || {
     export RESTIC_FROM_REPOSITORY="rest:$best" RESTIC_FROM_PASSWORD="$key"
@@ -91,7 +99,11 @@ save_all() { # good when one place has it, "note" says what is wrong with the ot
     { note='The hidden home is full. Delete something.'; return 1; }
   for p in $best $places; do
     [ "$p" != "$best" ] || [ -z "$good$bad" ] || continue # the best one comes first and only once
-    note=; if save_to "$p"; then good="$good $p"; else bad="$bad $note"; fi
+    [ -z "$good" ] || case $show in
+      '') since=${since:-$(cut -d. -f1 /proc/uptime)} ;;
+      *' '*) top 'Saving your files' 'One place has everything. The other one gets the rest now or next time.' ;; esac
+    note=; if save_to "$p"; then good="$good $p"; else
+      ! over 840 || note="$(name_of "$p") did not get everything in time."; bad="$bad $note"; fi
     [ ! -e "$(spoilt_at "$p").stays" ] || bad="$bad $(name_of "$p") has spoilt a piece of your files, \
 and I can't repair it. Look for another company."
   done
@@ -143,7 +155,7 @@ try_again() { # waits ten seconds or for an answer. $1 is one more, $2 a line to
 last() { # at the end of the session, on a screen of its own
   trap '' INT TSTP QUIT; stty -echo
   [ "$places" ] || { top 'Nothing is saved' 'This session is forgotten.'; return; }
-  show=show_progress repack=200M
+  show='show_progress off:Switch off now, one place has everything' repack=200M answer=
   until
     top 'Saving your files' 'Please leave the laptop on. It switches itself off when all is saved.'; save
   do
@@ -162,7 +174,7 @@ The save stays: $(cat $my/good)."
   elif [ "$note" ]; then top 'Saved:' "    $saved" ">> Only in one of your two places. $note"
   else top 'Saved:' "    $saved" 'Remember this date. You see it again before your next login.' '' \
     'The laptop empties its memory now and switches itself off. That takes some seconds.'; fi
-  [ -z "$note$missed" ] || choose n600 'Press Enter when you have read this:' ':Switch off now'
+  [ -z "$note$missed" ] || [ "$answer$missed" = off ] || choose n600 'Press Enter when you have read this:' ':Switch off now'
   # It tidies while the last page is read, and ends with 1 when that had its time. The page also stands
   # while the memory is emptied, see empty.sh. -k, because restic waits a minute to take its lock away
   [ -z "$base" ] || { [ "$note$missed" ] || sleep 4 &

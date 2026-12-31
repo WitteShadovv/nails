@@ -51,7 +51,7 @@ fn letter(c: char, bold: usize) -> &'static (f32, &'static [[i16; 6]]) {
 fn width(words: &str, (size, bold): Font) -> f32 {
     words.chars().map(|c| letter(c, bold).0).sum::<f32>() * size / 2048.
 }
-// cut off where the room ends, because a stranger chooses the name of his Wi-Fi
+// cut off where the room ends, because a stranger chooses the name of a Wi-Fi
 fn fit(words: &str, font: Font, room: f32) -> String {
     if width(words, font) <= room {
         return words.into();
@@ -104,16 +104,17 @@ fn one_slip(a: &[u8], b: &[u8]) -> bool {
 enum Answer {
     Look(usize),        // at one of the five words again
     Take(&'static str), // a word that we suggest
-    Enter,
-    Say(String),
+    Say(String),        // of a button. Nothing is the one that goes with Enter
 }
 
 #[derive(Default)]
 struct Window {
     wide: usize, // the screen, in points
     high: usize,
+    pitch: usize, // the bytes of a line, there can be more than the screen shows
+    first: usize, // the byte of the picture memory where the screen begins
     scale: f32,
-    back: Vec<u32>,                 // all but the pointer
+    back: Vec<u8>,                  // all but the pointer
     spots: Vec<([f32; 4], Answer)>, // all that can be clicked
     ring: Option<usize>,            // the spot that the keys have reached
     words: [String; 6],             // the first is the field too, the last stays empty
@@ -125,6 +126,42 @@ struct Window {
 
 // All sizes are meant for 1920x1080. The middle stays the middle on every screen.
 impl Window {
+    fn new() -> Option<Window> {
+        // struct fb_var_screeninfo and struct fb_fix_screeninfo of Linux
+        let (mut v, mut f) = ([0u32; 40], [0u32; 20]);
+        let told = unsafe { ioctl(4, 0x4600, &mut v) == 0 && ioctl(4, 0x4602, &mut f) == 0 };
+        // 32 bits for a point, red, green and blue at 16, 8 and 0. f[9] is 2 when a point has its
+        // color in itself and not a number out of a list of colors
+        let good = [v[6], v[8], v[9], v[11], v[14], f[9]] == [32, 16, 8, 8, 0, 2];
+        // with two graphics cards the first one can be another than the one that shows our console
+        let mut ours = [9u32, 1];
+        let shown = unsafe { ioctl(4, 0x460f, &mut ours) == 0 && ours[1] == 0 };
+        let [wide, high, left, top, pitch] = [v[0], v[1], v[4], v[5], f[12]].map(|n| n as usize);
+        (told && good && shown && wide * high > 0 && pitch >= wide * 4).then(|| Window {
+            wide,
+            high,
+            pitch,
+            first: top * pitch + left * 4,
+            scale: (wide as f32 / 1300.).min(high as f32 / 1080.),
+            back: vec![0; high * pitch],
+            ..Window::default()
+        })
+    }
+    // Always all of it. That takes less time than to look for what is new, and Linux forgets to show
+    // a line that is written alone (drm_fb_helper_memory_range_to_clip)
+    fn show(&self, memory: &mut File, mx: usize, my: usize) -> Result<()> {
+        let mut out = self.back.clone();
+        let tall = (34. * self.scale) as usize; // the pointer
+        for (down, y) in (my..self.high).take(tall).enumerate() {
+            let side = down * 2 / 3;
+            for (i, x) in (mx..self.wide).take(side + 1).enumerate() {
+                let inside = i > 0 && i + 1 < side && down + 3 <= tall;
+                out[y * self.pitch + x * 4..][..3].fill(inside as u8 * 255);
+            }
+        }
+        memory.seek(SeekFrom::Start(self.first as u64))?;
+        memory.write_all(&out[..out.len() - self.pitch + self.wide * 4])
+    }
     fn x(&self, x: f32) -> f32 {
         (self.wide / 2) as f32 + (x - 960.) * self.scale
     }
@@ -133,10 +170,11 @@ impl Window {
     }
     fn dot(&mut self, x: usize, y: usize, color: u32, part: f32) {
         if part > 0.002 && x < self.wide && y < self.high {
-            let old = &mut self.back[y * self.wide + x];
             let part = (part.min(1.) * 255. + 0.5) as u32;
-            let mix = |s: u32| ((*old >> s & 255) * (255 - part) + (color >> s & 255) * part) / 255;
-            *old = mix(16) << 16 | mix(8) << 8 | mix(0);
+            let old = &mut self.back[y * self.pitch + x * 4..][..4];
+            for (old, new) in old.iter_mut().zip(color.to_le_bytes()) {
+                *old = ((*old as u32 * (255 - part) + new as u32 * part) / 255) as u8;
+            }
         }
     }
     // left, top, width, height and how round its corners are
@@ -153,7 +191,7 @@ impl Window {
             for i in left as usize..self.wide.min(right as usize) {
                 let dx = deep(i, left, right);
                 if dx == 0. || dy == 0. {
-                    self.back[j * self.wide + i] = color;
+                    self.back[j * self.pitch + i * 4..][..4].copy_from_slice(&color.to_le_bytes());
                 } else {
                     // a round corner, its edge is mixed with what lies below
                     self.dot(i, j, color, round + 0.5 - dx.hypot(dy));
@@ -215,13 +253,16 @@ impl Window {
         }
         y + 36.
     }
-    fn spot(&mut self, [x, y, w, h]: [f32; 4], answer: Answer) {
+    // a box that can be clicked
+    fn spot(&mut self, at: [f32; 4], color: u32, edge: u32, thick: f32, answer: Answer) {
+        let [x, y, w, h] = at;
         if self.ring == Some(self.spots.len()) {
             let below = if y > 830. { GROUND } else { CARD };
             self.block([x - 8., y - 8., w + 16., h + 16., 18.], BLUE);
             self.block([x - 4., y - 4., w + 8., h + 8., 15.], below);
         }
-        self.spots.push(([x, y, w, h], answer));
+        self.framed([x, y, w, h, 12.], color, edge, thick);
+        self.spots.push((at, answer));
     }
     // as wide as its word, gives back where the next one stands
     fn button(&mut self, x: f32, y: f32, color: u32, label: &str, answer: Answer) -> f32 {
@@ -230,8 +271,7 @@ impl Window {
         let font = (26., blue as usize);
         let label = fit(label, font, 290.); // three of them fit beside "Switch off"
         let w = (width(&label, font) + 52.).floor();
-        self.spot([x, y, w, 60.], answer);
-        self.framed([x, y, w, 60., 12.], color, edge, 2.);
+        self.spot([x, y, w, 60.], color, edge, 2., answer);
         self.middle(x + (w / 2.).floor(), y + 39., font, ink, &label);
         x + w + 12.
     }
@@ -263,8 +303,7 @@ impl Window {
             let x = 410. + (i * 445 / 2) as f32;
             let edge = [[EDGE, BLUE][on as usize], AMBER][bad as usize];
             let thick = [2., 4.][on as usize];
-            self.spot([x, 362., 210., 88.], Answer::Look(i));
-            self.framed([x, 362., 210., 88., 12.], FIELD, edge, thick);
+            self.spot([x, 362., 210., 88.], FIELD, edge, thick, Answer::Look(i));
             if on {
                 let (mut ink, mut pale) = (TEXT, SOFT);
                 if self.again {
@@ -325,7 +364,7 @@ impl Window {
         let ready = !words || self.first_open() == 5;
         let number = |b: &(&str, &str)| b.0.starts_with(|c: char| c.is_ascii_digit());
         self.spots.clear();
-        self.back.fill(GROUND);
+        self.block([-1e9, -1e9, 2e9, 2e9, 0.], GROUND); // wider and higher than every screen
         self.framed([340., 170., 1240., 660., 24.], CARD, 0xa3b1c0, 2.);
         let title = page.lines().next().unwrap_or("");
         self.text(410., 268., (46., 1), TEXT, title);
@@ -393,8 +432,7 @@ impl Window {
                 let x = (410 + list % 2 * 558) as f32;
                 let y = (352 + list / 2 * 70) as f32;
                 list += 1;
-                self.spot([x, y, 542., 60.], say);
-                self.framed([x, y, 542., 60., 12.], FIELD, EDGE, 2.);
+                self.spot([x, y, 542., 60.], FIELD, EDGE, 2., say);
                 self.text(x + 24., y + 39., BODY, TEXT, &fit(label, BODY, 494.));
             } else {
                 let w = (1100 - 16 * (n - 1)) / n;
@@ -406,8 +444,7 @@ impl Window {
                     _ => (QUIET, EDGE, TEXT),
                 };
                 k += 1;
-                self.spot([x, 698., w, 76.], if main { Answer::Enter } else { say });
-                self.framed([x, 698., w, 76., 12.], color, edge, 2.);
+                self.spot([x, 698., w, 76.], color, edge, 2., say);
                 self.middle(x + half, 746., (28., main as usize), ink, label);
                 if color == BLUE {
                     self.text(x + w - 90., 745., (22., 0), 0xcfe0f0, "Enter");
@@ -417,7 +454,7 @@ impl Window {
     }
 
     // gives back the spot that it presses
-    fn key(&mut self, k: &[u8], kind: &str, enter: Option<usize>) -> Option<usize> {
+    fn key(&mut self, k: &[u8], kind: &str) -> Option<usize> {
         let words = kind.starts_with('w');
         let (small, third) = (k[0] | 32, *k.get(2).unwrap_or(&0));
         let is_letter = small.is_ascii_lowercase();
@@ -434,7 +471,12 @@ impl Window {
         } else if k[0] == 27 {
             self.ring = old;
         } else if k[0] == b'\n' || k[0] == b' ' && old.is_some() {
-            press = old.or(enter);
+            if words && old.is_none() && self.at < 5 {
+                self.next_box();
+            }
+            let enter =
+                |s: &([f32; 4], Answer)| matches!(&s.1, Answer::Say(name) if name.is_empty());
+            press = old.or(self.spots.iter().rposition(enter));
         } else if k[0] == 127 || k[0] == 8 {
             if word.pop().is_none() {
                 self.at = self.at.saturating_sub(1); // back to the word before
@@ -453,56 +495,7 @@ impl Window {
         }
         let no_letter = k[0] > 127 || k[0] > 32 && k[0] < b'A' && k[0] != b'-';
         self.strange = words && self.at < 5 && no_letter;
-        if k[0] == b'\n' && words && old.is_none() && self.at < 5 {
-            self.next_box();
-            press = enter.filter(|_| self.first_open() == 5);
-        }
         press
-    }
-}
-
-struct Screen {
-    memory: File,
-    v: [u32; 40], // struct fb_var_screeninfo of Linux
-    pitch: usize, // the bytes of a line, there can be more than the screen shows
-}
-impl Screen {
-    fn new() -> Option<Screen> {
-        let (mut v, mut f) = ([0; 40], [0u32; 20]);
-        let told = unsafe { ioctl(4, 0x4600, &mut v) == 0 && ioctl(4, 0x4602, &mut f) == 0 };
-        // 32 bits for a point, red, green and blue at 16, 8 and 0. f[9] is 2 when a point has its
-        // color in itself and not a number out of a list of colors
-        let good = [v[6], v[8], v[9], v[11], v[14], f[9]] == [32, 16, 8, 8, 0, 2];
-        // with two graphics cards the first one can be another than the one that shows our console
-        let mut ours = [9u32, 1];
-        let shown = unsafe { ioctl(4, 0x460f, &mut ours) == 0 && ours[1] == 0 };
-        (told && good && shown && v[0] * v[1] > 0 && f[12] >= v[0] * 4).then(|| Screen {
-            memory: unsafe { File::from_raw_fd(4) },
-            v,
-            pitch: f[12] as usize,
-        })
-    }
-    // Always all of it. That takes less time than to look for what is new, and Linux forgets to show
-    // a line that is written alone (drm_fb_helper_memory_range_to_clip)
-    fn show(&mut self, w: &Window, mx: usize, my: usize) -> Result<()> {
-        let mut out = vec![0; w.high * self.pitch];
-        for (line, points) in out.chunks_mut(self.pitch).zip(w.back.chunks(w.wide)) {
-            for (to, color) in line.chunks_exact_mut(4).zip(points) {
-                to.copy_from_slice(&color.to_le_bytes());
-            }
-        }
-        let tall = (34. * w.scale) as usize; // the pointer
-        for (down, y) in (my..w.high).take(tall).enumerate() {
-            let side = down * 2 / 3;
-            for (i, x) in (mx..w.wide).take(side + 1).enumerate() {
-                let inside = i > 0 && i + 1 < side && down + 3 <= tall;
-                out[y * self.pitch + x * 4..][..3].fill(inside as u8 * 255);
-            }
-        }
-        let at = self.v[5] as usize * self.pitch + self.v[4] as usize * 4;
-        let last = out.len() - self.pitch + w.wide * 4;
-        self.memory.seek(SeekFrom::Start(at as u64))?;
-        self.memory.write_all(&out[..last])
     }
 }
 
@@ -565,24 +558,22 @@ fn main() {
     if kind == "end" {
         exit(!text_screen(true) as i32);
     }
-    let mut screen = Screen::new().unwrap_or_else(|| exit(3));
+    let mut w = Window::new().unwrap_or_else(|| exit(3));
     if !text_screen(false) || !close_doors() {
         exit(3);
     }
     let handle = |n| unsafe { File::from_raw_fd(n) };
-    let (mut keys, mut news, mut mouse, mut place) = (handle(0), handle(3), handle(5), handle(6));
+    let (mut keys, mut news, mut memory) = (handle(0), handle(3), handle(4));
+    let (mut mouse, mut place) = (handle(5), handle(6));
     let split = |b| str::split_once(b, ':').unwrap_or((b, ""));
     let buttons: Vec<_> = args[1..].iter().map(|b| split(b)).collect();
-    let (wide, high) = (screen.v[0] as usize, screen.v[1] as usize);
-    let mut w = Window::default();
-    (w.wide, w.high, w.back) = (wide, high, vec![0; wide * high]);
-    w.scale = (wide as f32 / 1300.).min(high as f32 / 1080.);
     let typed = env::var_os("WORDS").map(text).unwrap_or_default();
     if kind == "words" && typed.split('-').count() == 5 {
         w.words = [0, 1, 2, 3, 4, 5].map(|i| typed.split('-').nth(i).unwrap_or("").into());
         (w.same, w.at) = (true, 5);
     }
-    let still = |x: i32, y: i32| (x.clamp(0, wide as i32 - 1), y.clamp(0, high as i32 - 1));
+    let (wide, high) = (w.wide as i32, w.high as i32);
+    let still = |x: i32, y: i32| (x.clamp(0, wide - 1), y.clamp(0, high - 1));
     let (mut mx, mut my) = still(w.x(1500.) as i32, w.y(1010.) as i32);
     let mut saved = [0; 8];
     _ = place.rewind(); // the window before this one left it at its end
@@ -592,10 +583,8 @@ fn main() {
     }
     let mut page = env::var_os("PAGE").map(text).unwrap_or_default();
     let (fixed, mut watch, mut down) = (!page.is_empty(), 1 | 1 << 5, false);
-    let (left, mut start): (u64, _) = (
-        kind.trim_start_matches('n').parse().unwrap_or(0),
-        Instant::now(),
-    );
+    let left: u64 = kind.trim_start_matches('n').parse().unwrap_or(0);
+    let mut start = Instant::now();
     let answer = loop {
         let mut new = [0; 8192];
         // an empty page is the moment before the next one is written
@@ -606,17 +595,14 @@ fn main() {
             page = String::from_utf8_lossy(&new[..n]).into();
         }
         w.draw(kind, &page, &buttons);
-        let at = if kind == "show" { wide } else { mx as usize }; // it can't be moved now
-        if page.is_empty() || screen.show(&w, at, my as usize).is_err() {
+        let at = if kind == "show" { wide } else { mx }; // it can't be moved now
+        if page.is_empty() || w.show(&mut memory, at as usize, my as usize).is_err() {
             exit(3); // without a page nobody would see that it waits
         }
-        if kind == "show" {
+        if kind == "show" || left > 0 && start.elapsed().as_secs() >= left {
             break String::new();
         }
         waiting(watch, 1);
-        if left > 0 && start.elapsed().as_secs() >= left {
-            break String::new();
-        }
         let mut press = None;
         while press.is_none() && waiting(watch & !1, 0) != 0 {
             let mut m = [0; 3];
@@ -649,8 +635,7 @@ fn main() {
                     break;
                 }
             }
-            let is_enter = |s: &([f32; 4], Answer)| matches!(s.1, Answer::Enter);
-            press = w.key(&k, kind, w.spots.iter().rposition(is_enter));
+            press = w.key(&k, kind);
         }
         match press.and_then(|p| w.spots.get(p).cloned()) {
             Some((_, Answer::Look(i))) => (w.at, w.again) = (i, true),
@@ -660,7 +645,7 @@ fn main() {
                 w.next_box();
                 start = Instant::now(); // the next box offers its words at the same place
             }
-            Some((_, Answer::Say(name))) => break name,
+            Some((_, Answer::Say(name))) if !name.is_empty() => break name,
             Some(_) if kind.starts_with('t') => break format!("={}", w.words[0]),
             Some(_) if !kind.starts_with('w') => break String::new(),
             Some(_) if w.first_open() == 5 => {

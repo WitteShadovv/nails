@@ -47,15 +47,9 @@ fn main() -> io::Result<()> {
         fs::rename(format!("{LAST}/half"), format!("{LAST}/{file}"))?;
     }
     // with it SELinux lets our program do what an ordinary service may. Others do not look at this
-    let label = [
-        "setfattr",
-        "-n",
-        "security.selinux",
-        "-v",
-        "system_u:object_r:usr_t:s0",
-    ];
+    let label = "setfattr -n security.selinux -v system_u:object_r:usr_t:s0";
     _ = process::Command::new("/busybox")
-        .args(label)
+        .args(label.split(' '))
         .arg(format!("{LAST}/busybox"))
         .status();
     loop {

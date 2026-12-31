@@ -102,18 +102,23 @@ let
           "dmask=0077"
         ];
       };
-      # impermanence makes such folders in the home. The hidden home may not have them
-      "/home/alice/Work" = {
-        device = "/var/work";
-        fsType = "none";
-        options = [ "bind" ];
-      };
     };
+    # Impermanence makes such folders in the home, as units and not in fstab. The hidden home may not have them
+    systemd.mounts = [
+      {
+        what = "/var/work";
+        where = "/home/alice/Work";
+        type = "none";
+        options = "bind";
+        wantedBy = [ "local-fs.target" ];
+      }
+    ];
     swapDevices = [ { device = "/dev/mapper/swap"; } ];
     nixpkgs.overlays = pkgs.overlays; # the kernel of newest.nix too
     networking.hostName = "laptop";
     networking.networkmanager.enable = true;
     systemd.services = { inherit house; };
+    services.cron.enable = true;
     security.pki.certificateFiles = [ "${certs}/ca.crt" ];
     users.users.alice = {
       isNormalUser = true;

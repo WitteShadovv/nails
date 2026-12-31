@@ -40,8 +40,7 @@ pick_net() { # sets "net". The one kept by the desktop comes first, any other fr
   [ -s $ours/nets ] || { late=n10; set -- 'No Wi-Fi here' 'This laptop sees no Wi-Fi yet. A cable works too.' ''; }
   top "$@" 'A Wi-Fi that opens a web page first does not work. The internet of a phone does.'
   note=; set --; while IFS= read -r net; do set -- "$@" "$(($# + 1)):${net#*:}"; done < $ours/nets
-  choose $late 'Type the number. Enter looks again:' "$@" ':Look again' '.off:Switch off'
-  [ "$answer" != off ] || gone
+  choose_or_off $late 'Type the number. Enter looks again:' "$@" ':Look again' '.off:Switch off'
   case $answer in [1-8]) net=$(sed -n "${answer}p" $ours/nets) ;; *) net= ;; esac; [ "$net" ]; }
 # only in memory, the disk keeps what it knows
 forget() { for id in $(saved_for "$ssid"); do nmcli con delete "$id" > /dev/null; done; }
@@ -60,11 +59,11 @@ pick() { # one try to join. "again" is set when only the password was wrong
         again='Only your desktop knows this password. It is not open yet, so type it here once.'
       while
         top 'Wi-Fi password' "For \"$ssid\". It is forgotten when you switch off." "${again:+>> $again}"
-        choose text "Password of \"$ssid\":" ':Join' 'list:Another Wi-Fi' \
+        choose_or_off text "Password of \"$ssid\":" ':Join' 'list:Another Wi-Fi' \
           ${other_keys:+"$other_keys"} '.off:Switch off'
         [ "$answer" = keyboard ]
       do keyboard; done
-      case $answer in off) gone ;; list | =) again= note= tried_net=; return 1 ;; esac ;;
+      case $answer in list | =) again= note= tried_net=; return 1 ;; esac ;;
   esac
   top 'One moment' "Joining \"$ssid\"."; again= note="\"$ssid\" does not answer."; forget
   error=$(nmcli -w 45 dev wifi connect "$ssid" ${answer:+password "${answer#=}"} 2>&1) && return
@@ -98,6 +97,7 @@ vpn() { # when the normal system had one, nobody is asked before it is there aga
     i=0; while bare && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done; bare || return 0
     top 'Your VPN is not there' "It was on when you typed the lines. Without it this Wi-Fi sees the name of \
 your storage company, and that company sees where you are."
-    choose none 'Enter looks again:' ':Look again' 'without:Go on without it' '.wifi:Another Wi-Fi' '.off:Switch off'
-    case $answer in off) gone ;; wifi) wifi other ;; without) rm $my/vpn ;; esac
+    choose_or_off none 'Enter looks again:' ':Look again' 'without:Go on without it' \
+      '.wifi:Another Wi-Fi' '.off:Switch off'
+    case $answer in wifi) wifi other ;; without) rm $my/vpn ;; esac
   done; }

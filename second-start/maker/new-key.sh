@@ -7,7 +7,7 @@
 #   DAY=2027-01-31 sh new-key.sh LAST VERSION [ADDRESS ...] [OLD.pub NEW.pub ...] > next
 # LAST is the last file in between, with its signatures or without, and first.sh only when there is
 # none yet. ADDRESS looks like https://new.example/b . Name all of them, the old ones are not asked any
-# more then. Without one they stay. Each maker does this on a computer of his own with the same DAY.
+# more then. Without one they stay. Each maker does this on a computer of their own with the same DAY.
 # The same file has to come out, the long number at the end shows it.
 set -eu
 export LC_ALL=C

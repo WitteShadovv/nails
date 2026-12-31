@@ -6,7 +6,7 @@
 order=$1; set --; . /run/second/save.sh # without an order of its own it saves nothing by itself
 said=$my/said-setup # the save every five minutes runs meanwhile and has notes of its own
 trap '' INT TSTP QUIT; trap 'stty echo' EXIT; stty -echo; cd "$HOME" || exit 1
-salt=${salt:-$(id -un)} old=$name new= gone= had=
+salt=${salt:-$(id -un)} old=$name new= gone= had= two=
 
 hosts() { echo "$1" | sed 's|https://[^ ]*@||g'; } # how the company calls these places
 stop() { # "left" says how things stand then. What we began to fill at a new place goes again
@@ -22,19 +22,22 @@ make_key() {
   derive "$words" || { say 'There is too little free memory to make the key.'; stop; }; }
 type_words() { until ask_words; do [ "$answer" != stop ] || stop; done; }
 # A cloud is new to us, so what goes wrong there must never cost more than one of two places
-beside='A cloud can only be your second place, beside a "restic" storage. Here we need the address of that \
-storage, with a password in it.'
+beside="A cloud can only be your second place, beside a restic storage. Here we need the address of that \
+storage, with a password in it."
 look_at() { # $1 is what was pasted. When it is a free place, "place" is its address
   [ "$1" != stop ] || stop
   typed_place "$1" || return
   use "$address"; reach; case $code in
-    404) note= ;;
+    404) note= ;; 429) ;;
     200) note= had="$had $address" # after a stop they can be ours, or the login of our place is new
       watched -q --no-lock cat config || note='There are files in this place already. Make a new repository.' ;;
     40[13]) note='The storage says: wrong name or password. Copy the whole address again.' ;;
     no*) note="$note $without" ;;
     *) note="The storage does not answer ($code). Is the Wi-Fi on? Try again soon." ;;
   esac; [ "$note" ] || ! is_cloud "$address" || note=$no_cloud
+  # one that was emptied can be filled again
+  case " $(hosts "$new_places") $([ "$code" = 404 ] || echo "$gone") " in
+    *" $(hosts "$place") "* | *" $place "*) note='That is the same place again.' ;; esac
   [ -z "$note" ] || return 1
   # Who records a connection of the old kind can open it with a quantum computer in some years, and
   # the login is in it. So the same question once more, in the new kind only
@@ -52,16 +55,15 @@ ask_places() { # sets new_places, one address or two
       'it here with a right click.' "${note:+>> $note}"
     ask 'The address:'; look_at "$answer"
   do :; done
-  no_cloud= new_places=$place; ask_second; }
+  no_cloud= new_places=$place; ask_second "$two"; }
 ask_second() { # one more place beside the one in new_places
-  place=; until [ "$place" ] && [ -z "$note" ]; do
+  until
     top 'A second place at another company? If one closes your account, the other is' \
-      'enough. It can be an ordinary cloud too, when it has WebDAV.' "$1" "${note:+>> $note}"
+      'enough. It can be an ordinary cloud too, when it has WebDAV. Take a new' \
+      'account for it, one that this laptop never syncs.' "$1" "${note:+>> $note}"
     ask 'The second address, or only Enter:'; [ "$answer" ] || return 0
     look_at "$answer"
-    case " $(hosts "$new_places") $gone " in
-      *" $(hosts "$place") "* | *" $place "*) note='That is the same place again.' ;; esac
-  done; new_places="$new_places $place"; }
+  do :; done; new_places="$new_places $place"; }
 new_slip() { # draws five words. They have to be typed once, then the key is made from them
   answer=new # always a whole new set. Own words or a single swapped one would be easier to guess
   until [ "$words" ] && [ "$words" = "$chosen" ]; do
@@ -103,9 +105,10 @@ take() { # saves everything to the new places. Until "keep" all is as it was bef
   [ "$new" ] || pieces= base= best=
   locked "$places"
   for p in $places; do
-    use "$p"
-    until reach || { [ "$code" = 404 ] && { timeout 60 $restic -q --no-cache init $same > $said 2>&1 ||
-      { clear_begun "$p"; note="I can not begin a new storage there: $(tail -n 1 $said)"; false; }; }; }; do retry; done
+    use "$p" # -k, because one that goes silent there holds "init", and restic does not end by itself
+    until reach || { [ "$code" = 404 ] && { timeout -k 1 60 $restic -q --no-cache init $same > $said 2>&1 ||
+      { clear_begun "$p"
+        note="I can not begin a new storage there: $( (echo no answer; grep -vx Killed $said) | tail -n 1)"; false; }; }; }; do retry; done
     # the second one cuts files into the same pieces, so one place can send them to the other
     export RESTIC_FROM_REPOSITORY="rest:$p" RESTIC_FROM_PASSWORD="$key" same=--copy-chunker-params
   done
@@ -132,6 +135,8 @@ second() { # the place that the files came from stays, and the words too
   say 'A moment ...'; known=$places; find_places || places=$known
   left='No link service answers. Type this again later.'; [ "$pieces" ] || stop
   left='Nothing has changed.' note= old= new_places=${best:-${places%% *}}
+  use "$new_places"; [ "$places" = "$place" ] || reach || {
+    left="$note In your next session you can type this again, then another one takes its place."; stop; }
   ! is_cloud "$new_places" || no_cloud=$beside
   for p in $places; do [ "$p" = "$new_places" ] || gone=$p; done
   ask_second "${gone:+It takes the place of  $(hosts "$gone")}"
@@ -151,6 +156,8 @@ change() {
   until type_words; make_key; [ "$key" = "$old_key" ]; do say 'These are not your words.'; done
   left="$left
   Throw the new slip away." old_account=$account; new_slip
+  case $in_use in *' '*) two=">> Your old words have two places. With only Enter here the new ones have ONE. For a \
+cloud type the same address again." ;; esac
   ask_places 'Step 3 of 3. A new place for your files' '' \
     "Log in at your storage company. Your password there:  $old_account" \
     'Do not delete the repository that you use now:' "  $(hosts "$in_use")"
@@ -160,13 +167,11 @@ change() {
     'files. Next time type the new words on our screen. When your files are' \
     'there, type  sh /run/setup empty  and the old files are deleted.' "$missed"; }
 
-is_cloud() { # (WebDAV). 2 when no answer comes
-  ! bare && list=$(web "$1/" -m 20 -X OPTIONS -D - -o /dev/null) || return 2; echo "$list" | grep -qi '^dav:'; }
+is_cloud() { case $1 in */backup-????.dav) ;; *) false ;; esac; } # (WebDAV), see typed_place
 list_of() { # the files in the folder $2 at the place $1. A cloud is asked its own way. A page of text is
   # no list, and "no such folder" is an answer only when all is gone
-  is_cloud "$1"; case $? in
-    0) list=$(web "$1/$2/" -m 20 -w '%{http_code}' -X PROPFIND -H 'Depth: 1') ;;
-    1) list=$(web "$1/$2/" -m 20 -w '%{http_code}') ;; *) false ;; esac || return
+  ask=GET; ! is_cloud "$1" || ask=PROPFIND
+  ! bare && list=$(web "$1/$2/" -m 20 -w '%{http_code}' -X $ask -H 'Depth: 1') || return
   case $list in '<'*200) false ;; *20[07]) ;; *404) use "$1"; reach; [ "$code" = 404 ] ;; *) false ;; esac; }
 delete_all() { # at the place $1. The key files go first, nobody can open the rest without them
   for kind in keys snapshots index data locks; do

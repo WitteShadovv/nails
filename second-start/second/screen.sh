@@ -5,6 +5,7 @@
 trap '' INT TSTP QUIT HUP
 
 gone() { top 'Switching off' 'Nothing was changed.'; exit 1; }
+choose_or_off() { choose "$@"; [ "$answer" != off ] || gone; }
 keyboard() { # the ones of the desktop, found before the click. "keyboard" takes the next one
   set -- $(printf '%s\n' $(cat $ours/keyboards) us | awk '!had[$0]++')
   many=$#; [ "${turn:-0}" -lt $many ] || turn=0
@@ -15,9 +16,7 @@ keyboard() { # the ones of the desktop, found before the click. "keyboard" takes
     layout=$1 || { loadkeys -q us; layout=us; }
   other_keys=; [ $many = 1 ] || other_keys=".keyboard:Keyboard: $layout"; }
 sure() { # Enter alone is no answer here. $1 is what stands at "on"
-  until choose none 'Which one?' 'off:Switch off' "on:$1"; [ "$answer" = on ]; do
-    [ "$answer" != off ] || gone
-  done; }
+  until choose_or_off none 'Which one?' 'off:Switch off' "on:$1"; [ "$answer" = on ]; do :; done; }
 
 welcome() { # sets "words", the five or "new". Fails when the person wants another Wi-Fi first
   while :; do
@@ -35,8 +34,8 @@ Somebody may keep a newer one from you."
       off) gone ;; wifi) return 1 ;; new) words=new; return ;; keyboard) keyboard ;;
       place) words=$tried; by_hand && return; words= ;;
       login) top 'Your login name' 'The one that you had when you got your five words. It is on your slip.'
-        choose text 'Your login name in the setup:' ':Go on' 'back:Back' '.off:Switch off'
-        case $answer in off) gone ;; =?*) ;; *) continue ;; esac
+        choose_or_off text 'Your login name in the setup:' ':Go on' 'back:Back' '.off:Switch off'
+        case $answer in =?*) ;; *) continue ;; esac
         salt=$(printf %s "${answer#=}" | tr -cd 'A-Za-z0-9._-') derived= hand= words=$tried
         [ -z "$words" ] || return 0 ;;
     esac
@@ -53,13 +52,16 @@ by_hand() { # no link leads to the files, or the company has another address or 
   top 'Where are your files?' 'Type the address of your storage place.' \
     ">> You see it when you log in there on another device. \
 The password that the setup gave you for it is $account"
-  choose text 'The address:' ':Go on' back:Back '.off:Switch off'
-  case $answer in off) gone ;; =?*) ;; *) note=; return 1 ;; esac
+  choose_or_off text 'The address:' ':Go on' back:Back '.off:Switch off'
+  case $answer in =?*) ;; *) note=; return 1 ;; esac
   typed_place "${answer#=}" && use "$address" && reach || return
   timeout 60 $restic -q --no-cache --no-lock cat config > /dev/null 2>&1 ||
     { note='Your words do not open this place.'; return 1; }
+  # a new login of one place. The other one stays, newer files can lie there
+  for p in $places; do [ "${p##*@}" != "${address##*@}" ] || p=$address; set -- "$@" $p; done
+  case " $* " in *" $address "*) places=$* ;; *) places=$address ;; esac
   # one that is silent now can still know the real links, and no text ever changes
-  hand=$words places=$address; [ "$no_answer" ] || locked "$places"; }
+  hand=$words; [ "$no_answer" ] || locked "$places"; }
 look_up() { # the way to the files. 3 when the key could not be made, else like find_places
   [ "$words" != "$hand" ] || return 0
   [ "$words" = "$derived" ] || { derive "$words" && derived=$words; } || return 3
@@ -87,7 +89,7 @@ lay_names() {
   PATH=$ours/bin:$PATH $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s \
     --host home --path-template %t $net > $my/shown 2>&1 4>&- 5>&- 6>&- & # not our screen all the time
   shows=$!; echo -1000 2> /dev/null > /proc/$shows/oom_score_adj # full memory does not end it
-  until mountpoint -q $net; do sleep .2; kill -0 $shows 2> /dev/null || { # one more try
+  until mountpoint -q $net; do sleep .2; kill -0 $shows 2> /dev/null || { # a weak line ended it. One more try
     umount -l $net 2> /dev/null; [ "$1" ] || lay_names again; return; }; done
   mount -t overlay -o lowerdir=$net,upperdir=$d/names,workdir=$d/work,$o o $d/all \
     2>> $my/shown && (exec 2>> $my/shown; cd $d/all &&
@@ -174,11 +176,11 @@ If your login name was another one in the setup, change it first."
   esac
   until
     top 'That did not work yet' '' ">> $note"
-    choose none 'Only Enter tries again:' ':Try again' 'words:Type other words' \
+    choose_or_off none 'Only Enter tries again:' ':Try again' 'words:Type other words' \
       ${older:+'old:Open an older save'} ${whole:+'rest:Open all the others'} \
       ${nowhere:+'.place:Type the storage place'} '.wifi:Another Wi-Fi' '.off:Switch off'
     case $answer in
-      off) gone ;; wifi) wifi other; note= ;; old) take_older ;; rest) rest=$whole ;; place) by_hand ;;
+      wifi) wifi other; note= ;; old) take_older ;; rest) rest=$whole ;; place) by_hand ;;
       words) words= note= which= failed= ;;
     esac
   do :; done
@@ -198,7 +200,6 @@ else
   top 'You last saved on' "$saved" "Is that right? Then log in as always.${shows:+ Big files come when you open them.}" '' \
     "Did you save later than this? Then these are old files, and somebody may have sent \
 them to you on purpose. Switch off and try another Wi-Fi."
-  choose none 'Look at the date. When it is right, press Enter and log in as always:' \
+  choose_or_off none 'Look at the date. When it is right, press Enter and log in as always:' \
     ':Yes, go to the login' 'off:No, switch off'
-  [ "$answer" != off ] || gone
 fi

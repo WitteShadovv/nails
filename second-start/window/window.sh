@@ -29,7 +29,8 @@ tick() { # with a button the window stays, and it reads the page again every sec
   printf '%s\n' "$page" "${1:+%$1}" "$2" > $my/page
   if [ -z "$3" ]; then $ours/window show 3< $my/page 2> /dev/null || failed
   elif [ -z "$moves" ]; then
-    $ours/window none "$3" < "$(readlink /proc/$$/fd/0)" 3< $my/page > $my/pressed 2> /dev/null &
+    # behind & the keys would be gone, and the person must not open our screen anew
+    { $ours/window none "$3" <&7 3< $my/page > $my/pressed 2> /dev/null & } 7<&0
     moves=$!
   elif ! kill -0 $moves 2> /dev/null; then
     if wait $moves; then answer=$(cat $my/pressed); else failed; fi; moves=

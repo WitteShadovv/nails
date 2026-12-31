@@ -19,6 +19,8 @@ look() {
   # NixOS has it since 26.05. A Debian 13 can have a new ssh-keygen and still an old systemd
   [ "$(systemctl show -P Version | cut -c1-3)" -ge 260 ] 2> /dev/null || no 'Your Linux is too old for this.'
   # it only looks, the power-off loads it. After an update of Linux it is often gone until the next start
+  grep -qw overlay /proc/filesystems || grep -qx 0 /proc/sys/kernel/modules_disabled ||
+    no 'Your Linux takes no new parts after its start (security.lockKernelModules). Switch that off first.'
   modprobe -nq overlay || no 'A part of Linux is missing (overlay). Restart the laptop, then type the lines again.'
   for p in findmnt lsblk dmsetup tar ip; do # without one of them the questions below would find nothing wrong
     command -v $p > /dev/null || no "Your Linux has no $p."; done
@@ -37,8 +39,11 @@ look() {
     printf '%s\n' /sys/fs/btrfs/*-*/devices/* | awk -F/ 'had[$5]++' # one btrfs on two disks
     dmsetup table | awk 'NF > 3 && $4 !~ /^(crypt|linear|striped)$/')" ] ||
     no 'This laptop has a RAID, ZFS, a cache or thin volumes.' 'I can not close those safely.'
-  more=$(findmnt -vrno TARGET,SOURCE | awk '$2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" {next}
-    $1 ~ "^/(home|nix|var)?$" {own[$2]} !($2 in own) {print $1}') # another part of the same disk is fine
+  # Fine are another part of the same disk, the programs of snap, and what the person mounts at each start (fstab).
+  # But an encrypted one would be locked too late, see below
+  more=$(findmnt -vrno TARGET,SOURCE -t nosquashfs | awk -v kept=" $(findmnt -srno TARGET | tr '\n' ' ')" '
+    $2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" || $2 !~ "^/dev/(mapper|dm-|loop)" && index(kept, " " $1 " ") {next}
+    $1 ~ "^/(home|nix|var)?$" {own[$2]} !($2 in own) {print $1}')
   [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject or unmount it, then type the lines again.'
   # A home on an encrypted disk of its own. Linux wants to lock it before the log ends, and the log would
   # tell that it could not, because ours holds it. The one of / is in use at every power-off, also without us
@@ -103,7 +108,7 @@ fetch() {
   # With a VPN the hidden session waits for one too. These are the ones that NetworkManager can start
   { ! tunnel || { echo on; nmcli -t -f TYPE,UUID con show --active | sed -nE 's/^(vpn|wireguard)://p'; }; } > vpn
   # these disks have to stay unlocked until the end: all that hold a part of the normal system
-  disks=$(findmnt -vrno SOURCE | grep '^/dev/' | sort -u | tr '\n' ' ')
+  disks=$(findmnt -vrno SOURCE -t nosquashfs | grep '^/dev/' | sort -u | tr '\n' ' ')
   export WAIT disks
   # The waiting program has only our memory as its root, so it never holds the normal system open.
   # systemd leaves a program of root alive until the end when its name begins with @

@@ -29,6 +29,7 @@ You need
 - OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`
 - disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work
 - a home below `/home`
+- no other locked disk open. An ordinary second disk is fine when it stands in `/etc/fstab`, and a stick has to be out
 - `boot.crashDump` or `kdump` switched off, because it writes the memory to a disk when Linux crashes
 
 When the home has a locked disk of its own, its line in `/etc/crypttab` may need the word `x-initrd.attach`. Big files wait online from Linux 6.5 on, with an older one all files come before the login.

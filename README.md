@@ -22,7 +22,7 @@ It starts a hidden system from an encrypted volume. Its code, its guide and its 
 
 ## Look at it yourself
 
-The program has about 2,200 lines without comments. Every file says in its first lines what it does.
+The program has about 2,300 lines without comments. Every file says in its first lines what it does.
 
 | Where | What |
 |---|---|

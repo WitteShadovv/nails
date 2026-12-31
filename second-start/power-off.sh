@@ -109,8 +109,10 @@ rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
   mkswap /dev/zram0 && chroot /new /run/second/busybox swapon /dev/zram0
 # when even that is not enough, Linux ends the biggest program and does not stand still
 echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
-[ -z "$nixos" ] || env -i IN_NIXOS_SYSTEMD_STAGE1=true "$(which chroot)" /new "$nixos/prepare-root" \
-  > /dev/kmsg 2>&1
+# NixOS makes its passwords and secrets here, and the key for them can lie in the normal home
+[ -z "$nixos" ] || { mount --bind /low/home /new/home
+  env -i IN_NIXOS_SYSTEMD_STAGE1=true "$(which chroot)" /new "$nixos/prepare-root" > /dev/kmsg 2>&1
+  umount /new/home; }
 # the labels of the folders that are new. Our programs are programs like all others. The last step
 # itself is not in it, because SELinux lets the first program start nothing with another label
 [ ! -e $selinux ] || { mount -t selinuxfs s /new/sys/fs/selinux

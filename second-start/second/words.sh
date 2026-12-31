@@ -98,10 +98,11 @@ typed_place() { # makes "address" from $1, that was pasted or typed. When it is 
     https://?*:?*@?*.?*) note= ;;
     *@*) ;;
     https://?*.?*) # a cloud shows address, name and password one by one. It says 401 to the address alone
-      use "$address"; reach; case $code in 000 | no*) return 1 ;; esac
-      note=$none; [ "$code" = 401 ] || return
+      use "$address"; reach; case $code in 000 | no* | 429) return 1 ;; esac
+      note=$none; [ "$no_cloud" ] || note='This is a page for the browser. Your cloud has an address for WebDAV, see its settings.'
+      [ "$code" = 401 ] || return
       note=$no_cloud; [ -z "$note" ] && login name && who=$signs && login password || return
-      note= address=https://$who:$signs@${address#https://}/backup-$(hash "$name" 4) ;;
+      note= address=https://$who:$signs@${address#https://}/backup-$(hash "$name" 4).dav ;;
   esac; [ -z "$note" ]; }
 login() { # asks for the name or the password there. As %xx, because an @ in it would end it too early
   top "Your $1 there" 'Many clouds have a password of its own for WebDAV, see their settings.'

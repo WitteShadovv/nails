@@ -28,7 +28,8 @@ def typed(text):
 
 
 def marks():
-    files = "find /root /home/alice -xdev -type f"
+    # zsh writes the names of all commands into .zcompdump at times, "curl" is always one of them
+    files = "find /root /home/alice -xdev -type f ! -name '.zcompdump*'"
     return set(laptop.succeed(f"{files} -exec grep -aH . {{}} + || :").splitlines())
 
 

@@ -50,7 +50,9 @@ reach() { # does this place let us in? If not, "note" says why
   ! bare || { code='no VPN' note='Your VPN is not there.'; return 1; }
   code=$(web "$place/config" -I -m 15 -o /dev/null -w '%{http_code}')
   [ "$code" != 200 ] || return 0
-  note="$(name_of "$place") says no ($code). Look at your account there."
+  case $code in 401) note='It does not take your name and password.' ;;
+    429) note='It was asked too often and wants a pause, perhaps an hour.' ;; *) note='Look at your account there.' ;; esac
+  note="$(name_of "$place") says no ($code). $note"
   [ "$code" != 000 ] || note="$(name_of "$place") can't be reached."; return 1; }
 restic_read() { timeout 60 $restic -q "$@" --no-cache --no-lock --host home 2> /dev/null; }
 saves_at() { # the times of all saves at the places $1, the newest last. Each save has its as a tag

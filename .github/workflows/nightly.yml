@@ -5,6 +5,9 @@ on:
   schedule:
     - cron: "23 1 * * *"
   workflow_dispatch:
+  push: # GitHub only looks at the clock on the main branch, so a change of this file runs it too
+    branches: ["**second-start"]
+    paths: [.github/workflows/nightly.yml, second-start/tests/newest.nix]
 
 permissions: {}
 

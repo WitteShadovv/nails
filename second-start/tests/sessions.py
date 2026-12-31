@@ -434,7 +434,10 @@ def refused():
 
 
 def linux_helps():
-    "a program that falls over is written down, and Linux still loads its own parts when needed"
+    """a program that falls over is written down, and Linux still loads its own parts when needed. Gives
+    the files with the memory of that program. Hidden texts can stand in there"""
+    kept = "find /var/lib/systemd/coredump /var/crash -type f 2> /dev/null || :"
+    before = m.succeed(kept)
     falls = "sleep 999 & echo $!; sleep 1; kill -SEGV $!; wait $!"
     code, number = m.execute(f"su - alice -c '{falls}' 2> /dev/null")
     assert code == 139, (code, number)
@@ -443,6 +446,7 @@ def linux_helps():
     print("the crash in the log:", m.succeed(written).split("\n"))
     m.execute("rmmod udf || :; mount -t udf none /tmp")  # there is no such disk, but Linux looks
     m.succeed("lsmod | grep '^udf'")
+    return m.succeed(kept).replace(before, "").strip()
 
 
 def services():
@@ -452,7 +456,7 @@ def services():
     look = "cat /home/alice/letter.txt; ls -A /home/alice; ! touch /home/alice/x"
     assert LETTER in m.succeed("su alice -c 'cat ~/letter.txt; touch ~/x; rm ~/x'")
     # through a file, because SELinux lets no service write into the pipe of this test
-    run = 'systemd-run -q --wait -E PATH="$PATH" -p StandardOutput=file:/run/said'
+    run = 'systemd-run -q --wait -E PATH="$PATH" -p StandardOutput=truncate:/run/said'
     for who in "User=alice", "User=root", "DynamicUser=yes":
         code, text = m.execute(
             f"{run} -p {who} sh -c '{look}' 2>&1 || code=$?; cat /run/said; exit ${{code:-0}}"
@@ -468,6 +472,13 @@ def services():
     )
     desktop = m.succeed("systemctl show display-manager -P BindReadOnlyPaths -P DropInPaths")
     assert "/home" not in desktop, ("the login of the desktop has to see the hidden home", desktop)
+    # the log has names of hidden files, and some services send it to another computer
+    look = "sh -c 'journalctl -q -n 3 -o cat || :'; cat /run/said"
+    seen = [m.succeed(f"{run} {unit} {look}").strip() for unit in ("", "--unit plain")]
+    assert not seen[0] and seen[1], ("a service reads the log, or this test is blind", seen)
+    assert "active" not in m.execute("systemctl is-active cron crond cronie")[1].split(), (
+        "it is a timer too"
+    )
 
 
 def rebuilt():
@@ -577,7 +588,9 @@ with subtest("an ordinary day before"):
     online()
     m.succeed("timedatectl set-timezone Europe/Berlin")
     assert "systemd-tmpfiles-clean" in timers()[0], "the normal system has its timers"
-    linux_helps()
+    assert linux_helps(), (
+        "the normal system keeps the memory of a program, else the next look is blind"
+    )
 
 with subtest("the first session: new"):
     typed("exit")
@@ -633,11 +646,13 @@ with subtest("the first session: new"):
     )
     m.succeed("chown alice '/home/alice/a film'")
     m.succeed("echo planted | tee /etc/planted /var/lib/planted /planted; sync")
-    if not DISKS:  # the normal NixOS has a folder of its own there, and a save would leave it out
+    if (
+        "DISKS" not in os.environ
+    ):  # the normal NixOS has a folder of its own there, and a save would leave it out
         m.fail("mountpoint /home/alice/Work")
     before = os.listdir(d / "place1" / "snapshots")
     refused()
-    linux_helps()
+    assert not linux_helps()
     services()
     rebuilt()
     for _ in range(100):  # the save every five minutes comes by itself

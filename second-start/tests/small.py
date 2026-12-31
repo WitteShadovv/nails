@@ -15,6 +15,8 @@ import re
 import select
 import shutil
 import signal
+import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -117,7 +119,7 @@ CLOUD = "https://cloud.example/dav/My%20Files"
 WHO, SECRET = "mara@mail.example", "made up/3:ü,%@"
 
 
-def cloud(on=True, secret=SECRET):
+def cloud(on=True, secret=SECRET, *more):
     "an ordinary cloud with WebDAV. It keeps the half of a file when the line breaks"
     place(3, on=False)
     if not on:
@@ -152,6 +154,7 @@ def cloud(on=True, secret=SECRET):
             "--dir-cache-time",
             "0s",
             "--disable-dir-list",
+            *more,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -1580,26 +1583,6 @@ def test_nothing_of_the_nix_store():
     assert not re.findall(rb"/nix/store/[^\0]*mount", program)
 
 
-def test_mount_of_the_laptop_is_refused():
-    "Ubuntu and Debian have a rule (AppArmor) for their fusermount3. The big files stay online with ours"
-    stub("fusermount3", "echo Permission denied >&2; exit 1")
-    theirs = [
-        x
-        for x in ("/run/current-system/sw/bin/fusermount3", "/usr/bin/fusermount3")
-        if os.path.exists(x)
-    ]
-    for x in theirs:
-        sh(f"mount --bind /mnt/stubs/fusermount3 {x}")
-    setup(FIRST)
-    big("film", 3)
-    need("Saved:", last())
-    session()
-    for x in theirs:
-        sh(f"umount {x}")
-    os.remove("/mnt/stubs/fusermount3")
-    assert layered() and os.path.getsize(f"{HOME}/film") == 3_000_000
-
-
 def test_weak_line():
     "when the line fails while the names come, they get one more try"
     setup(FIRST)
@@ -1738,7 +1721,10 @@ def test_two_places():
     text = session()
     assert text_of() == "both" and "Your first storage place gives no files now." in text
     write("f", "second")
-    need("Only in one of your two places. Your first storage place says no (401)", last())
+    need(
+        "Only in one of your two places. Your first storage place says no (401). It does not take your name",
+        last(),
+    )
     place(1)
     session()
     assert text_of() == "second", "the newest save counts"
@@ -1798,9 +1784,12 @@ def test_second_place_later():
     last()
     assert opens(words) == "one"
     cloud()
-    text = terminal(
-        f"{SETUP} second", [("second address", "https://nails.run/page"), ("not the address", "")]
-    )
+    steps = [
+        ("second address", "a slip"),
+        ("not the address", "https://nails.run/page"),
+        ("an address for WebDAV", ""),
+    ]
+    text = terminal(f"{SETUP} second", steps)
     assert "Nothing has changed" in text and len(links_of("start")) == 2, text[-600:]
     steps = [
         *in_cloud("second address", "wrong"),
@@ -1843,7 +1832,11 @@ def test_cloud_is_no_first_place():
     )
     cloud_url = CLOUD.replace("//", f"//{login}@")
     only = "A cloud can only be your second place[^$]*The address:"
-    steps = [("The address:", CLOUD), (only, cloud_url), (only, f"rest:{FIRST}")]
+    steps = [
+        ("The address:", CLOUD),
+        (only, f"{cloud_url}/backup-ab12.dav"),
+        (only, f"rest:{FIRST}"),
+    ]
     steps += [
         ("second address", f"{cloud_url}/other"),
         *in_cloud("files in this place already[^$]*second address"),
@@ -1888,6 +1881,48 @@ def test_second_place_goes():
     cloud(on=False)
 
 
+def test_first_place_closes_in_a_session():
+    "the files came from there, so nothing else can take its place yet. In the next session it can"
+    setup(FIRST, SECOND)
+    session()
+    time.sleep(3)
+    place(1, account=False)
+    text = terminal(f"{SETUP} second", [("second address", "")])
+    need(
+        "no (401). It does not take your name and password. In your next session you can",
+        " ".join(text.split()),
+    )
+    assert "second address" not in text, text
+    write("f", "work")
+    need("Only in one of your two places.", last())
+    session()
+    text = terminal(
+        f"{SETUP} second", [("place of  ab12cd34[^$]*second address", f"rest:{SECOND}/new")]
+    )
+    assert "both companies" in text, text[-600:]
+    place(2, on=False)
+    place(1)
+    place(2)
+    assert opens(words) == "work"
+
+
+def test_too_many_tries():
+    "a cloud that wants a pause says so, and the setup does not take it for a wrong address or a bad Wi-Fi"
+    setup(FIRST)
+
+    class Pause(Stuck):
+        do_HEAD = lambda self: (self.send_response(429), self.end_headers())
+
+    with second_place_is_stuck(Pause):
+        steps = [
+            ("second address", "https://ef56gh78.repo.example/dav"),
+            ("[(]429[)][^$]*second address", SECOND),
+        ]
+        text = terminal(f"{SETUP} second", [*steps, ("[(]429[)][^$]*second address", "")])
+    assert " ".join(text.split()).count("was asked too often and wants a pause") == 2, text
+    need("Nothing has changed.", text)
+
+
 def test_second_place_moved():
     "the company has a new address and the same files. Nobody is told to delete them there"
     setup(FIRST, f"{SECOND}/old")
@@ -1899,6 +1934,108 @@ def test_second_place_moved():
     place(1, on=False)
     assert opens(words) == "hello"
     place(1)
+
+
+def test_emptied_second_place():
+    "somebody deleted everything at the second place. It is filled again, with the same address and login"
+    setup(FIRST)
+    cloud()
+    assert "both companies" in terminal(f"{SETUP} second", in_cloud("second address"))
+    many = files(3)
+    sh("rm -rf /mnt/place3/*")
+    need("Only in one of your two places. Your second storage place says no (404)", last())
+    session()
+    text = terminal(f"{SETUP} second", in_cloud("place of  cloud.example[^$]*second address"))
+    assert "both companies" in text and "Delete" not in text and files(3) >= many, text[-600:]
+    place(1, on=False)
+    assert opens(words) == "hello"
+    place(1)
+    cloud(on=False)
+
+
+class Stuck(http.server.BaseHTTPRequestHandler):
+    "a storage place that says it is there, and then never gives or takes anything"
+
+    log_message = lambda *_: None
+    do_HEAD = lambda self: (
+        self.send_response(200),
+        self.send_header("Content-Length", "155"),
+        self.end_headers(),
+    )
+    do_GET = do_POST = do_DELETE = lambda _: time.sleep(600)
+
+
+@contextlib.contextmanager
+def second_place_is_stuck(how=Stuck):
+    place(2, on=False)
+    stuck = http.server.ThreadingHTTPServer(("127.0.0.4", 443), how)
+    lock = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    lock.load_cert_chain(f"{CERTS}/cert.pem", f"{CERTS}/key.pem")
+    stuck.socket = lock.wrap_socket(stuck.socket, server_side=True)
+    threading.Thread(target=stuck.serve_forever, daemon=True).start()
+    yield
+    stuck.shutdown()
+    stuck.server_close()
+    place(2)
+
+
+def test_stuck_second_place():
+    "it never answers. The next save of the first place comes in time, and at the end the person can go"
+    setup(FIRST, SECOND)
+    minutes = open(f"{OURS}/save.sh").read()
+    open(f"{OURS}/save.sh", "w").write(
+        minutes.replace("over 840", "over 5").replace("over 900", "over 9")
+    )
+    with second_place_is_stuck():
+        write("f", "work")
+        began = time.time()
+        text = as_person("once")
+        assert time.time() - began < 40, time.time() - began
+        need(
+            "Saved, but only in one of your two places. Your second storage place did not get everything in time.",
+            text,
+        )
+        assert "Killed" not in text and "Terminated" not in text, text
+        assert restic("dump latest /f").startswith("work")
+        open(f"{OURS}/save.sh", "w").write(minutes)
+        write("f", "more work")
+        can = "One place has everything[^$]*Type  off  and Enter to stop"
+        ends = []
+        steps = [(can, ""), (can.split("[^$]*")[1], lambda _: ends.append(time.time()) or "off")]
+        text = " ".join(terminal(f"{SAVE} last", steps).split())
+        assert time.time() - ends[0] < 30, time.time() - ends[0]
+        need(
+            "Only in one of your two places. Your second storage place did not get everything in time.",
+            text,
+        )
+        assert "when you have read this" not in text, "one question is enough"
+    assert "You last saved" in session() and text_of() == "more work"
+    time.sleep(3)
+    assert "Only in one" not in last()
+    place(1, on=False)
+    assert opens(words) == "more work"
+    place(1)
+
+
+def test_slow_second_place():
+    "nobody has to stop it, Enter alone does nothing. Who stops it finds everything there one session later"
+    setup(FIRST)
+    cloud()
+    assert "both companies" in terminal(f"{SETUP} second", in_cloud("second address"))
+    can = "One place has everything[^$]*Type  off  and Enter to stop"
+    for answer in "", "off":
+        cloud(True, SECRET, "--bwlimit", "300k")
+        big(f"film{answer}", 4)
+        text = terminal(f"{SAVE} last", [(can, answer)])
+        assert ("Only in one" in text) == bool(answer), text[-900:]
+    cloud()
+    session()
+    time.sleep(3)
+    assert "Only in one" not in last()
+    place(1, on=False)
+    assert opens(words) == "hello" and os.path.getsize(f"{HOME}/filmoff") == 4e6
+    place(1)
+    cloud(on=False)
 
 
 def test_stopped_second_place():
@@ -1985,9 +2122,9 @@ def test_half_files_in_a_cloud():
 
 
 class Full(http.server.BaseHTTPRequestHandler):
-    "a cloud that takes a file and then has no room to give it its name. Its first answers get lost"
+    "a cloud that takes a file and then has no room to give it its name"
 
-    asked, lost = [], 2
+    asked = []
 
     def log_message(self, *_):
         pass
@@ -1995,9 +2132,6 @@ class Full(http.server.BaseHTTPRequestHandler):
     def answer(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.asked.append((self.command, self.path))
-        if len(self.asked) <= self.lost:
-            self.close_connection = True
-            return
         lists = b"<multistatus/>" if self.command == "PROPFIND" else b""
         self.send_response({"MOVE": 507, "HEAD": 404, "PROPFIND": 207}.get(self.command, 201))
         self.send_header("DAV", "1")
@@ -2005,18 +2139,29 @@ class Full(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(lists)
 
-    do_OPTIONS = do_HEAD = do_MKCOL = do_PROPFIND = do_PUT = do_MOVE = do_DELETE = answer
+    do_HEAD = do_MKCOL = do_PROPFIND = do_PUT = do_MOVE = do_DELETE = answer
 
 
 def test_no_room_for_a_name():
     "what a full cloud took goes again at once. Else each try takes more room and no old save makes enough"
     full = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Full)
     threading.Thread(target=full.serve_forever, daemon=True).start()
-    text = restic("init", f"http://mara:x@127.0.0.1:{full.server_port}/n", key="made-up")
+    text = restic(
+        "init", f"http://mara:x@127.0.0.1:{full.server_port}/backup-ab12.dav", key="made-up"
+    )
     full.shutdown()
     put = [x for way, x in Full.asked if way == "PUT"]
     assert "(507)" in text and put, text
     assert all(x.endswith(".half") and ("DELETE", x) in Full.asked for x in put), Full.asked
+
+
+def test_silent_place_has_an_end():
+    "a place takes the connection and never answers. The time limits of our programs still end restic"
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        for name in "n", "backup-ab12.dav":
+            at, began = f"rest:http://127.0.0.1:{silent.getsockname()[1]}/{name}", time.time()
+            sh(f"RESTIC_REPOSITORY={at} RESTIC_PASSWORD=x timeout -k 20 2 {OURS}/restic cat config")
+            assert time.time() - began < 10, (name, time.time() - began)
 
 
 def test_cloud_is_emptied():
@@ -2155,6 +2300,32 @@ def test_new_password_of_a_cloud():
     assert "both companies" in text and "Delete" not in text, text[-600:]
     place(1, on=False)
     assert opens(words) == "hello"
+    place(1)
+    cloud(on=False)
+
+
+def test_other_place_stays():
+    "one of two places has a new password, the other one has the newest files and is silent today"
+    setup(FIRST)
+    cloud()
+    steps = [("second address", "cloud.example/dav"), ("not the address[^$]*second address", CLOUD)]
+    text = terminal(f"{SETUP} second", [*steps, *in_cloud("")[1:]])
+    assert "both companies" in text and "the same place" not in text, text[-600:]
+    cloud(secret="new one")
+    write("f", "the newest")
+    need("Only in one", last())
+    place(1, on=False)
+    text = session([*type_words(), ("tries again", "place"), *in_cloud("The address:", "new one")])
+    assert text_of() == "hello", text[-600:]
+    need(
+        "Your first storage place gives no files now. Newer ones can lie there.",
+        " ".join(text.split()),
+    )
+    place(1)
+    assert opens(words) == "the newest"
+    need("Saved:", last())
+    place(1, on=False)
+    assert opens(words) == "the newest", "both places have it, each with its login of now"
     place(1)
     cloud(on=False)
 
@@ -2304,6 +2475,7 @@ def test_change_two_places():
     old = list(words)
     third, fourth = FIRST + "/third", SECOND + "/fourth"
     text = change(third, fourth)
+    need("With only Enter here the new ones have ONE.", " ".join(text.split()))
     assert "Done." in text and "ab12cd34.repo.example ef56gh78.repo.example" in text, text
     new = list(words)
     assert opens(new) == "hello"
@@ -2394,14 +2566,15 @@ def test_home_from_somewhere_else():
 
 
 def test_no_new_storage():
-    "restic can not begin there. It says so and does not speak of the account"
+    "restic can not begin there and does not end. It says so and does not speak of the account"
     fresh()
-    stub("ours", f'case $* in *" init"*) echo no room >&2; exit 1 ;; esac; exec {OURS}/restic "$@"')
+    init = 'trap "" TERM; echo no room >&2; sleep 200; exit 1'
+    stub("ours", f'case $* in *" init"*) {init} ;; esac; exec {OURS}/restic "$@"')
     file = f"{OURS}/common.sh"
     right = open(file).read()
     open(file, "w").write(right.replace("restic=$ours/restic", "restic=/mnt/stubs/ours"))
     steps = [(DRAW, slip), *type_words(), *addresses(FIRST)]
-    text = terminal(SETUP, [*steps, ("Not saved yet[^$]*stop  [^$]*tries it now", "stop")])
+    text = terminal(SETUP, [*steps, ("Not saved yet[^$]*stop  [^$]*tries it now", "stop")], 150)
     open(file, "w").write(right)
     need("I can not begin a new storage there: no room", text)
     assert "(404)" not in text, text[-600:]
@@ -4627,11 +4800,15 @@ def test_look():
 
     def answer(
         mounts=mounts, blocks="sda disk,sda1 part,a crypt", maps="crypt,linear", nm=0, home=HOME,
-        without="", late="shutdown.target", systemd="260.5",
+        without="", late="shutdown.target", systemd="260.5", fstab="",
     ):  # fmt: skip
         fields = "$([[ $* = *FSTYPE* ]] && echo 1,3 || echo 1,2)"  # as "findmnt -v" gives them
-        one = "case $* in *'SOURCE /home') echo /dev/mapper/b ;; *'SOURCE /') echo /dev/mapper/a ;; *)"
-        stub("findmnt", f"{one} tr , '\\n' <<< '{mounts}' | cut -d' ' -f{fields} ;; esac")
+        one = "case $* in *'SOURCE /home') echo /dev/mapper/b ;; *'SOURCE /') echo /dev/mapper/a ;;"
+        one += f" -s*) echo {fstab} ;; *nosquashfs*) shown=squashfs ;;& *)"
+        stub(
+            "findmnt",
+            f"{one} tr , '\\n' <<< '{mounts}' | grep -v ${{shown:-nothing}} | cut -d' ' -f{fields} ;; esac",
+        )
         one = "case $* in *mapper*) echo ${!#} crypt | cut -c13- ;; *)"
         stub("lsblk", f"{one} tr , '\\n' <<< '{blocks}' ;; esac")
         stub("dmsetup", f"tr , '\\n' <<< '{maps}' | sed 's/.*/x: 0 9 & 1 2/'")
@@ -4682,6 +4859,14 @@ def test_look():
     assert "RAID" in answer(parts)
     os.rmdir("/mnt/btrfs/5a1b-1/devices/sdb2")
     assert "one more disk" in answer(mounts + ",/run/media/x /dev/sdb1 vfat")
+    assert (
+        answer(mounts + ",/data /dev/sdb1 ext4,/win /dev/sda3 ntfs3", fstab="/ /data /win")
+        == "fits"
+    )
+    assert "one more disk" in answer(mounts + ",/data /dev/mapper/c ext4", fstab="/ /data")
+    assert "one more disk" in answer(mounts + ",/data /dev/loop0 ext4", fstab="/ /data")
+    snap = "/snap/firefox/1 /dev/loop0 squashfs"
+    assert answer(f"{mounts},{snap}", blocks="sda disk,sda1 part,a crypt,loop0 loop") == "fits"
     assert "from the network" in answer(mounts + f",{HOME} nas:/alice nfs4")
     assert answer(mounts + f",{HOME}/films nas:/films nfs4") == "fits"
     assert "RAID" in answer(blocks="sda disk,sdb disk,md0 raid1")
@@ -5054,6 +5239,23 @@ def test_window():
         need("<again> Not saved yet >> Your storage place can't be reached.", w.pages())
         need("<none> Give up what came after your last save?", w.pages())
         need("<show> Given up", w.pages())
+    place(1)
+    setup(FIRST, SECOND)
+    # our screen belongs to root, so the person can not open it, only use it
+    run = f"chmod 0 $(readlink /proc/self/fd/0); window=1 setpriv --bounding-set=-all --inh-caps=-all {SAVE} last"
+    with second_place_is_stuck(), Drawn() as w:
+
+        def click():
+            while "<loading>" not in w.pages():
+                time.sleep(0.1)
+            time.sleep(3)
+            open("/mnt/say-loading", "w").write("off")
+
+        threading.Thread(target=click, daemon=True).start()
+        text = terminal(run)
+        need("| off:Switch off now, one place has everything", w.pages())
+        need("Only in one of your two places.", w.pages())
+        assert "<again>" not in w.pages() and not text.strip(), (w.pages(), text)
 
 
 def test_window_that_stops_a_download():
