@@ -114,7 +114,7 @@ def program(*hosts, name, lock="made-up", run="find_places"):
     "gives how it ended, the places, if a link was changed, and what did not answer or take the link"
     links = " ".join(f"http://127.0.0.1:{x.port}/{x.links}/" for x in hosts)
     told = 'echo "$?|$places|$changed|$no_answer|$missing"'
-    script = f'. {SOURCE}/second/words.sh; LINKS="{links}" name={name} lock={lock}; {run}; {told}'
+    script = f'bare() {{ false; }}; . {SOURCE}/second/words.sh; LINKS="{links}" name={name} lock={lock}; {run}; {told}'
     done = subprocess.run(
         ["busybox", "sh", "-c", script], capture_output=True, text=True, check=True
     )

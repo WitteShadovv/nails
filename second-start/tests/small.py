@@ -4630,6 +4630,7 @@ def test_watch():
     shutil.copy(f"{SOURCE}/addresses.sh", "/mnt/watch")
     open("/mnt/watch/first.sh", "w").write(FIRST_FILE)
     b, b2 = (open(f"{FILES}/{x}").read() for x in ("b", "b2"))
+    version = int(re.search(r"^VERSION=(\d+) ", b2, re.M)[1])
 
     def watch(tools="c", links=("start", "nailsrun"), **files):
         net(**{"b": b, "b2": b2} | files)
@@ -4643,7 +4644,7 @@ def test_watch():
         return "\n".join(found) or done.stdout
 
     text = watch()
-    assert text == "All right. Version 2 at all places.\n", text
+    assert text == f"All right. Version {version} at all places.\n", text
     raw, start = f"{GITHUB}/b2", "https://start.nails.run"
     assert watch(raw_b2=b2 + "\n") == f"{raw} is another file than at the place before"
     assert watch(gone=["raw"]).count("does not come") == 4
@@ -4652,11 +4653,14 @@ def test_watch():
     assert watch(tools="program") == "c does not belong to b2"
     text = watch(b=sign(b.split("-----END SSH SIGNATURE-----\n")[2], "key1"))
     assert text == "b", text
-    sh("sed -i 's/LEAST=2/LEAST=3/; s/DAYS=7/DAYS=4000/' /mnt/watch/maker/watch.sh")
-    text = watch()
-    assert "b2 is version 2, older than 3" in text and text.count("ends within 4000 days") == 4, (
-        text
+    sh(
+        f"sed -i 's/LEAST=[0-9]*/LEAST={version + 1}/; s/DAYS=7/DAYS=4000/' /mnt/watch/maker/watch.sh"
     )
+    text = watch()
+    assert (
+        f"b2 is version {version}, older than {version + 1}" in text
+        and text.count("ends within 4000 days") == 4
+    ), text
 
 
 chosen = sys.argv[5:]

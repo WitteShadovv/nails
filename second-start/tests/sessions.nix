@@ -275,7 +275,7 @@ pkgs.testers.runNixOSTest {
     RESTIC = "${pkgs.restic}/bin/restic"
     SSH_KEYGEN = "${pkgs.openssh}/bin/ssh-keygen"
     QEMU = " ".join("""
-      ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg,memory-backend=ram -cpu max -smp 3 -m 3072M
+      ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg,memory-backend=ram,vmport=off -cpu max -smp 3 -m 3072M
       -object memory-backend-file,id=ram,size=3072M,mem-path=ram,share=on
       -nodefaults -vga std -device virtio-rng-pci
       -smbios type=11,value=io.systemd.boot.kernel-cmdline-extra=systemd.default_device_timeout_sec=1800
