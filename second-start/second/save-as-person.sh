@@ -13,10 +13,21 @@ tell() { # to all text terminals, and as a message that stays on the desktop unt
       "Your files" ${last:-0} "" "Your files" "$0" 0 1 urgency y 2 0 > message
     ' "$1" 2> /dev/null; }
 case $1 in
-  timer) systemd-run --no-block --unit second-start-save -p After=second-start.service \
-    -p OOMPolicy=continue $busybox sh -c "while $busybox sleep 300; do $me once; done" ;;
-  once) said=$($busybox su "$person" -c "$save" < /dev/null 2>&1); [ -z "$said" ] || tell "$said" ;;
-  last) kill -55 1; setlogcons 1; chvt 9 # nothing of the system runs over our lines
+  timer) systemd-run --no-block --unit second-start-save -p OOMPolicy=continue \
+    $busybox sh -c "while $busybox sleep 300; do $me once; done" ;;
+  once) said=$($busybox su -s $ours/bin/sh "$person" -c "$save" < /dev/null 2>&1); [ -z "$said" ] || tell "$said" ;;
+  last) kill -55 1; setlogcons 1; (chvt 9 &) # nothing of the system runs over our lines
+    # a program that does not want to end can take minutes. Nobody shall switch off by hand then
+    top 'Closing your programs' 'Please leave the laptop on. Your files are saved next.' > /dev/tty9
+    # First the programs of all people end, and a save that runs in this moment. At the power-off
+    # their turn is after ours. Without this mode each would wait for the other for ever. One by one,
+    # because systemctl stops none and waits for none when one of them is not there
+    for u in display-manager $(systemctl list-units --plain --no-legend second-start-save.service \
+      '*getty@*' 'user@*' 'session-*' | cut -d ' ' -f 1); do
+      systemctl stop --job-mode=ignore-dependencies $u 2> /dev/null; done
+    # a network drive in the hidden home that is gone would hold everything below for ever
+    umount -a -l -t nfs,nfs4,cifs
+    chvt 9
     # What programs left here only takes memory from the save. It goes, but not when it is the
     # hidden home under another name or lies on another computer, and not what services still use
     for t in /tmp/. /var/tmp/.; do
@@ -26,6 +37,8 @@ case $1 in
     done
     # what was made with sudo becomes the person's now, as at every start. Later nobody can do it
     find "$(getent passwd "$person" | cut -d: -f6)" -xdev ! -user "$person" -exec chown -h "$person" {} +
-    on_screen $busybox su "$person" -c "$save" 2> /dev/tty9
-    sleep 4 ;; # time to read the last word
+    ! on_screen $busybox su -s $ours/bin/sh "$person" -c "$save" 2> /dev/tty9 || sleep 4 # to read the last word
+    # What is still open now lies in memory and is forgotten, so no service has to end in order. With
+    # -ff systemd would leave out its last step too, see empty.sh. Only "Restart" goes the long way
+    ! systemctl list-jobs | grep -q ' poweroff.target ' || systemctl poweroff -f ;;
 esac

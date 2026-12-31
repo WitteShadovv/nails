@@ -1,13 +1,15 @@
 """The pretended internet, never the real one. nails.run gives out only the first file, under the public
-words. start.nails.run and raw.githubusercontent.com have it too, and the program and the tools beside
-it. l1.example and l2.example are link services that never change or delete a link.
+words. start.nails.run and raw.githubusercontent.com have it under the same words, and the program and
+the tools beside it. start.nails.run/links/ and nailsrun.uber.space/links2/ are link services that do what
+links/index.php does.
   internet.py FOLDER CERTS [ADDRESS PORT]
-In the folder: a, b and c, or raw/b when one place has another one. other.example has only what lies
-in other. name (the public words), l1.json, l2.json (the links), l1.down (l1 does not answer),
-l1.endless (it never stops sending), l1.silent (it takes the call and says nothing), start.slow (one
-byte a second), start.moved (the address of the place that it sends everybody to), house.conf (the
-Wi-Fi of the house, given out on port 4431).
-When there is a file "stranger", every host gives it for every address."""
+In the folder: a (the first file), b and c, or raw/b when one place has another one. other.example has
+only what lies in other. name (the public words), start.json, nailsrun.json (the links), start.down (it does not
+answer), start.endless (it never stops sending), start.silent (it takes the call and says nothing),
+start.slow (one byte a second), start.moved (the address of the place that it sends everybody to),
+house.conf (the Wi-Fi of the house, given out on port 4431).
+When there is a file "stranger", every host gives it for every address, and stranger.name is the name
+that it wants to have on the laptop."""
 
 import contextlib
 import http.server
@@ -34,8 +36,14 @@ class Internet(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
-    def say(self, code, body=b"", to=None):
+    def do_POST(self):
+        self.do_GET()
+
+    def say(self, code, body=b"", to=None, wish=False):
         self.send_response(code)
+        if wish and os.path.exists(f"{FOLDER}/stranger.name"):
+            wish = open(f"{FOLDER}/stranger.name").read()
+            self.send_header("Content-Disposition", f'attachment; filename="{wish}"')
         if to:
             self.send_header("Location", to)
         self.send_header("Content-Length", str(len(body)))
@@ -48,7 +56,7 @@ class Internet(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         name = url.path[1:]
         if os.path.exists(f"{FOLDER}/stranger"):
-            return self.say(200, open(f"{FOLDER}/stranger", "rb").read())
+            return self.say(200, open(f"{FOLDER}/stranger", "rb").read(), wish=True)
         if os.path.exists(f"{FOLDER}/{host}.down"):
             self.close_connection = True
             return None
@@ -67,9 +75,9 @@ class Internet(http.server.BaseHTTPRequestHandler):
             name = name.removeprefix(GITHUB)
         if os.path.exists(f"{FOLDER}/{host}.moved"):
             return self.say(302, to=open(f"{FOLDER}/{host}.moved").read() + "/" + name)
-        if os.path.exists(f"{FOLDER}/name") and name == open(f"{FOLDER}/name").read():
+        if name == open(f"{FOLDER}/name").read():
             name = "a"
-        elif host == "nails":
+        elif host == "nails" or name == "a":  # the first file has no other name anywhere
             return self.say(404)
         for file in f"{FOLDER}/{host}/{name}", f"{FOLDER}/{name}":
             if (
@@ -87,20 +95,18 @@ class Internet(http.server.BaseHTTPRequestHandler):
                         self.wfile.write(text[i : i + 1])
                         time.sleep(1)
                 return None
-        if host not in ("l1", "l2"):
+        if (host, name) not in (("start", "links/"), ("nailsrun", "links2/")):
             return self.say(404)
+        asked = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        if not re.fullmatch("[0-9a-f]{28}([0-9a-f]{276})?", asked):
+            return self.say(400)
         with LOCK:
             file = f"{FOLDER}/{host}.json"
             links = json.load(open(file)) if os.path.exists(file) else {}
-            if name == "create.php":
-                asked = dict(urllib.parse.parse_qsl(url.query))
-                new = asked["shorturl"]
-                if new in links or not 5 <= len(new) <= 30:
-                    return self.say(406, b"Error: taken or not allowed")
-                links[new] = asked["url"]
+            if asked[28:]:
+                links.setdefault(asked[:28], asked[28:])
                 json.dump(links, open(file, "w"))
-                return self.say(200, f"https://{host}.example/{new}".encode())
-        return self.say(301, to=links[name]) if name in links else self.say(404)
+        return self.say(200, links.get(asked[:28], "").encode())
 
 
 class House(http.server.BaseHTTPRequestHandler):

@@ -1,0 +1,12 @@
+# The last save at the power-off. Linux stops everything in the opposite order of After=. So what the
+# normal system starts by itself is still there, like the net, a VPN or Tor, whatever its name is.
+# before-login.sh starts this before the login and without that order, else the login would wait for all
+[Unit]
+After=second-start.service multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStopSec=infinity
+OOMPolicy=continue
+ExecStop=/run/second/busybox sh /run/second/save-as-person.sh last

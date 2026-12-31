@@ -2,6 +2,7 @@
 // It takes away from every later program, also from those with full rights, what could write to a
 // closed disk or switch swap on or off. Then it becomes systemd.
 //   lock hide DISK NUMBER   takes one part of a disk out of this running Linux, not off the disk
+//   lock close   closes the mapped disks that nobody uses, and Linux forgets their keys
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -13,6 +14,7 @@ unsafe extern "C" {
     safe fn fork() -> i32;
     safe fn socket(family: i32, kind: i32, protocol: i32) -> i32;
     fn bind(socket: i32, address: &[u32; 3], size: u32) -> i32;
+    fn setsockopt(socket: i32, level: i32, name: i32, value: &i32, size: u32) -> i32;
     fn ioctl(file: i32, order: i32, ...) -> i32;
     fn prctl(order: i32, ...) -> i32;
     fn sigprocmask(how: i32, signals: &[u64; 16], old: *mut u64) -> i32;
@@ -108,12 +110,23 @@ fn main() {
             // Linux refuses it for a part that is in use
             order(disk, BLKPG, &[2, 152, part.as_ptr() as u64])
         }
+        [close] if close == "close" => {
+            let mut all = [0i32; 78]; // struct dm_ioctl, with its version and its size
+            (all[0], all[3]) = (4, 312);
+            order("/dev/mapper/control", 0xc138fd01, &all) // DM_REMOVE_ALL
+        }
         [program, rest @ ..] => {
             let news = socket(16, 0o2000003, 15); // what Linux tells about devices
+            // room for 100,000 of them, because Linux never tells twice what we did not take in time
+            unsafe { setsockopt(news, 1, 33, &(1 << 27), 4) };
             let heard = unsafe { bind(news, &[16, 0, 1], 12) } == 0;
             match fork() {
                 0 if heard => watch(unsafe { File::from_raw_fd(news) }),
-                1.. if heard && lock() => _ = Command::new(program).args(rest).exec(),
+                1.. if heard && lock() => {
+                    // for SELinux the label of every start. Others do not look at this
+                    _ = std::fs::write("/proc/self/attr/exec", "system_u:system_r:init_t:s0");
+                    _ = Command::new(program).args(rest).exec();
+                }
                 _ => (), // Linux stops here then. No second system without the lock
             }
             false

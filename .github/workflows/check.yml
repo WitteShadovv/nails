@@ -1,0 +1,93 @@
+# Every change: its form, the files for the net built on two computers, and all tests. Nothing here
+# can write anything or knows a secret. A release needs no more than this: the makers build the same
+# files at home, compare their hashes with the summary of the run and sign there, see
+# second-start/maker/CEREMONY.md.
+name: check
+on:
+  push:
+    branches: [main, "**second-start"]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: # a newer commit in a pull request stops the run of the older one
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  form:
+    name: format and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop --command just check
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      hashes: ${{ steps.build.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - id: build
+        run: |
+          nix-build second-start
+          (cd result && sha256sum a c line program) | tee "$RUNNER_TEMP/hashes"
+          {
+            echo 'hashes<<END'
+            cat "$RUNNER_TEMP/hashes"
+            echo END
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo '<b>The files for the net.</b> sign.sh shows the makers the hash of "program".<pre>'
+            cat second-start/version.sh "$RUNNER_TEMP/hashes"
+            echo '</pre>'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  again:
+    name: build again on another computer
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build and compare
+        env:
+          HASHES: ${{ needs.build.outputs.hashes }}
+        run: |
+          nix-build second-start
+          (cd result && sha256sum --check --strict) <<< "$HASHES"
+          echo 'A second computer has built the same files.' >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository] actionlint 1.7.12 does not know $/
+    permissions:
+      contents: read
+
+  all: # the one check that a pull request has to pass
+    if: always()
+    needs: [form, build, again, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = 'success success success success'

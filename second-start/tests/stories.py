@@ -5,12 +5,16 @@
 #            first session brings no files, and in the second one the first storage company takes the
 #            call and says nothing
 #   fish     Finn, whose login shell is fish like that of root. The plug is pulled in the middle of a
-#            save, and in the next session one link service is gone
-#   change   new words in the first session, the old files are deleted in the second one
+#            save, and in the next session our own computer is gone, with a link service and one
+#            place of the program
+#   change   new words in the first session, the old files are deleted in the second one. The first one
+#            ends with "Restart", and a program of the person needs its time to end
 #   nothing  "new" and no setup. Nothing is saved, and nothing may stay
 #   gone     big files, together more than the hidden home can hold, and files made with sudo. The
 #            place that the big ones come from goes away in the middle, and in the third session it
 #            is back
+#   vpn      a VPN that alice clicks on, then one that comes by itself, with Tor beside it. Nothing of
+#            ours goes beside them, counted at the router, also not at the last save
 import hashlib
 import signal
 
@@ -18,13 +22,13 @@ PERSON, UID = {"zsh": ("zoe", 1001), "fish": ("finn", 1002)}.get(STORY, ("alice"
 # what the timer does every five minutes. Not with systemd-run, a service sees only the normal home
 TIMER = "setsid /run/second/busybox sh /run/second/save-as-person.sh once > /dev/null 2>&1 &"
 marks = [
-    LINE.split("\n")[3],
+    LINE.split("\n")[-1],
     NAME,
     "Type your five words",
     "nails.run",
     ACCOUNT,
 ]
-marks += ["l1.example", "l2.example", "made-up-1", "made-up-2", "ab12cd34", "Dear Mara"]
+marks += ["nailsrun.uber.space", "made-up-1", "made-up-2", "ab12cd34", "Dear Mara"]
 
 
 def ordinary_day():
@@ -32,6 +36,7 @@ def ordinary_day():
     m.wait_for_unit("multi-user.target", timeout=900)
     m.succeed(f"install -d -m 700 -o {PERSON} -g users /home/{PERSON}")  # only Alice has one so far
     login()
+    m.succeed(f"loginctl enable-linger {PERSON}")  # programs of the person start without a login
     typed("clear; echo a normal letter > letter.txt")
     m.wait_until_succeeds(f"grep 'a normal letter' /home/{PERSON}/letter.txt", timeout=60)
     for x in "house", "backdoor":
@@ -53,6 +58,7 @@ def before(session):
 
 def our_screen(answer):
     first_page()
+    m.fail(f"pgrep -u {PERSON}")  # so none of them sees an empty home
     give(answer, 0.05)
 
 
@@ -103,10 +109,17 @@ def new_words_and_places(*addresses):
 
 def save():
     "like the save every five minutes, with the login shell of the person. What it says comes back"
+    # On a slow computer the save of the timer would run beside this one. So the timer waits, but never
+    # in the middle of a save
+    timer = int(m.succeed("systemctl show -P MainPID second-start-save"))
+    assert timer > 1, "there is no timer"
+    asleep = f"pgrep -P {timer} -f 'sleep 300'"
+    m.wait_until_succeeds(f"kill -STOP {timer}; {asleep} || {{ kill -CONT {timer}; false; }}", 1800)
     m.succeed("rm -f /run/second/my/count")  # it tells some things only once an hour
     busybox = "/run/second/busybox"
     command = f"{busybox} su {PERSON} -c 'cd; exec {busybox} sh /run/second/save.sh once'"
     said = " ".join(m.succeed(f"{command} < /dev/null 2>&1", timeout=1800).split())
+    m.succeed(f"kill -CONT {timer}")
     print("the save says:", said or "nothing")
     return said
 
@@ -141,6 +154,7 @@ def zsh():
         (d / "start.down").touch()
         before(1)
         ready_and_click(1, places_gone=True)
+        (d / "start.down").unlink()  # a link service lies there too, and the setup wants both
         new_session()
         typed("clear; sh /run/setup")
         words = new_words_and_places(FIRST, SECOND)
@@ -151,7 +165,6 @@ def zsh():
             print(f"saved at place {n}:", restic(n, "ls", "latest").split("\n"))
             assert "/Normal files/" not in restic(n, "ls", "latest")
     with subtest("the first company takes the call and says nothing"):
-        (d / "start.down").unlink()
         places[1].send_signal(signal.SIGSTOP)
         start()
         online()
@@ -199,13 +212,13 @@ def fish():
         assert sorted(os.listdir(d / "place1" / "snapshots")) == saves, "the save was done already"
         print("locks left at the place:", len(os.listdir(d / "place1" / "locks")))
         unchanged(1)
-    with subtest("the next session has the save before it, and one link service is gone"):
-        (d / "l1.down").touch()
+    with subtest("the next session has the save before it, and our own computer is gone"):
+        (d / "start.down").touch()
         start()
         online()
         login()
         typed("exit")
-        ready_and_click(2, places_gone=False)
+        ready_and_click(2, places_gone=True)
         text = with_words(words)
         assert first in text, (first, text)
         assert home("cat letter.txt") == LETTER + "\n"
@@ -213,8 +226,10 @@ def fish():
         m.fail(f"test -e /home/{PERSON}/film")
         typed("clear; echo 'after the plug' >> letter.txt")
         time.sleep(1)
-        # it saves again, although the pulled plug left a lock
-        assert save() in ("", "Now your files are saved.")
+        # it saves again, although the pulled plug left a lock. The link service of that computer is gone too
+        assert (
+            save().removeprefix("Now your files are saved. ").startswith("Two websites should know")
+        )
         end_of(2)
         for n in 1, 2:
             assert "after the plug" in restic(n, "dump", "latest", "/letter.txt")
@@ -240,9 +255,15 @@ def change():
         typed("clear; sh /run/setup empty")
         screen("Not yet[.] First open a session")
         typed("clear; echo 'after the change' >> letter.txt")
-        time.sleep(1)
-        end_of(1)
+        # longer than the last save takes. What a program writes while it closes is still in it
+        slow = "/run/second/bin/sleep 40; echo bye > bye.txt"
+        typed(
+            f"systemd-run --user -p ExecStop='/bin/sh -c \"{slow}\"' sleep 9999; systemctl --user list-units 'run-*'"
+        )
+        screen("active +running")
+        end_of(1, restart=True)
         assert "after the change" in restic(2, "dump", "latest", "/letter.txt")
+        assert restic(2, "dump", "latest", "/bye.txt") == "bye\n"
         KEY = old_key
         assert "after the change" not in restic(1, "dump", "latest", "/letter.txt")
     with subtest("the old files are deleted in the second session"):
@@ -364,9 +385,129 @@ def gone():
             restic(n, "check", "--read-data")
 
 
+def vpn():
+    global KEY, login
+    begun = 0
+    ask_for = "nails[.]run|nailsrun|repo[.]example|githubusercontent|203[.]0[.]113[.][234][.]443"
+
+    def beside(when, vpn=True):
+        "what went beside the VPN since the last look, as the router saw it. Nothing of it may be ours"
+        nonlocal begun
+        time.sleep(5)
+        packets = [x for x in m.full_console_log if re.search("OPEN .* IP ", x)]
+        packets, begun = packets[begun:], len(packets)
+        print(f"BESIDE THE VPN, {when}: {len(packets)}", *packets[:60], sep="\n    | ")
+        assert not vpn or not [x for x in packets if re.search(ask_for, x)], when
+        return packets
+
+    def meter():
+        "one packet beside the VPN on purpose. When the router does not see it, no number here counts"
+        beside("before the packet on purpose")
+        m.succeed("ping -c 1 -W 9 -I $(ls /sys/class/net | grep -m 1 wl) 192.168.1.1")
+        assert "echo request" in str(beside("the packet on purpose")), "the meter is blind"
+
+    def way_out():
+        return re.search(r" dev (\S+)", m.succeed("ip route get 1.1.1.1"))[1]
+
+    def by_hand():
+        "alice clicks on her VPN. Only she may use it, as desktops like it"
+        only_login()
+        m.succeed(
+            "nmcli con modify office connection.permissions user:alice; nmcli -w 90 con up office"
+        )
+        assert way_out() == "office"
+
+    def last_save(session, kind, *units):
+        "the power-off. These services of the normal system have to stay until all is saved"
+        assert m.succeed(f"systemctl is-active {' '.join(units)}").split() == ["active"] * len(
+            units
+        )
+        names = m.succeed(f"systemctl show -P Description {' '.join(units)}").split("\n")
+        logged = len(m.full_console_log)
+        end_of(session)
+        beside(f"THE LAST SAVE with {kind}")
+        ended = [x for x in m.full_console_log[logged:] if "Stopp" in x]
+        print("ended before the laptop went off:", *ended, sep="\n    | ")
+        assert ended and not [x for x in ended for name in names if name and name in x]
+
+    with subtest("a VPN of the desktop, that the hidden session brings back"):
+        ends = f"[Interface]\nPrivateKey={VPN_KEY}\nAddress=10.66.0.2/32\nDNS=10.66.0.1\n"
+        ends += f"[Peer]\nPublicKey={VPN_PEER}\nAllowedIPs=0.0.0.0/0\nEndpoint=192.168.1.1:51820\n"
+        m.succeed(f"umask 77; echo '{ends}' > /run/office.conf")
+        m.succeed("nmcli con import type wireguard file /run/office.conf && rm /run/office.conf")
+        # without the line of LOSSES.md for the names, restic asks the router too when the name server of
+        # the VPN refuses a question. This one refuses all for the newer kind of address
+        m.succeed("nmcli con modify office connection.autoconnect no ipv4.dns-priority -50")
+        m.succeed("nmcli con down office || :")
+        before(1)
+        only_login, login = login, by_hand
+        beside("the normal system before its VPN", vpn=False)
+        meter()
+        ready_and_click(1)
+        login = only_login
+        first_page()
+        beside("the public lines, the closing and our first page")
+        m.succeed("cd /run/second/my; mv vpn kept; echo on > vpn")  # it can't come back so far
+        give("new", 0.05)
+        ours("It was on when you typed")
+        m.screenshot("no-vpn")
+        beside("our page without the VPN")
+        assert way_out() != "office"
+        m.succeed("cd /run/second/my; mv kept vpn")
+        give("")
+        m.wait_for_unit("multi-user.target", timeout=900)
+        login()
+        online()
+        assert way_out() == "office"
+        meter()
+        typed("clear; sh /run/setup")
+        words = new_words_and_places(FIRST, SECOND)
+        KEY = key()
+        typed(f"clear; echo '{LETTER}' > letter.txt")
+        assert save() in ("", "Now your files are saved.")
+        m.succeed("nmcli con down office")
+        assert "NOT SAVED" in (said := save()) and "Your VPN is not there." in said
+        beside("the setup, a save, and one without the VPN")
+        m.succeed("nmcli -w 90 con up office")
+        film("film", 60)
+        last_save(1, "the VPN of the desktop", "tor")
+        assert all("/film" in restic(n, "ls", "latest") for n in (1, 2))
+    with subtest("a VPN and Tor that come by themselves"):
+        begun = 0
+        start()
+        online()
+        own, units = (
+            "office",
+            ["tor"],
+        )  # on another Linux the one of before, for everybody and by itself
+        if m.execute("test -e /etc/NIXOS")[0] == 0:
+            own, units = "wg0", ["tor", "wg-quick-wg0"]
+            m.succeed("touch /etc/vpn-on; systemctl start wg-quick-wg0")
+        else:
+            m.succeed(
+                "nmcli con modify office connection.permissions '' connection.autoconnect yes"
+            )
+            m.succeed("nmcli -w 90 con up office")
+        assert way_out() == own
+        beside("the normal system before its VPN", vpn=False)
+        meter()
+        ready_and_click(2, places_gone=False)
+        first_page()
+        beside("the public lines, the closing and our first page")
+        with_words(words)
+        assert way_out() == own
+        meter()
+        typed("clear; echo 'through the VPN' >> letter.txt")
+        film("two", 60)
+        beside("the session")
+        last_save(2, "a VPN that comes by itself", *units)
+        assert all("through the VPN" in restic(n, "dump", "latest", "/letter.txt") for n in (1, 2))
+        assert all("/two" in restic(n, "ls", "latest") for n in (1, 2))
+
+
 with subtest("an ordinary day before"):
     ordinary_day()
-{"zsh": zsh, "fish": fish, "change": change, "nothing": nothing, "gone": gone}[STORY]()
+{"zsh": zsh, "fish": fish, "change": change, "nothing": nothing, "gone": gone, "vpn": vpn}[STORY]()
 with subtest("an ordinary day afterwards"):
     last_day()
 print(f"RESULT the story {STORY} passed, with {memory} MB of memory")

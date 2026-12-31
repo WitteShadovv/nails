@@ -352,13 +352,6 @@ impl Window {
                 let done = (36 + 1064 * part / 100) as f32;
                 self.block([410., 380., done, 36., 18.], BLUE);
                 y = 470.;
-            } else if let Some(five) = line.strip_prefix('=') {
-                for (i, word) in five.split(' ').take(5).enumerate() {
-                    let x = 410. + (i * 445 / 2) as f32;
-                    self.framed([x, 362., 210., 88., 12.], FIELD, EDGE, 2.);
-                    self.middle(x + 105., 416., WORD, TEXT, word);
-                }
-                y = 512.;
             } else if let Some(date) = line.strip_prefix("    ") {
                 self.block([410., 318., 1100., 120., 12.], QUIET);
                 self.text(442., 393., (42., 1), TEXT, date);

@@ -1,8 +1,6 @@
 // Waits in memory for the last moment of an ordinary power-off. Then it puts our program where
 // systemd looks for one.   wait SECONDS DISK...   The disks are those that must stay unlocked.
-use std::os::unix::{fs::DirBuilderExt, process::CommandExt};
-use std::process::{Command, Stdio};
-use std::{env, fs, io, thread, time::Duration};
+use std::{env, fs, io, os::unix::fs::DirBuilderExt, process, thread, time::Duration};
 
 const LAST: &str = "/proc/1/root/run/initramfs"; // here systemd looks
 
@@ -17,15 +15,9 @@ fn seconds() -> io::Result<u64> {
 }
 
 fn main() -> io::Result<()> {
+    // nothing from the terminal that started us stays open, it would hold the normal system
+    (3..1024).for_each(|file| _ = unsafe { close(file) });
     let args: Vec<String> = env::args().collect();
-    if !args[0].starts_with('@') {
-        // nothing from the terminal that started us stays open, it would hold the normal system
-        (3..1024).for_each(|file| _ = unsafe { close(file) });
-        // systemd leaves a program of root with the sign @ alive until the end
-        let mut again = Command::new(env::current_exe()?);
-        again.arg0("@wait").args(&args[1..]).stdin(Stdio::null());
-        return Err(again.stdout(Stdio::null()).stderr(Stdio::null()).exec());
-    }
     let end = seconds()? + args.get(1).map_or(0, |s| s.parse().unwrap_or(0));
     let _open: Vec<_> = args.iter().skip(2).map(fs::File::open).collect();
     let line = loop {
@@ -44,12 +36,28 @@ fn main() -> io::Result<()> {
     if line.split(|&c| c == 0).nth(1) != Some(b"poweroff") {
         return Ok(());
     }
+    // Many Linuxes unpack a small system of their own there at every power-off, with other programs
+    // of the same names (dracut on Fedora)
+    _ = fs::remove_dir_all(LAST);
     _ = fs::DirBuilder::new().mode(0o700).create(LAST);
+    fs::write(format!("{LAST}/number"), process::id().to_string())?; // where the tools lie
     for file in ["busybox", "shutdown"] {
         fs::copy(format!("/{file}"), format!("{LAST}/half"))?;
         // in one step, so a half file is never started
         fs::rename(format!("{LAST}/half"), format!("{LAST}/{file}"))?;
     }
+    // with it SELinux lets our program do what an ordinary service may. Others do not look at this
+    let label = [
+        "setfattr",
+        "-n",
+        "security.selinux",
+        "-v",
+        "system_u:object_r:usr_t:s0",
+    ];
+    _ = process::Command::new("/busybox")
+        .args(label)
+        .arg(format!("{LAST}/busybox"))
+        .status();
     loop {
         thread::park(); // keeps the disks and the tools until our program ends this one
     }

@@ -1,3 +1,0 @@
-# state_file_path must be a string; an integer is a type error.
-hidden_volume_root = "/mnt/data"
-state_file_path = 5

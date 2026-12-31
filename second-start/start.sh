@@ -2,18 +2,26 @@
 # Nothing is written to the disk.
 WAIT=600   # seconds until the waiting program forgets itself
 LEAST=2600 # MB of memory
+LINUXES='nixos arch fedora debian' # where whole sessions were tried. Relatives count as unknown until somebody tries them
 
 unset LC_ALL # the first file sets it for its own tools
 umask 022 # careful people have a stricter one, but the person has to read some of our files
 say() { printf '%s\n' "$@" | fold -s -w 76 | sed 's/^/  /' > /dev/tty; }
 no() { say "$@" 'Nothing was changed.'; exit 1; }
-waiting() { pgrep -f '^@wait' > /dev/null; }
+waiting() { pgrep -u 0 -f '^@wait' > /dev/null; }
 
 look() {
   person=${SUDO_USER:-root}
-  [ "$(id -u)" = 0 ] && [ "$person" != root ] || no 'Type  sudo -i  first, then  sh  and the other four lines again.'
-  known_system && [ -d /run/systemd/system ] || no "$NEEDS"
-  for p in findmnt lsblk dmsetup; do # without one of them the questions below would find nothing wrong
+  [ "$(id -u)" = 0 ] && [ "$person" != root ] || no 'Type  sudo -i  first, then  sh  and the public lines again.'
+  # not into this shell, because it has a VERSION too
+  linux=$(. /etc/os-release; echo "$ID")
+  case " $LINUXES " in *" $linux "*) ;; *) no "This does not work on your Linux ($linux) yet." ;; esac
+  # NixOS has this program since 26.05
+  [ -d /run/systemd/system ] && { [ $linux != nixos ] || [ -x /run/booted-system/prepare-root ]; } ||
+    no 'Your Linux is too old for this.'
+  # it only looks, the power-off loads it. After an update of Linux it is often gone until the next start
+  modprobe -nq overlay || no 'A part of Linux is missing (overlay). Restart the laptop, then type the lines again.'
+  for p in findmnt lsblk dmsetup tar ip; do # without one of them the questions below would find nothing wrong
     command -v $p > /dev/null || no "Your Linux has no $p."; done
   home=$(getent passwd "$person" | cut -d: -f6)
   case $home in /home/?*) ;; *) no "Your home is $home. Only one below /home works here." ;; esac
@@ -22,16 +30,24 @@ look() {
   ! grep -qs 1 /sys/kernel/kexec_crash_loaded ||
     no 'When Linux crashes this laptop writes its memory to a disk (kdump).' \
       'Switch that off in your normal system first.'
-  ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home)? ' | grep -qv ' ext4$' ||
-    no 'This needs ext4 disks. Yours is another kind.'
+  ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home)? ' | grep -qvE ' (ext4|btrfs)$' ||
+    no 'This needs ext4 or btrfs disks. Yours is another kind.'
   # Linux itself still writes to the parts of a RAID after they are closed, so only plain disks
   [ ! -d /sys/module/zfs ] && [ -z "$(
     lsblk -rno NAME,TYPE | awk '/^bcache/ || $2 !~ /^(disk|part|crypt|lvm|rom|loop)$/'
+    printf '%s\n' /sys/fs/btrfs/*-*/devices/* | awk -F/ 'had[$5]++' # one btrfs on two disks
     dmsetup table | awk 'NF > 3 && $4 !~ /^(crypt|linear|striped)$/')" ] ||
     no 'This laptop has a RAID, ZFS, a cache or thin volumes.' 'I can not close those safely.'
-  more=$(findmnt -rno TARGET,SOURCE |
-    awk '$2 ~ /^\/dev\// && $1 !~ /^\/(nix\/store|home|boot|boot\/efi|efi)?$/ {print $1}')
+  more=$(findmnt -vrno TARGET,SOURCE | awk '$2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" {next}
+    $1 ~ "^/(home)?$" {own[$2]} !($2 in own) {print $1}') # another part of the same disk is fine
   [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject or unmount it, then type the lines again.'
+  # A home on an encrypted disk of its own. Linux wants to lock it before the log ends, and the log would
+  # tell that it could not, because ours holds it. For the disk of / no Linux even tries
+  late=$(lsblk -rnso NAME,TYPE "$(findmnt -vno SOURCE /home)" 2> /dev/null | awk '$2 == "crypt" {print $1}')
+  [ -z "$late" ] || lsblk -rnso NAME "$(findmnt -vno SOURCE /)" | grep -qx "$late" ||
+    ! systemctl show -P Conflicts "systemd-cryptsetup@$(systemd-escape "$late").service" | grep -q umount ||
+    no "The log would tell of your sessions, because of the disk $late." "In /etc/crypttab its line needs the \
+word  x-initrd.attach  among the last ones, with a comma before it. Then restart."
   systemctl -q is-active NetworkManager || no 'This needs NetworkManager.'
   [ $(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024)) -ge $LEAST ] ||
     no 'This laptop has too little memory.'
@@ -46,18 +62,22 @@ warn_about_wifi() { # a password that only the desktop knows is out of reach aft
     'You will type it once after the click. Have it ready, then press Enter.'
   read -r _ < /dev/tty; }
 
+# of NixOS, and of all others
+KEYBOARD_NAMES="/run/current-system/systemd/share/systemd/kbd-model-map /usr/share/systemd/kbd-model-map"
 # The keyboards of the desktop as "layout+variant", the last used one first. Gnome keeps its own
 # list. For any other desktop it is the one of the system.
 desktop_keyboards() {
   gnome=$home/.config/dconf/user
   [ ! -s "$gnome" ] || tr '\0' '\n' < "$gnome" | sed -n '/xkb$/{n;p;}'
-  cat /etc/X11/xorg.conf.d/00-keyboard.conf 2> /dev/null | tr -d '"' |
-    awk '$2 == "XkbLayout" {n = split($3, l, ",")} $2 == "XkbVariant" {split($3, v, ",")}
+  # the second file is the one of Debian, with lines like XKBLAYOUT="de"
+  cat /etc/X11/xorg.conf.d/00-keyboard.conf /etc/default/keyboard 2> /dev/null | tr '="' ' ' |
+    awk 'NF < 2 {next} {name = tolower($(NF - 1))} name == "xkblayout" {n = split($NF, l, ",")}
+      name == "xkbvariant" {split($NF, v, ",")}
       END {for (i = 1; i <= n; i++) print l[i] (v[i] != "" ? "+" v[i] : "")}'; }
 keyboards() { # the text screen has other names for them
   desktop_keyboards | while IFS=+ read -r layout variant; do
-    awk -v l="$layout" -v v="${variant:--}" '$2 != l {next} !name || $4 == v {name = $1}
-      $4 == v {exit} END {if (name) print name}' "$KEYBOARD_NAMES"; done
+    cat $KEYBOARD_NAMES 2> /dev/null | awk -v l="$layout" -v v="${variant:--}" '$2 != l {next}
+      !name || $4 == v {name = $1} $4 == v {exit} END {if (name) print name}'; done
   sed -n 's/^KEYMAP="*\([^"]*\)"*$/\1/p' /etc/vconsole.conf 2> /dev/null; }
 
 # Runs in a view of its own (a mount namespace), nobody else sees what is mounted here. The memory
@@ -77,15 +97,22 @@ fetch() {
   done; whole || no 'The tools did not come whole. Type the lines again.'
   tar xzf tools busybox wait shutdown || no 'No memory.'
   echo "$1" > person; echo "$2" > keyboards
+  # what the second system needs of the disks: where it lies, the disk, its kind, the part of a btrfs disk.
+  # A folder that is there under a second name (a bind mount) does not count
+  findmnt -vrno TARGET,SOURCE,FSTYPE,FSROOT,OPTIONS | awk '$2 ~ "^/dev/" && $1 !~ "^/(boot|efi)" &&
+    ($3 == "ext4" ? $4 == "/" : index($5 ",", "subvol=" $4 ",")) {print $1, $2, $3, $4}' > mounts
+  # With a VPN the hidden session waits for one too. These are the ones that NetworkManager can start
+  { ! tunnel || { echo on; nmcli -t -f TYPE,UUID con show --active | sed -nE 's/^(vpn|wireguard)://p'; }; } > vpn
   # these disks have to stay unlocked until the end: all that hold a part of the normal system
   disks=$(findmnt -vrno SOURCE | grep '^/dev/' | sort -u | tr '\n' ' ')
   export WAIT disks
-  # The waiting program has only our memory as its root, so it never holds the normal system open
+  # The waiting program has only our memory as its root, so it never holds the normal system open.
+  # systemd leaves a program of root alive until the end when its name begins with @
   # shellcheck disable=SC2016 # the inner shell fills these in
-  unshare -m sh -ec '
+  setsid unshare -m sh -ec '
     mkdir -p proc dev old; mount --bind /dev dev; mount -t proc p proc
-    pivot_root . old; cd /
-    exec /busybox sh -ec "/busybox umount -l /old; exec /busybox setsid /wait $WAIT $disks"
+    ./busybox pivot_root . old; cd /
+    exec /busybox sh -ec "/busybox umount -l /old; exec -a @wait /wait $WAIT $disks"
   ' < /dev/null > /dev/null 2>&1 &
 }
 
@@ -122,6 +149,8 @@ for f in "/$NAME" "/root/$NAME" "$home/$NAME"; do
   [ ! -f "$f" ] || { rm -f "$f" && say '' "An earlier try left the file $f on your disk. It is deleted \
 now, but a search of the whole disk can still find it."; }; done
 trap 'stty echo < /dev/tty' EXIT; stty -echo < /dev/tty # keys pressed meanwhile do not show
+# Debian forbids to start programs from there, and then systemd would not take ours at the power-off
+! findmnt -O noexec /run > /dev/null || mount -o remount,exec /run
 say '' 'Fetching the tools ...'
 unshare -m sh "$0" fetch "$person" "$(keyboards | awk '!seen[$0]++' | tr '\n' ' ')" || exit 1
 i=0; while [ $i -lt 100 ] && ! waiting; do sleep .2; i=$((i + 1)); done

@@ -9,7 +9,9 @@ open=$(open_disks); [ -z "$open" ] || off "still open: $open"
 ! sed '1d; /^\/dev\/zram0 /d' /proc/swaps | grep . || off 'swap is on' # that one is only memory
 read -r person < $ours/person
 home=$(getent passwd "$person" | cut -d: -f6); [ "$home" ] || off 'nobody to log in'
-mkdir -p "$home" $my; : > $my/key
+mkdir -p "${home%/*}" # in /home/firm/alice the first one is for everybody
+(umask 77; mkdir -p "$home" $my); : > $my/key; cp $ours/vpn $my/ # only for the person
+! command -v restorecon > /dev/null || restorecon "$home" # its name for SELinux
 mount -o remount,ro /sys/firmware/efi/efivars || : # not every laptop has these
 
 color=2c4f40 # of the hidden session, its text screens and its desktop, written as on a web page
@@ -26,9 +28,10 @@ setlogcons 1; kill -55 1; chvt 9; setfont -d -C /dev/tty9 || : # letters twice a
 on_screen $busybox sh $ours/screen.sh "$home" "$person" || exit 1
 
 # Only now, because nothing of ours may stand in the way of what the person keeps in the home.
+[ ! -L "$home/Normal files" ] || rm "$home/Normal files" # a link could lead our mount anywhere
 mkdir -p "$home/Normal files" || :
 # All of it, because on another laptop the same person can have another number. But nothing that
-# the plan of the normal system has mounted there from the network
+# a service of the normal system has mounted there from the network
 find "$home" $my -xdev -exec chown -h "$person:$(id -g "$person")" {} + || :
 chmod 700 "$home" $my
 [ ! -d "$ours/low$home" ] || mount --bind "$ours/low$home" "$home/Normal files" || :
@@ -41,4 +44,5 @@ printf '[Desktop Entry]\nType=Application\nName=Desktop color\nExec=sh %s %s\n' 
 # A Wi-Fi of one person only would end with the desktop, before the last save. In memory it
 # belongs to everybody.
 install -D -m 755 $ours/wifi-for-all.sh /etc/NetworkManager/dispatcher.d/50-second-start
-$busybox sh $ours/save-as-person.sh timer; leave_screen
+$busybox sh $ours/save-as-person.sh timer
+systemctl start --job-mode=ignore-dependencies second-start-last; leave_screen

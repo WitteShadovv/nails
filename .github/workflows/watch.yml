@@ -1,0 +1,28 @@
+# Three times a day: does every public place still give out the right files? The addresses are the
+# public ones out of first.sh and addresses.sh. A failed run means a wrong place, GitHub sends a mail.
+name: watch
+on:
+  schedule:
+    - cron: "41 5,13,21 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  places:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: | # a place may be away for some minutes, so it only counts when it is wrong twice
+          watch() { nix shell --inputs-from . nixpkgs-stable#openssh --command sh second-start/maker/watch.sh; }
+          watch || { sleep 600; watch; }

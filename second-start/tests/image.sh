@@ -1,0 +1,201 @@
+# Makes the laptop of sessions.nix with another Linux on it: the same encrypted disks and the same
+# person, and its own packages, start and settings. It needs a rented computer and root there:
+#   bash image.sh arch|fedora|debian CERTS FOLDER       CERTS is "nix-build second-start -A sessions.certs"
+#   DISKS=FOLDER ./result/bin/nixos-test-driver         of "nix-build second-start -A sessions.driver"
+# With VPN="KEY PEER" the house has the other end of a VPN, for stories.vpn (the keys: see sessions.nix).
+# FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
+# one, and /etc/crypttab opens its home. fedora has btrfs with subvolumes, and SELinux.
+# shellcheck disable=SC2016,SC2086 # several words, and dollars that others fill in
+set -eu
+[ "${INSIDE:-}" ] || INSIDE=1 exec unshare -m bash "$0" "$@" # all mounts end with it
+linux=$1 certs=$(realpath "$2") tests=$(dirname "$(realpath "$0")"); mkdir -p "$3"; cd "$3"
+# the numbers and the password stand in sessions.nix too
+disk=5a1b7c3e-1111-4222-8333-000000000002 swap=5a1b7c3e-1111-4222-8333-000000000003
+home=5a1b7c3e-1111-4222-8333-000000000004 password='disk password'
+root=$PWD/root new=$PWD/new
+
+enter() { # everything that a program expects around it
+  mountpoint -q "$1" || mount --bind "$1" "$1"
+  mountpoint -q "$1/proc" || { mount -t proc p "$1/proc"; mount --rbind /sys "$1/sys"
+    mount --rbind /dev "$1/dev"; mount -t tmpfs t "$1/run"; mount -t tmpfs t "$1/tmp"; }; }
+within() { # FOLDER COMMAND... with the net of this computer
+  local r=$1; shift; enter "$r"
+  chroot "$r" /usr/bin/env -i HOME=/root PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C.UTF-8 "$@"; }
+fetch() { curl -fsSL "$1" -o "$2.part" && mv "$2.part" "$2"; }
+
+house="hostapd dnsmasq socat iw wireguard-tools tcpdump tor" # and what the pretended internet around the laptop needs
+if [ ! -e packages ]; then
+  rm -rf --one-file-system maker "$root"; mkdir -p maker "$root"
+  case $linux in
+    arch)
+      fetch https://geo.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.tar.zst m
+      tar -C maker --strip-components=1 --numeric-owner -xpf m
+      echo 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' > maker/etc/pacman.d/mirrorlist
+      cp /etc/resolv.conf maker/etc/resolv.conf
+      sed -i 's/^CheckSpace/#&/' maker/etc/pacman.conf
+      within "$PWD/maker" pacman-key --init; within "$PWD/maker" pacman-key --populate
+      mount --bind "$root" maker/mnt
+      within "$PWD/maker" pacstrap /mnt base linux mkinitcpio cryptsetup btrfs-progs networkmanager \
+        sudo openssh plymouth zram-generator $house ;;
+    fedora)
+      base=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Container/x86_64/images
+      name=$(curl -fsSL $base/ | grep -o 'Fedora-Container-Base-Generic-45[^"]*oci.tar.xz' | head -1)
+      fetch "$base/$name" m; mkdir -p blobs; tar -C blobs -xf m
+      tar -C maker --numeric-owner -xpf "$(find blobs -type f -size +20M | head -1)"; rm -r blobs
+      cp /etc/resolv.conf maker/etc/resolv.conf
+      mkdir "$root/proc" "$root/sys" "$root/dev" "$root/run" "$root/tmp"
+      enter "$root"; enter "$PWD/maker"; mount --rbind "$root" maker/mnt
+      within "$PWD/maker" dnf -y --installroot=/mnt --releasever=45 --use-host-config --setopt=install_weak_deps=0 \
+        install @core kernel kernel-modules-internal cryptsetup btrfs-progs NetworkManager-wifi audit \
+        plymouth plymouth-system-theme zram-generator-defaults systemd-boot-unsigned systemd-oomd-defaults systemd-pam polkit \
+        procps-ng psmisc glibc-langpack-en tar $house ;;
+    debian)
+      base=https://images.linuxcontainers.org/images/debian/forky/amd64/default
+      fetch "$base/$(curl -fsSL $base/ | grep -oE '20[0-9]{6}_[0-9%A:]+' | tail -1)/rootfs.tar.xz" m
+      tar -C "$root" --numeric-owner -xpf m; rm -rf "$root/etc/resolv.conf" "$root/etc/apt/sources.list.d/"*
+      cp /etc/resolv.conf "$root/etc/"; echo 'deb http://deb.debian.org/debian sid main' > "$root/etc/apt/sources.list"
+      enter "$root"; within "$root" apt-get -q update
+      within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-install-recommends install \
+        linux-image-amd64 initramfs-tools cryptsetup-initramfs systemd-cryptsetup network-manager wpasupplicant sudo \
+        openssh-client curl ca-certificates plymouth plymouth-themes console-setup kbd systemd-boot \
+        zstd psmisc apparmor systemd-timesyncd systemd-coredump $house ;;
+  esac
+  umount -R maker/mnt "$root" 2> /dev/null || :; : > packages
+fi
+
+#=== the disks
+umount_all() { umount -R "$new" 2> /dev/null || :
+  for x in disk home swap; do cryptsetup close "other-$linux-$x" 2> /dev/null || :; done
+  for x in disk two; do losetup -j "$PWD/$x.raw" | cut -d: -f1 | xargs -r losetup -d; done; }
+umount_all; rm -rf disk.raw two.raw; mkdir -p "$new"
+truncate -s 9G disk.raw; truncate -s 2200M two.raw
+printf 'label: gpt\nsize=600M, type=uefi\ntype=linux\n' | sfdisk -q disk.raw
+printf 'label: gpt\nsize=1G, type=swap\nsize=1G, type=linux\n' | sfdisk -q two.raw
+one=$(losetup -fP --show disk.raw) two=$(losetup -fP --show two.raw)
+until ls "${one}p1" "${one}p2" "${two}p1" "${two}p2" > /dev/null 2>&1; do sleep 1; partx -u "$one" "$two" || :; done
+encrypt() { # part, number, name. The weak way to the password is only for the slow emulator
+  printf %s "$password" | cryptsetup luksFormat -q --type luks2 --uuid "$2" --sector-size 512 \
+    --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file - "$1"
+  printf %s "$password" | cryptsetup open --key-file - "$1" "other-$linux-$3"; }
+mkfs.vfat -n ESP "${one}p1" > /dev/null
+encrypt "${one}p2" $disk disk; encrypt "${two}p1" $swap swap; encrypt "${two}p2" $home home
+mkswap -q "/dev/mapper/other-$linux-swap"
+all=/dev/mapper/other-$linux-disk
+if [ $linux = fedora ]; then # / and the home are two parts of one btrfs disk
+  mkfs.btrfs -q "$all"; mount "$all" "$new"
+  btrfs -q subvolume create "$new/root"; btrfs -q subvolume create "$new/home"; umount "$new"
+  mount -o subvol=root "$all" "$new"; mkdir "$new/home"; mount -o subvol=home "$all" "$new/home"
+else
+  mkfs.ext4 -q "$all"; mount "$all" "$new"
+  all=/dev/mapper/other-$linux-home; mkfs.ext4 -q $all; mkdir "$new/home"; mount $all "$new/home"
+fi
+mkdir "$new/boot"; mount "${one}p1" "$new/boot"
+cp -ax "$root/." "$new/" 2>&1 | grep -v 'preserve ownership' || : # /boot has no owners
+
+#=== the settings that an installer would write
+case $linux in
+  fedora) mounts="/dev/mapper/disk / btrfs subvol=root 0 0
+/dev/mapper/disk /home btrfs subvol=home 0 0" ;;
+  *) mounts="/dev/mapper/disk / ext4 rw,relatime 0 1
+/dev/mapper/home /home ext4 rw,relatime 0 2" ;;
+esac
+printf '%s\n' "$mounts" 'LABEL=ESP /boot vfat rw,relatime,fmask=0077,dmask=0077 0 2' \
+  '/dev/mapper/swap none swap defaults 0 0' > "$new/etc/fstab"
+printf 'home UUID=%s none luks,x-initrd.attach\nswap UUID=%s none luks\n' $home $swap > "$new/etc/crypttab"
+echo laptop > "$new/etc/hostname"; echo LANG=C.UTF-8 > "$new/etc/locale.conf"
+[ -L "$new/etc/vconsole.conf" ] || echo KEYMAP=us > "$new/etc/vconsole.conf" # on Debian it is another file
+ln -sf ../usr/share/zoneinfo/UTC "$new/etc/localtime"
+echo '%wheel ALL=(ALL:ALL) ALL' > "$new/etc/sudoers.d/wheel"
+printf '[zram0]\nzram-size = min(ram / 2, 4096)\n' > "$new/etc/systemd/zram-generator.conf"
+group=wheel; [ $linux != debian ] || group=sudo
+within "$new" useradd -m -u 1000 -G $group -s /bin/bash alice; echo alice:normal | within "$new" chpasswd
+for x in etc/ca-certificates/trust-source/anchors etc/pki/ca-trust/source/anchors \
+  usr/local/share/ca-certificates; do
+  [ ! -d "$new/$x" ] || { cp "$certs/ca.crt" "$new/$x/test.crt"; within "$new" sh -c "update-ca-trust || update-ca-certificates"; }; done
+
+#=== what belongs to the test and not to the laptop: the house, a shell for the test, and all on the console
+cp "$tests/house.sh" "$new/usr/local/house.sh"
+mkdir -p "$new/etc/modules-load.d"; echo mac80211_hwsim > "$new/etc/modules-load.d/test.conf"
+cat > "$new/etc/systemd/system/house.service" << 'END'
+[Unit]
+DefaultDependencies=no
+Before=NetworkManager.service
+After=systemd-modules-load.service local-fs.target
+[Service]
+Restart=on-failure
+RestartSec=1
+ExecStart=/bin/bash /usr/local/house.sh
+[Install]
+WantedBy=multi-user.target
+END
+if [ "${VPN:-}" ]; then
+  cp "$tests/tunnel.sh" "$new/usr/local/tunnel.sh"; within "$new" systemctl enable tor
+  sed -i "/^ExecStart/i Environment='VPN=$VPN' TUNNEL=/usr/local/tunnel.sh" "$new/etc/systemd/system/house.service"
+fi
+cat > "$new/etc/systemd/system/backdoor.service" << 'END'
+[Unit]
+Requires=dev-hvc0.device dev-ttyS0.device
+After=dev-hvc0.device dev-ttyS0.device
+[Service]
+KillSignal=SIGHUP
+Environment=USER=root HOME=/root PAGER=
+WorkingDirectory=/tmp
+ExecStart=/bin/bash -c 'exec < /dev/hvc0 > /dev/hvc0 2> /dev/ttyS0; stty -F /dev/hvc0 raw -echo; \
+  echo "Spawning backdoor root shell..."; PS1= exec /bin/bash --norc /dev/hvc0'
+[Install]
+WantedBy=multi-user.target
+END
+# it stands for gdm or sddm, whose second name is display-manager
+printf '[Service]\nExecStart=sleep infinity\n[Install]\nAlias=display-manager.service\nWantedBy=multi-user.target\n' \
+  > "$new/etc/systemd/system/anydm.service"
+mkdir -p "$new/etc/systemd/journald.conf.d" "$new/etc/systemd/system.conf.d"
+printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=debug\n' \
+  > "$new/etc/systemd/journald.conf.d/test.conf"
+printf '[Manager]\nShowStatus=no\nDefaultTimeoutStartSec=900\nDefaultDeviceTimeoutSec=1800\n' \
+  > "$new/etc/systemd/system.conf.d/test.conf"
+# the test reads the text screen of Linux, and kmscon (Fedora) draws one of its own
+within "$new" systemctl mask serial-getty@ttyS0 serial-getty@hvc0 kmsconvt@.service \
+  dnsmasq hostapd systemd-networkd
+within "$new" systemctl enable NetworkManager house backdoor anydm getty@tty1
+
+#=== how it starts
+words="root=/dev/mapper/disk rw rd.luks.name=$disk=disk quiet splash plymouth.ignore-serial-consoles"
+words="$words console=ttyS0 console=tty0 clocksource=acpi_pm loglevel=7 systemd.default_device_timeout_sec=1800"
+case $linux in
+  arch)
+    cat > "$new/etc/mkinitcpio.conf.d/laptop.conf" << 'END'
+MODULES=(virtio_pci virtio_blk nvme ext4 btrfs)
+FILES=(/etc/systemd/journald.conf.d/test.conf /etc/systemd/system.conf.d/test.conf)
+HOOKS=(base systemd plymouth modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck)
+END
+    within "$new" mkinitcpio -P
+    within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
+    printf 'title Arch\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions %s\n' "$words" \
+      > "$new/boot/loader/entries/arch.conf" ;;
+  debian)
+    echo "disk UUID=$disk none luks,initramfs" >> "$new/etc/crypttab"
+    within "$new" update-initramfs -u -k all
+    version=$(ls "$new/usr/lib/modules")
+    within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
+    mkdir -p "$new/boot/loader/entries"
+    printf 'title Debian\nlinux /vmlinuz-%s\ninitrd /initrd.img-%s\noptions %s\n' "$version" "$version" "$words" \
+      > "$new/boot/loader/entries/debian.conf" ;;
+  fedora)
+    within "$new" authselect select local --force
+    # programs of the house under a name for which SELinux has no rules
+    cp "$new/usr/sbin/hostapd" "$new/usr/sbin/dnsmasq" "$new/usr/sbin/ip" "$new/usr/bin/wg" "$new/usr/sbin/tcpdump" \
+      "$new/usr/local/bin/"
+    version=$(ls "$new/usr/lib/modules")
+    within "$new" dracut --force --no-hostonly --kver "$version" --add "crypt btrfs plymouth" \
+      --install "/etc/systemd/journald.conf.d/test.conf /etc/systemd/system.conf.d/test.conf" "/boot/initramfs-$version.img"
+    cp "$new/usr/lib/modules/$version/vmlinuz" "$new/boot/linux"
+    within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
+    printf 'title Fedora\nlinux /linux\ninitrd /initramfs-%s.img\noptions %s\n' "$version" "$words rootflags=subvol=root" \
+      > "$new/boot/loader/entries/fedora.conf"
+    # the names of SELinux. It leaves out other mounts by itself, here the home
+    names=/etc/selinux/targeted/contexts/files/file_contexts
+    within "$new" setfiles -F $names /; within "$new" setfiles -F -m $names /home ;;
+esac
+umount_all
+for x in disk two; do qemu-img convert -O qcow2 $x.raw $x.qcow2; rm $x.raw; done
+echo "$linux is ready in $PWD"

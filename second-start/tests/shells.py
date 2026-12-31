@@ -4,7 +4,7 @@ import hashlib
 import re
 
 QUIET = "export HISTFILE="
-BECOME = {  # what is typed to become administrator, and what comes before the other three lines
+BECOME = {  # what is typed to become administrator, and what comes before the other two lines
     "ordinary": ("sudo -i", []),
     "sudo -i alone": ("sudo -i", [QUIET]),
     "sudo -i bash": ("sudo -i bash", [QUIET]),
@@ -16,8 +16,8 @@ BECOME = {  # what is typed to become administrator, and what comes before the o
 FIRST = "echo it ran\n"
 NAME = hashlib.blake2b(FIRST.encode(), digest_size=12).hexdigest()
 NAME = NAME.translate(str.maketrans("0123456789", "lmnopqrstu"))
-CD, GET = f"cd /run&&a={NAME}", "rm -f $a;curl -qsm25 https://nails.run/$a>$a"
-RUN = "b2sum -l96<$a|tr 0-9 l-u|xargs sh"
+GET = f"cd /run && curl -qsO https://nails.run/{NAME}"
+RUN = f"b2sum -l96 {NAME[:4]}* | tr 0-9 l-u | xargs -L1 sh"
 WORDS = "tulip-agency-gullible-unusual-ajar"
 OURS = "HISTFILE|/run|curl|b2sum|nails.run|tulip|" + NAME
 found = {}
@@ -33,7 +33,7 @@ def marks():
 
 
 def session(shell, way, become, lines):
-    laptop.succeed(f"find /root -name '*hist*' -type f -delete; rm -f /run/{NAME}; sync")
+    laptop.succeed(f"find /root -name '*hist*' -type f -delete; rm -f /run/{NAME}*; sync")
     before = marks()
     cursor = laptop.succeed("journalctl -q -n1 -o cat --show-cursor | tail -1").strip()
     cursor = cursor.split("cursor: ")[1]
@@ -90,21 +90,21 @@ for shell in "bash", "zsh", "fish":
     path = f"/run/current-system/sw/bin/{shell}"
     laptop.succeed(f"sed -i 's|^\\(root:.*:\\)[^:]*$|\\1{path}|' /etc/passwd")
     for way, (become, first) in BECOME.items():
-        ran = session(shell, way, become, [*first, CD, GET, RUN] if first else ["ls"])
-        assert ran == (way != "ordinary") or (shell, way) == ("fish", "sudo -i alone"), way
-    # the internet is away at the first try. Two lines alone would do too, the guide says all four
+        ran = session(shell, way, become, [*first, GET, RUN] if first else ["ls"])
+        assert ran == (way != "ordinary"), way
+    # the internet is away at the first try. Two lines alone would do too, the guide says all
     away = lambda: laptop.succeed("touch /tmp/net/nails.down")  # noqa: E731
     back = lambda: laptop.succeed("rm /tmp/net/nails.down")  # noqa: E731
     # and Enter comes too early behind sh, or bash is typed once more. Then the words by mistake
     for name, lines in {
         "no internet at first": [away, GET, RUN, back, GET, RUN],
-        "Enter too early behind sh": [GET, "sh", CD, RUN],
-        "bash once more": [GET, "bash", CD, RUN],
+        "Enter too early behind sh": [GET, "sh", RUN],
+        "bash once more": [GET, "bash", RUN],
         "wrong words first": [GET + "1", RUN, GET, RUN],
     }.items():
         for way in "sudo bash", "sudo -i, then sh":
             become, first = BECOME[way]
-            assert session(shell, f"{way}, {name}", become, [*first, CD, *lines, WORDS]), name
+            assert session(shell, f"{way}, {name}", become, [*first, *lines, WORDS]), name
     sure = "sudo bash", "sudo -i sh", "sudo -i, then sh"
     kept = {k: v for k, v in found.items() if k[0] == shell and k[1].startswith(sure)}
     assert not re.search(OURS, str(kept.values())), kept

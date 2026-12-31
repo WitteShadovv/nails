@@ -13,6 +13,7 @@ import (
 
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/fs"
+	"github.com/restic/restic/internal/repository/index"
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/walker"
 	"golang.org/x/sys/unix"
@@ -25,6 +26,9 @@ var online map[string]*data.Node // the big files by inode number, which stays w
 // with it is kept, so it does not matter when somebody else deletes that save.
 func (arch *Archiver) loadOnline(ctx context.Context) {
 	online = map[string]*data.Node{}
+	// Each piece counts as soon as it was sent, so a save that is cut off does not begin from nothing.
+	// Only here: when moving pieces is cut off, "prune" keeps both copies of all that counts.
+	index.Full = func(*index.Index) bool { return true }
 	list := os.Getenv("RESTIC_ONLINE")
 	if found, err := os.ReadFile(list + ".found"); err == nil && json.Unmarshal(found, &online) == nil {
 		return

@@ -1,9 +1,12 @@
 # Five whole words and nothing else. All that a session needs is made from them:
-#   name, lock   the name of the link at both services, and what locks the text behind it
+#   name, lock   the names of the links are made from the first, and the other one locks their text
 #   key          opens the hidden files
 #   account      the password at the storage company
 # "salt" is the login name in the setup. A new place always gets new words, so each lock is used
 # only once.
+
+# the settings of the person for another restic. One of them would count more than our key
+unset $(env | sed -n 's/^\(RESTIC_[A-Z_]*\)=.*/\1/p')
 
 derive() { # takes a gigabyte of memory for a moment, for everybody who tries out words too
   long=$(printf %s "$1" | $ours/argon2 "hidden files:$salt" -id -m 20 -t 4 -p 4 -l 64 -r) || return
@@ -42,20 +45,23 @@ mix() { # locks and opens, it is the same step: the text against as many signs m
 locked() {
   text=$(printf '%-128s' "$(printf %s "$1" | sed 's|https://||g; s/ /,/g')" | to_hex)
   [ ${#text} = 256 ] && text=$(mix "$text") && text=$text$(seal "$text"); }
-leads_to() { web "$1/$name" -m 15 -o /dev/null -w '%{redirect_url}'; } # the link at the service $1
+ask_link() { # sets "end", what the service $1 has under our name. When that is nothing it takes the
+  # text $2 first. The folder in its address is a part of the name. So who runs one service does not
+  # know our name at the other one and can't put a false text there before us.
+  # Fails when the answer is neither empty nor as long as ours, then it is the page of somebody else
+  ! bare && end=$(printf 'url = "%s"\ndata = "%s"\n' "$1" "$(hash "$name ${1#*//*/}" 28)$2" |
+    curl -q -sS -f -m 15 --max-filesize 276 -K - 2> /dev/null) &&
+    case ${#end} in 0 | 276) ;; *) false ;; esac; }
 put_links() { # gives $1 to both services. A link that is already there counts too
   locked "$1" || return; missing=
   for l in $LINKS; do
-    web "$l/create.php?format=simple&shorturl=$name&url=$LINK_END$text" -f -m 15 -o /dev/null ||
-      { [ $? = 22 ] && [ "$(leads_to "$l")" = "$LINK_END$text" ]; } || # it says no and is not silent
-      missing="$missing ${l#https://}"
-  done; [ -z "$missing" ]; }
+    ask_link "$l" "$text" && [ "$end" = "$text" ] || missing="$missing ${l#https://}"; done
+  [ -z "$missing" ]; }
 find_places() { # the places behind these words. 0 found, 1 nothing known, 2 no service answers
   places= no_answer= answered= changed=
   for l in $LINKS; do
-    end=$(leads_to "$l") && answered=1 ||
-      { no_answer=" ${l#https://}"; continue; }
-    end=${end##*/}; case $end in *[!0-9a-f]*) continue ;; esac; [ ${#end} = 276 ] || continue
+    ask_link "$l" && answered=1 || { no_answer=" ${l#https://}"; continue; }
+    [ "$end" ] || continue
     text=${end%????????????????????}
     [ "$(seal "$text")" = "${end#"$text"}" ] || { changed=1; continue; }
     text=$(from_hex "$(mix "$text")"); case $text in *[!a-zA-Z0-9:@._~%/,-]*) continue ;; esac

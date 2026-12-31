@@ -1,11 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Report a vulnerability privately
+  - name: A security problem
     url: https://github.com/WitteShadovv/nails/security/advisories/new
-    about: GitHub private vulnerability reporting is the primary channel. Never open a public issue for a vulnerability.
-  - name: Security policy, encrypted email and reporter OPSEC
-    url: https://github.com/WitteShadovv/nails/blob/main/SECURITY.md
-    about: Email security@nails.run as the fallback if you cannot use GitHub reporting. No PGP key is published yet, so first ask for a private channel and send no details.
-  - name: Support and issue guidance
-    url: https://github.com/WitteShadovv/nails/blob/main/SUPPORT.md
-    about: Read what is supported and how to report a problem.
+    about: Tell us in private. Only you and the maintainer can read it.
+  - name: The guide
+    url: https://github.com/WitteShadovv/nails/blob/HEAD/second-start/README.md
+    about: What you lose, the first session, and what to do when nothing comes.

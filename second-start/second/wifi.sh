@@ -2,8 +2,7 @@
 # itself needs nothing. A password that only the desktop keeps is typed once. All else is a list.
 
 # A stranger chooses the name of a net. So nothing in it may be an order for our screen, also not
-# U+0080 to U+009F, and we never begin a line with it
-harmless() { LC_ALL=C sed 's/\xc2[\x80-\x9f]/?/g; s/[\x01-\x1f\x7f]/?/g'; }
+# U+0080 to U+009F, and we never begin a line with it, see harmless in common.sh
 net_state() { nmcli -t -f TYPE,STATE,CONNECTION dev | grep -E '^(wifi|ethernet):' | harmless; }
 joined() { net_state | grep -q ':connected'; }
 internet() { for l in $LINKS $TOOLS; do curl -q -sI -m 8 -o /dev/null "$l" && return; done; return 1; }
@@ -87,3 +86,18 @@ wifi() { # ends when there is a net. $1 is set when the person wants another one
       printf .; sleep 1; i=$((i + 1)); done
   fi
   while ! joined; do pick && break; done; }
+
+vpn() { # when the normal system had one, nobody is asked before it is there again
+  while bare; do
+    top 'One moment' 'Your VPN is not there yet.'
+    # what found no net before. One by one, else systemctl starts none when a single one refuses it
+    for u in $(systemctl list-units --plain --no-legend --state=failed '*.service' | cut -d ' ' -f 1); do
+      systemctl --no-block restart $u 2> /dev/null; done
+    sed 1d $my/vpn | while read -r id; do # one of a person comes only when that person is there
+      nmcli con modify "$id" connection.permissions '' && nmcli -w 20 con up "$id"; done > /dev/null 2>&1
+    i=0; while bare && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done; bare || return 0
+    top 'Your VPN is not there' "It was on when you typed the lines. Without it this Wi-Fi sees the name of \
+your storage company, and that company sees where you are."
+    choose none 'Enter looks again:' ':Look again' 'without:Go on without it' '.wifi:Another Wi-Fi' '.off:Switch off'
+    case $answer in off) gone ;; wifi) wifi other ;; without) rm $my/vpn ;; esac
+  done; }

@@ -1,29 +1,17 @@
-NAILS — Overlay environment manager
-
+NAILS
 Copyright (C) 2025-2026 WitteShadovv
 
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version.
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation, either version 3 of the License,
+or (at your option) any later version. It comes WITHOUT ANY WARRANTY. The whole text is in LICENSE.
 
-This program is distributed in the hope that it will be useful, but WITHOUT ANY
-WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE. See the GNU General Public License for more details.
+Work of others:
 
-You should have received a copy of the GNU General Public License along with
-this program. If not, see <https://www.gnu.org/licenses/>.
-
-The full license text is in LICENSE (and in LICENSES/GPL-3.0-or-later.txt).
-The graphical interface in gui/ is licensed under version 3 of the License
-only (LICENSES/GPL-3.0-only.txt).
-gui/patches/i-slint-backend-winit is a copy of the crate of that name of the
-Slint toolkit, Copyright (C) SixtyFPS GmbH, with changes marked "NAILS:" in
-place. SixtyFPS offers it under version 3 of the License only or under
-licences of its own (its LICENSES directory), and NAILS uses it, as all of
-Slint, under version 3 of the License only.
-The letters of the page in second-start/window are outlines of the font Inter,
-Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
-under the SIL Open Font License 1.1 (https://openfontlicense.org).
-Per-file copyright and licensing is recorded with SPDX headers and REUSE.toml,
-following the REUSE specification (https://reuse.software).
+- second-start/second/words.txt and second-start/maker/public-words.txt are lists of words of the EFF
+  and of SCOWL. The files with .license beside them say more, the texts are in LICENSES.
+- The letters of the page in second-start/window are outlines of the font Inter, Copyright (c) 2016
+  The Inter Project Authors (https://github.com/rsms/inter), under the SIL Open Font License 1.1
+  (https://openfontlicense.org).
+- The tools that the program fetches (the file c) hold busybox and fusermount3 of libfuse (GPL-2.0),
+  restic (BSD-2-Clause), argon2 (CC0-1.0 or Apache-2.0) and musl (MIT). second-start/default.nix
+  builds all of them from their sources and shows every change.

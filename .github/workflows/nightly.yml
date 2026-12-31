@@ -1,0 +1,62 @@
+# At night with the newest of everything, so that a change in OpenSSH, curl, coreutils, restic or
+# systemd shows here before people get it. A failed night stops nobody, GitHub sends a mail.
+name: nightly
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  tests: # the program of today on the NixOS of tomorrow
+    uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
+    with:
+      newest: "1"
+    permissions:
+      contents: read
+
+  program: # can it still be built with the newest restic, Rust and busybox?
+    name: the program of tomorrow
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix-build second-start --arg pkgs 'import second-start/tests/newest.nix'
+
+  linux: # the public lines on other Linuxes as they are today
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - docker.io/library/alpine
+          - docker.io/library/archlinux
+          - docker.io/library/debian:stable
+          - docker.io/library/debian:sid
+          - docker.io/library/fedora
+          - docker.io/library/ubuntu
+          - docker.io/library/ubuntu:devel
+          - docker.io/opensuse/tumbleweed
+          - ghcr.io/void-linux/void-glibc-full
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - env:
+          IMAGE: ${{ matrix.image }}
+        run: nix develop --command just linux "$IMAGE"

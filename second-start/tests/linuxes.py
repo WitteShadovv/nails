@@ -4,7 +4,7 @@ curl, the shell and the ssh-keygen of that Linux. Behind them comes a small sign
 start and the person has to read why. Run it as root on a rented computer that has 10.6 itself:
   python3 -I linuxes.py SIGNED CERTS INTERNET NEW-KEY FOLDER
 SIGNED is what "nix-build second-start -A signed" makes, INTERNET is internet.py, NEW-KEY is
-maker/new-key.sh, and FOLDER holds one unpacked Linux with sudo in it, and with coreutils on Alpine.
+maker/new-key.sh, and FOLDER holds one unpacked Linux with sudo in it, and with coreutils and findutils on Alpine.
 Nothing in it is changed. It has no net but the pretended one, and the real /run of a desktop has more
 in it."""
 
@@ -50,7 +50,9 @@ def world():
     for x in "up", "work", "root":
         os.mkdir(f"{W}/{x}")
     sh(f"mount -t overlay -o lowerdir={LINUX},upperdir={W}/up,workdir={W}/work o {ROOT}")
-    sh(f"mount -t proc p {ROOT}/proc; mount --rbind /dev {ROOT}/dev; mount -t tmpfs -o mode=755 t {ROOT}/run")
+    sh(
+        f"mount -t proc p {ROOT}/proc; mount --rbind /dev {ROOT}/dev; mount -t tmpfs -o mode=755 t {ROOT}/run"
+    )
     names = "localhost laptop nails.run start.nails.run raw.githubusercontent.com other.example"
     open(f"{ROOT}/etc/hosts", "w").write(f"127.0.0.1 {names}\n")
     place, tell = next(x for x in CA.items() if os.path.isdir(f"{ROOT}/{x[0]}"))
@@ -58,7 +60,9 @@ def world():
     sh(f"chroot {ROOT} {tell}")
     sh(f"chroot {ROOT} useradd -m -s /bin/bash alice")
     sh(f"(echo alice:normal; echo root:normal) | chroot {ROOT} chpasswd")
-    if not os.path.exists(f"{ROOT}/usr/etc/sudoers"):  # that of openSUSE asks for the password of root
+    if not os.path.exists(
+        f"{ROOT}/usr/etc/sudoers"
+    ):  # that of openSUSE asks for the password of root
         open(f"{ROOT}/etc/sudoers", "a").write("\nalice ALL=(ALL:ALL) ALL\n")
     sh(f"ssh-keygen -q -t mldsa44-ed25519 -N '' -C '' -f {W}/new")
     sh(f"cd {W}; for k in old1 old2; do ssh-keygen -q -t ed25519 -N '' -C '' -f $k; done")
@@ -111,7 +115,11 @@ def person(lines, limit=60):
     "types the lines after one another, each when the shell asks for one, and the password"
     child, file = pty.fork()
     if child == 0:
-        for x in signal.SIGINT, signal.SIGQUIT, signal.SIGHUP:  # else deaf when it runs with & or nohup
+        for x in (
+            signal.SIGINT,
+            signal.SIGQUIT,
+            signal.SIGHUP,
+        ):  # else deaf when it runs with & or nohup
             signal.signal(x, signal.SIG_DFL)
         os.chroot(ROOT)
         os.chdir("/")
@@ -143,14 +151,14 @@ def person(lines, limit=60):
 
 
 world()
-quiet, cd, get, last = open(f"{SIGNED}/line").read().strip().split("\n")
-NAME = cd[-24:]
+quiet, get, last = open(f"{SIGNED}/line").read().strip().split("\n")
+NAME = get[-24:]
 version = sh(f". {ROOT}/etc/os-release; echo $PRETTY_NAME").strip()
 if "Alpine" in version:
     quiet += ";sh"  # its sh looks at HISTFILE only when it starts
-LINES = ["sudo -i", "sh", quiet, cd, get, last]
+LINES = ["sudo -i", "sh", quiet, get, last]
 P = "export P=https://other.example/b"
-elsewhere = [*LINES[:4], P, "rm -f $a;curl -qsLm25 https://other.example/a>$a", last]
+elsewhere = [*LINES[:3], get.replace("nails.run", "other.example"), P, last]
 old, new, bad = (
     sign(program(1), "key1", "key2"),
     sign(program(2), "key2", "key3"),
@@ -202,7 +210,12 @@ wrong = 0
 for name, lines, down, files, *right in CASES:
     net(*[x for x in down if "." in x], **files)
     begin = time.time()
-    if not able and name != "a stranger's first file" and "while it" not in name and (files or down):
+    if (
+        not able
+        and name != "a stranger's first file"
+        and "while it" not in name
+        and (files or down)
+    ):
         right = [too_old]  # whatever lies on the net
     text = person(lines)
     left = {x for x in os.listdir(f"{ROOT}/run") if x.startswith("y.") or x == NAME}

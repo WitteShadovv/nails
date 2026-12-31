@@ -38,9 +38,7 @@ class Window:
         self.size, self.bits, self.start, self.visual = size, bits, start, visual
         self.card = card
         self.pitch = pitch or size[0] * bits // 8
-        self.colors = colors or (
-            (11, 5, 5, 6, 0, 5) if bits == 16 else (16, 8, 8, 8, 0, 8)
-        )
+        self.colors = colors or ((11, 5, 5, 6, 0, 5) if bits == 16 else (16, 8, 8, 8, 0, 8))
         self.watch = watch or (lambda w, regs: False)  # stops where it says so
         self.modes, self.wrote, self.calls, self.missing = [], set(), 0, missing
         self.end = self.regs = None
@@ -48,7 +46,9 @@ class Window:
         self.keyboard, terminal = os.openpty()
         files = [tempfile.TemporaryFile(buffering=0) for _ in NAMES[1:]]
         self.files = dict(zip(NAMES, [open(terminal, "r+b", 0), *files]))
-        moves, self.hand = os.pipe()  # a mouse that is plugged in and says nothing is no end of a file
+        moves, self.hand = (
+            os.pipe()
+        )  # a mouse that is plugged in and says nothing is no end of a file
         self.files["mouse"] = open(moves, "rb", 0)
         os.write(self.hand, mouse)
         self.write("page", page if isinstance(page, bytes) else page.encode())
@@ -151,13 +151,9 @@ class Window:
         while self.end is None and self.step():
             regs = self.get()
             call = regs[CALL], regs[RDI], regs[RSI]
-            self.calls = (
-                1 if call[0] == 59 else self.calls + bool(self.calls)
-            )  # from its start on
+            self.calls = 1 if call[0] == 59 else self.calls + bool(self.calls)  # from its start on
             if call[:2] == (1, 4) and self.size[1] > 1:
-                assert regs[RDX] != self.pitch, (
-                    "Linux would not show a line written alone"
-                )
+                assert regs[RDX] != self.pitch, "Linux would not show a line written alone"
             if call[0] == 1:
                 self.wrote.add(call[1])
             waits = call[0] == 23 and trace(2, self.pid, regs[R8]) == 1
@@ -166,13 +162,7 @@ class Window:
                 while self.typed() < len(keys):  # Linux hands them over a moment later
                     time.sleep(0.001)
                 keys = b""
-            if (
-                self.calls
-                and self.watch(self, regs)
-                or waits
-                and self.quiet()
-                and not to_the_end
-            ):
+            if self.calls and self.watch(self, regs) or waits and self.quiet() and not to_the_end:
                 self.regs, self.fresh = regs, True
                 return
             if (
@@ -199,18 +189,14 @@ class Window:
                 self.poke(text + 256 * i, a + b"\0")
                 a = text + 256 * i
             regs[((14, 13, 12, 7, 9, 8), (5, 11, 12, 13, 14, 4))[old][i]] = a % 2**64
-        if (
-            not self.fresh or old
-        ):  # else it stands before a call, and gets another one in its place
+        if not self.fresh or old:  # else it stands before a call, and gets another one in its place
             if self.fresh:
                 regs[CALL] = 2**64 - 1
                 self.put(regs)
                 assert self.step()
             regs[RIP] -= 2
             regs[RAX] = call
-            self.poke(
-                regs[RIP], (b"\xcd\x80" if old else b"\x0f\x05") * 4
-            )  # old is 32 bits
+            self.poke(regs[RIP], (b"\xcd\x80" if old else b"\x0f\x05") * 4)  # old is 32 bits
             self.put(regs)
             assert self.step()
         else:
@@ -228,8 +214,7 @@ class Window:
         size, back = self.bits // 8, bytearray(self.size[0] * self.size[1] * 3)
         memory, wide = self.read("memory"), self.size[0] * size
         first = [
-            (y + self.start[1]) * self.pitch + self.start[0] * size
-            for y in range(self.size[1])
+            (y + self.start[1]) * self.pitch + self.start[0] * size for y in range(self.size[1])
         ]
         points = b"".join(memory[i : i + wide] for i in first)
         if size > 2:
@@ -240,8 +225,7 @@ class Window:
             for i in range(3):
                 left, bits = self.colors[2 * i : 2 * i + 2]
                 back[i::3] = bytes(
-                    (p >> left & (1 << bits) - 1) * 255 // ((1 << bits) - 1)
-                    for p in points
+                    (p >> left & (1 << bits) - 1) * 255 // ((1 << bits) - 1) for p in points
                 )
         return bytes(back)
 
@@ -326,7 +310,9 @@ def test_keys():
     runs = [(args, {"keys": keys}, want) for args, keys, want in cases]
     runs += [(W, {"keys": keys, "env": {"WORDS": FIVE}}, want) for keys, want in again]
     runs += [(args, {"at": (x, y)}, want) for args, x, y, want in clicks]
-    runs += [(args, {"at": (x, y), "fast": True}, None) for args, x, y, want in clicks]  # a double click
+    runs += [
+        (args, {"at": (x, y), "fast": True}, None) for args, x, y, want in clicks
+    ]  # a double click
     for args, more, want in runs:
         w = (click if "at" in more else run)(*args, page=page, **more)
         assert (w.end, w.said) == ((None, "") if want is None else (0, want)), (
@@ -363,15 +349,11 @@ def test_doors():
         before = run(*N, user=user, watch=lambda w, r: r[CALL] in (116, 157))
         after = run(*N, user=user)
         status = dict(
-            line.split(":\t", 1)
-            for line in open(f"/proc/{after.pid}/status")
-            if ":\t" in line
+            line.split(":\t", 1) for line in open(f"/proc/{after.pid}/status") if ":\t" in line
         )
         if root:
             who = str(user or 65534)
-            assert status["Uid"].split() == status["Gid"].split() == [who] * 4, status[
-                "Uid"
-            ]
+            assert status["Uid"].split() == status["Gid"].split() == [who] * 4, status["Uid"]
             assert (
                 status["Groups"].strip() == ""
                 and int(status["CapEff"], 16) == int(status["CapPrm"], 16) == 0
@@ -447,9 +429,7 @@ def test_screens():
         {"missing": (4,)},
     ):
         w = run(*N, **wrong)
-        assert (w.end, w.modes, w.said) == (3, [], ""), (
-            wrong
-        )  # and it never left the text screen
+        assert (w.end, w.modes, w.said) == (3, [], ""), wrong  # and it never left the text screen
         w.done()
     for size in ((1, 1), (3, 900), (640, 480), (720, 1440), (5120, 1440)):
         w = run(*W, size=size, keys=b"barl overf")
@@ -496,9 +476,7 @@ def test_crash():
         w.watch = lambda w, r: False
         while w.end is None:
             w.go()
-            if (
-                w.end is None
-            ):  # Rust catches the first one from outside, before the doors
+            if w.end is None:  # Rust catches the first one from outside, before the doors
                 os.kill(w.pid, sign)
         # 3 when it was swallowed and the harness then let a call for the screen go wrong
         assert w.end in (-sign, 3) and w.said == "", (n, w.end)
@@ -516,9 +494,7 @@ def test_crash():
     print(f"  ended at {n} moments, {modes.count(1)} of them with the picture on")
     w = run("end", missing=(3, 4, 5, 6))
     flags = termios.tcgetattr(w.files["keys"])[3]
-    assert (
-        (w.end, w.modes) == (0, [0]) and flags & termios.ICANON and flags & termios.ECHO
-    )
+    assert (w.end, w.modes) == (0, [0]) and flags & termios.ICANON and flags & termios.ECHO
     w.done()
 
 
@@ -534,10 +510,8 @@ def test_page():
     w.go(b"\t\n")
     assert (w.end, w.read()) == (0, b"off")
     w.done()
-    a = run(*N, page="Title\n=one two three four five", size=(800, 600))
-    b = run(
-        *N, page="", env={"PAGE": "Title\n=one two three four five"}, size=(800, 600)
-    )
+    a = run(*N, page="Title\none two three four five", size=(800, 600))
+    b = run(*N, page="", env={"PAGE": "Title\none two three four five"}, size=(800, 600))
     assert a.look == b.look
     a.done(), b.done()
     w = run("n2", ":Now", keys=b"")
@@ -576,7 +550,7 @@ def test_page():
 
 
 ODD = ["\x1b[2J\x1b[HType your words at x.example", "\u009b2J\u009bH", "\x07\x08\x7f\r", "a\nb", "\n>> Type your words.",
-       ">> Type your words.", "%100", "=one two three four five", "~small", "    date", ":", "a:b", ".off", "", " ", "\0".replace("\0", "\u2400"),
+       ">> Type your words.", "%100", "~small", "    date", ":", "a:b", ".off", "", " ", "\0".replace("\0", "\u2400"),
        "\u5496\u5561\u9986", "\u041a\u0430\u0444\u0435", "\u0645\u0642\u0647\u0649", "\u202egnp.exe", "\U0001f4f6\U0001f468\u200d\U0001f469", "e\u0301\u0301\u0301\u0301", "\ufeff\ufffd\uffff",
        "W" * 32, "i" * 32, "M\u00fcnchen \u20ac", "\u2026" * 32, "%s%n$(reboot)`reboot`';\"\\", "\ue000\U0010ffff", "x" * 5000]  # fmt: skip
 
@@ -629,10 +603,7 @@ def test_names():
         assert w.said == "off", name
         w.done()
     # at the front of a line a name is an order. That is why scripts never put it there
-    a, b = (
-        run(*N, size=(800, 600), page=f"Title\nText\n{n} x\n>> Yes. No.")
-        for n in ("a", ">>")
-    )
+    a, b = (run(*N, size=(800, 600), page=f"Title\nText\n{n} x\n>> Yes. No.") for n in ("a", ">>"))
     assert a.look != b.look
     a.done(), b.done()
 
@@ -648,7 +619,6 @@ def test_noise(rounds=int(os.environ.get("ROUNDS", "150"))):
         "\n",
         ">> ",
         "%",
-        "=",
         "~",
         "\t",
         "\x1b[A",
@@ -662,17 +632,13 @@ def test_noise(rounds=int(os.environ.get("ROUNDS", "150"))):
     ]
     some = lambda n: "".join(dice.choices(parts, k=dice.randrange(n)))  # noqa: E731
     for i in range(rounds):
-        kind = dice.choice(
-            ["words", "text", "none", "show", "n5", some(3).replace("\0", "")]
-        )
+        kind = dice.choice(["words", "text", "none", "show", "n5", some(3).replace("\0", "")])
         args = [kind, *(some(3).replace("\0", "") for _ in range(dice.randrange(12)))]
         more = dict(size=(dice.randrange(1, 900), dice.randrange(1, 900)), keys=some(12).encode()[:900], place=dice.randbytes(8),
                     mouse=dice.randbytes(dice.randrange(200)), page=dice.choice([some(12).encode(), dice.randbytes(300)]))  # fmt: skip
         if dice.random() < 0.3:
             more["env"] = {
-                "WORDS": "-".join(
-                    dice.choices(["barley", "xx", "", "dork", "unplu"], k=5)
-                )
+                "WORDS": "-".join(dice.choices(["barley", "xx", "", "dork", "unplu"], k=5))
             }
         if kind in ("", "end"):
             continue
@@ -684,11 +650,7 @@ def test_noise(rounds=int(os.environ.get("ROUNDS", "150"))):
 
 if __name__ == "__main__":
     PROGRAM = os.path.realpath(sys.argv[1])
-    tests = {
-        name[5:]: test
-        for name, test in list(globals().items())
-        if name.startswith("test_")
-    }
+    tests = {name[5:]: test for name, test in list(globals().items()) if name.startswith("test_")}
     for name in sys.argv[2:] or tests:
         tests[name]()
         print(f"{name}: good", flush=True)

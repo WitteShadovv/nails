@@ -13,6 +13,7 @@ stop() { # "left" says how things stand then. What we began to fill at a new pla
     say '' 'Cleaning up ...'; use "$p"
     reach && watched -q cat config && delete_all "$p" || left="$left
   At the company delete the new repository too:  $(hosts "$p")"; done
+  ! bare || say '' 'Your VPN is not there.' "$without"
   say '' "$left"; exit 1; }
 retry() { try_again 'stop:End the setup'; [ "$answer" != stop ] || stop; }
 make_key() {
@@ -34,6 +35,7 @@ look_at() { # $1 is what was pasted. When it is a free place, "place" is its add
     404) note= ;;
     200) note='There are files in this place already. Make a new repository.' ;;
     40[13]) note='The storage says: wrong name or password. Copy the whole address again.' ;;
+    no*) note="$note $without" ;;
     *) note="The storage does not answer ($code). Is the Wi-Fi on? Try again soon." ;;
   esac; [ -z "$note" ] || return 1
   # Who records a connection of the old kind can open it with a quantum computer in some years, and
@@ -92,9 +94,8 @@ came_along() {
 take() { # saves everything to the new places. Until "keep" all is as it was before
   begun=$new_places places=$new_places base= best= show=show_progress
   for p in $places; do
-    use "$p" # restic writes the name of the laptop in the open, so it gets another one
-    until reach || { [ "$code" = 404 ] && { timeout 60 unshare -ru sh -c \
-      "$busybox hostname home && exec $restic -q --no-cache init $same" > $said 2>&1 ||
+    use "$p"
+    until reach || { [ "$code" = 404 ] && { timeout 60 $restic -q --no-cache init $same > $said 2>&1 ||
       { note="I can not begin a new storage there: $(tail -n 1 $said)"; false; }; }; }; do retry; done
     # the second one cuts files into the same pieces, so one place can send them to the other
     export RESTIC_FROM_REPOSITORY="rest:$p" RESTIC_FROM_PASSWORD="$key" same=--copy-chunker-params
@@ -132,9 +133,12 @@ change() {
     'files. Next time type the new words on our screen. When your files are' \
     'there, type  sh /run/setup empty  and the old files are deleted.' "$missed"; }
 
+list_of() { # the files in the folder $2 at the place $1. "No such folder" is an answer only when all is gone
+  list=$(web "$1/$2/" -m 20 -w '%{http_code}') || return
+  case $list in *200) ;; *404) use "$1"; reach; [ "$code" = 404 ] ;; *) false ;; esac; }
 delete_all() { # at the place $1. The key files go first, nobody can open the rest without them
   for kind in keys snapshots index data locks; do
-    list=$(web "$1/$kind/" -m 20) || return 1
+    list_of "$1" $kind || return 1
     for file in $(echo "$list" | grep -oE '[0-9a-f]{64}'); do
       printf 'url = "%s/%s/%s"\n' "$1" $kind $file; done > $my/list
     [ ! -s $my/list ] ||

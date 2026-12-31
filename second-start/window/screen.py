@@ -10,7 +10,7 @@ program, kernel, initrd, python, folder = sys.argv[1:]
 laptop = subprocess.Popen(
     f"qemu-system-x86_64 -M pc,accel=kvm:tcg -cpu max -m 1500 -nodefaults -vga std -nic none -no-reboot -display none "
     f"-serial stdio -qmp unix:q,server,nowait -kernel {kernel} -initrd {initrd} -append".split()
-    + [f"console=ttyS0 quiet panic=-1"], stdin=-1, stdout=-1, bufsize=0)  # fmt: skip
+    + ["console=ttyS0 quiet panic=-1"], stdin=-1, stdout=-1, bufsize=0)  # fmt: skip
 atexit.register(laptop.kill)
 
 
@@ -57,19 +57,14 @@ def shot(name):
 
 def press(*names):
     for name in names:
-        order(
-            "send-key", keys=[{"type": "qcode", "data": key} for key in name.split("+")]
-        )
+        order("send-key", keys=[{"type": "qcode", "data": key} for key in name.split("+")])
         time.sleep(0.25)
 
 
 def move(x, y):
     order(
         "input-send-event",
-        events=[
-            {"type": "rel", "data": {"axis": a, "value": v}}
-            for a, v in (("x", x), ("y", y))
-        ],
+        events=[{"type": "rel", "data": {"axis": a, "value": v}} for a, v in (("x", x), ("y", y))],
     )
     time.sleep(0.05)
 
@@ -139,8 +134,7 @@ for _ in range(60):
     move(-60, -60)
 scale = min(size[0] / 1300, size[1] / 1080)
 x, y = (
-    int(size[i] // 2 + (at - mid) * scale)
-    for i, (at, mid) in enumerate(((1200, 960), (740, 540)))
+    int(size[i] // 2 + (at - mid) * scale) for i, (at, mid) in enumerate(((1200, 960), (740, 540)))
 )
 while x > 1 or y > 1:  # two steps of the mouse are three points
     a, b = min(20, x * 2 // 3), min(20, y * 2 // 3)
@@ -166,18 +160,14 @@ for sign, code in ((9, 137), (11, 139), (6, 134)):
     assert sh("/window end < /dev/tty9; echo $?") == "0"
     again = shot("again")
     assert again == (size, text), "the text is not back"
-    assert " icanon" in sh("stty -a < /dev/tty9") and "-echo " not in sh(
-        "stty -a < /dev/tty9"
-    )
+    assert " icanon" in sh("stty -a < /dev/tty9") and "-echo " not in sh("stty -a < /dev/tty9")
     print(
         f'ended by signal {sign}: the shell gets {said}, after "window end" the screen is as before'
     )
 
 print(
     "no picture memory:",
-    sh(
-        "/window none a:b < /dev/tty9 3< /page 4< /dev/null 5< /dev/null 6< /dev/null; echo $?"
-    ),
+    sh("/window none a:b < /dev/tty9 3< /page 4< /dev/null 5< /dev/null 6< /dev/null; echo $?"),
 )
 assert again == shot("after"), "a refusal touched the screen"
 for n in range(3):
@@ -190,7 +180,9 @@ for n in range(3):
 sh("/window end < /dev/tty9")
 # a second picture memory, like that of a second graphics card. It does not show our console
 sh("insmod /mods/vfb.ko vfb_enable=1 videomemorysize=8000000 mode_option=1001x700-32")
-said = sh("/window show '' < /dev/tty9 3< /page 4<> /dev/fb1; echo $?; head -c 2000000 /dev/fb1 | tr -d '\\0' | wc -c")
+said = sh(
+    "/window show '' < /dev/tty9 3< /page 4<> /dev/fb1; echo $?; head -c 2000000 /dev/fb1 | tr -d '\\0' | wc -c"
+)
 print("second card", said.split())
 assert said.split() == ["3", "0"], said
 sh("/window end < /dev/tty9; rmmod vfb")

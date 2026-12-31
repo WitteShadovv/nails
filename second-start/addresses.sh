@@ -1,7 +1,12 @@
-# Every address the program uses. Only first.sh has two of its own, because it never changes. ACCOUNT,
-# REPOSITORY and BRANCH are pretended, and nothing answers at the link services with these names.
+# Every address the program uses. Only first.sh has two of its own, because it never changes.
 # all other files in one, at two places: our own computer and GitHub. The program checks it
-TOOLS='https://start.nails.run/c https://raw.githubusercontent.com/ACCOUNT/REPOSITORY/BRANCH/c'
-# two link services. Each knows the way to the files
-LINKS='https://l1.example https://l2.example'
-LINK_END='https://example.com/'               # what a link leads to, with locked text behind it
+TOOLS='https://start.nails.run/c https://raw.githubusercontent.com/WitteShadovv/nails-start/main/c'
+# two link services with links/index.php. Each knows the way to the files. For now one company holds both,
+# later they are at two. The folders never have the same name, see ask_link in second/words.sh
+LINKS='https://start.nails.run/links/ https://nailsrun.uber.space/links2/'
+
+# Does this laptop go out through a VPN? Linux says it itself and nothing is sent. A card has a "device",
+# a bridge or a bond has a card below it ("lower"). What has neither is a tunnel
+tunnel() {
+  out=$(ip route get 1.1.1.1 2> /dev/null | sed -n 's/.* dev \([^ ]*\) .*/\1/p')
+  [ "$out" ] && [ -z "$(ls -d "/sys/class/net/$out/device" "/sys/class/net/$out"/lower_* 2> /dev/null)" ]; }

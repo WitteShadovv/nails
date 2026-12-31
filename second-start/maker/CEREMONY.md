@@ -36,7 +36,7 @@ A version number is used once and only goes up. `DAY` is the same day for all th
    ```
 
    Send only the two files with `.pub` at the end to the others. Read them the lines of `ssh-keygen -lf first-A.pub` and `ssh-keygen -lf day-A.pub` over the phone.
-2. One of you puts the three first keys and the two real addresses into `first.sh` and takes out its last line, the one of the trial words. The same two places go into `addresses.sh`, with `c` at the end, and into the line for GitHub in `README.md`. Everybody reads the whole file and spells the two addresses aloud, because nobody can ever change them. Nothing may say WRONG:
+2. One of you puts the three first keys and the two real addresses into `first.sh` and takes out its last line, the one of the trial words. The same two places go into `addresses.sh`, with `c` at the end, and into the line for GitHub in `WHEN-NOTHING-COMES.md`. The two link services stand in `addresses.sh` too, and `maker/README.md` says how to put them up. Everybody reads the whole file and spells the two addresses aloud, because nobody can ever change them. Nothing may say WRONG:
 
    ```sh
    python3 $M/check-b.py $M/../first.sh
@@ -86,7 +86,7 @@ A version number is used once and only goes up. `DAY` is the same day for all th
 9. **The drawer.** Copy the first key, its `.pub` and its `.numbers` to two sticks. Then try each stick: copy the files from it into an empty folder, type `chmod 600 first-A` there and the line from "Once a year". Read the password from the paper. Only when both sticks and the paper are good, delete the first key on the computer. Put the sticks at two places, never where the key of another maker lies. They come out again only when two daily keys are lost or one is stolen.
 10. Say in public at which two places new words would stand, and that nobody should take words that stand at one place only. You need that when two first keys are stolen.
 11. Only now the search for the words begins, because every other letter in `first.sh` means other words. Put the file that the search found in the place of `first.sh`. `tail -n 1 $M/../first.sh` has to show a line that begins with `# drand`. Then all three do step 8 again, before anybody hears the words.
-12. Put up the first file at all places, under its words at `nails.run` and `start.nails.run` and with the name `a` at GitHub. Then type the public lines on a laptop of somebody else, once with `nails.run`, once with `start.nails.run` and once with the line for GitHub.
+12. Put the words into the public lines in `README.md` and into the lines for GitHub and the stick in `WHEN-NOTHING-COMES.md`. The last public line gets only the first word, and so does the sentence `calm*` in `README.md`. Look with `grep` that no old word is left. Put up the first file under its words at `nails.run`, at `start.nails.run` and at GitHub. None of them may send on to another address, because the public lines do not follow. Then type the public lines on a laptop of somebody else, once with `nails.run`, once with `start.nails.run` and once with the line for GitHub.
 
 ## After every upload
 
@@ -110,6 +110,8 @@ ssh-keygen -y -f first-A | cut -d " " -f 1,2 | cmp - <(cut -d " " -f 1,2 first-A
    sh $M/sign.sh day-A result/program second-start-2 > A.sig
    ```
 
+   GitHub builds the same files twice for every commit. The page of the run `check` shows the hash of `program`, and it has to be these 64 signs. That is a third look and never takes the place of your own build, because GitHub can show what it wants.
+
 3. Put it together and look at it, with the one that is up now behind it:
 
    ```sh
@@ -118,6 +120,7 @@ ssh-keygen -y -f first-A | cut -d " " -f 1,2 | cmp - <(cut -d " " -f 1,2 first-A
    ```
 
 4. Rename `new` to `b2`. Put up `c` and right after it `b2` at one place, then at the other. GitHub comes last, because it gives out old files for some minutes. `b` stays as it is.
+5. Set `LEAST` in `watch.sh` to the new number, and add `b3` to its `FILES` when that is the program now. GitHub asks all public places three times a day with it (the run `watch`) and sends a mail when a place gives out something else. You can do it too: `sh $M/watch.sh`.
 
 ## One daily key is lost
 
@@ -168,7 +171,7 @@ Do it while at least one of the old places still belongs to you. Name the two pl
    python3 $M/check-b.py b2 new b3
    ```
 
-2. `mv new b3`. Put the new places into `addresses.sh` too, with `c` at the end. From now on the program is `b4`, signed for `second-start-4`.
+2. `mv new b3`. Put the new places into `addresses.sh` too, with `c` at the end. When `start.nails.run` is the place that goes, its link service goes too. Then put one up at the new place with a copy of the list, see `maker/README.md`, and change `LINKS` as well. From now on the program is `b4`, signed for `second-start-4`.
 3. Put all files at both new places first: `c`, `b4`, `b3`, `b2`, `b`. Then put `b3` at the old place that still works, and leave it there for ever.
 
 When both old places are gone at once, this file reaches nobody. Then people type `export P=ADDRESS` in every session.

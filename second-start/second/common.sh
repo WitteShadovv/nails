@@ -3,12 +3,14 @@ ours=/run/second # our programs, for everybody
 my=$ours/my      # keys and notes, only for the person. In memory of its own, so never full
 restic=$ours/restic busybox=$ours/busybox
 umask 022 # whatever the shell of the person has
-PATH=$PATH:$ours/bin # ours come last, but linux.sh needs them to find the others
-. $ours/addresses.sh; . $ours/version.sh; . $ours/linux.sh; PATH=$PROGRAMS:$PATH
+# where NixOS has its programs and where all others have them. Ours come last
+PATH=/run/current-system/sw/bin:/usr/bin:/usr/sbin:$PATH:$ours/bin
+. $ours/addresses.sh; . $ours/version.sh
 
 # A page: its title, a line below it, then more lines. Four blanks begin a date, ">> " something that
 # has to be read, and "~" a small line at the end
-say() { printf '%s\n' "$@" | sed 's/^~//' | fold -s -w 76 | sed 's/^/  /'; } # no word breaks at the edge
+harmless() { LC_ALL=C sed 's/\xc2[\x80-\x9f]/?/g; s/[\x01-\x1f\x7f]/?/g'; }
+say() { printf '%s\n' "$@" | harmless | sed 's/^~//' | fold -s -w 76 | sed 's/^/  /'; } # no word breaks at the edge
 top() { printf '\033[2J\033[H\n'; say "$@" ''; } # an empty screen with this at its top
 ask() { # what was typed before the question does not count, and keys pressed after it do not show.
   # $2 are seconds, when it shall not wait for ever
@@ -33,6 +35,7 @@ leave_screen() { chvt 1; setlogcons 0; }
 # One storage place. restic and curl never get its login or a link as words of a command, because
 # everybody can read those. -q keeps the settings of the person (.curlrc) out.
 use() { place=$1; export RESTIC_REPOSITORY="rest:$1" RESTIC_PASSWORD="$key"; }
+spoilt_at() { echo "$my/spoilt$(echo "$1" | cksum | cut -c 1-9)"; } # a list of pieces for each place
 web() { a=$1; shift; printf 'url = "%s"\n' "$a" | curl -q -sS -K - "$@" 2> /dev/null; }
 name_of() { # never the address. At some companies it is the login name, and others see the desktop
   case $places in
@@ -41,7 +44,10 @@ name_of() { # never the address. At some companies it is the login name, and oth
     *) echo 'Your storage place' ;;
   esac; }
 mb() { [ $1 -gt 0 ] && echo "$1 MB" || echo 'less than 1 MB'; }
+# There was a VPN when the lines were typed, and now the way out has none. Then nobody is asked
+bare() { [ -s $my/vpn ] && ! tunnel && [ "$out" ]; }
 reach() { # does this place let us in? If not, "note" says why
+  ! bare || { code='no VPN' note='Your VPN is not there.'; return 1; }
   code=$(web "$place/config" -I -m 15 -o /dev/null -w '%{http_code}')
   [ "$code" != 200 ] || return 0
   note="$(name_of "$place") says no ($code). Look at your account there."
@@ -54,7 +60,7 @@ attend() { # waits for the program "job" and runs $1 every second. Three silent 
   silent=0 i=0
   while kill -0 $job 2> /dev/null; do
     sleep .2; i=$((i + 1))
-    [ $((i % 5)) != 0 ] || ${1:-:}
+    [ $((i % 5)) != 0 ] || { ${1:-:}; ! bare || kill $job; }
     [ $((i % 50)) = 0 ] || continue
     if reach; then silent=0; else silent=$((silent + 1)); fi
     [ $silent -lt 3 ] || kill $job

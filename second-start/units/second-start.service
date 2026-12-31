@@ -1,18 +1,15 @@
-# the hidden files before the login, and the last save at the power-off
+# the hidden files before the login. The last save is in second-start-last.service
 [Unit]
 RequiresMountsFor=/home
-# Stopped in the opposite order, so the last save runs while all of these are still there.
 After=NetworkManager.service wpa_supplicant.service iwd.service systemd-networkd.service
 After=systemd-resolved.service nscd.service dbus.service dbus-broker.service network.target
 Before=systemd-user-sessions.service display-manager.service
-FailureAction=poweroff-immediate
+FailureAction=poweroff
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=infinity
-TimeoutStopSec=infinity
 # else the laptop goes off when Linux ends one of our programs because memory is full
 OOMPolicy=continue
 ExecStart=/run/second/busybox sh -eu /run/second/before-login.sh
-ExecStop=/run/second/busybox sh /run/second/save-as-person.sh last

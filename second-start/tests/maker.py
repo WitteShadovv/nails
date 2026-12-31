@@ -295,7 +295,9 @@ def test_sign():
     # a first key typed for a daily one. Signed, its list would lock the drawer years later
     (W / "one.numbers").unlink(missing_ok=True)
     assert sign("one", loop, "second-start")
-    assert not sign("one", program("x", 10), "second-start-2") and "first key" in sign.said, sign.said
+    assert not sign("one", program("x", 10), "second-start-2") and "first key" in sign.said, (
+        sign.said
+    )
     assert sign("one", new_key("first.sh", 11, "one.pub", "new1.pub"), "second-start")
     (W / "day1.numbers").unlink()
     here = new_key("first.sh", 12, "one.pub", "day1.pub")

@@ -19,6 +19,7 @@ pkgs.writeShellApplication {
     gnused
     gnutar
     gzip
+    iproute2
     openssh
     openssl
     procps

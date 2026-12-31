@@ -1,5 +1,0 @@
-# A misspelt key inside a table ("read_onli" for "read_only") is rejected too.
-hidden_volume_root = "/mnt/data"
-
-[session_mounts]
-read_onli = false

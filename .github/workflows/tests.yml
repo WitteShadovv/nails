@@ -1,0 +1,59 @@
+# All tests of second-start beside each other. check.yml asks for them after every change, nightly.yml
+# on the newest NixOS of the day.
+name: tests
+on:
+  workflow_call:
+    inputs:
+      newest:
+        description: "1 for the newest NixOS, see second-start/tests/newest.nix"
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  just:
+    name: ${{ matrix.orders }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        orders: # of the justfile
+          - small 1/3
+          - small 2/3
+          - small 3/3
+          - test links test maker test lock test window
+          - test shells
+          - test sessions
+          - test stories.zsh
+          - test stories.fish
+          - test stories.change
+          - test stories.nothing
+          - test stories.gone
+          - test stories.vpn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true # opens /dev/kvm for everybody with a rule for udev
+      - name: Look for KVM and allow namespaces
+        run: | # without KVM the emulator is far too slow for the time limit
+          test -w /dev/kvm
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Make room, because a session needs about 20 GB of disk
+        if: contains(matrix.orders, 'sessions') || contains(matrix.orders, 'stories')
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
+          df -h /
+      - name: just ${{ matrix.orders }}
+        env:
+          ORDERS: ${{ matrix.orders }}
+          NEWEST: ${{ inputs.newest }}
+        run: | # each word is one word for just
+          # shellcheck disable=SC2086
+          nix shell --inputs-from . nixpkgs-stable#just --command just $ORDERS

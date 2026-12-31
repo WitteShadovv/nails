@@ -22,7 +22,7 @@ let
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=test-ca -keyout ca.key -out ca.crt
     openssl req -newkey rsa:2048 -nodes -subj /CN=x.example -keyout key.pem -out csr
     printf 'subjectAltName=DNS:x.example' > ext
-    for name in nails.run start.nails.run raw.githubusercontent.com other.example l1.example l2.example \
+    for name in nails.run start.nails.run raw.githubusercontent.com other.example nailsrun.uber.space \
       ab12cd34.repo.example ef56gh78.repo.example; do printf ',DNS:%s' $name; done >> ext
     openssl x509 -req -in csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out cert.pem
   '';
@@ -53,22 +53,7 @@ let
       Restart = "on-failure";
       RestartSec = 1;
     };
-    # the cable of the emulator and one of the two pretended cards belong to the house
-    preStart = ''
-      for i in 1 2 3 4 5 6 7 8 9 10; do
-        for x in /sys/class/net/*; do
-          case $(readlink $x/device/driver) in */virtio_net) cable=''${x##*/} ;; esac
-        done
-        card=$(ls /sys/class/ieee80211 | sort -V | tail -1)
-        [ -n "''${cable:-}" ] && [ "$(ls /sys/class/ieee80211 | wc -l)" = 2 ] && break
-        sleep 1
-      done
-      ip netns del house 2> /dev/null || true
-      ip netns add house
-      iw phy $card set netns name house
-      ip link set $cable netns house
-    '';
-    script = "exec ip netns exec house bash -eu ${./house.sh}";
+    script = "exec bash ${./house.sh}";
   };
 
   laptop = { modulesPath, ... }: {
@@ -117,6 +102,7 @@ let
       };
     };
     swapDevices = [ { device = "/dev/mapper/swap"; } ];
+    nixpkgs.overlays = pkgs.overlays; # the kernel of newest.nix too
     networking.hostName = "laptop";
     networking.networkmanager.enable = true;
     systemd.services = { inherit house; };
@@ -147,6 +133,41 @@ let
         alice.uid = 1000;
         zoe = person 1001 pkgs.zsh;
         finn = person 1002 pkgs.fish;
+      };
+    };
+  # The story "vpn": the normal system has a VPN and Tor that come by themselves, the VPN only on days
+  # when /etc/vpn-on is there. The keys are the well-known ones of the tests of NixOS
+  ends = import (path + "/nixos/tests/wireguard/snakeoil-keys.nix");
+  vpn =
+    { pkgs, ... }:
+    {
+      environment.systemPackages = [ pkgs.wireguard-tools ];
+      services.tor = {
+        enable = true;
+        client.enable = true;
+      };
+      networking.wg-quick.interfaces.wg0 = {
+        address = [ "10.66.0.2/32" ];
+        dns = [ "10.66.0.1" ];
+        privateKeyFile = "${pkgs.writeText "key" ends.peer0.privateKey}";
+        peers = [
+          {
+            inherit (ends.peer1) publicKey;
+            allowedIPs = [ "0.0.0.0/0" ];
+            endpoint = "192.168.1.1:51820";
+          }
+        ];
+      };
+      systemd.services = {
+        wg-quick-wg0.unitConfig.ConditionPathExists = "/etc/vpn-on";
+        house.path = [
+          pkgs.wireguard-tools
+          pkgs.tcpdump
+        ];
+        house.environment = {
+          VPN = "${ends.peer1.privateKey} ${ends.peer0.publicKey}";
+          TUNNEL = ./tunnel.sh;
+        };
       };
     };
   # The same rules for udev, but every file under its own name and none of them empty. Only for the slow
@@ -181,7 +202,12 @@ let
     more:
     (import (path + "/nixos/lib/eval-config.nix") {
       system = "x86_64-linux";
-      modules = [ laptop ] ++ lib.optional (story != null) people ++ more;
+      modules = [
+        laptop
+      ]
+      ++ lib.optional (story != null) people
+      ++ lib.optional (story == "vpn") vpn
+      ++ more;
     }).config;
   image = import (path + "/nixos/lib/make-disk-image.nix") {
     inherit pkgs lib;
@@ -242,13 +268,15 @@ pkgs.testers.runNixOSTest {
   passthru = { inherit disks certs; };
   testScript = ''
     FILES, DISKS, CERTS, DISK_PASSWORD = "${files}", "${disks}", "${certs}", "${diskPassword}"
+    VPN_KEY, VPN_PEER = "${ends.peer0.privateKey}", "${lib.trim ends.peer1.publicKey}"
     QEMU_IMG = "${pkgs.qemu_test}/bin/qemu-img"
     PYTHON, INTERNET = "${pkgs.python3}/bin/python3", "${./internet.py}"
     REST_SERVER = "${pkgs.restic-rest-server}/bin/rest-server"
     RESTIC = "${pkgs.restic}/bin/restic"
     SSH_KEYGEN = "${pkgs.openssh}/bin/ssh-keygen"
     QEMU = " ".join("""
-      ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg -cpu max -smp 3 -m 3072
+      ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg,memory-backend=ram -cpu max -smp 3 -m 3072M
+      -object memory-backend-file,id=ram,size=3072M,mem-path=ram,share=on
       -nodefaults -vga std -device virtio-rng-pci
       -smbios type=11,value=io.systemd.boot.kernel-cmdline-extra=systemd.default_device_timeout_sec=1800
       -drive if=pflash,format=raw,unit=0,readonly=on,file=${pkgs.OVMF.firmware}

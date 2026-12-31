@@ -1,0 +1,22 @@
+name: Something does not work, or could be better
+description: Everything except security problems.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this for ever, and it ties your account to NAILS.** Think about a throwaway
+        account. Never write your five words, the address of your storage place, your name or your login
+        name here, and cut them out of pictures.
+  - type: input
+    id: version
+    attributes:
+      label: Version and Linux
+      description: The number and the date that the screen showed, and the name and number of your Linux.
+      placeholder: version 2 of 2026-12-30, NixOS 26.11 with GNOME
+  - type: textarea
+    id: story
+    attributes:
+      label: What did you do, what came, and what should have come?
+      description: The words on the screen help most.
+    validations:
+      required: true

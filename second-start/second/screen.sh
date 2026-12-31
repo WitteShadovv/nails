@@ -9,7 +9,10 @@ keyboard() { # the ones of the desktop, found before the click. "keyboard" takes
   set -- $(printf '%s\n' $(cat $ours/keyboards) us | awk '!had[$0]++')
   many=$#; [ "${turn:-0}" -lt $many ] || turn=0
   shift ${turn:-0}; turn=$((${turn:-0} + 1))
-  loadkeys -q "$1" 2> /dev/null && layout=$1 || { loadkeys -q us; layout=us; }
+  # Debian has none for the text screen, but makes them out of those of the desktop
+  loadkeys -q "$1" 2> /dev/null || ckbcomp $(awk -v k="$1" '$1 == k {sub("^-$", "", $4); print $2, $4}' \
+    /usr/share/systemd/kbd-model-map) 2> /dev/null | loadkeys -q 2> /dev/null &&
+    layout=$1 || { loadkeys -q us; layout=us; }
   other_keys=; [ $many = 1 ] || other_keys=".keyboard:Keyboard: $layout"; }
 sure() { # Enter alone is no answer here. $1 is what stands at "on"
   until choose none 'Which one?' 'off:Switch off' "on:$1"; [ "$answer" = on ]; do
@@ -54,7 +57,7 @@ newest_place() { # sets "best". One that has just failed is left out when there 
   for p in $places; do
     [ "$p" != "$failed" ] || [ "$p" = "$places" ] || { lost=$(name_of "$p"); continue; }
     use "$p"; reach || { lost=$(name_of "$p"); continue; }
-    saved=$(restic_read dump latest $which /.saved | sed -n 2p)
+    saved=$(restic_read dump latest $which /.saved | sed -n '2s/^\([0-9]*\)$/\1/p')
     [ "$saved" ] || [ "$which" ] || lost=$(name_of "$p")
     [ "${saved:-0}" -le $newest ] || best=$p newest=${saved:-0}
   done; [ "$best" ] || { failed=; return 1; }; }
@@ -68,39 +71,52 @@ lay_names() {
   t=t$newest d=$up/.second net=$ours/net o=metacopy=on,redirect_dir=on,xino=on
   rm -rf $d; mkdir -m 700 $d; mkdir -p $d/names $d/work $d/work2 $d/all $net
   $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s --host home \
-    --path-template %t $net > $ours/shown 2>&1 4>&- 5>&- 6>&- & # not our screen for the whole session
+    --path-template %t $net > $my/shown 2>&1 4>&- 5>&- 6>&- & # not our screen for the whole session
   shows=$!; echo -1000 2> /dev/null > /proc/$shows/oom_score_adj # full memory does not end it
   until mountpoint -q $net; do sleep .2; kill -0 $shows 2> /dev/null || { # one more try
     umount -l $net 2> /dev/null; [ "$1" ] || lay_names again; return; }; done
   mount -t overlay -o lowerdir=$net,upperdir=$d/names,workdir=$d/work,$o o $d/all \
-    2>> $ours/shown && (cd $d/all &&
-    find $t -type f \( -size +1000k ! -path '*/.*' -o -size +50000k \) | while IFS= read -r f; do
-      mkdir -p "x/${f%/*}"; mv "$f" "x/$f"; done; cd /; umount $d/all)
+    2>> $my/shown && (exec 2>> $my/shown; cd $d/all &&
+    find $t -type f \( -size +1000k ! -path '*/.*' -o -size +50000k \) -exec sh -c '
+      for f; do mkdir -p "x/${f%/*}"; mv "$f" "x/$f"; done' - {} +; cd /; umount $d/all)
   # what containers delete (a device 0/0) can not lie in an overlay. Then all files come now
-  [ "$(find $net/$t -type c)" ] || mount -t overlay -o \
-    "nosuid,nodev,lowerdir=$d/names/x/$t::$net,upperdir=$home,workdir=$d/work2,$o" o "$home" 2>> $ours/shown
+  [ "$(find $net/$t -type c 2>> $my/shown)" ] || mount -t overlay -o \
+    "nosuid,nodev,lowerdir=$d/names/x/$t::$net,upperdir=$home,workdir=$d/work2,$o" o "$home" 2>> $my/shown
   umount -l $net; }
 clear_home() { # a service of the normal system can have made something here meanwhile
   umount -l "$home" 2> /dev/null; shows=
   [ "$(stat -f -c %T "$home")" = tmpfs ] || gone # nothing but memory, whatever lies there
   find "$home" -xdev -mindepth 1 -delete; }
 bring_files() { # all of them or none. A second try goes on where the first one ended
-  older=; newest_place || return; use "$best"
+  older= whole=; newest_place || return; use "$best"
   top 'Your files are loading' 'Right words. You can leave it alone, the next step waits for you.'
   [ "$begun" = "$best$newest" ] || { clear_home; begun=$best$newest; }
   [ "$shows" ] || lay_names; [ "$(stat -f -c %T "$home")" = overlayfs ] || shows=
   $restic -q restore latest $which --sparse --overwrite if-changed --cache-dir $ours/cache \
-    --no-lock --host home --target "$home" > $ours/said 2>&1 &
+    --no-lock --host home --target "$home" > $my/said 2>&1 &
   job=$!; attend show_files && [ -f "$home/.saved" ] && return
-  ! grep -q '^ignoring error' $ours/said || begun= # a file with a hole has the right size and date
-  # what was away for a moment is no longer in the list of the place. The next try finds it again
-  ! grep -q '^Unknown blob' $ours/said || { begun=
+  # what was away for a moment is no longer in the list of the place. A new list finds it again
+  [ "$1" ] || ! grep -qE ': (Unknown blob|id .* not found in repository)' $my/said || { begun=
     (timeout 60 $restic -q unlock --remove-all; exec $restic -q repair index) > /dev/null 2>&1 &
-    job=$!; attend show_files; }
+    job=$!; attend show_files; bring_files again; return; }
+  # Files with a piece that the place has lost or spoilt. LINE is any other error, that can pass
+  holes=$(sed -nE '/: lchown .*: no such file or directory$/d
+    s/^ignoring error for (.*): (ReadFull\(|decrypting blob ).*(does not exist|verification failed)$/\1/p; t
+    s/^ignoring error for (.*): (Unknown blob|id) [0-9a-f]*( not found in repository)?$/\1/p
+    t; s/^ignoring error.*/LINE/p; s/^Summary.*/ENDED/p' $my/said | sort -u)
+  case $holes in *LINE* | ENDED | */../*) holes= ;; *ENDED*) ! reach || whole=$best$newest ;; esac
+  # When the list of a folder is lost, the folder stays and is empty. Only the home tells the names
+  [ -z "$whole" ] || [ "$rest" != "$whole" ] || { rm -f "$home/Lost files"; echo "$holes" | grep / |
+    while IFS= read -r f; do [ -d "$home$f" ] || rm -f "$home$f"; echo "$f" >> "$home/Lost files"; done; return 0; }
+  sed -n 's/^ignoring error.* from pack \([0-9a-f]*\) failed: .*/\1/p' $my/said | sort -u > "$(spoilt_at "$best")"
+  ! grep -q '^ignoring error' $my/said || begun= # a file with a hole has the right size and date
   reach || { note="$note Nothing is lost."; return 1; }
   failed=$best older=1 note="$(name_of "$best") does not give all your files. \
 Often it is only a weak Wi-Fi. Nothing is lost there."
-  ! grep -q 'no space' $ours/said || { begun= failed=
+  [ -z "$whole" ] || note="$(name_of "$best") has lost a piece of $(echo "$holes" | grep -c /) of your files or folders. \
+${lost:+$lost can still have it. }Try again some hours later. When that does not help, open all the others. The file \
+Lost files in your home names them then."
+  ! grep -q 'no space' $my/said || { begun= failed=
     note='Your files are bigger than the memory of this laptop. Nothing is lost.'
     [ "$shows" ] || older= note="The big files could not stay online this time. \
 All files together are bigger than the memory. Nothing is lost."; }
@@ -112,7 +128,8 @@ take_older() { # the save before the one that does not come
   which="--tag t$before" failed= note=; }
 
 why_no_links() {
-  if internet; then note="Two websites know the way to your files, and neither answers. \
+  if bare; then note='Your VPN is not there.'
+  elif internet; then note="Two websites know the way to your files, and neither answers. \
 Your files are not lost, and your words may be right. Try again in a few minutes."
   elif ! joined; then note='The Wi-Fi is gone.'
   else note="The Wi-Fi is joined, but the internet does not answer. \
@@ -120,7 +137,7 @@ If this place wants a page in a browser first, take another Wi-Fi."; fi; }
 
 keyboard; wifi; tried= note= words= failed= which= begun= shows= older= up=${home%/*}
 while :; do
-  until [ "$words" ] || welcome; do wifi other; note=; done
+  until [ "$words" ] || welcome; do wifi other; note=; done; vpn
   [ "$words" != new ] || { clear_home; exit 0; }
   tried=$words; top 'One moment' 'Your words are being checked.' # they do not stay on the screen
   look_up; case $? in
@@ -144,9 +161,9 @@ If your login name was another one in the setup, change it first."
   until
     top 'That did not work yet' '' ">> $note"
     choose none 'Only Enter tries again:' ':Try again' 'words:Type other words' \
-      ${older:+'old:Open an older save'} '.wifi:Another Wi-Fi' '.off:Switch off'
+      ${older:+'old:Open an older save'} ${whole:+'rest:Open all the others'} '.wifi:Another Wi-Fi' '.off:Switch off'
     case $answer in
-      off) gone ;; wifi) wifi other; note= ;; old) take_older ;;
+      off) gone ;; wifi) wifi other; note= ;; old) take_older ;; rest) rest=$whole ;;
       words) words= note= which= failed= ;;
     esac
   do :; done
@@ -157,7 +174,7 @@ base=${shows:+t$newest}; keep
 warn_when_older
 saved="    $(head -1 "$home/.saved")"
 if [ "$lost" ]; then
-  top 'You last saved on' "$saved" ">> $lost does not answer. Newer files can lie there. \
+  top 'You last saved on' "$saved" ">> $lost gives no files now. Newer ones can lie there. \
 When the date is wrong, switch off and try again later. Nothing is lost then." \
     'If you go on with old files, your next save takes the place of the newer ones.'
   sure 'Yes, go to the login'

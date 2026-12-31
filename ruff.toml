@@ -1,0 +1,5 @@
+line-length = 100
+lint.select = ["E4", "E7", "E9", "F"]
+lint.ignore = ["E731"] # a short lambda with a name is fine
+# the test driver of NixOS and the script before it make names that ruff does not see
+lint.per-file-ignores = { "second-start/tests/{sessions,stories,shells}.py" = ["F821"] }
