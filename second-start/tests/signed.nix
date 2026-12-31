@@ -8,7 +8,7 @@
 pkgs.runCommandCC "second-start-signed" { nativeBuildInputs = [ pkgs.openssh ]; } ''
   mkdir $out && cd $out
   for k in key1 key2 key3 day1 day2 day3 stranger; do ssh-keygen -q -t mldsa44-ed25519 -N "" -C "" -f $k; done
-  cp ${files}/c ${files}/program .
+  cp ${files}/c ${files}/t ${files}/program .
   # the first file with these keys, and with an end that makes a word of its first eight letters. The
   # other sixteen are odd ones, all 24 are checked like in the real one
   awk '/ssh-mldsa44-ed25519 AAAA/ {

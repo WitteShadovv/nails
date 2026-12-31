@@ -254,6 +254,7 @@ FIVE = "barley-overfull-unplug-dork-feeble"
 FEET = (
     ".wifi:Wi-Fi: Home",
     ".keyboard:Keyboard: US",
+    ".tor:Tor: no",
     ".new:First time here?",
     ".off:Switch off",
 )
@@ -293,7 +294,7 @@ def test_keys():
         (W, b"barl\noverfu\nunplu\ndork\nfeeb\n", FIVE), (W, b"Barley  Overfull  Unplug Dork Feeble\n", FIVE),
         (W, b"barley-overfull-unplgu-dork-feeble\n", FIVE), (W, b"\x1b[D\n", None),
         (W, b"\t\t\x1b[Z\n", None), (W, b"\x1b[[A", None), (W, b"barl\x1b[3~", None),
-        (W, tab * 8 + b"\n", "keyboard"), (W, tab * 9 + b"\n", "new"), (W, tab * 9 + b" ", "new"),
+        (W, tab * 8 + b"\n", "keyboard"), (W, tab * 10 + b"\n", "new"), (W, tab * 10 + b" ", "new"),
         (T, b"a" * 63 + b"\n", "=" + "a" * 63), (T, b"latte\x1b[3~\n", "=latte"),
         (T, "k\u00e4se\n".encode(), "=k\u00e4se"), (T, "k\u00e4\x7fse\n".encode(), "=kse"),
         (T, b"my cafe\n", "=my cafe"), (T, b"latte\x1b[D\n", "=latte"), (T, b"latte\t\t\n", "list"),
@@ -590,7 +591,7 @@ def test_names():
             *W[:2],
             ".wifi:Wi-Fi: " + name,
             *FEET[1:],
-            keys=b"\t" * 9 + b"\n",
+            keys=b"\t" * 10 + b"\n",
             page="A\nB",
         )
         assert foot.said == "new", name

@@ -30,6 +30,8 @@ ip addr add 192.168.1.1/24 dev "$card"
 for n in 2 3 4; do ip addr add "203.0.113.$n/32" dev lo; done # behind the router
 # shellcheck source=/dev/null
 [ -z "${VPN:-}" ] || . "$TUNNEL"
+# shellcheck source=/dev/null
+[ -z "${TORNET:-}" ] || . "$TORNET/house"
 again() { while :; do "$@"; sleep 1; done; }
 # .2 is the pretended internet with every name there is, .3 and .4 are the storage places. This file
 # and the log of dnsmasq lie on the disks that are searched for our addresses. So only the second
@@ -51,6 +53,8 @@ while :; do
     sleep 1
     printf '%s\n' "$new" | sed "s/CARD/$card/" > /run/house.conf
     hostapd /run/house.conf &
+    case $new in *'no tor'*) for n in 1 2 3 4; do # this house blocks it, without an answer
+      ip addr del "203.0.113.1$n/32" dev lo; ip route add blackhole "203.0.113.1$n"; done ;; esac
   fi
   sleep 2
 done

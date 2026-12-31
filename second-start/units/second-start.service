@@ -3,10 +3,14 @@
 RequiresMountsFor=/home
 After=NetworkManager.service wpa_supplicant.service iwd.service systemd-networkd.service
 After=systemd-resolved.service nscd.service dbus.service dbus-broker.service network.target
+# tor.nft has to find these groups
+Wants=user.slice machine.slice
+After=user.slice machine.slice
 Before=systemd-user-sessions.service display-manager.service
 FailureAction=poweroff
 
 [Service]
+Slice=second.slice
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=infinity

@@ -1,0 +1,11 @@
+# A door for the programs of the person, one for ours and one for names. Behind different doors, and
+# at ours for every address, the way is another one. So no relay at the end
+# sees two of them together. Only the names of all, also of the normal system, come through one door.
+# The last one is for Tor Browser, that looks for it there and gives each website a way of its own.
+TransPort 127.0.0.1:9240
+TransPort 127.0.0.1:9241 IsolateDestAddr
+DNSPort 127.0.0.1:9253
+SocksPort 127.0.0.1:9150 KeepAliveIsolateSOCKSAuth
+ClientOnly 1
+DataDirectory /run/second-tor
+Log notice stdout

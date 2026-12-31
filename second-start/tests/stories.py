@@ -14,13 +14,20 @@
 #            place that the big ones come from goes away in the middle, and in the third session it
 #            is back
 #   vpn      a VPN that alice clicks on, then one that comes by itself, with Tor beside it. Nothing of
-#            ours goes beside them, counted at the router, also not at the last save
+#            ours goes beside them, counted at the router, also not at the last save. In the second session
+#            our own Tor goes through it too
+#   tor      our own Tor: chosen in the first session, forgotten in the two others. What the router sees
+#            of the hidden side beside it, from the click to the last save, also of programs with full rights
 import hashlib
 import signal
 
 PERSON, UID = {"zsh": ("zoe", 1001), "fish": ("finn", 1002)}.get(STORY, ("alice", 1000))
 # what the timer does every five minutes. Not with systemd-run, a service sees only the normal home
-TIMER = "setsid /run/second/busybox sh /run/second/save-as-person.sh once > /dev/null 2>&1 &"
+# and in the group of Linux where it runs, or it would not go through Tor
+AS_TIMER = "echo 0 > /sys/fs/cgroup/second.slice/second-start-save.service/cgroup.procs; "
+TIMER = (
+    AS_TIMER + "setsid /run/second/busybox sh /run/second/save-as-person.sh once > /dev/null 2>&1 &"
+)
 marks = [
     LINE.split("\n")[-1],
     NAME,
@@ -71,7 +78,11 @@ def new_session():
 
 def with_words(words, silent=False):
     our_screen(words)
-    text = ours("You last saved on|open nothing|did not work")
+    page = (
+        "Tor does not answer here"  # that of the test begins at the same moment. Enter tries again
+    )
+    while page in (text := ours(f"You last saved on|open nothing|did not work|{page}")):
+        give("")
     assert "You last saved on" in text, text
     m.screenshot("last-saved")
     click(1320 if silent else 600, 740)  # "Yes" stands on the right when a place is silent
@@ -124,7 +135,7 @@ def save():
     m.succeed("rm -f /run/second/my/count")  # it tells some things only once an hour
     busybox = "/run/second/busybox"
     command = f"{busybox} su {PERSON} -c 'cd; exec {busybox} sh /run/second/save.sh once'"
-    said = " ".join(m.succeed(f"{command} < /dev/null 2>&1", timeout=1800).split())
+    said = " ".join(m.succeed(f"({AS_TIMER} {command}) < /dev/null 2>&1", timeout=1800).split())
     m.succeed(f"kill -CONT {timer}")
     print("the save says:", said or "nothing")
     return said
@@ -500,7 +511,14 @@ def vpn():
         ready_and_click(2, places_gone=False)
         first_page()
         beside("the public lines, the closing and our first page")
+        give("tor")  # ours, and it goes through the VPN
+        ours("Wi-Fi still sees Tor")
+        give("")
         with_words(words)
+        assert "tor='yes'" in m.succeed("cat /run/second/my/key")
+        m.succeed(
+            "/run/second/nft list table inet second; grep 'Bootstrapped 100' /run/second-tor.log"
+        )
         assert way_out() == own
         meter()
         typed("clear; echo 'through the VPN' >> letter.txt")
@@ -511,9 +529,211 @@ def vpn():
         assert all("/two" in restic(n, "ls", "latest") for n in (1, 2))
 
 
+# every kind of question, each with a name or a number of its own, so the router's list says which it was
+KINDS = """web() { curl -sS -m 40 -o /dev/null -w '%{http_code} ' "$@" 2>&1; echo; }
+echo "a page by name: $(web -k https://page.example/)"
+echo "a page by number: $(web -k https://203.0.113.2/)"
+echo "a page over IPv6: $(web -k -6 https://[2001:db8::2]/)"
+printf '\\x12\\x34\\x01\\0\\0\\x01\\0\\0\\0\\0\\0\\0\\x06direct\\x07example\\0\\0\\x01\\0\\x01' > /dev/udp/203.0.113.4/53
+for a in 203.0.113.2/123 203.0.113.2/443 203.0.113.4/53 192.168.1.1/53 224.0.0.251/5353; do
+  (echo $a > /dev/udp/$a) 2>&1 | grep -o 'Oper.*'; done
+echo "a ping: $(ping -c 1 -W 9 203.0.113.2 2>&1 | tail -n 2 | tr '\\n' ' ')"
+echo "a ping over IPv6: $(ping -c 1 -W 9 2001:db8::2 2>&1 | tail -n 2 | tr '\\n' ' ')"
+"""
+
+
+def tor():
+    global KEY
+    begun = 0
+    STORAGE = "repo[.]example|203[.]0[.]113[.][34][.]"
+
+    def beside(when, services=True):
+        """what the router saw beside Tor since the last look. The services of the normal system may be
+        among it, when somebody says so"""
+        nonlocal begun
+        time.sleep(5)
+        packets = [x.split("BESIDE ")[1] for x in m.full_console_log if "BESIDE " in x]
+        packets, begun = packets[begun:], len(packets)
+        kinds = {}
+        for x in packets:
+            to = re.sub(r"^\S+ (\S+ (In|Out|B|M|P) +)?(ethertype \S+, )?", "", x)
+            to = re.sub(r"(> \S+?\.\S*?\.\S*?\.\S*?\.\S*?:|> \S+:)(.*)", r"\1\2", to)[:110]
+            kinds[re.sub(r"\d{4,}", "N", to)] = kinds.get(re.sub(r"\d{4,}", "N", to), 0) + 1
+        print(
+            f"BESIDE TOR, {when}: {len(packets)} packets",
+            *(f"{n} x {x}" for x, n in list(kinds.items())[:40]),
+            sep="\n    | ",
+        )
+        ours = "nails[.]run|nailsrun|repo[.]example|githubusercontent|page[.]example|direct[.]example|203[.]0[.]113[.]"
+        # the time service (what our test sends there is shorter), and NetworkManager looks if there is
+        # internet, on port 80
+        normal = "NTPv4, Client, length 48|[.]80: "
+        found = [x for x in packets if re.search(ours, x) and not re.search(normal, x)]
+        assert services or not found, (when, found)
+        return packets
+
+    def kinds(who):
+        "alice, or she with sudo, in her own terminal"
+        m.succeed("rm -f /tmp/said")
+        typed(f"clear; {who} bash /tmp/kinds > /tmp/said 2>&1; mv /tmp/said /tmp/done")
+        if who:
+            screen("password for")
+            time.sleep(1)
+            typed("normal")
+        m.wait_until_succeeds("test -e /tmp/done", timeout=600)
+        print(f"{who or 'alice'}:", m.succeed("cat /tmp/done; rm /tmp/done"))
+
+    with subtest("the control: the same questions in the normal system"):
+        m.succeed(f"cat > /tmp/kinds << 'END'\n{KINDS}END\n")
+        login()
+        beside("an ordinary day")
+        kinds("")
+        seen = str(beside("all kinds of questions in the normal system"))
+        for x in (
+            "page.example",
+            "203.0.113.2.443",
+            "direct.example",
+            ".123:",
+            ".53:",
+            ".5353:",
+            "ICMP echo",
+        ):
+            assert x in seen, f"the meter does not see {x}"
+        typed("exit")
+    with subtest("the setup with Tor"):
+        before(1)
+        ready_and_click(1)
+        beside("the public lines and the closing")
+        assert "Tor: no" in str((first_page(), window))
+        give("tor")
+        ours("Wi-Fi still sees Tor")
+        m.screenshot("tor")
+        give("")
+        assert "Tor: yes" in str((first_page(), window))
+        m.screenshot("words-with-tor")
+        beside("from the closing to the choice", services=False)
+        give("new", 0.05)
+        # the page comes only when the Tor of the test is not ready yet. A slow computer needs long for both
+        for _ in range(9):
+            if (
+                m.execute(
+                    "timeout 120 sh -c 'until systemctl -q is-active multi-user.target; do sleep 1; done'"
+                )[0]
+                == 0
+            ):
+                break
+            with contextlib.suppress(Exception):
+                ours("Tor does not answer here", 5)
+                give("")
+        print(
+            "Tor:",
+            m.execute("cat /run/second-tor.log; /run/second/nft list ruleset; resolvectl status")[
+                1
+            ],
+        )
+        login()
+        m.succeed(f"cat > /tmp/kinds << 'END'\n{KINDS}END\n")
+        # the one thing that goes there in the open is Tor itself, from the same place as the tools
+        fetched = beside("Tor is fetched, and the login")
+        assert not re.search(STORAGE, str(fetched)), fetched
+        kinds("")
+        beside("all kinds of questions of alice", services=False)
+        # what Tor Browser needs to take our Tor, and its door
+        m.succeed(
+            f"su - {PERSON} -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show-environment' | grep -x TOR_PROVIDER=none"
+        )
+        m.succeed("grep -x TOR_PROVIDER=none /etc/environment")
+        m.succeed("curl -skS --socks5-hostname 127.0.0.1:9150 https://page.example/ -o /dev/null")
+        beside("the door for Tor Browser", services=False)
+        kinds("sudo")
+        beside("the same with full rights", services=False)
+        typed("clear; sh /run/setup")
+        words = new_words_and_places(FIRST, SECOND)
+        KEY = key()
+        typed(f"clear; echo '{LETTER}' > letter.txt")
+        film("one", 20)
+        assert save() in ("", "Now your files are saved.")
+        beside("the setup and a save", services=False)
+        online()  # a service of the normal system
+        assert "203.0.113.2.443" in str(beside("a service of the normal system")), (
+            "the meter is blind"
+        )
+        end_of(1)
+        beside("THE LAST SAVE and the power-off", services=False)
+        assert all(LETTER in restic(n, "dump", "latest", "/letter.txt") for n in (1, 2))
+    with subtest("Tor is forgotten, and then a house that blocks it"):
+        house = (d / "house.conf").read_text()
+        start()
+        begun = 0  # the list of the console begins anew
+        online()
+        ready_and_click(2, places_gone=False)
+        our_screen(words)
+        ours("You set up these files with Tor")
+        m.screenshot("tor-forgotten")
+        asked = beside("the public lines, the words, and the question for Tor")
+        assert "start.nails.run" in str(asked) and not re.search(STORAGE, str(asked)), asked
+        (d / "house.conf").write_text(house + "# no tor\n")
+        time.sleep(30)  # it comes back by itself
+        give("wifi")
+        ours("Choose your Wi-Fi")
+        give("1")
+        ours("You set up these files with Tor")
+        give("")
+        for _ in range(2):
+            ours("Tor does not answer here", 1800)
+            m.screenshot("no-tor")
+            asked = beside("a house that blocks Tor")
+            assert not re.search(STORAGE, str(asked)), asked
+            give("")
+        ours("Tor does not answer here", 1800)
+        give("no")
+        assert "You last saved on" in ours("You last saved on|open nothing|did not work", 1800)
+        assert re.search(STORAGE, str(beside("without Tor, alice chose it")))
+        give("")
+        m.wait_for_unit("multi-user.target", timeout=900)
+        login()
+        assert home("cat letter.txt") == LETTER + "\n"
+        m.succeed(f"cat > /tmp/kinds << 'END'\n{KINDS}END\n")
+        kinds("")
+        assert "203.0.113.2.443" in str(beside("a session without Tor"))
+        typed("clear; echo 'without Tor' >> letter.txt")
+        end_of(2)
+        (d / "house.conf").write_text(house)
+        assert "without Tor" in restic(1, "dump", "latest", "/letter.txt")
+    with subtest("Tor is forgotten, and Enter is enough"):
+        start()
+        begun = 0
+        online()
+        ready_and_click(3, places_gone=False)
+        our_screen(words)
+        ours("You set up these files with Tor")
+        give("")
+        while "does not answer" in ours(
+            "Tor does not answer here|You last saved on|open nothing|did not work", 1800
+        ):
+            give("")
+        give("")
+        m.wait_for_unit("multi-user.target", timeout=900)
+        login()
+        assert "without Tor" in home("cat letter.txt")
+        typed("clear; echo 'with Tor again' >> letter.txt")
+        end_of(3)
+        asked = beside("the whole session")
+        assert not re.search(STORAGE, str(asked)), asked
+        assert "with Tor again" in restic(1, "dump", "latest", "/letter.txt")
+
+
 with subtest("an ordinary day before"):
     ordinary_day()
-{"zsh": zsh, "fish": fish, "change": change, "nothing": nothing, "gone": gone, "vpn": vpn}[STORY]()
+{
+    "zsh": zsh,
+    "fish": fish,
+    "change": change,
+    "nothing": nothing,
+    "gone": gone,
+    "vpn": vpn,
+    "tor": tor,
+}[STORY]()
 with subtest("an ordinary day afterwards"):
     last_day()
 print(f"RESULT the story {STORY} passed, with {memory} MB of memory")

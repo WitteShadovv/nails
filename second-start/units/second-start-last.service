@@ -5,6 +5,7 @@
 After=second-start.service multi-user.target
 
 [Service]
+Slice=second.slice
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStopSec=infinity

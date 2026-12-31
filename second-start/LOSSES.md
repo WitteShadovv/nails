@@ -5,10 +5,12 @@ The guide names the big ones. This is the whole list, sorted by what you may ask
 ## Your words and your files
 
 - If you lose the five words, the files are gone. Nobody can help you.
+- Take one of the first five words that the setup draws. The nicest of a hundred are easier to guess.
+- Nothing is saved until the setup says "Done". If you stop before that, the words on your paper are worth nothing.
 - Whoever has your five words has your files.
-- On a laptop with another login name the five words need the old login name too. Choose "Another login name" after the first try, every time.
+- On a laptop with another login name the five words need the old login name too. Choose "Another login name" after the first try, every time. That laptop has to run a Linux that this program knows.
 - Without internet there are no hidden files in that session.
-- What you wrote after the last save is lost when the internet stays away at the end. The same happens when you hold the power button.
+- What you wrote after the last save is lost when the internet stays away at the end. The same happens when you hold the power button. After the click on "Power off" you can't choose another Wi-Fi any more, only plug in a network cable.
 - An old save can only be recognized by its date. Look at it every time.
 - A file that you delete stays in the older saves for several weeks, and longer when you use this rarely.
 - When the storage place is full, all old saves but the last are deleted there.
@@ -48,7 +50,8 @@ The third line shows all saves with their numbers and dates. Type the one you wa
 
 - Secret files that lie on this laptop already stay on its disk. Copying them into the hidden session does not take them away there. When you delete them in your normal system, somebody who searches the whole disk can perhaps still find them.
 - Your browser writes the names of our pages into its history on the disk when you read them on this laptop. Deleting the history helps a little, but a search of the whole disk can perhaps still find them.
-- Your normal system keeps some marks. Its log says that you became administrator shortly before you switched off and that a terminal used some more memory and processor time. No address and no hidden file stands there, and no program of ours. But it can show that about 120 kB came from the internet at that moment, and somebody who reads the log can count such days. So type `sudo -i` and `sh` on other days too.
+- Your normal system keeps some marks. Its log says that you became administrator shortly before you switched off, also when you only look around, and that a terminal used some more memory and processor time. No address and no hidden file stands there, and no program of ours. But it can show that about 120 kB came from the internet at that moment, and somebody who reads the log can count such days. So type `sudo -i` and `sh` on other days too.
+- The paper with the three lines shows that you use this. The lines themselves are no secret.
 - The history of your own terminal keeps `sudo -i`, like every other line that you type there. The history of root and the log of your normal system can keep the word `sh`.
 - A keyboard helper that learns your words, like ibus-typing-booster, keeps every word of the lines with its time, and `export HISTFILE=` does not help against that. Switch to a plain keyboard before you type them.
 - On Arch Linux, Fedora, Debian and Ubuntu the disk keeps for each program when it was last read, at most once a day. Our lines read some that hardly anybody uses, like `b2sum` and `unshare`. So somebody who can open your disk sees the day and time when you last began a session. The word `noatime` in the line of `/` in `/etc/fstab` switches that off for every program. NixOS keeps no such times for its programs.
@@ -57,6 +60,7 @@ The third line shows all saves with their numbers and dates. Type the one you wa
 - When your Linux checks names itself (`DNSSEC=yes`), a Wi-Fi that gives false answers can bring the name `nails.run` into your log. When `curl` crashes, the whole line can stand there.
 - The normal system notes the charge of the battery every few minutes and keeps that for a week. After a session on the battery there is less in it than before the power-off. Keep the laptop on the cable.
 - The drive counts the hours that it runs and how often it starts, also in the hidden session (`smartctl` shows it). Somebody who compares that with the log of your normal system sees that hours are missing. No program can stop that.
+- A short press on the power button does not switch off at once. The desktop asks first and shows your files behind the question. GNOME goes on by itself after a minute and saves, KDE waits for your click. On the locked screen of GNOME a short press does nothing.
 - If you hold the power button in the hidden session or the battery runs empty, the drive counts a hard power-off, but the log of your normal system says that all went well. So always end with "Power off".
 - Some laptops write the date and time of every start and power-off into a list of their own, outside of the disk. ThinkPads do (F1 at the start, Main, BIOS Event log), and many from Dell probably too. On a ThinkPad the emptying is written down as well. Look before you begin, and take another laptop when this can harm you. We read this in the pages of the makers and have not seen it ourselves.
 - The security chip (TPM) counts how long the laptop was on in all, and everybody who starts a Linux from a stick can read that number. A disk with a SATA plug keeps a list of its temperature for the last hours. Both can show that the laptop was on when its log says it was off.
@@ -67,8 +71,8 @@ The third line shows all saves with their numbers and dates. Type the one you wa
 ## What others see
 
 - Somebody who watches sees the laptop come back after "Power off", with a page that asks for five words.
-- Your router, the Wi-Fi and your internet provider see the names `nails.run`, `start.nails.run`, GitHub, the second link service and your storage company at every session. They do not see your words or your files. All of them, and GitHub too, see when you use it.
-- What you do in the hidden session goes out under your own internet address, like in your normal system. Tails sends it through Tor.
+- Your router, the Wi-Fi and your internet provider see the names `nails.run`, `start.nails.run` and GitHub at every session. Without Tor they also see the second link service, your storage company and which websites you open. They do not see your words or your files. All of them, and GitHub too, see when you use it.
+- What you do in the hidden session goes out under your own internet address, like in your normal system, unless you choose Tor on our page. Tails always sends it through Tor.
 - Whoever holds one of the places sees the internet address of everybody who starts this. That is also true for a stranger who buys the name of a place after it ran out.
 - Both link services belong to the project. Whoever runs one of them or breaks into it can see which internet address asks for which name and when. So they know which sessions had the same words. They do not see the words, the files or your storage place. Our service writes none of it down, but you can't check that.
 - Whoever gets the list of a link service or a copy of it can try out words at home, against everybody with the same login name at once. Five drawn words are made to hold against that. The list has no dates, but the daily copies that a web host makes can show on which day a name came.
@@ -85,10 +89,36 @@ The third line shows all saves with their numbers and dates. Type the one you wa
 - A VPN whose password only your desktop knows can't come before you log in. Then you read "Your VPN is not there" at every session. You can choose "Go on without it", but then your files come without the VPN.
 - When you sign in to the sync of your browser, the pages of the session go to your normal browser too. The same is true for every other account that you use on both sides.
 
+## With Tor
+
+It is off until you choose it on the page with the words. Then this is lost or not solved:
+
+- The public lines ask in the open. So your router and your provider see `nails.run`, `start.nails.run` and GitHub at every session all the same. The file with Tor comes from there too, and right after it they see that this laptop uses Tor, how long and how much. So they know the days of your sessions.
+- In a country that watches or forbids Tor the try alone can harm you.
+- Somebody who sees your line and also your storage company or a website can compare the times. When few people use this, one to three sessions are enough to know that it is you. Tor hides who you are from each of them alone, not from both together.
+- One session without Tor shows your storage company where you are, for all the others too. Our page asks you when you forget it, but only when you made the setup or the new words in a session with Tor. It can't ask when both link services have lost the way to your files and you type the address of the storage place yourself. Whoever runs a Wi-Fi can block Tor so that you give up.
+- When you forget Tor, both link services are asked in the open before our page can ask you. They see your internet address and the name that your words make, not your words, your files or your storage company. Also when you remember it, one of them lies on the same computer as the program, which was fetched in the open some minutes before.
+- Each session takes other computers of Tor, because nothing is kept. When one in a hundred of them belongs to somebody bad, you have had such a one at the entry in 63 of 100 cases after a hundred sessions. It sees your internet address then, but not where you go.
+- The services of your normal system speak in the open like on every day, for example the time, a sync or a VPN. Only the names that they look up go through Tor, and all names of the laptop take the same way. So the last computer of Tor sees them side by side, for example the name of your own server at home and the one of your storage company. Switch off such a sync before you begin.
+- A proxy that runs as a service of your normal system (sing-box, v2ray, privoxy) goes around Tor. When your Linux or your browser is set to use it (`http_proxy`), your pages and the setup go through it and not through Tor. Take that setting away first.
+- With full rights a program can go around Tor. `sudo` alone does not do that. A service that you start yourself (`systemd-run`), an emptied firewall (`nft flush ruleset`) and programs that build their own network packets do.
+- A program that brings a Tor of its own, like OnionShare, does not work in a session with Tor, because the Tor network does not let one Tor go through another one. Only Tor Browser takes ours, and addresses that end in `.onion` open only there. On some desktops it does not know that and wants to connect by itself. Then start it in a terminal with `TOR_PROVIDER=none` before its name.
+- A website can know your ordinary browser again by its looks, also through Tor. Tor Browser hides that better. And whoever you log in to knows who you are.
+- Everything that you start goes through Tor or nowhere. So most video calls, online games and `ping` do not work, nor does a Wi-Fi that has only the new kind of internet addresses (IPv6), nor other devices of your own network, like the page of the router.
+- Tor is slow. 20 small files are there about 15 seconds after the words in place of 4, and with 60 MB it is about 50 in place of 9. The last save of 1 GB took 6 to 10 minutes in place of 3 and a half, and a photo of 10 MB opened after 6 seconds in place of 1. With two storage places the second one misses your newest files more often, because it only gets a quarter of an hour in each save.
+- On a weak Wi-Fi Tor can need some minutes to begin. Then the page says that it does not answer. Press Enter there to try again.
+- Some websites refuse Tor or ask for a puzzle each time. In one count it was every fourth of the big ones. Banks and shops can lock an account when you come from another country every day.
+- What you print goes to a printer of your network in the open, and so does the question for a name that ends in `.local`. Services of the normal system do both.
+- Containers and virtual machines that a service of the system runs have no internet. But a virtual machine with a bridge to your cable speaks in the open.
+- When your Linux checks the signatures of names (`DNSSEC=yes`), it does not do that in this session, because Tor does not bring them.
+- When your Linux got a new kernel and did not restart since then, the part that sends everything through Tor can be missing. Then the page says that Tor does not answer. Restart once before you begin.
+- Tor comes only from the two places of the program. When both are gone and you start from another address or from a stick, there is no Tor.
+- With a VPN of your normal system Tor goes through the VPN. When the VPN ends in the middle, Tor goes on without it and your provider sees that you use it.
+
 ## While you type the lines
 
-- If you mistype `export HISTFILE=` and never get to "Ready", the lines after it stay in the history of root. The same happens when your shell writes every line at once. A slip can put the first file on your disk, for example one `&` instead of two. When it starts all the same, it tells you and deletes the file. Somebody who searches the whole disk can still find it.
-- The last public line looks at the first file before it starts, so one wrong sign there counts. With an `n` in place of the big `L` it can start what came from the internet without looking. With a big `J` too much beside the `O` in the line before, a hacked website can choose the name of its file, and then it starts too. When a slip keeps `cd /run` from working, it takes a file with that name out of the home of root. Only root can put one there.
+- If you mistype `export HISTFILE=` and never get to "Ready", the lines after it stay in the history of root. The same happens when your shell writes every line at once. A mistake can put the first file on your disk, for example one `&` instead of two. When it starts all the same, it tells you and deletes the file. Somebody who searches the whole disk can still find it.
+- The last public line looks at the first file before it starts, so one wrong sign there counts. With an `n` in place of the big `L` it can start what came from the internet without looking. With a big `J` too much beside the `O` in the line before, a hacked website can choose the name of its file, and then it starts too. When a mistake keeps `cd /run` from working, it takes a file with that name out of the home of root. Only root can put one there.
 - The download of the first file has no time limit. When it hangs you have to press Ctrl C yourself. Until then a hacked place can fill a part of the memory. What came stays there until the right file comes or the laptop is off.
 - When a download still hangs in another terminal, whoever holds that place can swap the file between the look and the start. So never type the lines in two terminals at once.
 - On a Linux that does not let `curl` write into `/run` the public lines never work. A rule of AppArmor for `curl` does that, and so does the `curl` of snap. The long name of the first file can get into the log on your disk then, also when AppArmor guards `b2sum`. NixOS does not do that by itself. The name also gets there when you type `su` in place of the last `sh`.
@@ -119,7 +149,7 @@ The third line shows all saves with their numbers and dates. Type the one you wa
 
 - If somebody has already changed your normal system, for example with a program that reads along, the hidden session is not safe either. It runs on the same Linux. Tails starts a Linux of its own from a stick and is better there.
 - A bad program that you run in the hidden session gets the key of your files and the login of the storage place. It can read and delete them later too, from anywhere. New words and a new place end that, see [NEW-WORDS.md](NEW-WORDS.md).
-- Three keys can sign a new version, and two of them have to. Whoever steals two of them can send a bad program to everybody, and nobody sees it. That is true for the first three keys for ever, also when others have taken their place.
+- Three people of the project hold a key each, and two keys have to sign a new version. Two of these people together, or somebody who steals two keys, can send a bad program to everybody, and nobody sees it. That is true for the first three keys for ever, also when others have taken their place.
 - The new kind of signature is young. If somebody finds a way to forge it, or if a Linux takes it out one day, everybody needs new words. No later program can repair that, because the first file never changes.
 - An old version of the program stays genuine. You get the newer one of two places, so somebody who wants to send you an old one has to hold one place and block the other. Then you read "Only 1 of 2 places had this program". Our screen shows the date of the program before you type the words and warns you when it is 90 days old. That you had a newer one before it can only tell when your files are there. By then the old one has had your words.
 - The signature of the program and the locks of your files are made to hold against quantum computers. The connections and your own Linux are not everywhere. Such a computer does not exist yet, but somebody can record your connections now and open them later. Your files stay locked even then. But they show which public links you fetched. When your storage company only takes connections of the old kind, your login there stands in the recording too, and with it somebody can delete your files. The last page of the setup tells you when that is so. Some companies offer a login that can add files and not delete them. With that nobody can delete them. Our program works with it, but the old saves stay there, it tells you so again and again, and `empty` can't delete the old files.

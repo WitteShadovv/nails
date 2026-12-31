@@ -40,6 +40,10 @@ chmod 700 "$home" $my
 mkdir -p /etc/xdg/autostart; echo "P3 1 1 255 $(($1)) $(($2)) $(($3))" > $ours/color.ppm
 printf '[Desktop Entry]\nType=Application\nName=Desktop color\nExec=sh %s %s\n' \
   $ours/desktop.sh $color > /etc/xdg/autostart/second-start.desktop || :
+# Tor Browser has a Tor of its own, that can't go through ours. With this word it takes ours. Some desktops get
+# such words from the first file, the others from the second one
+! grep -q '^tor=.*yes' $my/key || { mkdir -p /run/environment.d
+  printf '\nTOR_PROVIDER=none\n' | tee -a /etc/environment > /run/environment.d/second-start.conf; } || :
 
 # A Wi-Fi of one person only would end with the desktop, before the last save. In memory it
 # belongs to everybody.

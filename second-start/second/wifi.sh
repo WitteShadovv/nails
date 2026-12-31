@@ -75,7 +75,7 @@ pick() { # one try to join. "again" is set when only the password was wrong
   esac; return 1; }
 
 wifi() { # ends when there is a net. $1 is set when the person wants another one
-  note= again= tried_net= list=$1 quiet=0 i=0
+  tor_up= note= again= tried_net= list=$1 quiet=0 i=0
   if [ "$1" ]; then pick && return
   else # as long as the laptop itself still tries. When nothing here is known, only four looks
     top 'One moment' 'Looking for the internet.'

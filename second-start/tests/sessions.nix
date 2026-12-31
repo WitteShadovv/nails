@@ -183,6 +183,18 @@ let
         };
       };
     };
+  # The house has a small Tor network of its own
+  with_tor = story == "tor" || story == "vpn";
+  tornet = pkgs.runCommand "test-tornet" { nativeBuildInputs = [ pkgs.tor ]; } "bash ${./tornet.sh}";
+  tor =
+    { pkgs, ... }:
+    {
+      systemd.services.house.path = [
+        pkgs.tor
+        pkgs.tcpdump
+      ];
+      systemd.services.house.environment.TORNET = tornet;
+    };
   # The same rules for udev, but every file under its own name and none of them empty. Only for the slow
   # emulator: systemd 262 looks every three seconds if its rules have changed, and on NixOS it always
   # thinks so, because it knows each file by two names (/etc/udev/rules.d is a link) and counts an empty
@@ -220,6 +232,7 @@ let
       ]
       ++ lib.optional (story != null) people
       ++ lib.optional (story == "vpn") vpn
+      ++ lib.optional with_tor tor
       ++ more;
     }).config;
   image = import (path + "/nixos/lib/make-disk-image.nix") {
@@ -279,12 +292,13 @@ pkgs.testers.runNixOSTest {
   skipLint = true;
   globalTimeout = 2 * 3600;
   nodes = { };
-  passthru = { inherit disks certs; };
+  passthru = { inherit disks certs tornet; };
   testScript = ''
     FILES, DISKS, CERTS, DISK_PASSWORD = "${files}", "${
       if other then empty else disks
     }", "${certs}", "${diskPassword}"
     VPN_KEY, VPN_PEER = "${ends.peer0.privateKey}", "${lib.trim ends.peer1.publicKey}"
+    TORNET = "${lib.optionalString with_tor tornet}"
     QEMU_IMG = "${pkgs.qemu_test}/bin/qemu-img"
     PYTHON, INTERNET = "${pkgs.python3}/bin/python3", "${./internet.py}"
     REST_SERVER = "${pkgs.restic-rest-server}/bin/rest-server"

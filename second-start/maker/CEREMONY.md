@@ -18,7 +18,7 @@ M=~/source/second-start/maker
 ## What each of you has
 
 - A computer that does nothing else. Best it never goes online after the setup, and files come and go on a stick.
-- A second computer that builds the program, because building needs the internet. `result/program` comes over on the stick. `result/c` belongs to it and goes up with it.
+- A second computer that builds the program, because building needs the internet. `result/program` comes over on the stick. `result/c` and `result/t` belong to it and go up with it.
 - OpenSSH 10.6 or newer (`ssh -V`) and `python3`.
 - Two sticks for the first key, and a place for each that burns down alone.
 - A paper with the password of the first key, at a third place. You need it in ten years.
@@ -76,7 +76,7 @@ A version number is used once and only goes up. `DAY` is the same day for all th
    python3 $M/check-b.py b other
    ```
 
-7. **The last look before the search.** Put `c`, `b2` and `b` up at both real places, one place whole and then the other. `c` is `result/c`. Then run `first.sh` without its words on a laptop, as root: `cp $M/../first.sh /run/f; cd /run; sh f`. It has to say "Ready". When it says "Only 1 of 2 places", one address is wrong. After the search nobody can repair that, so go back to step 2 and take the next number in step 3.
+7. **The last look before the search.** Put `c`, `t`, `b2` and `b` up at both real places, one place whole and then the other. `c` is `result/c` and `t` is `result/t`. Then run `first.sh` without its words on a laptop, as root: `cp $M/../first.sh /run/f; cd /run; sh f`. It has to say "Ready". When it says "Only 1 of 2 places", one address is wrong. After the search nobody can repair that, so go back to step 2 and take the next number in step 3.
 8. Each of the three makes the file from step 3 once more and compares it with the signed one. It has to say nothing:
 
    ```sh
@@ -86,11 +86,11 @@ A version number is used once and only goes up. `DAY` is the same day for all th
 9. **The drawer.** Copy the first key, its `.pub` and its `.numbers` to two sticks. Then try each stick: copy the files from it into an empty folder, type `chmod 600 first-A` there and the line from "Once a year". Read the password from the paper. Only when both sticks and the paper are good, delete the first key on the computer. Put the sticks at two places, never where the key of another maker lies. They come out again only when two daily keys are lost or one is stolen.
 10. Say in public at which two places new words would stand, and that nobody should take words that stand at one place only. You need that when two first keys are stolen.
 11. Only now the search for the words begins, because every other letter in `first.sh` means other words. Put the file that the search found in the place of `first.sh`. `tail -n 1 $M/../first.sh` has to show a line that begins with `# drand`. Then all three do step 8 again, before anybody hears the words.
-12. Put the words into the public lines in `README.md` and into the lines for GitHub and the stick in `WHEN-NOTHING-COMES.md`. The last public line gets only the first word, and so does the sentence `calm*` in `README.md`. Look with `grep` that no old word is left. Put up the first file under its words at `nails.run`, at `start.nails.run` and at GitHub. None of them may send on to another address, because the public lines do not follow. Then type the public lines on a laptop of somebody else, once with `nails.run`, once with `start.nails.run` and once with the line for GitHub.
+12. Put the words into the public lines in `README.md` and into the other second lines and the one for the stick in `WHEN-NOTHING-COMES.md`. The last public line gets only the first word, and so does the sentence `calm*` in `WHEN-NOTHING-COMES.md`. Look with `grep` that no old word is left. Put up the first file under its words at `nails.run`, at `start.nails.run` and at GitHub. None of them may send on to another address, because the public lines do not follow. Then type the public lines on a laptop of somebody else, once with `nails.run`, once with `start.nails.run` and once with the line for GitHub.
 
 ## After every upload
 
-Type the public lines on a laptop. It has to show the new version and "Ready", and never "Only 1 of 2 places". `c` always comes from the same build as the program. With another one everybody reads "The tools did not come whole", and none of your tools sees that before.
+Type the public lines on a laptop. It has to show the new version and "Ready", and never "Only 1 of 2 places". `c` and `t` always come from the same build as the program. With another one everybody reads "The tools did not come whole", and none of your tools sees that before.
 
 ## Once a year
 
@@ -119,7 +119,7 @@ ssh-keygen -y -f first-A | cut -d " " -f 1,2 | cmp - <(cut -d " " -f 1,2 first-A
    python3 $M/check-b.py b new b2
    ```
 
-4. Rename `new` to `b2`. Put up `c` and right after it `b2` at one place, then at the other. GitHub comes last, because it gives out old files for some minutes. `b` stays as it is.
+4. Rename `new` to `b2`. Put up `t`, `c` and right after it `b2` at one place, then at the other. GitHub comes last, because it gives out old files for some minutes. `b` stays as it is.
 5. Set `LEAST` in `watch.sh` to the new number, and add `b3` to its `FILES` when that is the program now. GitHub asks all public places three times a day with it (the run `watch`) and sends a mail when a place gives out something else. You can do it too: `sh $M/watch.sh`.
 
 ## One daily key is lost
@@ -151,7 +151,7 @@ Here C lost it. Do this the same day, because two have to be left. When you can'
    python3 $M/check-b.py b2 b3
    ```
 
-4. Put up `c`, `b3`, then `b2`, one place whole and then the other.
+4. Put up `t`, `c`, `b3`, then `b2`, one place whole and then the other.
 
 The next change of this kind is made from `b2` and becomes the last `b3`, the programs are `b4`, and so on. `new-key.sh` says each time how the files are called.
 
@@ -172,7 +172,7 @@ Do it while at least one of the old places still belongs to you. Name the two pl
    ```
 
 2. `mv new b3`. Put the new places into `addresses.sh` too, with `c` at the end. When `start.nails.run` is the place that goes, its link service goes too. Then put one up at the new place with a copy of the list, see `maker/README.md`, and change `LINKS` as well. From now on the program is `b4`, signed for `second-start-4`.
-3. Put all files at both new places first: `c`, `b4`, `b3`, `b2`, `b`. Then put `b3` at the old place that still works, and leave it there for ever.
+3. Put all files at both new places first: `t`, `c`, `b4`, `b3`, `b2`, `b`. Then put `b3` at the old place that still works, and leave it there for ever.
 
 When both old places are gone at once, this file reaches nobody. Then people type `export P=ADDRESS` in every session.
 
@@ -193,7 +193,7 @@ When both old places are gone at once, this file reaches nobody. Then people typ
 
    Do the last line once more with `b2` and with `b3` in place of the last `b`. No stolen key may come along, also not one that came later.
 3. `mv new b`. The program is `b2` again, signed for `second-start-2` with the new daily keys. The old `b2` and `b3` count nowhere behind the new `b`.
-4. Put up `c`, `b2`, then `b`, at all places. An old `b` that stays somewhere still leads to the old keys, so look at every place yourself.
+4. Put up `t`, `c`, `b2`, then `b`, at all places. An old `b` that stays somewhere still leads to the old keys, so look at every place yourself.
 5. Copy the new `.numbers` to both sticks and close the drawer again.
 
 ## A first key is lost or stolen

@@ -21,13 +21,14 @@ The three keys are of the kind `ssh-mldsa44-ed25519`, made with `ssh-keygen -t m
 
 These things can change without new words:
 
-- the program, the tools and where the tools lie
+- the program, the tools (`c`), Tor (`t`, which only those fetch who choose it) and where they lie
+- a new Tor: when it gets a safety update, everybody needs a new version of ours. Read the announcements of the Tor Project, there is one about every two months
 - the daily keys, see above
 - the addresses, as long as one of the two still stands, see above. Pay your own name for many years ahead, because the first file asks it for ever
 - the computer behind `start.nails.run`. The name can be moved to another one within the hour. Take the list of the links along, see below. Whoever holds the account of the name can't start anything without two keys
 - one link service at a time, because every session brings the link to one that lacks it. Who had no session between two such changes loses the way to the files, so take the list along then too, into a folder of the same name
 
-The first file, `b`, `b2` and `c` lie at `start.nails.run` and in a repository at GitHub. That repository has a name of its own and nothing else in it, because account, repository and branch can never be renamed. The first file is `a` after building. It goes up once and never again, under its words on `nails.run` and `start.nails.run` and into the repository.
+The first file, `b`, `b2`, `c` and `t` lie at `start.nails.run` and in a repository at GitHub. That repository has a name of its own and nothing else in it, because account, repository and branch can never be renamed. The first file is `a` after building. It goes up once and never again, under its words on `nails.run` and `start.nails.run` and into the repository.
 
 **The two link services** are the same file at two companies, under two names that can't be lost together. GitHub can't run it. Any web host with PHP 8 and its SQLite can. Take one with something like nginx in front that takes a whole question before PHP starts. At any other one about 20 slow connections stop the service for everybody.
 

@@ -44,7 +44,7 @@ look() {
   more=$(findmnt -vrno TARGET,SOURCE -t nosquashfs | awk -v kept=" $(findmnt -srno TARGET | tr '\n' ' ')" '
     $2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" || $2 !~ "^/dev/(mapper|dm-|loop)" && index(kept, " " $1 " ") {next}
     $1 ~ "^/(home|nix|var)?$" {own[$2]} !($2 in own) {print $1}')
-  [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject or unmount it, then type the lines again.'
+  [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject it, then type the lines again.'
   # A home on an encrypted disk of its own. Linux wants to lock it before the log ends, and the log would
   # tell that it could not, because ours holds it. The one of / is in use at every power-off, also without us
   late=$(lsblk -rnso NAME,TYPE "$(findmnt -vno SOURCE /home)" 2> /dev/null | awk '$2 == "crypt" {print $1}')
@@ -152,7 +152,7 @@ look; warn_about_wifi
 for f in "/$NAME" "/root/$NAME" "$home/$NAME"; do
   [ ! -f "$f" ] || { rm -f "$f" && say '' "An earlier try left the file $f on your disk. It is deleted \
 now, but a search of the whole disk can still find it."; }; done
-trap 'stty echo < /dev/tty' EXIT; stty -echo < /dev/tty # keys pressed meanwhile do not show
+trap 'stty echo < /dev/tty' EXIT; trap exit INT; trap '' TTOU; stty -echo < /dev/tty # keys pressed meanwhile do not show
 # Debian forbids to start programs from there, and then systemd would not take ours at the power-off
 ! findmnt -O noexec /run > /dev/null || mount -o remount,exec /run
 say '' 'Fetching the tools ...'

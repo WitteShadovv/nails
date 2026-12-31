@@ -44,7 +44,7 @@ jobs:
       - id: build
         run: |
           nix-build second-start
-          (cd result && sha256sum a c line program) | tee "$RUNNER_TEMP/hashes"
+          (cd result && sha256sum a c t line program) | tee "$RUNNER_TEMP/hashes"
           {
             echo 'hashes<<END'
             cat "$RUNNER_TEMP/hashes"

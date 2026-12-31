@@ -15,7 +15,7 @@ on:
           ["small 1/3", "small 2/3", "small 3/3",
            "test links test maker test lock test window", "test shells", "test sessions",
            "test stories.zsh", "test stories.fish", "test stories.change", "test stories.nothing",
-           "test stories.gone", "test stories.vpn"]
+           "test stories.gone", "test stories.vpn", "test stories.tor"]
 
 permissions: {}
 

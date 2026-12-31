@@ -15,14 +15,14 @@ derive() { # takes a gigabyte of memory for a moment, for everybody who tries ou
 keep() { # what the session needs of them. In one step, so it is never half written
   umask 077
   # and when big files are online: the save they come from, its place, the program that shows them
-  for v in places lost pieces key salt name lock account base best shows; do eval "echo \"$v='\$$v'\""; done \
+  for v in places lost pieces key salt name lock account base best shows mark tor; do eval "echo \"$v='\$$v'\""; done \
     > $my/key.new && mv $my/key.new $my/key; }
 ask_words() { # sets "words", five of the list as one-two-three-four-five. $@ are the other answers, see
   # choose. Fails at one of these. A blank counts as a hyphen, that lies elsewhere on other keyboards
   words=
   until [ "$words" ]; do
     choose words 'Your five words:' "$@"; set --; answer=$(printf %s "$answer" | tr A-Z a-z)
-    case $answer in '') continue ;; off | stop | wifi | keyboard | new | login | place) return 1 ;; esac
+    case $answer in '') continue ;; off | stop | wifi | keyboard | new | login | place | tor) return 1 ;; esac
     typed=$(printf %s "$answer" | tr ' ' - | tr -cd 'a-z-' | tr -s - '\n' | sed '/^$/d')
     wrong=$(echo "$typed" | grep -vxFf $ours/words.txt | tr '\n' ' ')
     if [ "$wrong" ]; then say "Not in the list: $wrong" 'Type all five again.'
@@ -45,9 +45,11 @@ mix() { # locks and opens, it is the same step: the text $1 against as many sign
 # The last ones count. The line is cut into pieces of 128 signs, and a service never changes a piece.
 # "pieces" has all of them, locked. n is a + for each piece before this one, in its name. All that stand
 # before it are in its seal, so nobody can put the end of one line behind the beginning of another one.
+# A comma before the addresses ("mark") says that this was done with Tor, so our page asks for it next time.
 locked() { # puts the places $1 behind what stands in "pieces"
+  [ "$tor" != yes ] || mark=,
   # the blank before it ends what a cut off line has left there
-  line=" $(printf %s "$1" | sed 's|https://||g; s/ /,/g') "
+  line=" $mark$(printf %s "$1" | sed 's|https://||g; s/ /,/g') "
   while [ "$line" ]; do
     n=$(printf %s "$pieces" | tr -cd ' ' | tr ' ' +)
     text=$(printf %-128.128s "$line" | to_hex) end=$(seal "$text"); pieces="$pieces $(mix "$text" $end)$end"
@@ -70,7 +72,7 @@ put_links() { # gives "pieces" to both services. A piece that is already there c
     done
   done; [ -z "$missing" ]; }
 find_places() { # the places behind these words. 0 found, 1 nothing known, 2 no service answers
-  places= pieces= line= n= next= no_answer= answered= changed= end=1
+  places= pieces= mark= line= n= next= no_answer= answered= changed= end=1
   while [ "$end" ]; do # until no service has a next piece. One that was silent is not asked again
     for l in $LINKS; do
       end=; case "$no_answer " in *" ${l#https://} "*) continue ;; esac
@@ -84,6 +86,7 @@ find_places() { # the places behind these words. 0 found, 1 nothing known, 2 no 
   done
   # the last word is this dot, or a piece whose rest is missing
   for p in $line.; do places=$next next=$p; done
+  case $places in ,*) mark=, places=${places#,} ;; esac
   case $places in '' | *[!a-zA-Z0-9:@._~%/,-]*) places= ;;
     *) places=$(printf %s "https://$places" | sed 's|,| https://|g'); return ;; esac
   [ "$answered" ] && return 1 || return 2; }

@@ -1,7 +1,7 @@
 # Our own screen after the closing and before the login: the net, five words, the hidden files.
 # before-login.sh starts it with the home and the name of the person. It ends with 0 when all is
 # there. Any other end switches the laptop off.
-. /run/second/common.sh; . $ours/words.sh; . $ours/wifi.sh; home=$1 salt=$2
+. /run/second/common.sh; . $ours/words.sh; . $ours/wifi.sh; . $ours/tor.sh; home=$1 salt=$2
 trap '' INT TSTP QUIT HUP
 
 gone() { top 'Switching off' 'Nothing was changed.'; exit 1; }
@@ -22,18 +22,20 @@ welcome() { # sets "words", the five or "new". Fails when the person wants anoth
   while :; do
     # before the words, because an old program with a fault would already have them after
     days=$((($(date +%s) - $(date -d "$DATE 0:00" +%s)) / 86400)) notice=$note
-    [ $days -lt 90 ] || notice="${note:+$note }CAREFUL, this program is old. \
-Somebody may keep a newer one from you."
+    [ $days -lt 90 ] || notice="${note:+$note }CAREFUL, this program is old. Switch off and try another Wi-Fi."
     third='.new:First time here?'; [ -z "$tried" ] || third='.login:Another login name'
     # nothing here says what this is, others see it too
     top Welcome 'Type your five words.' "${notice:+>> $notice}" \
       "~Program: version $VERSION of $DATE. Days since then: $days."
-    ask_words ':Open my files' ".wifi:Net: $(net_state | sed -n 's/.*:connected[^:]*://p' | head -1)" \
-      ${nowhere:+'place:Type the storage place'} ${other_keys:+"$other_keys"} "$third" '.off:Switch off' && return
+    net_name=$(net_state | sed -n 's/^wifi:connected[^:]*:/Wi-Fi: /p; s/^eth.*:connected.*/Cable/p' | head -1)
+    ask_words ':Open my files' ".wifi:${net_name:-No Wi-Fi}" \
+      ${nowhere:+'place:My words are right'} ${other_keys:+"$other_keys"} \
+      ".tor:Tor: ${tor:-no}" "$third" '.off:Switch off' && return
     case $answer in
       off) gone ;; wifi) return 1 ;; new) words=new; return ;; keyboard) keyboard ;;
+      tor) ask_tor ;;
       place) words=$tried; by_hand && return; words= ;;
-      login) top 'Your login name' 'The one that you had when you got your five words. It is on your slip.'
+      login) top 'Your login name' 'The one that you had when you got your five words. It is on your paper.'
         choose_or_off text 'Your login name in the setup:' ':Go on' 'back:Back' '.off:Switch off'
         case $answer in =?*) ;; *) continue ;; esac
         salt=$(printf %s "${answer#=}" | tr -cd 'A-Za-z0-9._-') derived= hand= words=$tried
@@ -49,9 +51,10 @@ have known faults, and somebody may have sent it to you on purpose." \
     'It is safer to switch off and to try another Wi-Fi.'
   sure 'Go on all the same'; }
 by_hand() { # no link leads to the files, or the company has another address or password now. The person says it
+  through_tor # it can be chosen after the first try, and here the storage place is asked
   top 'Where are your files?' 'Type the address of your storage place.' \
     ">> You see it when you log in there on another device. \
-The password that the setup gave you for it is $account"
+If your words are right the password is $account"
   choose_or_off text 'The address:' ':Go on' back:Back '.off:Switch off'
   case $answer in =?*) ;; *) note=; return 1 ;; esac
   typed_place "${answer#=}" && use "$address" && reach || return
@@ -75,7 +78,8 @@ newest_place() { # sets "best". One that has just failed is left out when there 
     saved=$(restic_read dump latest $which /.saved | sed -n '2s/^\([0-9]*\)$/\1/p')
     [ "$saved" ] || [ "$which" ] || lost=$(name_of "$p")
     [ "${saved:-0}" -le $newest ] || best=$p newest=${saved:-0}
-  done; [ "$best" ] || { failed=; return 1; }; }
+  done; [ "$best" ] || { failed=; return 1; }
+  [ $newest -ge ${at_least:-0} ] || [ -z "$failed" ] || { failed=; newest_place; }; } # nobody asked for an older one
 show_files() { # off is taken while the files come
   answer=; tick '' "Here so far: $(mb $($busybox df -m "$up" | awk 'END {print $3}'))" '.off:Switch off'
   [ "$answer" != off ] || { kill $job; gone; }; }
@@ -120,9 +124,9 @@ bring_files() { # all of them or none. A second try goes on where the first one 
     s/^ignoring error for (.*): (ReadFull\(|decrypting blob ).*(does not exist|verification failed)$/\1/p; t
     s/^ignoring error for (.*): (Unknown blob|id) [0-9a-f]*( not found in repository)?$/\1/p
     t; s/^ignoring error.*/LINE/p; s/^Summary.*/ENDED/p' $my/said | sort -u)
-  case $holes in *LINE* | ENDED | */../*) holes= ;; *ENDED*) ! reach || whole=$best$newest ;; esac
+  case $holes in *LINE* | ENDED | */../*) holes= ;; *ENDED*) ! reach || whole=1 ;; esac
   # When the list of a folder is lost, the folder stays and is empty. Only the home tells the names
-  [ -z "$whole" ] || [ "$rest" != "$whole" ] || { rm -f "$home/Lost files"; echo "$holes" | grep / |
+  [ -z "$whole" ] || [ "$at_least" != $newest ] || { rm -f "$home/Lost files"; echo "$holes" | grep / |
     while IFS= read -r f; do [ -d "$home$f" ] || rm -f "$home$f"; echo "$f" >> "$home/Lost files"; done; return 0; }
   sed -n 's/^ignoring error.* from pack \([0-9a-f]*\) failed: .*/\1/p' $my/said | sort -u > "$(spoilt_at "$best")"
   ! grep -q '^ignoring error' $my/said || begun= # a file with a hole has the right size and date
@@ -151,16 +155,18 @@ Your files are not lost, and your words may be right. Try again in a few minutes
   else note="The Wi-Fi is joined, but the internet does not answer. \
 If this place wants a page in a browser first, take another Wi-Fi."; fi; }
 
-keyboard; wifi; tried= note= words= failed= which= begun= shows= older= hand= nowhere= up=${home%/*}
+keyboard; wifi; tried= note= words= failed= which= begun= shows= older= hand= nowhere= tor= tor_up= up=${home%/*}
 while :; do
-  until [ "$words" ] || welcome; do wifi other; note=; done; vpn
-  [ "$words" != new ] || { clear_home; exit 0; }
+  until [ "$words" ] || welcome; do wifi other; note=; done; vpn; through_tor
+  [ "$words" != new ] || { clear_home; echo "tor=$tor" > $my/key; exit 0; }
   tried=$words; top 'One moment' 'Your words are being checked.' # they do not stay on the screen
   look_up; found=$?; nowhere=1; [ $found != 3 ] || nowhere=
   case $found in
-    0) bring_files && break
+    0) [ -z "$mark" ] || [ "$tor" ] || { ask_tor "You set up these files with Tor, and now it is off. \
+Your storage company was not asked yet. One session without Tor shows it where you are."; continue; }
+      bring_files && break
       [ "$code" != 404 ] ||
-        note="$note There are no files any more. Were these the words of an old slip?" ;;
+        note="$note There are no files any more. Were these your old words?" ;;
     1) if [ "$changed$pieces" ]; then note="Somebody changed your links, or one of your words is wrong. \
 Your files are still at the storage company. When it stays like this, type the storage place."
       elif [ "$no_answer" ]; then
@@ -176,12 +182,12 @@ If your login name was another one in the setup, change it first."
   esac
   until
     top 'That did not work yet' '' ">> $note"
-    choose_or_off none 'Only Enter tries again:' ':Try again' 'words:Type other words' \
-      ${older:+'old:Open an older save'} ${whole:+'rest:Open all the others'} \
+    choose_or_off none 'Only Enter tries again:' ':Try again' ${older:+'old:Open an older save'} \
+      ${whole:+'rest:Open all the others'} "${older:+.}words:Type other words" \
       ${nowhere:+'.place:Type the storage place'} '.wifi:Another Wi-Fi' '.off:Switch off'
     case $answer in
-      wifi) wifi other; note= ;; old) take_older ;; rest) rest=$whole ;; place) by_hand ;;
-      words) words= note= which= failed= ;;
+      wifi) wifi other; note= ;; old) at_least=; take_older ;; rest) at_least=$newest ;; place) by_hand ;;
+      words) words= note= which= failed= at_least= ;;
     esac
   do :; done
 done

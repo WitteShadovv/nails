@@ -3,6 +3,7 @@
 #   bash image.sh arch|fedora|debian|ubuntu CERTS FOLDER       CERTS is "nix-build second-start -A sessions.certs"
 #   DISKS=FOLDER ./result/bin/nixos-test-driver         of "nix-build second-start -A sessions.driver"
 # With VPN="KEY PEER" the house has the other end of a VPN, for stories.vpn (the keys: see sessions.nix).
+# With TORNET=FOLDER it has a small Tor network, for stories.tor and stories.vpn ("nix-build second-start -A stories.tor.tornet").
 # FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
 # one, and /etc/crypttab opens its home. fedora has btrfs with subvolumes, and SELinux.
 # shellcheck disable=SC2016,SC2086 # several words, and dollars that others fill in
@@ -112,7 +113,9 @@ echo laptop > "$new/etc/hostname"; echo LANG=C.UTF-8 > "$new/etc/locale.conf"
 ln -sf ../usr/share/zoneinfo/UTC "$new/etc/localtime"
 echo '%wheel ALL=(ALL:ALL) ALL' > "$new/etc/sudoers.d/wheel"
 printf '[zram0]\nzram-size = min(ram / 2, 4096)\n' > "$new/etc/systemd/zram-generator.conf"
-group=wheel; case $linux in debian | ubuntu) group=sudo ;; esac
+group=wheel; case $linux in debian | ubuntu) group=sudo
+  # its own again. The one for the packages names servers that only the computer around this one reaches
+  ln -sf ../run/systemd/resolve/stub-resolv.conf "$new/etc/resolv.conf" ;; esac
 within "$new" useradd -m -u 1000 -G $group -s /bin/bash alice; echo alice:normal | within "$new" chpasswd
 for x in etc/ca-certificates/trust-source/anchors etc/pki/ca-trust/source/anchors \
   usr/local/share/ca-certificates; do
@@ -143,6 +146,10 @@ END
 if [ "${VPN:-}" ]; then
   cp "$tests/tunnel.sh" "$new/usr/local/tunnel.sh"; within "$new" systemctl enable tor
   sed -i "/^ExecStart/i Environment='VPN=$VPN' TUNNEL=/usr/local/tunnel.sh" "$new/etc/systemd/system/house.service"
+fi
+if [ "${TORNET:-}" ]; then
+  cp -rH "$TORNET" "$new/usr/local/tornet"
+  sed -i "/^ExecStart/i Environment=TORNET=/usr/local/tornet" "$new/etc/systemd/system/house.service"
 fi
 cat > "$new/etc/systemd/system/backdoor.service" << 'END'
 [Unit]
@@ -197,7 +204,7 @@ END
     within "$new" authselect select local --force
     # programs of the house under a name for which SELinux has no rules
     cp "$new/usr/sbin/hostapd" "$new/usr/sbin/dnsmasq" "$new/usr/sbin/ip" "$new/usr/bin/wg" "$new/usr/sbin/tcpdump" \
-      "$new/usr/local/bin/"
+      "$new/usr/bin/tor" "$new/usr/local/bin/"
     words="$words rootflags=subvol=root"; with_dracut btrfs; cp "$new/usr/lib/modules/$version/vmlinuz" "$new/boot/linux"
     # the names of SELinux. It leaves out other mounts by itself, here the home
     names=/etc/selinux/targeted/contexts/files/file_contexts

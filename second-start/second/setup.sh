@@ -4,6 +4,7 @@
 #   sh /run/setup change   new words and a new storage place. The old ones stay good
 #   sh /run/setup empty    in a later session, deletes the files that the old words open
 order=$1; set --; . /run/second/save.sh # without an order of its own it saves nothing by itself
+[ "$(stat -c %u $my)" = "$(id -u)" ] || { say 'Type this in a new terminal and without sudo.'; exit 1; } # else its notes lock out every save
 said=$my/said-setup # the save every five minutes runs meanwhile and has notes of its own
 trap '' INT TSTP QUIT; trap 'stty echo' EXIT; stty -echo; cd "$HOME" || exit 1
 salt=${salt:-$(id -un)} old=$name new= gone= had= two= weak=
@@ -68,8 +69,8 @@ new_slip() { # draws five words. They have to be typed once, then the key is mad
     [ "$answer" != new ] || { words=
       chosen=$(shuf -n 5 -r --random-source=/dev/urandom $ours/words.txt | paste -s -d -); }
     top 'Step 1 of 3. Your five words' '' "    $chosen" '' \
-      'You type them every session just like this. Keep them on a slip at first.' \
-      "On another laptop your login name counts too. Write it on the slip:  $salt" \
+      'You type them every session just like this. Keep them on paper at first.' \
+      "On another laptop your login name counts too. Write it down too:  $salt" \
       'If you lose the words, nobody can help you.' "${words:+>> That was not right. Once more.}"
     ask 'Enter takes these five,  new  draws five others,  stop  ends this:'
     case $answer in new) continue ;; stop) stop ;; esac
@@ -79,7 +80,7 @@ new_slip() { # draws five words. They have to be typed once, then the key is mad
 opens() { # is everything at the new places, with nothing but the new words?
   [ -z "$new" ] || begun= left='Perhaps your words lead to the new place already. The next session shows it.'
   put_links || [ "$answer" = one ] || {
-    note="A link service does not answer:$missing
+    note="One of our two websites does not answer:$missing
   With one of the two you can go on. For that type  one  and press Enter."; return 1; }
   { [ "$new" ] || derive "$words"; } && find_places && [ "$places" = "$new_places" ] ||
     { note='Your words do not lead to your files yet.'; return 1; }
@@ -100,7 +101,7 @@ clear_begun() { # a try that was cut off leaves a key file alone, and restic beg
   delete_all "$1"; }
 take() { # saves everything to the new places. Until "keep" all is as it was before
   begun=${new:-$new_places} places=$new_places show=show_progress gave_none=$lost lost=
-  [ "$new" ] || pieces= base= best=
+  [ "$new" ] || pieces= mark= base= best=
   locked "$places"
   for p in $places; do
     use "$p" # -k, because one that goes silent there holds "init", and restic does not end by itself
@@ -120,19 +121,19 @@ take() { # saves everything to the new places. Until "keep" all is as it was bef
   told=$missed; save || missed=$told; }
 
 first_time() {
-  left='Nothing is set up yet. Throw the slip away, the next try has new words.'; new_slip
+  left='Nothing is set up yet. Throw the words away, the next try has new ones.'; new_slip
   ask_places 'Step 3 of 3. A place for your files' '' \
-    'Make a mailbox and an account at a company that offers "restic" storage.' \
-    "Password for the account:  $account"
+    'Make a mailbox and an account, for example at borgbase.com.' \
+    "Copy this password for it:  $account"
   say '' 'Right. Saving, this takes a moment.'; take
-  top 'Done. From now on your five words are enough.' '' \
-    'It saves by itself. Click Power off when you are done, and wait for Saved.' \
-    'For a second company type  sh /run/setup second  at any time.' "$missed" "$weak"; }
+  top 'Done. Your five words are enough now. It saves by itself.' '' \
+    'If somebody comes, hold the power button. At the end click Power off and' \
+    'wait for Saved. For a second company type  sh /run/setup second' "$missed" "$weak"; }
 
 second() { # the place that the files came from stays, and the words too
   # the login was long ago. Another laptop or a stopped try can have made the line longer since
   say 'A moment ...'; known=$places; find_places || places=$known
-  left='No link service answers. Type this again later.'; [ "$pieces" ] || stop
+  left='Neither of our two websites answers. Type this again later.'; [ "$pieces" ] || stop
   left='Nothing has changed.' note= old= new_places=${best:-${places%% *}}
   use "$new_places"; [ "$places" = "$place" ] || reach || {
     left="$note In your next session you can type this again, then another one takes its place."; stop; }
@@ -154,7 +155,7 @@ change() {
     'First type the words that you have now.'
   until type_words; make_key; [ "$key" = "$old_key" ]; do say 'These are not your words.'; done
   left="$left
-  Throw the new slip away." old_account=$account; new_slip
+  Throw the new words away." old_account=$account; new_slip
   case $in_use in *' '*) two=">> Your old words have two places. With only Enter here the new ones have ONE. For a \
 cloud type the same address again." ;; esac
   ask_places 'Step 3 of 3. A new place for your files' '' \
@@ -162,7 +163,7 @@ cloud type the same address again." ;; esac
     'Do not delete the repository that you use now:' "  $(hosts "$in_use")"
   say '' 'Right. Saving everything to the new place.'; take; : > $my/changed
   top 'Done. Your new words are good from now on.' '' \
-    'Write OLD on the old slip and keep both. The old words still open the old' \
+    'Write OLD on the old paper and keep both. The old words still open the old' \
     'files. Next time type the new words on our screen. When your files are' \
     'there, type  sh /run/setup empty  and the old files are deleted.' "$missed" "$weak"; }
 
@@ -194,13 +195,13 @@ empty() {
   left='Nothing was deleted.' old_key=$key in_use=$places new_account=$account
   [ ! -e $my/changed ] || { left='Not yet. First open a session with your new words.'; stop; }
   say 'A moment ...'; put_links ||
-    { say "This link service does not know your new words yet:$missing"; stop; }
+    { say "One of our two websites does not know your new words yet:$missing"; stop; }
   top 'Type your OLD words. All files that they open are deleted at the company.' \
     'To end this type  stop.'
   until type_words; make_key; [ "$key" != "$old_key" ] && find_places; do
     say 'These are the words of now, or they open nothing. Type the OLD words.'; done
   say 'Deleting. This can take some minutes.'; kept=
-  left='Not all old files are deleted. Keep the old slip and type this again later.'
+  left='Not all old files are deleted. Keep the old words and type this again later.'
   for p in $places; do
     note="$(name_of "$p") did not let me delete everything."
     is_old "$p" && delete_all "$p" || { say '' "$note"; kept=1; }
@@ -212,7 +213,7 @@ empty() {
     '     sh /run/setup second  and give it the new one.' \
     '2. Delete the empty repository, nothing else:' "     $(hosts "$places")" \
     '     A cloud has a bin. Empty that too.' \
-    '3. Tear up the old slip.'; }
+    '3. Tear up the old paper.'; }
 
 case "${places:+done} $order" in
   ' ') first_time ;;

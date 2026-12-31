@@ -85,6 +85,21 @@ let
   fuse = static.fuse3.overrideAttrs {
     postPatch = "sed -i '1i #define IGNORE_MTAB' lib/mount_util.c";
   };
+  # Only the part of Tor that asks. Without the one that carries the connections of others
+  tor = static.stdenv.mkDerivation {
+    inherit (pkgs.tor) pname version src;
+    nativeBuildInputs = [ static.buildPackages.pkg-config ];
+    buildInputs = with static; [
+      libevent
+      openssl
+      zlib
+    ];
+    configureFlags = map (x: "--disable-${x}") (
+      pkgs.lib.splitString " " "asciidoc lzma module-dirauth module-relay seccomp systemd unittests zstd"
+    );
+    enableParallelBuilding = true;
+  };
+  nft = static.nftables.override { withCli = false; }; # it tells Linux what has to go to Tor
   programs =
     static.runCommandCC "second-start-programs"
       {
@@ -119,11 +134,15 @@ let
     ! grep -n '^[^#]*\bwait\b' ${./power-off.sh} ${./empty.sh} || exit 1
     ln t/busybox $second/ # the same file twice, and it lies in there once
     cp ${programs}/{lock,window} ${static.libargon2}/bin/argon2 $second/
-    cp ${./second}/{*.sh,words.txt} $second/
+    cp ${./second}/{*.sh,words.txt,torrc,tor.nft} $second/
     cp ${./addresses.sh} $second/addresses.sh; cp ${./version.sh} $second/version.sh
     cp ${./window/window.sh} $second/window.sh # without this line all is text, see window/default.nix
     install -m 755 ${restic}/bin/.restic-wrapped $second/restic
     install -D ${fuse}/bin/fusermount3 $second/bin/fusermount3
+    # nothing in our files depends on the day or the computer, so everybody gets the same ones
+    pack() { tar --owner=0 --group=0 --numeric-owner --sort=name --mtime=@1 -c "$@" | gzip -n; }
+    mkdir $out t2; install -m 755 ${tor}/bin/tor ${nft}/bin/nft t2
+    pack -C t2 tor nft > $out/t; sha256sum < $out/t > $second/t.sum # only who wants Tor fetches it
     echo 'exec /run/second/busybox sh /run/second/setup.sh "$@"' > t/run/setup
     # systemd goes on with this one after all else, just before the laptop goes off. Every Linux would
     # put its own there. In system.control the name counts more than in /etc
@@ -132,7 +151,7 @@ let
     for s in generate-shutdown-ramfs mkinitcpio-generate-shutdown-ramfs dracut-shutdown finalrd; do
       ln -s /dev/null $systemd/system.control/$s.service; done
     units=${./units}
-    install -D -m 644 -t $systemd/system $units/second-start.service $units/second-start-last.service
+    install -D -m 644 -t $systemd/system $units/second-start*.service
     put() { for u in "''${@:2}"; do install -D -m 644 $1 $systemd/$u.d/second-start.conf; done; }
     # the second one is what systemd starts of a person, with "linger" also without a login
     put $units/sessions.conf system/systemd-user-sessions.service system/user@.service
@@ -140,7 +159,7 @@ let
     put $units/sleep.conf sleep.conf
     put $units/coredump.conf coredump.conf
     put $units/journald.conf journald.conf
-    put $units/home.conf system/home-.mount # it stays until the last save is done
+    put $units/home.conf system/home-.{mount,automount} # it stays until the last save is done
     # a start picture (Plymouth) would lie over the screen of the last save, so it rests like a timer
     put $units/timers.conf system/timer user/timer system/plymouth-{poweroff,reboot}.service
     put $units/patience.conf system/{poweroff,reboot}.target
@@ -153,16 +172,15 @@ let
     for s in user-runtime-dir@ display-manager getty@ serial-getty@ kmsconvt@ udisks2 \
       systemd-coredump-register systemd-journald second-start second-start-save second-start-last; do
       put /dev/null system/$s.service; done
+    for s in nix-daemon packagekit flatpak-system-helper docker snapd; do # another name, or services.conf rests there
+      install -D -m 644 $units/person.conf $systemd/system/$s.service.d/second-start-tor.conf; done
     # what the normal system wants to mount or to open at its start (fstab, crypttab) rests. It would wait
     # for disks that are closed
     mkdir $systemd/system-generators
     for g in systemd-fstab-generator systemd-cryptsetup-generator zram-generator; do
       ln -s /dev/null $systemd/system-generators/$g; done
     chmod -R u+w t
-    mkdir $out
-    # nothing in here depends on the day or the computer, so everybody gets the same files
-    tar -C t --owner=0 --group=0 --numeric-owner --sort=name --mtime=@1 \
-      -c busybox run shutdown wait | gzip -n > $out/c
+    pack -C t busybox run shutdown wait > $out/c
     echo "FINGERPRINT=$(sha256sum < $out/c | cut -c1-64) SIZE=$(stat -c %s $out/c)" > print
     echo "NAME=$(b2sum -l96 < ${./first.sh} | head -c24 | tr 0-9 l-u) # of the first file" >> print
     cat ${./version.sh} ${./addresses.sh} print ${./start.sh} > $out/program

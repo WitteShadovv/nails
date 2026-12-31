@@ -9,11 +9,12 @@ tell() { # to all text terminals, and as a message that stays on the desktop unt
   $busybox su -s $ours/bin/sh "$person" -c '
     export XDG_RUNTIME_DIR=/run/user/$(id -u); n=org.freedesktop.Notifications
     cd /run/second/my; last=$(cut -d " " -f 2 message)
-    busctl --user call $n /org/freedesktop/Notifications $n Notify "susssasa{sv}i" \
-      "Your files" ${last:-0} "" "Your files" "$0" 0 1 urgency y 2 0 > message
+    for text in "$0" "$(echo "$0" | tr -cd "\n -~")"; do # it takes no name of an old zip, that is no UTF-8
+      busctl --user call $n /org/freedesktop/Notifications $n Notify "susssasa{sv}i" \
+        "Your files" ${last:-0} "" "Your files" "$text" 0 1 urgency y 2 0 > message && break; done
     ' "$1" 2> /dev/null; }
 case $1 in
-  timer) systemd-run --no-block --unit second-start-save -p OOMPolicy=continue \
+  timer) systemd-run --no-block --unit second-start-save --slice second -p OOMPolicy=continue \
     $busybox sh -c "while $busybox sleep 300; do $me once; done" ;;
   once) said=$($busybox su -s $ours/bin/sh "$person" -c "$save" < /dev/null 2>&1); [ -z "$said" ] || tell "$said" ;;
   last) kill -55 1; setlogcons 1; (chvt 9 &) # nothing of the system runs over our lines
@@ -36,7 +37,7 @@ case $1 in
         find $t -xdev -mindepth 1 ! -path '*/systemd-private-*' -delete
     done
     # what was made with sudo becomes the person's now, as at every start. Later nobody can do it
-    find "$(getent passwd "$person" | cut -d: -f6)" -xdev ! -user "$person" -exec chown -h "$person" {} +
+    find "$(getent passwd "$person" | cut -d: -f6)" $my -xdev ! -user "$person" -exec chown -h "$person" {} +
     ! on_screen $busybox su -s $ours/bin/sh "$person" -c "$save" 2> /dev/tty9 || sleep 4 # to read the last word
     # What is still open now lies in memory and is forgotten, so no service has to end in order. With
     # -ff systemd would leave out its last step too, see empty.sh. Only "Restart" goes the long way

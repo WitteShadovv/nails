@@ -1,6 +1,7 @@
 # Two sessions the way a person has them, typed on the keyboard of the emulator.
 import base64
 import contextlib
+import ctypes
 import hashlib
 import io
 import json
@@ -30,6 +31,11 @@ LETTER = "Dear Mara, the violet teapot arrives on Thursday."
 places = {}
 
 
+def beside(*command, **more):
+    "a program beside the emulator. Linux ends it with this test, however that ends"
+    return subprocess.Popen(command, preexec_fn=lambda: ctypes.CDLL(None).prctl(1, 9), **more)
+
+
 # ---- the pretended internet beside the emulator
 def storage(number, *users):
     "a storage place, open for these users"
@@ -42,10 +48,10 @@ def storage(number, *users):
             for u, p in users
         )
     )
-    places[number] = subprocess.Popen(
-        [REST_SERVER, "--path", d / f"place{number}", "--htpasswd-file", d / f"users{number}"]
-        + ["--listen", f"127.0.0.1:443{number + 2}", "--tls"]
-        + ["--tls-cert", f"{CERTS}/cert.pem", "--tls-key", f"{CERTS}/key.pem"],
+    places[number] = beside(
+        *[REST_SERVER, "--path", d / f"place{number}", "--htpasswd-file", d / f"users{number}"],
+        *["--listen", f"127.0.0.1:443{number + 2}", "--tls"],
+        *["--tls-cert", f"{CERTS}/cert.pem", "--tls-key", f"{CERTS}/key.pem"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -65,7 +71,7 @@ NAME = LINE.split("\n")[1][-24:]
 ACCOUNT = "/".join(
     re.search(r"githubusercontent\.com/(\S+)/b; do", open(f"{FILES}/a").read())[1].split("/")[:2]
 )
-for f in "a", "b", "b2", "c", "day1", "day3":
+for f in "a", "b", "b2", "c", "t", "day1", "day3":
     shutil.copyfile(f"{FILES}/{f}", d / f)
     (d / f).chmod(0o600)
 
@@ -81,6 +87,10 @@ def publish(version, date):
             data = old.extractfile(part).read() if part.isreg() else b""
             if part.name.endswith("/version.sh"):
                 data = version.encode()
+            if TORNET and part.name.endswith("/torrc") and b"DirAuthority" not in data:
+                data += open(
+                    f"{TORNET}/client", "rb"
+                ).read()  # it leads our Tor to the one of this test
             part.size = len(data)
             new.addfile(part, io.BytesIO(data))
     tools = tools.getvalue()
@@ -102,6 +112,8 @@ def publish(version, date):
     (d / "c").write_bytes(tools)
 
 
+if TORNET:  # so that our Tor finds the one of this test
+    publish(3, "2026-12-31")
 (d / "name").write_text(NAME)
 (d / "house.conf").write_text("""interface=CARD
 driver=nl80211
@@ -113,7 +125,7 @@ wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
 wpa_passphrase=green umbrella
 """)
-subprocess.Popen([PYTHON, "-I", INTERNET, str(d), CERTS])
+beside(PYTHON, "-I", INTERNET, str(d), CERTS)
 storage(1, ("ab12cd34", "made-up-1"))
 storage(2, ("ef56gh78", "made-up-2"))
 shutil.copyfile(f"{DISKS}/vars.fd", d / "vars.fd")
@@ -745,7 +757,7 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     assert m.succeed("cd /home/alice; sha256sum 'a film'") == film
     assert int(m.succeed(room)) < 10
     # Linux ends one of our programs because memory is full. The laptop stays on, the film opens
-    unit = "/sys/fs/cgroup/system.slice/second-start.service"
+    unit = "/sys/fs/cgroup/second.slice/second-start.service"
     # the emulated NixOS stops at full memory, an ordinary one ends a program
     m.succeed(f"echo 0 > /proc/sys/vm/panic_on_oom; echo 300M > {unit}/memory.max")
     m.succeed(f"echo 0 > {unit}/memory.swap.max")  # it would fill the swap first, for ten minutes

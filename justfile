@@ -36,7 +36,7 @@ fix:
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
     @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2340 is the most."; [ $lines -le 2340 ]
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2438 is the most."; [ $lines -le 2438 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:
@@ -46,9 +46,9 @@ name:
 # the files for the net in result/, and their hashes
 build:
     nix-build second-start
-    cd result && sha256sum a c line program
+    cd result && sha256sum a c t line program
 
-# one test: links maker lock window shells sessions stories.zsh .fish .change .nothing .gone .vpn
+# one test: links maker lock window shells sessions stories.zsh .fish .change .nothing .gone .vpn .tor
 test what:
     nix-build second-start -A {{ what }} -o result-{{ what }} {{ newest }}
     [ ! -d result-{{ what }}/bin ] || result-{{ what }}/bin/*

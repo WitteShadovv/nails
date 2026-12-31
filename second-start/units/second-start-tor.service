@@ -1,0 +1,14 @@
+# The way through Tor. second/tor.sh starts it when the person wants it, and it stays until the last save is done
+[Unit]
+Before=second-start.service
+# else it stays away for ever after five falls in ten seconds, and the last save with it
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+DynamicUser=yes
+RuntimeDirectory=second-tor
+ExecStart=/run/second/tor -f /run/second/torrc
+StandardOutput=truncate:/run/second-tor.log
+Restart=always
+OOMScoreAdjust=-900

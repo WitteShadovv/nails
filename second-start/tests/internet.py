@@ -1,9 +1,9 @@
 """The pretended internet, never the real one. nails.run gives out only the first file, under the public
 words. start.nails.run and raw.githubusercontent.com have it under the same words, and the program and
-the tools beside it. start.nails.run/links/ and nailsrun.uber.space/links2/ are link services that do what
+the tools (c, t) beside it. start.nails.run/links/ and nailsrun.uber.space/links2/ are link services that do what
 links/index.php does.
   internet.py FOLDER CERTS [ADDRESS PORT]
-In the folder: a (the first file), b and c, or raw/b when one place has another one. other.example has
+In the folder: a (the first file), b, c and t, or raw/b when one place has another one. other.example has
 only what lies in other. name (the public words), start.json, nailsrun.json (the links), start.down (it does not
 answer), start.endless (it never stops sending), start.silent (it takes the call and says nothing),
 start.slow (one byte a second), start.moved (the address of the place that it sends everybody to),
@@ -81,7 +81,7 @@ class Internet(http.server.BaseHTTPRequestHandler):
             return self.say(404)
         for file in f"{FOLDER}/{host}/{name}", f"{FOLDER}/{name}":
             if (
-                re.fullmatch("[abc][0-9]?", name)
+                re.fullmatch("[abct][0-9]?", name)
                 and os.path.exists(file)
                 and (host != "other" or "other/" in file)
             ):

@@ -427,7 +427,8 @@ impl Window {
             if name == ".off" {
                 self.button(1403., 858., FOOT, label, say);
             } else if name.starts_with('.') {
-                foot = self.button(foot, 858., FOOT, label, say);
+                let label = fit(label, BODY, 1339. - foot); // before "Switch off"
+                foot = self.button(foot, 858., FOOT, &label, say);
             } else if number(button) {
                 let x = (410 + list % 2 * 558) as f32;
                 let y = (352 + list / 2 * 70) as f32;

@@ -19,7 +19,8 @@ over() { # is it, since $1 seconds?
   [ "$since" ] && case ${good# } in '' | "$place"*) false ;;
     *) [ $(($(cut -d. -f1 /proc/uptime) - since)) -ge $1 ] ;; esac; }
 show_progress() { # restic tells the percent only when there is much to read. $* is a button for the last save
-  sent=$(awk 'sub(/.*:/, "") {n += $9} END {printf "%d", n / 1e6}' /proc/net/dev)
+  # with Tor or a VPN the same bytes go through two devices, so not the sum. lo never leaves the laptop
+  sent=$(awk '!/ lo:/ && sub(/.*:/, "") && $9 > n {n = $9} END {printf "%d", n / 1e6}' /proc/net/dev)
   first=${first:-$sent}
   percent=$(grep -o '[0-9.]*%' $said | tail -1)
   tick "${percent%.*}" "Sent so far: $(mb $((sent - first)))" "${good:+$*}"
@@ -77,7 +78,7 @@ save_to() { # one place. It counts when it opens there the way the next session 
   watched -q repair index; save_to "$1" again; }
 make_room() { # the place itself says that it is full. All old saves go but the last
   note="$(name_of "$place") is full, and deleting your old saves did not help. Get more room."
-  [ -z "$show" ] || [ ! -e $my/new$base ] || base= # at the end nobody opens a big file any more
+  [ "$show" = "${show% *}" ] || [ ! -e $my/new$base ] || base= # at the end nobody opens a big file any more
   # there is no room to move anything, not even a small piece
   [ -z "$1" ] && still=1 forget --keep-last 1 &&
     # now there is a little room to move what is half empty. When it is too little, what came goes again
@@ -145,10 +146,10 @@ once() { # every five minutes. In the first save of the session and then once an
   put_links || echo 'Two websites should know the way to your files, and not both do.
   It tries again in an hour.'
   [ -z "$note" ] || echo "Saved, but only in one of your two places. $note"
-  tidy || echo 'The storage place does not let me tidy up old saves, or one of them has a hole. It fills up.'; }
+  tidy || over 840 || echo 'The storage place does not let me tidy up old saves, or one of them has a hole. It fills up.'; }
 
 try_again() { # waits ten seconds or for an answer. $1 is one more, $2 a line to read
-  top 'Not saved yet' '' ">> $note" 'It tries again every ten seconds. Please leave the laptop on.' "$2"
+  top 'Not saved yet' '' ">> $note" 'Leave it on, it tries again by itself. A cable works too.' "$2"
   alone=; ! bare || alone='without:Go on without your VPN'
   choose n10 'Enter tries it now:' ':Try now' ${names:+'rest:Save everything else'} ${alone:+"$alone"} "$1"
   case $answer in rest) export RESTIC_REST=1 ;; without) rm $my/vpn ;; esac; }
