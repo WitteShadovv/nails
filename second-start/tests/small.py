@@ -43,6 +43,7 @@ def sh(command, **more):
 
 def world():
     subprocess.run("mount --make-rprivate / && ip link set lo up", shell=True, check=True)
+    os.chdir("/")  # whoever starts the tests may stand below /home, and another one comes there
     hosts = "127.0.0.1 localhost nails.run start.nails.run raw.githubusercontent.com other.example"
     hosts += " nailsrun.uber.space\n"
     hosts += "127.0.0.3 ab12cd34.repo.example\n127.0.0.4 ef56gh78.repo.example\n"
@@ -700,6 +701,54 @@ def test_half_empty_pieces():
     assert "Saved:" in text and "Not saved yet" not in text, text[-600:]
     left = int(sh("du -sb /mnt/place1").split()[0])  # 20 MB went and 12 came
     assert left < size - 7_000_000, f"{left} of {size}, there are still pieces that nobody needs"
+
+
+def full_to_the_end(tidied):
+    "a place with old saves and a list of many files. 1 kB is free, its folders take 16"
+    setup(FIRST)
+    os.mkdir(f"{HOME}/papers")
+    for i in range(1500):
+        write(f"papers/{i}", f"paper {i}")
+    need("Saved:", last())
+    for i in range(4):
+        write("f", f"day {i}")
+        big("mail", 0.3 if tidied else 0.007)
+        need("Saved:", last())
+    write("f", "newer")
+    os.remove(f"{HOME}/mail")
+    need("Saved:", last())
+    sh(f"echo {int(not tidied)} > {OURS}/my/count")  # with 0 it tidies, then all stands in one list
+    as_person("once")
+    size = int(sh("du -sb /mnt/place1").split()[0]) + 17_000
+    place(1, "--max-size", str(size))
+    big("new", 0.02)
+    return size
+
+
+def test_no_room_for_a_list():
+    "a full place takes not even the new list that tidying writes. Old saves go all the same"
+    for tidied in True, False:
+        full_to_the_end(tidied)
+        need("Saved:", last(*GIVE_UP))
+        assert saves() == 2, saves()
+        session()
+        assert text_of() == "newer" and os.path.getsize(f"{HOME}/new") == 20_000
+
+
+def test_place_over_its_limit():
+    """It takes nothing, not even a lock. Old saves and pieces go, but the list still names them,
+    as after a pulled plug. Then a text comes back that was only there, and it is really saved"""
+    size, before = full_to_the_end(True), len(pieces())
+    place(1, "--max-size", "1000")
+    assert "Saved:" not in last(*GIVE_UP)
+    assert saves() == 1 and len(pieces()) < before, (saves(), before, pieces())
+    place(1, "--max-size", str(size))
+    session()
+    assert text_of() == "newer" and len(os.listdir(f"{HOME}/papers")) == 1500
+    write("f", "day 3")
+    need("Saved:", last(*GIVE_UP))
+    session()
+    assert text_of() == "day 3"
 
 
 def test_place_that_forgets():
@@ -3230,10 +3279,14 @@ def test_older_by_hand():
 
     def person(text):
         open("/mnt/typed", "w").write(text)
-        return terminal("setpriv --bounding-set=-all --inh-caps=-all bash --posix /mnt/typed")
+        shown = terminal("setpriv --bounding-set=-all --inh-caps=-all bash --posix /mnt/typed")
+        return shown.replace(
+            "\x1b[2K", ""
+        )  # restic empties each line first when it knows the terminal
 
-    numbers = re.findall(r"^(\w{8}) ", person(lines[: lines.rindex("\n")]), re.M)
-    assert len(numbers) >= 2, numbers
+    shown = person(lines[: lines.rindex("\n")])
+    numbers = re.findall(r"^(\w{8}) ", shown, re.M)
+    assert len(numbers) >= 2, shown
     person(lines.replace("NUMBER", numbers[-2]))
     assert text_of("older/Documents/plan") == "work of two weeks"
     lines = lines.replace("%% *", "##* ").replace("/Documents/plan", "/film")

@@ -74,7 +74,8 @@ make_room() { # the place itself says that it is full. All old saves go but the 
 forget() { # not the save that the big files come from. Its pieces only move at the end
   # On its own, because "forget --prune" does not even look when no save has to go
   [ $# = 0 ] || watched -q forget --host home --group-by host ${base:+--keep-tag $base} "$@" || return
-  watched -q prune --max-unused 5% ${base:+--max-repack-size ${repack:-0}} ${still:+--max-repack-size 0}; }
+  watched -q prune --max-unused 5% ${base:+--max-repack-size ${repack:-0}} \
+    ${still:+--max-repack-size 0 --max-unused unlimited}; }
 
 save_all() { # good when one place has it, "note" says what is wrong with the other
   before=$(sed -n 2p .saved 2> /dev/null) now=$(date +%s) good= bad= missed= names=

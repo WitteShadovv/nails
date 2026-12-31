@@ -142,8 +142,18 @@ def console(text, limit=900):
     raise Exception(f"'{text}' did not come")
 
 
-def typed(text, delay=0.02):
-    m.send_chars(text + "\n", delay)
+def typed(text, delay=0.05):
+    """The keyboard of the emulator keeps only five letters while Linux is busy, the others get lost. So
+    a line for the shell has to stand there whole before Enter. Answers and passwords go as they are"""
+    for _ in range(9):
+        m.send_chars(text, delay)
+        if not re.search("[;|&]", text):
+            break
+        time.sleep(0.5)
+        if "".join(text.split()) in "".join(m.get_tty_text("1").split()):
+            break
+        m.send_key("ctrl-u")
+    m.send_chars("\n")
 
 
 def connect():
@@ -191,7 +201,7 @@ def picture():
     return m.execute("test -c /dev/fb0")[0] == 0
 
 
-def give(answer, delay=0.02):
+def give(answer, delay=0.05):
     "an answer for our own screen. In the window the button that has it, Tab goes from one to the next"
     names = [x.split(":")[0].lstrip(".") for x in window or ()]
     if answer and answer in names:  # names[0] is the kind, and before the buttons come five words
@@ -249,7 +259,9 @@ def start():
     m.start()
     global seen, DISK_KEY
     seen = 0
-    asks, opened = (f"{x} .*Cryptography Setup for disk" for x in ("Starting", "Finished"))
+    # Linux itself writes in the middle of these lines at times, so more than one of them counts
+    asks = r"Cryptography Setup for (disk|home|swap)|Password Requests to Plymouth\."
+    opened = r"Finished .*Cryptography Setup for |Switching root"
     if (
         "debian" in DISKS
     ):  # there systemd comes later, and nothing tells when the question stands there
@@ -285,10 +297,16 @@ def prompt(who):
 
 
 def login():
-    screen("login: ")
-    typed(PERSON)
-    screen("Password: ")
-    typed("normal")
+    for _ in range(5):  # after "exit" the old question still stands there, and letters get lost
+        with contextlib.suppress(Exception):
+            screen("login: ")
+            time.sleep(1)
+            typed(PERSON)
+            screen("Password: ", limit=120)
+            typed("normal")
+            screen(f"{PERSON}@|keys in parentheses", limit=120)
+            break
+        m.succeed("systemctl restart getty@tty1")
     prompt(PERSON)
 
 

@@ -172,7 +172,7 @@ def zsh():
         typed("exit")
         ready_and_click(2, places_gone=False)
         text = with_words(words, silent=True)
-        assert "Your first storage place does not answer" in text, text
+        assert "Your first storage place gives no files now" in text, text
         typed(f"clear; echo '{LETTER}' > letter.txt; ls -A")
         time.sleep(3)
         show("the home in the second session")

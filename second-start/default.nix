@@ -37,6 +37,29 @@ let
       # middle of the tidying deletes all. For the same reason it never tidies where it sees no save
       new internal/backend/rest/rest.go '!strings.HasPrefix(resp.Header.Get("Server"), "rclone/")' \
         '_, err := b.Stat(ctx, backend.Handle{Type: backend.ConfigFile}); b.IsNotExist(err)'
+      # A cloud can be over its limit. Then deleting goes on without a lock of its own, those of others count
+      new cmd/restic/lock.go '}, printer.E)' '}, printer.E)
+        if err != nil && exclusive && strings.Contains(err.Error(), "(507)") {
+          unlock, err = func() {}, nil
+        }'
+      new cmd/restic/lock.go 'import (' 'import (
+        "strings"'
+      # "prune" writes one new list of all pieces before it deletes, and a full place has no room for that.
+      # So with "unlimited" it leaves the lists alone that name nothing of what goes. And the pieces that
+      # nobody needs go first when they are bigger than all lists. If it is cut off then, "check" after
+      # the next save finds that a list names pieces that are gone
+      new internal/repository/prune.go 'if len(plan.ignorePacks) == 0 {' \
+        'if plan.opts.MaxUnusedBytes(0) > 0 {
+          index.Full = func(*index.Index) bool { return true }
+          var lists uint64
+          count := func(_ restic.ID, size int64) error { lists += uint64(size); return nil }
+          if repo.List(ctx, restic.IndexFile, count) == nil && plan.stats.Size.Remove > lists {
+            _ = deleteFiles(ctx, true, &internalRepository{repo}, plan.removePacks, restic.PackFile, printer)
+            plan.ignorePacks.Merge(plan.removePacks)
+            plan.removePacks = nil
+          }
+        }
+        if len(plan.ignorePacks) == 0 {'
       new cmd/restic/cmd_prune.go 'return errors.Fatalf("failed loading snapshot: %v", err)' \
         'return errors.Fatalf("failed loading snapshot: %v", err)
         }
