@@ -83,11 +83,11 @@ nix-build second-start -A lock      # that the ways to a closed disk that we shu
 sh second-start/tests/linuxes.sh docker.io/library/archlinux   # the public lines on another Linux, as root
 nix-build second-start -A shells    # what a real sudo and three shells of root keep, in an emulator
 nix-build second-start -A sessions  # two whole sessions in an emulator
-nix-build second-start -A laptop && sudo ./result/bin/second-start-laptop arch   # or fedora, or debian
+nix-build second-start -A laptop && sudo ./result/bin/second-start-laptop arch   # or fedora, debian, ubuntu
 nix-build second-start -A window    # the page with the mouse, alone and in an emulator
 ```
 
-The one with the sessions starts an ordinary NixOS with two encrypted disks and swap over simulated Wi-Fi. It compares both whole disks from the moment they are closed with the end of the session. It also tries to write to them, looks at what a service of the system can see, fills the memory, plants files that have to be gone, and searches the opened disks for the words and the key. When the laptop is off, it searches its memory too. It ran the same way on Arch Linux and Debian sid (ext4) and on Fedora 45 (btrfs, SELinux), all in an emulator and with a text login.
+The one with the sessions starts an ordinary NixOS with two encrypted disks and swap over simulated Wi-Fi. It compares both whole disks from the moment they are closed with the end of the session. It also tries to write to them, looks at what a service of the system can see, fills the memory, plants files that have to be gone, and searches the opened disks for the words and the key. When the laptop is off, it searches its memory too. It ran the same way on Arch Linux, Debian sid and Ubuntu 27.04 (ext4) and on Fedora 45 (btrfs, SELinux), all in an emulator and with a text login.
 
 The page with the mouse lies in `window/` and nothing needs it. Its first lines (`window/default.nix`) say how to take it out. Then all is text.
 

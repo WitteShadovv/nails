@@ -26,7 +26,7 @@ rec {
   stories = pkgs.lib.genAttrs [ "zsh" "fish" "change" "nothing" "gone" "vpn" ] (
     story: session { inherit story; }
   );
-  # the sessions on Arch, Fedora and Debian. ./result/bin/second-start-laptop NAME
+  # the sessions on Arch, Fedora, Debian and Ubuntu. ./result/bin/second-start-laptop NAME
   laptop = import ./laptop.nix {
     inherit pkgs;
     sessions = session { other = true; };

@@ -103,9 +103,13 @@ def new_words_and_places(*addresses):
     typed("")
     answer(r"Step 2 of 3[\s\S]*Your five words:", words)
     answer("The address:", f"rest:{addresses[0]}/")
-    answer("second address", f"rest:{addresses[1]}" if addresses[1:] else "")
     screen("Done[.]|Not saved yet|CAREFUL")
     assert "Done." in show("the end of the setup")
+    for x in addresses[1:]:
+        typed("clear; sh /run/setup second")
+        answer("The second address", f"rest:{x}")
+        screen("both companies|Not saved yet")
+        assert "both companies" in show("the second place")
     return words
 
 
@@ -321,7 +325,7 @@ def person(command):
 
 def gone():
     global KEY
-    room = "df -m /home | awk 'END {print $3}'"
+    room = "df -BM /home | awk 'END {print $3 + 0}'"
     with subtest("big files, and files made with sudo"):
         before(1)
         ready_and_click(1)
@@ -345,15 +349,15 @@ def gone():
         typed("exit")
         ready_and_click(2, places_gone=False)
         assert "Big files come when you open them" in with_words(words)
-        print("the home:", home("ls -lAR . | head -40; df -m /home; free -m"))
+        print("the home:", home("ls -lAR . | head -40; df -BM /home; free -m"))
         assert int(m.succeed(room)) < 10
         text = person("echo more >> folder/inside; cat by-root folder/inside closed; rm by-root")
         assert text == "from root\ninside\nmore\nclosed\n", text
         assert home("sha256sum one") == sums[0]
-        whole = int(m.succeed("df -m /home | awk 'END {print $2}'"))
+        whole = int(m.succeed("df -BM /home | awk 'END {print $2 + 0}'"))
         sums.append(film("three", whole - 500))  # 100 MB more than the hidden home can hold
         assert save() in ("", "Now your files are saved.")
-        print("memory:", m.succeed("df -m /home; free -m"))
+        print("memory:", m.succeed("df -BM /home; free -m"))
         places[1].send_signal(signal.SIGSTOP)
         begun = time.time()
         code, text = m.execute(f"cd /home/{PERSON}; timeout 300 sha256sum two 2>&1", timeout=400)

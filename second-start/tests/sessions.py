@@ -262,11 +262,8 @@ def start():
     seen = 0
     # Linux itself writes in the middle of these lines at times, so more than one of them counts
     asks = r"Cryptography Setup for (disk|home|swap)|Password Requests to Plymouth\."
-    opened = r"Finished .*Cryptography Setup for |Switching root"
-    if (
-        "debian" in DISKS
-    ):  # there systemd comes later, and nothing tells when the question stands there
-        asks, opened = "Run /init as init process", r"systemd\[1\]: "
+    # only when no disk has a question any more. NixOS asks for all three at once
+    opened = r"Local Encrypted Volumes\.|Switch Root\.|Switching root"
     console(asks)
     for _ in range(5):  # the start picture asks without a word on the console, and it listens late
         time.sleep(5)
@@ -361,7 +358,7 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     if private:
         private_wifi()
     typed("clear; sudo -i")
-    screen(f"password for {PERSON}")
+    screen(f"password for {PERSON}|authenticate. Password")  # the second one is of Ubuntu
     time.sleep(1)
     typed("normal")
     prompt("root")
@@ -430,6 +427,8 @@ def refused():
     # the only swap lies in memory, pressed together, and nobody can switch it off to lay it elsewhere
     print("SWAP:", m.succeed("cat /proc/swaps /sys/block/zram0/mm_stat; free -m").split("\n"))
     assert m.succeed("awk 'NR > 1 {print $1}' /proc/swaps").split() == ["/dev/zram0"]
+    # the programs of the very last step would keep it alive to the end, with old pieces of the session in it
+    assert "noswap" in m.succeed("findmnt -no OPTIONS /run/initramfs")
     print("disks left in Linux:", m.succeed("lsblk -rno NAME,RO,MOUNTPOINTS").split("\n"))
 
 
@@ -498,7 +497,7 @@ def fill():
     much = "while tar -c $(ls -d /nix /usr 2> /dev/null) 2> /dev/null; do :; done"
     for place in ["/home/alice/.cache", "/"]:
         m.execute(f"{much} | dd of={place}/fill bs=1M iflag=fullblock", timeout=1800)
-    print(m.succeed("df -m / /home; free -m"))
+    print(m.succeed("df -BM / /home; free -m"))
     free = [int(x) for x in m.succeed("stat -f -c %a / /home").split()]
     assert max(free) < 1000, ("pieces of 4 KB that are still free", free)
     # and a program takes 400 MB more than there is. It goes on, because what lies still is pressed together
@@ -629,15 +628,18 @@ with subtest("the first session: new"):
     screen(">> This is not the address")
     time.sleep(1)
     typed(f"rest:{FIRST}/")
-    screen("second address")
-    time.sleep(1)
-    typed(f"rest:{SECOND}")
     screen("Done[.]|Not saved yet")
     assert "Done." in show("the end of the setup")
+    typed("clear; sh /run/setup second")
+    screen("The second address")
+    time.sleep(1)
+    typed(f"rest:{SECOND}")
+    screen("both companies|Not saved yet")
+    assert "both companies" in show("the second place")
     KEY = re.search(r"key='([^']+)'", m.succeed("cat /run/second/my/key"))[1]
     SECRETS.append(KEY.encode())
     links = [json.loads((d / f"{k}.json").read_text()) for k in ("start", "nailsrun")]
-    assert [*links[0].values()] == [*links[1].values()] and len(links[0]) == 1, links
+    assert [*links[0].values()] == [*links[1].values()] and len(links[0]) == 2, links
     assert not links[0].keys() & links[1].keys(), "each service knows another name"
 
     typed(f"clear; echo '{LETTER}' > letter.txt; mkdir dotfiles setup; ln -s dotfiles .config")
@@ -735,8 +737,8 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     screen("Dear Mara.*\n.*green umbrella")
     show("the letter in the second session")
     # the film shows its name and lies at the storage company until somebody opens it
-    room = "df -m /home | awk 'END {print $3}'"
-    why = m.succeed("cat /run/second/my/shown; df -m /home; findmnt; dmesg | tail")
+    room = "df -BM /home | awk 'END {print $3 + 0}'"
+    why = m.succeed("cat /run/second/my/shown; df -BM /home; findmnt; dmesg | tail")
     assert int(m.succeed(room)) < 10, why
     print("the home:", m.succeed("findmnt -no FSTYPE,OPTIONS /home/alice"))
     print(m.succeed("systemctl show home-alice.mount -p Before; pgrep -af 'restic -q mount'"))
@@ -747,7 +749,7 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     # the emulated NixOS stops at full memory, an ordinary one ends a program
     m.succeed(f"echo 0 > /proc/sys/vm/panic_on_oom; echo 300M > {unit}/memory.max")
     m.succeed(f"echo 0 > {unit}/memory.swap.max")  # it would fill the swap first, for ten minutes
-    m.execute(f"sh -c 'echo $$ > {unit}/cgroup.procs; exec tail /dev/zero'")
+    m.execute(f"sh -c 'echo $$ > {unit}/cgroup.procs; exec /run/second/busybox tail /dev/zero'")
     assert m.succeed(f"grep '^oom_kill ' {unit}/memory.events").split()[1] != "0"
     time.sleep(30)
     m.succeed(f"echo max | tee {unit}/memory.max {unit}/memory.swap.max")

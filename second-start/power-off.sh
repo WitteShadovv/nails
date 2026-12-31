@@ -79,8 +79,10 @@ while read -r where _; do
     off 'no memory'
 done < $ours/mounts
 mount -t tmpfs -o mode=755,nosuid,nodev r /new/run
-# memory of its own for the very last step, see empty.sh
-mkdir /new/run/initramfs; mount -t tmpfs -o mode=700,size=100% i /new/run/initramfs
+# memory of its own for the very last step, see empty.sh. It never goes into the zram below, which would
+# live to the end then and keep old pieces of the session. Before Linux 6.4 nobody can forbid that
+mkdir /new/run/initramfs; for o in ,noswap ''; do
+  ! mount -t tmpfs -o mode=700,size=100%$o i /new/run/initramfs || break; done
 cp /busybox $ours/lock /new/run/initramfs/; cp -a /second/run/. /new/run/
 ours=/new/run/second; mkdir -p $ours/low $ours/bin; mkdir -m 700 $ours/my
 chroot /new /run/second/busybox --install -s /run/second/bin

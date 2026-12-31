@@ -77,7 +77,7 @@ newest_place() { # sets "best". One that has just failed is left out when there 
     [ "${saved:-0}" -le $newest ] || best=$p newest=${saved:-0}
   done; [ "$best" ] || { failed=; return 1; }; }
 show_files() { # off is taken while the files come
-  answer=; tick '' "Here so far: $(mb $(df -m "$up" | awk 'END {print $3}'))" '.off:Switch off'
+  answer=; tick '' "Here so far: $(mb $($busybox df -m "$up" | awk 'END {print $3}'))" '.off:Switch off'
   [ "$answer" != off ] || { kill $job; gone; }; }
 # A big file comes when it is opened. Until then its name, size and date lie in memory and say where
 # the rest is, in the save that restic shows as a folder. Linux puts both under the home (overlay).

@@ -129,7 +129,7 @@ let
     # put its own there. In system.control the name counts more than in /etc
     install -D -m 755 ${./empty.sh} t/run/initramfs/shutdown
     mkdir -p $systemd/system.control
-    for s in generate-shutdown-ramfs mkinitcpio-generate-shutdown-ramfs dracut-shutdown; do
+    for s in generate-shutdown-ramfs mkinitcpio-generate-shutdown-ramfs dracut-shutdown finalrd; do
       ln -s /dev/null $systemd/system.control/$s.service; done
     units=${./units}
     install -D -m 644 -t $systemd/system $units/second-start.service $units/second-start-last.service
@@ -146,6 +146,8 @@ let
     put $units/patience.conf system/{poweroff,reboot}.target
     put $units/services.conf system/service
     put $units/timers.conf system/{cron,crond,cronie,fcron,atd}.service # older timers
+    # these would send the memory of a crashed program to Ubuntu
+    put $units/timers.conf system/{apport-autoreport,whoopsie}.{path,service}
     # The logins, the save, and what mounts a folder for everybody. The crash service of Linux 6.19 and
     # newer starts again without end when it can't write its setting
     for s in user-runtime-dir@ display-manager getty@ serial-getty@ kmsconvt@ udisks2 \

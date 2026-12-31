@@ -312,14 +312,19 @@ def type_words():
     return [(TYPE, lambda _: "-".join(words))]
 
 
-def addresses(first, second=""):
-    return [("The address:", f"rest:{first}"), ("second address", second and f"rest:{second}")]
+def addresses(first, second=None):
+    "new words ask for a second one only when there were two. Enter alone is an empty one"
+    more = [] if second is None else [("second address", second and f"rest:{second}")]
+    return [("The address:", f"rest:{first}"), *more]
 
 
-def setup(*where):
+def setup(first, second=None):
     fresh()
-    text = terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(*where)])
+    text = terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(first)])
     assert "Done." in text, text[-600:]
+    if second:
+        text = terminal(f"{SETUP} second", [("second address", f"rest:{second}")])
+        assert "both companies" in text, text[-600:]
 
 
 def change(*where, steps=(), limit=120, rights=""):
@@ -433,16 +438,15 @@ def links_of(*services):
 
 
 def test_old_kind_of_connection():
-    "a company that takes only connections of the old kind is named before anything goes there"
+    "the last page names a company that takes only connections of the old kind"
     fresh()
     place(1, old_kind=True)
-    asked = [(DRAW, slip), *type_words(), addresses(FIRST)[0]]
-    text = terminal(SETUP, [*asked, ("old kind[^$]*quantum[^$]*stop  ends this", "stop")])
-    assert "Nothing is set up yet" in text and not os.path.exists("/mnt/place1/config"), text[-600:]
-    text = terminal(SETUP, [*asked, ("old kind", ""), ("second address", f"rest:{SECOND}")])
-    assert "Done." in text and text.count("old kind") == 1, text[
-        -600:
-    ]  # the second one has the new
+    text = " ".join(terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(FIRST)]).split())
+    need(
+        "ab12cd34.repo.example takes only connections of an old kind.", text[text.index("Done.") :]
+    )
+    text = terminal(f"{SETUP} second", [("second address", f"rest:{SECOND}")])
+    assert "both companies" in text and "old kind" not in text, text[-600:]  # this one has the new
     place(1)
 
 
@@ -594,7 +598,9 @@ def test_long_address():
     "two long ones go to the link services in pieces, and the words alone bring them back"
     long = [f"{x}/{'folder' * 15}" for x in (FIRST, SECOND)]
     setup(*long)
-    assert len(links_of("start")) == 2 * 3, "three pieces, each with a name of its own"
+    assert len(links_of("start")) == 2 * (2 + 3), (
+        "two pieces, then three for both, each with a name of its own"
+    )
     assert opens(words) == "hello"
     place(1, on=False)
     assert opens(words) == "hello"
@@ -606,7 +612,7 @@ def test_hiccup_in_the_setup():
     fresh()
     real = shutil.which("curl")
     stub("curl", f'case "$*" in *MLKEM*) exit 28 ;; esac; exec {real} "$@"')
-    asked = [(DRAW, slip), *type_words(), addresses(FIRST)[0], ("The address:", "stop")]
+    asked = [(DRAW, slip), *type_words(), *addresses(FIRST), ("The address:", "stop")]
     text = terminal(SETUP, asked)
     os.remove("/mnt/stubs/curl")
     assert "old kind" not in text, text[-600:]
@@ -1640,23 +1646,22 @@ def test_wrong_keys():
 def test_way_out_of_the_setup():
     "a silent place or silent link services never hold anybody in the setup"
     fresh()
-    gone = lambda _: place(1, on=False) or ""  # noqa: E731
-    steps = [(DRAW, slip), *type_words(), ("The address:", f"rest:{FIRST}")]
-    text = terminal(
-        SETUP, [*steps, ("second address", gone), ("Not saved yet[^$]*tries it now", "stop")]
+    steps, end = (
+        [(DRAW, slip), *type_words(), *addresses(FIRST)],
+        ("Not saved yet[^$]*tries it now", "stop"),
     )
+    text = terminal(SETUP, [*steps, ("Right. Saving", lambda _: place(1, on=False)), end])
     assert "Throw the slip away" in text and "Done" not in text, text[-500:]
     assert open(f"{OURS}/my/key").read() == ""
     place(1)
-    silent = lambda _: link_service("start", False) or link_service("nailsrun", False) or ""  # noqa: E731
-    text = terminal(
-        SETUP, [*steps, ("second address", silent), ("Not saved yet[^$]*tries it now", "stop")]
-    )
+    link_service("start", False)
+    link_service("nailsrun", False)
+    text = terminal(SETUP, [*steps, end])
     assert "Throw the slip away" in text and "Done" not in text, text[-500:]
     assert files(1) == 0, "nothing stays there, so the same repository can be used again"
     link_service("start", True)
     link_service("nailsrun", True)
-    text = terminal(SETUP, [*steps, ("second address", "")])
+    text = terminal(SETUP, steps)
     assert "Done." in text, text[-500:]
     text = terminal(f"{SETUP} last", limit=30)
     assert "switches itself off" not in text and "setup is done" in text, text[-500:]
@@ -1707,10 +1712,9 @@ def test_missing_piece():
 
 def test_two_places():
     "the other one is enough when the first closes the account or has lost a piece"
-    fresh()
-    steps = [(DRAW, slip), *type_words(), *addresses(FIRST, FIRST)]
-    text = terminal(SETUP, [*steps, ("the same place again", f"rest:{SECOND}")])
-    assert "Done." in text
+    setup(FIRST)
+    steps = [("second address", f"rest:{FIRST}"), ("the same place again", f"rest:{SECOND}")]
+    assert "both companies" in terminal(f"{SETUP} second", steps)
     big("big", 6)
     write("f", "both")
     assert "Only in one" not in last()
@@ -1837,13 +1841,14 @@ def test_cloud_is_no_first_place():
         (only, f"{cloud_url}/backup-ab12.dav"),
         (only, f"rest:{FIRST}"),
     ]
-    steps += [
+    text = terminal(SETUP, [(DRAW, slip), *type_words(), *steps])
+    assert "Done." in text and "Your password:" not in text, text[-600:]
+    steps = [
         ("second address", f"{cloud_url}/other"),
         *in_cloud("files in this place already[^$]*second address"),
     ]
-    text = terminal(SETUP, [(DRAW, slip), *type_words(), *steps])
-    assert "Done." in text and files(1) > 5 and files(3) > 5, text[-600:]
-    assert text.count("Your password:") == 1, "nobody types the login of a cloud before it is taken"
+    text = terminal(f"{SETUP} second", steps)
+    assert "both companies" in text and files(1) > 5 and files(3) > 5, text[-600:]
     cloud(on=False)
 
 
@@ -2199,7 +2204,7 @@ def test_no_link_left():
         os.remove(f"/mnt/net/{name}.json")
     steps = [(f"open nothing[^$]*{PLACE}{TYPE}", "place"), ("The address:", f"{FIRST}x")]
     steps += [(f"can't be reached[^$]*{PLACE}{TYPE}", "place"), ("The address:", "back")]
-    steps += [(f"{PLACE}{TYPE}", "place"), ("The address:", f"rest:{FIRST}")]
+    steps += [(f"{PLACE}{TYPE}", "place"), ("The address:", f"rest:{SECOND}")]
     text = session([*type_words(), *steps])
     assert text_of() == "work", text[-900:]
     assert "Type the storage place" not in text[: text.index("checked")], (
@@ -2389,8 +2394,7 @@ def test_broken_setup():
     link_service("start", True)
     link_service("nailsrun", True)
     steps = [(DRAW, slip), *type_words(), ("The address:", f"rest:{FIRST}")]
-    again = [("are files in this place", f"rest:{SECOND}"), ("second address", "")]
-    text = terminal(SETUP, [*steps, *again])
+    text = terminal(SETUP, [*steps, ("are files in this place", f"rest:{SECOND}")])
     assert "Done." in text and opens(words) == "hello", text[-500:]
 
 
@@ -2470,8 +2474,7 @@ def test_change_back():
 
 def test_change_two_places():
     "two places to two new ones. When one old company is gone, the other place is emptied"
-    fresh()
-    text = terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(FIRST, SECOND)])
+    setup(FIRST, SECOND)
     old = list(words)
     third, fourth = FIRST + "/third", SECOND + "/fourth"
     text = change(third, fourth)
@@ -2521,7 +2524,12 @@ def test_change_without_a_film():
     online()
     piece = pieces()[-1]
     os.rename(piece, "/mnt/piece")
+    # and the short save at the end, right after the new words count, finds nobody for a moment
+    refuse = f"grep -q ef56gh78 {OURS}/my/key && mkdir /mnt/refused 2> /dev/null && exit 7"
+    stub("curl", f'{refuse}\nexec {shutil.which("curl")} "$@"')
     text = change(SECOND, steps=[("Not saved yet[^$]*rest  [^$]*tries it now", "rest")], limit=300)
+    os.remove("/mnt/stubs/curl")
+    assert os.path.isdir("/mnt/refused"), "nobody was refused"
     end = text.split("\033[2J\033[H")[-1]
     assert "Done." in end and "can not be read now" in end and "not allowed" not in end, end
     os.rename("/mnt/piece", piece)
@@ -2661,17 +2669,14 @@ def cut_change(at, act, *steps):
     def go(_):
         act()
         begin.append(time.time())
-        return "" if at == "second address" else None
 
     own = "-".join(words)
     asked = [("have now[^$]*" + TYPE, own), (DRAW, slip), *type_words()]
-    asked += [("The address:", f"rest:{SECOND}"), ("second address", "")]
-    asked[-1:] = [(at, go)] if at == "second address" else [asked[-1], (at, go)]
-    text = terminal(f"{SETUP} change", [*asked, *steps], 300)
+    text = terminal(f"{SETUP} change", [*asked, *addresses(SECOND), (at, go), *steps], 300)
     return text, time.time() - begin[0]
 
 
-STEPS = "second address", "Saving everything", "Reading it all"
+STEPS = "Saving everything", "Reading it all"
 
 
 def test_change_without_a_net():
@@ -2723,7 +2728,7 @@ def test_plug_in_the_change():
             time.sleep(0.01)
         return ""
 
-    marks = [(DRAW, 0.3), ("The address:", 0.3), ("second address", 2), ("Saving everything", 1)]
+    marks = [(DRAW, 0.3), ("The address:", 0.3), ("Saving everything", 1)]
     marks += [("Reading it all", 1), ("Reading it all", 5)]
     for window, (mark, most) in itertools.product((False, True), marks):
         setup(FIRST)
@@ -2948,8 +2953,11 @@ def test_stop_while_the_files_come():
         server[1].send_signal(signal.SIGCONT)
 
     empty_home()
+    stub("df", "exit 1")  # the one of Ubuntu does not know -m
     threading.Thread(target=slow, daemon=True).start()
     text = session([*type_words(), ("Here so far[^$]*and Enter to stop", "off")])
+    os.remove("/mnt/stubs/df")
+    assert re.search(r"Here so far: \d+ MB", text), text[-500:]
     assert "Switching off" in text and "You last saved on" not in text, text[-500:]
 
 

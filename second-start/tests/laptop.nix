@@ -1,6 +1,6 @@
 # Both sessions of sessions.py on a laptop with another Linux that image.sh makes, with its packages of
 # today. It needs root, KVM, the net and about 10 GB in /var/tmp, where also the pictures lie afterwards:
-#   nix-build second-start -A laptop && sudo ./result/bin/second-start-laptop arch|fedora|debian
+#   nix-build second-start -A laptop && sudo ./result/bin/second-start-laptop arch|fedora|debian|ubuntu
 { pkgs, sessions }:
 pkgs.writeShellApplication {
   name = "second-start-laptop";

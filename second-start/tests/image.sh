@@ -1,6 +1,6 @@
 # Makes the laptop of sessions.nix with another Linux on it: the same encrypted disks and the same
 # person, and its own packages, start and settings. It needs a rented computer and root there:
-#   bash image.sh arch|fedora|debian CERTS FOLDER       CERTS is "nix-build second-start -A sessions.certs"
+#   bash image.sh arch|fedora|debian|ubuntu CERTS FOLDER       CERTS is "nix-build second-start -A sessions.certs"
 #   DISKS=FOLDER ./result/bin/nixos-test-driver         of "nix-build second-start -A sessions.driver"
 # With VPN="KEY PEER" the house has the other end of a VPN, for stories.vpn (the keys: see sessions.nix).
 # FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
@@ -50,14 +50,18 @@ if [ ! -e packages ]; then
         install @core kernel kernel-modules-internal cryptsetup btrfs-progs NetworkManager-wifi audit \
         plymouth plymouth-system-theme zram-generator-defaults systemd-boot-unsigned systemd-oomd-defaults systemd-pam polkit \
         procps-ng psmisc glibc-langpack-en tar $house ;;
-    debian)
-      base=https://images.linuxcontainers.org/images/debian/forky/amd64/default
+    debian | ubuntu)
+      from=debian/forky to='http://deb.debian.org/debian sid main' own=linux-image-amd64
+      [ $linux = debian ] || { from=ubuntu/stonking own='linux-image-generic snapd squashfs-tools finalrd'
+        to='http://archive.ubuntu.com/ubuntu tenacious main universe'; }
+      base=https://images.linuxcontainers.org/images/$from/amd64/default
       fetch "$base/$(curl -fsSL $base/ | grep -oE '20[0-9]{6}_[0-9%A:]+' | tail -1)/rootfs.tar.xz" m
       tar -C "$root" --numeric-owner -xpf m; rm -rf "$root/etc/resolv.conf" "$root/etc/apt/sources.list.d/"*
-      cp /etc/resolv.conf "$root/etc/"; echo 'deb http://deb.debian.org/debian sid main' > "$root/etc/apt/sources.list"
-      enter "$root"; within "$root" apt-get -q update
+      cp /etc/resolv.conf "$root/etc/"; echo "deb $to" > "$root/etc/apt/sources.list"
+      enter "$root"; within "$root" userdel -r ubuntu || :; within "$root" apt-get -q update
+      within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y dist-upgrade
       within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-install-recommends install \
-        linux-image-amd64 initramfs-tools cryptsetup-initramfs systemd-cryptsetup network-manager wpasupplicant sudo \
+        $own dracut cryptsetup systemd-cryptsetup network-manager polkitd wpasupplicant sudo \
         openssh-client curl ca-certificates plymouth plymouth-themes console-setup kbd systemd-boot \
         zstd psmisc apparmor systemd-timesyncd systemd-coredump $house ;;
   esac
@@ -108,7 +112,7 @@ echo laptop > "$new/etc/hostname"; echo LANG=C.UTF-8 > "$new/etc/locale.conf"
 ln -sf ../usr/share/zoneinfo/UTC "$new/etc/localtime"
 echo '%wheel ALL=(ALL:ALL) ALL' > "$new/etc/sudoers.d/wheel"
 printf '[zram0]\nzram-size = min(ram / 2, 4096)\n' > "$new/etc/systemd/zram-generator.conf"
-group=wheel; [ $linux != debian ] || group=sudo
+group=wheel; case $linux in debian | ubuntu) group=sudo ;; esac
 within "$new" useradd -m -u 1000 -G $group -s /bin/bash alice; echo alice:normal | within "$new" chpasswd
 for x in etc/ca-certificates/trust-source/anchors etc/pki/ca-trust/source/anchors \
   usr/local/share/ca-certificates; do
@@ -117,6 +121,13 @@ for x in etc/ca-certificates/trust-source/anchors etc/pki/ca-trust/source/anchor
 #=== what belongs to the test and not to the laptop: the house, a shell for the test, and all on the console
 cp "$tests/house.sh" "$new/usr/local/house.sh"
 mkdir -p "$new/etc/modules-load.d"; echo mac80211_hwsim > "$new/etc/modules-load.d/test.conf"
+echo 'kernel.printk = 7' > "$new/etc/sysctl.d/99-test.conf" # Ubuntu shows only what is grave
+if [ $linux = ubuntu ]; then # like its own snaps, each of them is a mounted file
+  within "$new" sh -ec 'mkdir -p /snap/hello/1 /tmp/s; echo hello > /tmp/s/hello
+    mksquashfs /tmp/s /var/lib/snapd/snaps/hello_1.snap > /dev/null
+    printf "[Mount]\nWhat=/var/lib/snapd/snaps/hello_1.snap\nWhere=/snap/hello/1\nType=squashfs\nOptions=nodev,ro\n[Install]\nWantedBy=multi-user.target\n" \
+      > /etc/systemd/system/snap-hello-1.mount; systemctl enable snap-hello-1.mount'
+fi
 cat > "$new/etc/systemd/system/house.service" << 'END'
 [Unit]
 DefaultDependencies=no
@@ -162,6 +173,14 @@ within "$new" systemctl enable NetworkManager house backdoor anydm getty@tty1
 #=== how it starts
 words="root=/dev/mapper/disk rw rd.luks.name=$disk=disk quiet splash plymouth.ignore-serial-consoles"
 words="$words console=ttyS0 console=tty0 clocksource=acpi_pm loglevel=7 systemd.default_device_timeout_sec=1800"
+with_dracut() {
+  version=$(ls "$new/usr/lib/modules")
+  within "$new" dracut --force --no-hostonly --kver "$version" --add "crypt plymouth $*" \
+    --install "/etc/systemd/journald.conf.d/test.conf /etc/systemd/system.conf.d/test.conf" /boot/initramfs
+  within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
+  mkdir -p "$new/boot/loader/entries"
+  printf 'title Laptop\nlinux /linux\ninitrd /initramfs\noptions %s\n' "$words" > "$new/boot/loader/entries/laptop.conf"
+}
 case $linux in
   arch)
     cat > "$new/etc/mkinitcpio.conf.d/laptop.conf" << 'END'
@@ -173,26 +192,13 @@ END
     within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
     printf 'title Arch\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions %s\n' "$words" \
       > "$new/boot/loader/entries/arch.conf" ;;
-  debian)
-    echo "disk UUID=$disk none luks,initramfs" >> "$new/etc/crypttab"
-    within "$new" update-initramfs -u -k all
-    version=$(ls "$new/usr/lib/modules")
-    within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
-    mkdir -p "$new/boot/loader/entries"
-    printf 'title Debian\nlinux /vmlinuz-%s\ninitrd /initrd.img-%s\noptions %s\n' "$version" "$version" "$words" \
-      > "$new/boot/loader/entries/debian.conf" ;;
+  debian | ubuntu) with_dracut; cp "$new/boot/vmlinuz-$version" "$new/boot/linux" ;;
   fedora)
     within "$new" authselect select local --force
     # programs of the house under a name for which SELinux has no rules
     cp "$new/usr/sbin/hostapd" "$new/usr/sbin/dnsmasq" "$new/usr/sbin/ip" "$new/usr/bin/wg" "$new/usr/sbin/tcpdump" \
       "$new/usr/local/bin/"
-    version=$(ls "$new/usr/lib/modules")
-    within "$new" dracut --force --no-hostonly --kver "$version" --add "crypt btrfs plymouth" \
-      --install "/etc/systemd/journald.conf.d/test.conf /etc/systemd/system.conf.d/test.conf" "/boot/initramfs-$version.img"
-    cp "$new/usr/lib/modules/$version/vmlinuz" "$new/boot/linux"
-    within "$new" bootctl install --esp-path=/boot --no-variables --random-seed=no
-    printf 'title Fedora\nlinux /linux\ninitrd /initramfs-%s.img\noptions %s\n' "$version" "$words rootflags=subvol=root" \
-      > "$new/boot/loader/entries/fedora.conf"
+    words="$words rootflags=subvol=root"; with_dracut btrfs; cp "$new/usr/lib/modules/$version/vmlinuz" "$new/boot/linux"
     # the names of SELinux. It leaves out other mounts by itself, here the home
     names=/etc/selinux/targeted/contexts/files/file_contexts
     within "$new" setfiles -F $names /; within "$new" setfiles -F -m $names /home ;;

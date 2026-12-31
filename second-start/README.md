@@ -2,7 +2,7 @@
 
 Your own Linux, a second time, for one session. You type five short lines, click "Power off" and the laptop starts the same system again in its memory. Your disks are closed by then. Five words bring your hidden files from the internet, and at the end they go back there. No hidden file and no program of ours is written to the disks of the laptop.
 
-This is a test version for NixOS, Arch Linux, Fedora 45 and Debian sid. Use it with made-up files only. Its keys and its long name are thrown away later, so the lines on your paper are only good for this test. Real files have to wait for the real version.
+This is a test version for NixOS, Arch Linux, Fedora 45, Debian sid and Ubuntu 27.04. Use it with made-up files only. Its keys and its long name are thrown away later, so the lines on your paper are only good for this test. Real files have to wait for the real version.
 
 ## What you lose
 
@@ -18,19 +18,19 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 - Never sign in to the sync of your browser in the hidden session. The pages that you open there go to your normal browser too, and so onto the disk. The same is true for every other account that you use on both sides.
 - If a program on your normal system already spies on you, it reads along here too, because it is the same Linux. Tails starts a Linux of its own and is better there.
 - Everything you do has to fit into memory. The hidden home gets up to 45 % of it.
-- On Arch Linux, Fedora and Debian it ran so far only in an emulator with a text login, never on a real computer. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Ubuntu, and nothing is changed then.
+- On Arch Linux, Fedora, Debian and Ubuntu it ran so far only in an emulator with a text login, never on a real computer. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Linux Mint, and nothing is changed then.
 - Three people of the project hold a key each. Two of them together can send a bad program to everybody, and nobody would see it.
 
 ## What you need
 
 You need
 
-- NixOS 26.05 or newer, Arch Linux, Fedora 45 or Debian sid, on a PC with a 64 bit processor and 2.6 GB of memory
+- NixOS 26.05 or newer, Arch Linux, Fedora 45, Debian sid or Ubuntu 27.04, on a PC with a 64 bit processor and 2.6 GB of memory. Ubuntu 27.04 comes out on 22 April 2027, and we tried a version from before that day. Ubuntu 26.10 and older ones are refused. On 26.10 the text gives a wrong reason, the internet or the signatures, but it is OpenSSH, which is too old there
 - OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`
 - disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work
 - a home below `/home`
 - no other locked disk open. An ordinary second disk is fine when it stands in `/etc/fstab`, and a stick has to be out
-- `boot.crashDump` or `kdump` switched off, because it writes the memory to a disk when Linux crashes
+- `boot.crashDump` or `kdump` switched off, because it writes the memory to a disk when Linux crashes. On most laptops with Ubuntu it is on by itself, and `sudo systemctl disable --now kdump-tools` switches it off for good
 
 When the home has a locked disk of its own, its line in `/etc/crypttab` may need the word `x-initrd.attach`. Big files wait online from Linux 6.5 on, with an older one all files come before the login.
 
@@ -73,7 +73,7 @@ You can look around before you decide anything. Do steps 1 to 5 and type `stop` 
 
    Write the five words on paper, and below them the login name that the setup shows. On another laptop you need both, and it has to run a Linux that this program knows. Whoever finds this paper can open your files. Learn the words before you cross a border and destroy the paper then. If you forget the words your files are gone. Then type the words once from memory.
 7. Open the browser and make a new mailbox, for example at proton.me or tuta.com. Take a name that says nothing about you and a password of its own. Then make an account at borgbase.com, which is free up to 10 GB and wants no card. The password that the setup shows is for borgbase.com. A mail comes with a link. Click it and log in. That company keeps your files and can't read them.
-8. At borgbase.com click "New Repository", type any name, choose the format Restic and click "Add Repository". This is the place for your files. Now copy the address that begins with `rest:` and paste it into the setup with a right click. Copying is fine here. At the question for a second address press Enter, because we know of no second company for everybody yet. You can add a place in any later session, see [NEW-WORDS.md](NEW-WORDS.md).
+8. At borgbase.com click "New Repository", type any name, choose the format Restic and click "Add Repository". This is the place for your files. Now copy the address that begins with `rest:` and paste it into the setup with a right click. Copying is fine here. A second company can come at any time after "Done", see [NEW-WORDS.md](NEW-WORDS.md).
 9. Wait for "Done". Work. `stop` ends the setup before that, then the words on the paper are worth nothing.
 10. Click "Power off" and stay with the laptop until it is off. It shows "Saved" with a date. Remember the date for the next session. Then it empties its memory and switches itself off, which takes some seconds. If it says that something is missing, read it and press Enter. When you switch the laptop on again your normal system starts.
 

@@ -6,7 +6,7 @@
 order=$1; set --; . /run/second/save.sh # without an order of its own it saves nothing by itself
 said=$my/said-setup # the save every five minutes runs meanwhile and has notes of its own
 trap '' INT TSTP QUIT; trap 'stty echo' EXIT; stty -echo; cd "$HOME" || exit 1
-salt=${salt:-$(id -un)} old=$name new= gone= had= two=
+salt=${salt:-$(id -un)} old=$name new= gone= had= two= weak=
 
 hosts() { echo "$1" | sed 's|https://[^ ]*@||g'; } # how the company calls these places
 stop() { # "left" says how things stand then. What we began to fill at a new place goes again
@@ -42,20 +42,18 @@ look_at() { # $1 is what was pasted. When it is a free place, "place" is its add
   # Who records a connection of the old kind can open it with a quantum computer in some years, and
   # the login is in it. So the same question once more, in the new kind only
   web "$address/config" -I -m 20 --curves X25519MLKEM768 -o /dev/null
-  case $? in 0) return ;; 35 | 59) ;; *) note='The storage does not answer. Try again.'; return 1 ;; esac
-  say '' 'This company takes only connections of an old kind. In some years a quantum' \
-    'computer can perhaps find your login there in a recorded one. Then somebody' \
-    'could delete your files, but never read them. A second place at another' \
-    'company helps.'
-  ask 'Enter takes this one all the same,  stop  ends this:'; [ "$answer" != stop ] || stop; }
-ask_places() { # sets new_places, one address or two
+  case $? in 0) ;; 35 | 59) weak=">> $(hosts "$place") takes only connections of an old kind. In some years \
+somebody can perhaps open a recorded one, find your login in it and delete your files there, but never read them. \
+With another place you still have them then." ;;
+    *) note='The storage does not answer. Try again.'; return 1 ;; esac; }
+ask_places() { # sets new_places, one address. Two only for new words of somebody who had two
   note= new_places= no_cloud=$beside
   until
     top "$@" 'Make a new repository of the kind Restic there. Copy its address and paste' \
       'it here with a right click.' "${note:+>> $note}"
     ask 'The address:'; look_at "$answer"
   do :; done
-  no_cloud= new_places=$place; ask_second "$two"; }
+  no_cloud= new_places=$place; [ -z "$two" ] || ask_second "$two"; }
 ask_second() { # one more place beside the one in new_places
   until
     top 'A second place at another company? If one closes your account, the other is' \
@@ -118,7 +116,8 @@ take() { # saves everything to the new places. Until "keep" all is as it was bef
   exec 9> $my/lock; flock 9
   case $missed in *'read now'*) ;; *) came_along ;; esac # left out with "rest": the old place stays
   keep; begun=; exec 9>&-
-  save; } # what was made meanwhile
+  # what was made meanwhile. When this one fails, what did not come along is still told
+  told=$missed; save || missed=$told; }
 
 first_time() {
   left='Nothing is set up yet. Throw the slip away, the next try has new words.'; new_slip
@@ -128,7 +127,7 @@ first_time() {
   say '' 'Right. Saving, this takes a moment.'; take
   top 'Done. From now on your five words are enough.' '' \
     'It saves by itself. Click Power off when you are done, and wait for Saved.' \
-    'For a second company type  sh /run/setup second  in a later session.' "$missed"; }
+    'For a second company type  sh /run/setup second  at any time.' "$missed" "$weak"; }
 
 second() { # the place that the files came from stays, and the words too
   # the login was long ago. Another laptop or a stopped try can have made the line longer since
@@ -147,7 +146,7 @@ second() { # the place that the files came from stays, and the words too
   top 'Done. Your files are at both companies now, and your words are the same.' \
     "${gone:+Delete the old repository there:  $(hosts "$gone")}" \
     "${gone:+${gave_none:+>> $gave_none gave no files at your login. When you miss something it can lie there. \
-Then do not delete it.}}" "$missed"; }
+Then do not delete it.}}" "$missed" "$weak"; }
 
 change() {
   left='Nothing has changed. Your old words still open your files.' old_key=$key in_use=$places
@@ -165,7 +164,7 @@ cloud type the same address again." ;; esac
   top 'Done. Your new words are good from now on.' '' \
     'Write OLD on the old slip and keep both. The old words still open the old' \
     'files. Next time type the new words on our screen. When your files are' \
-    'there, type  sh /run/setup empty  and the old files are deleted.' "$missed"; }
+    'there, type  sh /run/setup empty  and the old files are deleted.' "$missed" "$weak"; }
 
 is_cloud() { case $1 in */backup-????.dav) ;; *) false ;; esac; } # (WebDAV), see typed_place
 list_of() { # the files in the folder $2 at the place $1. A cloud is asked its own way. A page of text is

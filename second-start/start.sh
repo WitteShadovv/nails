@@ -2,7 +2,7 @@
 # Nothing is written to the disk.
 WAIT=600   # seconds until the waiting program forgets itself
 LEAST=2600 # MB of memory
-LINUXES='nixos arch fedora debian' # where whole sessions were tried. Relatives count as unknown until somebody tries them
+LINUXES='nixos arch fedora debian ubuntu' # where whole sessions were tried. Relatives count as unknown until somebody tries them
 
 unset LC_ALL # the first file sets it for its own tools
 umask 022 # careful people have a stricter one, but the person has to read some of our files

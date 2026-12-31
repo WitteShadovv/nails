@@ -22,7 +22,7 @@ just fix             # writes all files in the right form
 just build           # the files for the net and their hashes
 just small           # the small tests, needs root
 just test sessions   # two whole sessions in an emulator, needs KVM
-just laptop arch     # the same on Arch Linux, Fedora or Debian of today, needs root and KVM
+just laptop arch     # the same on Arch Linux, Fedora, Debian or Ubuntu of today, needs root and KVM
 ```
 
 Sign off every commit (`git commit -s`) and begin its title like the others, for example `fix(second-start): ...`.
@@ -32,7 +32,7 @@ Sign off every commit (`git commit -s`) and begin its title like the others, for
 | File | When | What |
 |---|---|---|
 | `check.yml` | every pull request and every push to `main` or to a branch that ends with `second-start` | format and lint, the build on two computers with the hashes compared, all tests |
-| `laptops.yml` | the same, and every morning | two whole sessions each on Arch Linux, Fedora 45 and Debian sid with their packages of the day. No change has to wait for it, because it can be red when a mirror or Debian has a bad day. So read why |
+| `laptops.yml` | the same, and every morning | two whole sessions each on Arch Linux, Fedora 45, Debian sid and Ubuntu 27.04 with their packages of the day. No change has to wait for it, because it can be red when a mirror or a Linux that is not finished has a bad day. So read why |
 | `nightly.yml` | every night | all tests on the newest NixOS with the newest kernel, the tests that pull the plug 20 times at other moments, the build with the newest tools, the public lines on nine other Linuxes |
 | `watch.yml` | three times a day | do all public places still give out the right files? |
 | `tests.yml` | only for the first three | the tests beside each other. The pictures of a session that failed can be loaded for five days |

@@ -9,7 +9,7 @@ It is for journalists, activists and everybody else whose home or laptop can be 
 ## What it is not yet
 
 - It is a test version. Its keys and its long name are thrown away later, so use made-up files only.
-- It runs on NixOS, Arch Linux, Fedora 45 and Debian sid. On a real computer it ran only with NixOS so far, on the others in an emulator.
+- It runs on NixOS, Arch Linux, Fedora 45, Debian sid and Ubuntu 27.04. On a real computer it ran only with NixOS so far, on the others in an emulator.
 - Both link services, which know the way to your files, still run at one company.
 - So far it ran only in tests, and a script typed. [maker/README.md](second-start/maker/README.md) says what ran on a real computer.
 - One person maintains it.

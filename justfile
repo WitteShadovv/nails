@@ -64,7 +64,7 @@ again times +names:
     nix-build second-start -A small -o result-small {{ newest }}
     seq {{ times }} | sudo xargs -P 4 -I N result-small/bin/second-start-small N {{ names }}
 
-# both sessions on a laptop with another Linux, as root: "just laptop arch", fedora or debian
+# both sessions on a laptop with another Linux, as root: "just laptop arch", fedora, debian or ubuntu
 laptop name:
     nix-build second-start -A laptop -o result-laptop
     sudo result-laptop/bin/second-start-laptop {{ name }}

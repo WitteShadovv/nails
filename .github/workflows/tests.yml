@@ -53,6 +53,12 @@ jobs:
         run: | # each word is one word for just
           # shellcheck disable=SC2086
           nix shell --inputs-from . nixpkgs-stable#just --command just $ORDERS
+      # an emulated laptop that vanishes without a word was perhaps ended by the runner
+      - name: How the computer itself is after a failure
+        if: failure()
+        run: |
+          free -m; df -h /; uptime
+          sudo dmesg -T | tail -40
       # everything on them is made up. What the laptop said on its console stands in the log above
       - name: Keep the pictures of a failed session for some days
         if: failure()

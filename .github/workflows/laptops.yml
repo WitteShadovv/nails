@@ -1,7 +1,7 @@
-# Both sessions on laptops with the packages that Arch, Fedora 45 and Debian sid have today, after every
-# change and every morning. This is no part of the check "all", because a mirror or Debian can have a bad
-# day and no change should wait for that. So look at why it is red: "just laptop" makes the laptop first,
-# and only what comes after "is ready" can be a fault of ours.
+# Both sessions on laptops with the packages that Arch, Fedora 45, Debian sid and Ubuntu 27.04 have today,
+# after every change and every morning. This is no part of the check "all", because a mirror or a Linux
+# that is not finished can have a bad day and no change should wait for that. So look at why it is red:
+# "just laptop" makes the laptop first, and only what comes after "is ready" can be a fault of ours.
 name: laptops
 on:
   push:
@@ -21,6 +21,6 @@ jobs:
   laptops:
     uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
     with:
-      orders: '["laptop arch", "laptop fedora", "laptop debian"]'
+      orders: '["laptop arch", "laptop fedora", "laptop debian", "laptop ubuntu"]'
     permissions:
       contents: read
