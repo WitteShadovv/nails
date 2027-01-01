@@ -165,7 +165,7 @@ last() { # at the end of the session, on a screen of its own
   [ "$places" ] || { top 'Nothing is saved' 'This session is forgotten.'; return; }
   show='show_progress off:Switch off now, one place has everything' repack='5M 10M 20M 40M 80M 200M' answer=
   until
-    top 'Saving your files' 'Please leave the laptop on. It switches itself off when all is saved.'; save
+    top 'Saving your files' 'Please leave the laptop on. It goes off or restarts by itself when all is saved.'; save
   do
     try_again 'off:Give up' "Your last good save: $(cat $my/good)."
     [ "$answer" = off ] || continue
@@ -182,7 +182,7 @@ The save stays: $(cat $my/good)."
       ">> Some files are missing in this save. $missed"
   elif [ "$note" ]; then top 'Saved:' "    $saved" ">> Only in one of your two places. $note"
   else top 'Saved:' "    $saved" 'Remember this date. You see it again before your next login.' '' \
-    'The laptop empties its memory now and switches itself off. That can take a minute.'; fi
+    'The laptop empties its memory now. Then it goes off or restarts. That can take a minute.'; fi
   [ -z "$note$missed" ] || [ "$answer$missed" = off ] || choose n600 'Press Enter when you have read this:' ':Switch off now'
   # It tidies while the last page is read, and ends with 1 when that had its time. The page also stands
   # while the memory is emptied, see empty.sh. -k, because restic waits a minute to take its lock away

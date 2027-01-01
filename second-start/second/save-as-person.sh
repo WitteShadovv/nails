@@ -20,7 +20,7 @@ case $1 in
     # Somebody may be at the door, so a program that does not want to end gets half a minute, not 90 seconds
     ($busybox sleep 30; systemctl kill -s KILL 'user@*' 'session-*') 2> /dev/null &
     # An older systemd takes our picture away after "Saved", and then this stands there again
-    top 'Closing your programs' 'Please leave the laptop on. It switches itself off when all is saved.' > /dev/tty9
+    top 'Closing your programs' 'Please leave the laptop on. It goes off or restarts by itself when all is saved.' > /dev/tty9
     # First the programs of all people end, and a save that runs in this moment. At the power-off
     # their turn is after ours. Without this mode each would wait for the other for ever. One by one,
     # because systemctl stops none and waits for none when one of them is not there

@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import fcntl
 import hashlib
 import http.server
 import itertools
@@ -1152,7 +1153,7 @@ def test_place_that_forgets():
 # it was called and does what the next line looks at. What stands in the file "busy" does not obey
 PRETENDED = r"""
 mkdir -p /mnt/pc0; cd /mnt/pc0; real=busybox-real; cp /run/second/busybox $real
-mkdir -p bin dev proc/7/root proc/sys/kernel/usermodehelper t/run/second t/run/initramfs run/second
+mkdir -p bin dev proc/7/root proc/sys/kernel/usermodehelper proc/sys/net/core t/run/second t/run/initramfs run/second
 (mkdir low; cd low; mkdir -p home/films proc sys var)
 (mkdir new; cd new; mkdir -p dev home proc run sys/fs/selinux var etc/selinux/x/contexts/files)
 (mkdir sys; cd sys; mkdir -p block class/block class/net/lo class/net/wlan0 devices fs/cgroup/a/b fs/pstore
@@ -1360,9 +1361,11 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         "initramfs/busybox initramfs/lock initramfs/shutdown "
         "second/disks.sh second/keyboards second/lock second/mounts second/person second/vpn second/wifi second/window 700 711"
     )
-    values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled sys/block/zram0/disksize"
-    values = sh(f"cd /mnt/pc; cat {values} sys/kernel/mm/lru_gen/min_ttl_ms").split("\n")
-    assert values == ["4288020479 511", "1", "12500M", "1000", ""], values
+    values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled proc/sys/net/core/skb_defer_max"
+    values = sh(
+        f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms"
+    ).split("\n")
+    assert values == ["4288020479 511", "1", "0", "12500M", "1000", ""], values
     assert os.listdir("/mnt/pc/sys/fs/cgroup") == []
     second = log.split("\n")[-2].replace("/sbin/init", "{}/init\n")
     # NixOS makes its passwords itself, and for that it sees the normal home for a moment
@@ -2029,6 +2032,14 @@ def online(limit=90):
         raise NoLayer
 
 
+@contextlib.contextmanager
+def alone():
+    "Linux has one memory of names and files for all tests. One test empties it while another one needs it"
+    with open(__file__) as own:
+        fcntl.flock(own, fcntl.LOCK_EX)
+        yield
+
+
 def end_of_restic():
     "the program that shows the big files ends"
     for number in sh("pgrep -f 'restic -q mount'").split():
@@ -2077,24 +2088,32 @@ def test_big_files():
     need("Saved:", last())
     names = f"cd {HOME}; find . -type f | sort"
     before = sh(names)
-    end_of_restic()
-    time.sleep(62)  # Linux would ask restic again after a minute
-    assert sh(names) == before and "not connected" in sh(f"cat '{HOME}/film one' 2>&1 > /dev/null")
-    said = as_person("once")
-    need("do not open any more in this session", said)
-    again = as_person("once")
-    assert "NOT SAVED" not in said and again == "", f"it tells it one time: {again}"
-    # a new name, date and folder need nothing of it, also when restic is gone
-    os.makedirs(f"{HOME}/new")
-    os.rename(f"{HOME}/film one", f"{HOME}/new/film")
-    os.utime(f"{HOME}/new/film", (7, 7))
-    need("Saved:", last())
-    os.rename(f"{HOME}/new/film", f"{HOME}/film")
-    os.rename(f"{HOME}/[2] $x #*", f"{HOME}/film one")
-    os.rename(f"{HOME}/film", f"{HOME}/[2] $x #*")
-    need("Saved:", last())
+    with alone():
+        end_of_restic()
+        time.sleep(62)  # Linux would ask restic again after a minute
+        assert sh(names) == before and "not connected" in sh(
+            f"cat '{HOME}/film one' 2>&1 > /dev/null"
+        )
+        said = as_person("once")
+        need("do not open any more in this session", said)
+        again = as_person("once")
+        assert "NOT SAVED" not in said and again == "", f"it tells it one time: {again}"
+        # a new name, date and folder need nothing of it, also when restic is gone
+        os.makedirs(f"{HOME}/new")
+        os.rename(f"{HOME}/film one", f"{HOME}/new/film")
+        os.utime(f"{HOME}/new/film", (7, 7))
+        need("Saved:", last())
+        os.rename(f"{HOME}/new/film", f"{HOME}/film")
+        os.rename(f"{HOME}/[2] $x #*", f"{HOME}/film one")
+        os.rename(f"{HOME}/film", f"{HOME}/[2] $x #*")
+        need("Saved:", last())
+        # when memory is short, Linux forgets the names. Then a big file takes no other name, and nothing is lost
+        sh("echo 3 > /proc/sys/vm/drop_caches")
+        assert "not connected" in sh(f"mv '{HOME}/film one' {HOME}/other 2>&1")
+        write("late", "new")
+        need("Saved:", last())
     online()
-    assert sh(names) == before, "every file is still there"
+    assert sh(f"rm {HOME}/late; {names}") == before, "every file is still there"
     for name, other in films, reversed(films):  # exchanged
         assert digest(name) == right[other], name
     assert open(f"{HOME}/.config/base", "rb").read(1001)[-1:] == b"X"
@@ -2403,7 +2422,8 @@ def test_second_place_beside_a_full_one():
     stop = ("Not saved yet[^$]*tries it now", "stop")
     need("is full", terminal(f"{SETUP} second", [("second address", f"rest:{SECOND}"), stop], 120))
     time.sleep(70)  # so long restic keeps its list of the saves
-    sh("echo 3 > /proc/sys/vm/drop_caches")
+    with alone():
+        sh("echo 3 > /proc/sys/vm/drop_caches")
     assert sh(f"sha256sum < {HOME}/other 2>&1").split()[:1] == [right]
 
 
@@ -2744,7 +2764,7 @@ def test_way_out_of_the_setup():
     text = terminal(SETUP, [*steps, (r"does not answer \(000\)[^$]*The address:", on)])
     assert "Done." in text, text[-500:]
     text = terminal(f"{SETUP} last", limit=30)
-    assert "switches itself off" not in text and "setup is done" in text, text[-500:]
+    assert "goes off or restarts" not in text and "setup is done" in text, text[-500:]
 
 
 def test_give_up_asks_twice():

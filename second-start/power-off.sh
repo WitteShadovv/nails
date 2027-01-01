@@ -96,6 +96,9 @@ mount --rbind /low $ours/low
 # 21 and 22 of the list in linux/capability.h). Nobody gets them back before the laptop is off
 echo '4288020479 511' > /proc/sys/kernel/usermodehelper/bset || off 'Linux keeps its rights'
 echo 1 > /proc/sys/kernel/kexec_load_disabled # another Linux would have no lock at all
+# Else up to 32 packets that were read wait for the next one on each processor, and at the end none comes any more.
+# Then they are still in the memory when it is filled with zeros
+echo 0 > /proc/sys/net/core/skb_defer_max
 # the network program would take the old addresses for foreign ones
 for i in /sys/class/net/*; do [ "${i##*/}" = lo ] || ip addr flush dev "${i##*/}"; done
 find /sys/fs/cgroup -mindepth 1 -depth -type d -exec rmdir {} + 2> /dev/null

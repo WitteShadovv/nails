@@ -882,6 +882,8 @@ def log_in():
         m.succeed(
             f"timeout 60 sh -c 'until pgrep -u {PERSON} -x \"gnome-shell|plasmashell\"; do sleep 1; done'"
         )
+        # the login has a clock too. Gnome takes no key with the sign any more when one came while it began
+        time.sleep(20)
 
     insist(name_and_password)
 
@@ -893,7 +895,11 @@ def terminal():
         for key in "esc", "esc", "meta_l":
             m.send_key(key)
             time.sleep(1)
-        see("(?i)search|All *Applications", 60)
+        try:
+            see("(?i)search|All *Applications", 60)
+        except Exception:
+            at(28, 15)  # "Activities" of Gnome
+            see("(?i)search|All *Applications", 60)
         m.send_chars("terminal", 0.3)
         see("Konsole|Terminal", 60)
         m.send_key("ret")
@@ -980,11 +986,12 @@ def desktop():
         SECRETS.append(words.encode())
         marks.append(words)
         write("")
-        see("Your *five *words:")
+        # Ubuntu's program for the signs on the desktop can start late and take the keyboard. Then people click too
+        press("Your *five *words:")
         write(words)
-        see("The *address:")
+        press("The *address:")
         write(f"rest:{FIRST}/")
-        see("Done[.]")
+        press("Done[.]")
         key()
         write(f"clear; echo '{LETTER}' > letter.txt; cat letter.txt")
         see("violet *teapot")
