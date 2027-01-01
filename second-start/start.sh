@@ -2,7 +2,7 @@
 # Nothing is written to the disk.
 WAIT=720   # seconds until the waiting program forgets itself. We say ten minutes, and switching off takes time too
 LEAST=2600 # MB of memory
-LINUXES='nixos arch fedora debian ubuntu' # where whole sessions were tried. Relatives count as unknown until somebody tries them
+LINUXES='nixos arch fedora debian ubuntu linuxmint' # where whole sessions were tried. Relatives count as unknown until somebody tries them
 
 export LC_ALL=C.UTF-8 # we read what other programs say, and they do not say it in every language
 umask 022 # careful people have a stricter one, but the person has to read some of our files
@@ -16,8 +16,8 @@ look() {
   # not into this shell, because it has a VERSION too
   linux=$(. /etc/os-release; echo "$ID")
   case " $LINUXES " in *" $linux "*) ;; *) no "This does not work on your Linux ($linux) yet." ;; esac
-  # NixOS has it since 26.05. A Debian 13 can have a new ssh-keygen and still an old systemd
-  [ "$(systemctl show -P Version | cut -c1-3)" -ge 260 ] 2> /dev/null || no 'Your Linux is too old for this.'
+  # the one of Debian 13, the oldest where whole sessions were tried
+  [ "$(systemctl show -P Version | cut -c1-3)" -ge 257 ] 2> /dev/null || no 'Your Linux is too old for this.'
   # it only looks, the power-off loads it. After an update of Linux it is often gone until the next start
   grep -qw overlay /proc/filesystems || grep -qx 0 /proc/sys/kernel/modules_disabled ||
     no 'Your Linux takes no new parts after its start (security.lockKernelModules). Switch that off first.'
@@ -158,7 +158,8 @@ for w; do
     same=$((same + 1))
 done
 say "Version $VERSION of $DATE."
-[ $same = $n ] || say "Only $same of $n places had this program, so it may be an old one."
+# when one of three is missing it is mostly away for a while, so no fear then
+[ $same = $n ] || say "Only $same of $n places had this program$([ $same -gt 1 ] || echo ', so it may be an old one')."
 # where the lines were typed. A file in between hands it on, see maker/new-key.sh
 [ "${CAME-$OLDPWD}" = /run ] || say '' "The first file lay in ${CAME-$OLDPWD} for a moment and not in memory." \
   'Somebody could find it there. Compare the line with  cd  with your paper.'
@@ -179,7 +180,7 @@ waiting || no 'The waiting program did not start. Type the lines again.'
 # can open a file any more. What runs here is a group of its own
 ps -t "$(ps -o tty= $$)" -o pgid=,user=,pid=,comm= | awk -v ours="$(ps -o pgid= $$)" '
   $1 != ours + 0 && $2 == "root" && $4 ~ /sh$/ {print $3}' | xargs -rn 1 prlimit -n0 -p
-say '' 'Ready. Click "Power off" now. After ten minutes this is forgotten.' 'For another try open a new terminal.' \
+say '' 'Ready. Click "Power off" within ten minutes. Later this is forgotten.' 'For another try open a new terminal.' \
   'Never type your five words here, another screen asks for them.'
 # With a waiting update "Power off" is a restart into it, when nobody says no to that. The question would hide this text
 # and say yes by itself, so then it does not come. Nobody opens these files, because Linux writes down when that was

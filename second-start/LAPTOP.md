@@ -4,8 +4,8 @@ The program looks at most of this too, says what does not fit and changes nothin
 
 The laptop needs
 
-- NixOS 26.05 or newer, Arch Linux, Fedora 45, Debian sid or Ubuntu 27.04, on a PC with a 64 bit processor and 2.6 GB of memory. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Linux Mint. On all but NixOS it ran so far only in an emulator, never on a real computer. There we tried Fedora, Debian and Ubuntu with GNOME and Arch with KDE, each with its whole desktop
-- OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`. A new Ubuntu or Debian has no `curl`, and `sudo apt install curl` brings it. A new Fedora 45 has OpenSSH 10.5, so install its updates first
+- NixOS 26.05 or newer, Arch Linux, Fedora 44 or 45, Debian 13 or sid, Ubuntu 26.04 or 27.04, Linux Mint 27 or LMDE 7, on a PC with a 64 bit processor and 2.6 GB of memory. Every Linux that is not named here is refused, also their relatives like EndeavourOS. On all but NixOS it ran so far only in an emulator, never on a real computer. There we tried Fedora 45, Debian and Ubuntu with GNOME, Arch with KDE and Linux Mint 27, each with its whole desktop, and Fedora 44 and LMDE 7 with a text login
+- OpenSSH 10.6 or newer (`ssh -V` shows it), or OpenSSH 10.0 to 10.5 with `openssl` 3.5 or newer (`openssl version`), NetworkManager, `curl` and `tar`. A new Ubuntu or Debian has no `curl`, and `sudo apt install curl` brings it. A Fedora that was not installed from its live stick can miss `openssl`, and `sudo dnf install openssl` brings it
 - disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work
 - a home below `/home`. A login from the server of a company or a university is fine when its home is there too. We tried that in an emulator with Debian and `sssd`
 - a person who may use `sudo`. A Debian that was set up with a password for root does not allow it. There type `su -`, then `apt install sudo` and `adduser NAME sudo` with the login name, and log in again. When somebody else has the rights on this laptop, they can't type the lines for you, because the hidden home belongs to whoever types `sudo -i`
@@ -18,7 +18,7 @@ The laptop needs
 
 When the home has a locked disk of its own, its line in `/etc/crypttab` may need the word `x-initrd.attach`. Big files wait online from Linux 6.5 on, with an older one all files come before the login.
 
-Ubuntu 27.04 comes out on 22 April 2027, and we tried a version from before that day. Ubuntu 26.10 and older ones are refused. On 26.10 the text gives a wrong reason, the internet or the signatures, but it is OpenSSH, which is too old there.
+Ubuntu 27.04 comes out on 22 April 2027, and we tried a version from before that day. Ubuntu 26.10 and Fedora 43 are not refused, but nobody tried whole sessions there. Ubuntu 24.04, Linux Mint 22 and older ones are refused.
 
 ## What to switch off before the first session
 

@@ -21,7 +21,7 @@ KIND = "ssh-mldsa44-ed25519"
 OLD_PLACES = re.findall(
     r"^for place in .*?(https:.*); do$", (SOURCE / "first.sh").read_text(), re.M
 )[0].split()
-NEW_PLACES = "https://new.example/x/b", "https://raw.new2.example/Some-One/x/main/b"
+NEW_PLACES = "https://new.example/x/b", "https://new2.example/Some-One/x/-/raw/main/b"
 
 
 def run(command, **more):
@@ -359,7 +359,7 @@ def test_check_b():
         one_place.split("SIGNATURE-----\n")[-1], "one", "two", purpose="second-start"
     )
     assert "it lies at" in check(FIRST(), one_place)
-    # the two places in the first file stay for ever, and a daily key that was stolen has to go
+    # the three places in the first file stay for ever, and a daily key that was stolen has to go
     for old, new in ("/b; do", "/a; do"), (" https://raw", " http://raw"):
         assert old in FIRST() and "WRONG" in check(FIRST().replace(old, new)), new
     pairs = "one.pub", "new1.pub", "two.pub", "day2.pub", "three.pub", "new3.pub"

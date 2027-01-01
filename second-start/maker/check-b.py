@@ -138,6 +138,10 @@ def main(before, b=None, now=None):
     if not say(parts, "two signatures and something below them"):
         return
     purpose = "second-start" + (f"-{step}" if step > 1 else "")
+    hashes = [
+        b"\0\0\0\6sha512\0" in base64.b64decode(x.split("-----")[2]) for x in (parts[1], parts[2])
+    ]
+    say(all(hashes), "both signatures are over sha512, an older Linux takes no other")
     found = [signers(keys, purpose, x, parts[3]) for x in (parts[1], parts[2])]
     say(
         all(found) and found[0] != found[1],

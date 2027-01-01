@@ -4,7 +4,7 @@ Your own Linux, a second time, for one session. You type five short lines, click
 
 **This is a test version, so use made-up files only.** Its keys and its long name are thrown away later. The lines on your paper are only good for this test.
 
-It runs on NixOS, Arch Linux, Fedora 45, Debian sid and Ubuntu 27.04. On a real computer it ran only with NixOS so far, on the others in an emulator. Show [LAPTOP.md](LAPTOP.md) to the person who set up your laptop. The program looks at most of it too, says what does not fit and changes nothing.
+It runs on NixOS, Arch Linux, Fedora 44 and 45, Debian 13 and sid, Ubuntu 26.04 and 27.04, and Linux Mint 27. On a real computer it ran only with NixOS so far, on the others in an emulator. Show [LAPTOP.md](LAPTOP.md) to the person who set up your laptop. The program looks at most of it too, says what does not fit and changes nothing.
 
 ## What you lose
 
@@ -41,8 +41,8 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
    ```sh
    export HISTFILE=
-   cd /run && curl -qsO https://nails.run/fundpeelfeesounoqllobfud
-   b2sum -l96 fund* | tr 0-9 l-u | xargs -L1 sh
+   cd /run && curl -qsO https://nails.run/saltatopuserebbfucmprnat
+   b2sum -l96 salt* | tr 0-9 l-u | xargs -L1 sh
    ```
 
    `l` is always the small letter L. The number 1 stands only in `-L1`. `-qsO` ends with the big letter O. The long name has no number and no blank in it. One wrong sign in the last line can start a false file, so compare each line before you press Enter. The first two show nothing. If a text appears there, don't do what it says.

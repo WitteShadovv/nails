@@ -33,7 +33,8 @@ save_to() { # one place. It counts when it opens there the way the next session 
   # What a pulled plug has locked. The locks keep the tidying of another laptop away from a save
   watched -q unlock --remove-all || { ! over 840 && reach; } || return
   # A place that missed the last save first gets it from the other one, with all big files
-  [ -z "$base" ] || [ "$1" = "$best" ] || saves_at "$1" | grep -qx "${base#t}" || {
+  [ -z "$base" ] || [ "$1" = "$best" ] ||
+    { watched -q snapshots --json --no-lock && grep -q "\"$base\"" $said; } || {
     export RESTIC_FROM_REPOSITORY="rest:$best" RESTIC_FROM_PASSWORD="$key"
     use "$best"; ! reach || { use "$1"; watched -q copy --stuck-request-timeout 20s --tag $base; }
     use "$1"; }
@@ -68,7 +69,8 @@ save_to() { # one place. It counts when it opens there the way the next session 
       [ -z "$names" ] || [ "$2" ] || { save_to "$1" again; return; }
       return 1 ;;
   esac
-  watched -q check --no-lock --tag t$now && [ "$(restic_read dump latest /.saved)" = "$(cat .saved)" ] && return
+  watched -q check --no-lock --tag t$now &&
+    watched -q dump --no-cache --no-lock --host home latest /.saved && grep -qx $now $said && return
   spoilt=$(sed -n 's/^restic repair snapshots --forget \(.*\)/\1/p' $said)
   reach || return
   [ "$2" ] && { note="$(name_of "$place") gives back something that does not open."; return 1; }

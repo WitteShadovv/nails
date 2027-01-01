@@ -1,6 +1,6 @@
 """The pretended internet, never the real one. nails.run gives out only the first file, under the public
-words. start.nails.run and raw.githubusercontent.com have it under the same words, and the program and
-the tools (c, t) beside it. start.nails.run/links/ and nailsrun.uber.space/links2/ are link services that do what
+words. start.nails.run, raw.githubusercontent.com and gitlab.com have it under the same words, and the
+program and the tools (c, t) beside it. start.nails.run/links/ and nailsrun.uber.space/links2/ are link services that do what
 links/index.php does.
   internet.py FOLDER CERTS [ADDRESS PORT]
 In the folder: a (the first file), b, c and t, or raw/b when one place has another one. other.example has
@@ -24,9 +24,8 @@ import urllib.parse
 
 FOLDER, CERTS = sys.argv[1:3]
 LOCK = threading.Lock()
-# what stands before every name at raw.githubusercontent.com, out of the first file
-SEEN = re.search(r"githubusercontent\.com/(\S+)/b; do", open(f"{FOLDER}/a").read())
-GITHUB = f"{SEEN[1]}/" if SEEN else "none/"  # shells.py has a small first file of its own
+# what stands before every name at GitHub (raw) and GitLab, out of the first file. shells.py has a small one of its own
+PLACES = dict(re.findall(r"https://(raw|gitlab)\.[a-z.]+/(\S+/)b[ ;]", open(f"{FOLDER}/a").read()))
 
 
 class Internet(http.server.BaseHTTPRequestHandler):
@@ -69,10 +68,10 @@ class Internet(http.server.BaseHTTPRequestHandler):
                 while True:
                     self.wfile.write(bytes(65536))
             return None
-        if host == "raw":
-            if not name.startswith(GITHUB):
+        if host in ("raw", "gitlab"):
+            if not name.startswith(PLACES.get(host, "none/")):
                 return self.say(404)
-            name = name.removeprefix(GITHUB)
+            name = name.removeprefix(PLACES[host])
         if os.path.exists(f"{FOLDER}/{host}.moved"):
             return self.say(302, to=open(f"{FOLDER}/{host}.moved").read() + "/" + name)
         if name == open(f"{FOLDER}/name").read():

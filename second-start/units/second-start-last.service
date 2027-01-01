@@ -1,9 +1,9 @@
 # The last save at the power-off. Linux stops everything in the opposite order of After=. So what the
 # normal system starts by itself is still there, like the net, a VPN or Tor, whatever its name is.
-# Bluetooth can be the net of a phone, and it does not belong to what starts by itself.
+# Bluetooth or the cable of an iPhone (usbmuxd) can be the net, and these do not belong to what starts by itself.
 # before-login.sh starts this before the login and without that order, else the login would wait for all
 [Unit]
-After=second-start.service multi-user.target bluetooth.service
+After=second-start.service multi-user.target bluetooth.service usbmuxd.service
 
 [Service]
 Slice=second.slice

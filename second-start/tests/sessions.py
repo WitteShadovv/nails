@@ -14,6 +14,10 @@ import time
 
 memory = os.environ.get("MEMORY", "3072")  # MB, for a run with another laptop
 PERSON, UID = "alice", 1000  # who types, another one in stories.py
+if signed := os.path.exists(os.environ.get("DISKS", "") + "/secure"):  # see image.sh
+    QEMU = re.sub(r"file=\S*\.fd(?= -drive)", f"file={SECURE[0]}", QEMU, count=1)
+    # only the firmware itself writes its variables. For that it needs "smm", and a computer without it says so at once
+    QEMU += " -machine smm=on -global driver=cfi.pflash01,property=secure,value=on"
 m = create_machine(QEMU.replace("3072M", f"{memory}M"), name="laptop")
 # the driver asks stty for the width, and the stty of Ubuntu also sets the terminal again with every question.
 # That can undo what our program sets in the same moment, and then it waits for an Enter that nobody presses
@@ -74,7 +78,7 @@ LINE = open(f"{FILES}/line").read().strip()
 NAME = LINE.split("\n")[1][-24:]
 # the account and the repository, as they stand in the first file
 ACCOUNT = "/".join(
-    re.search(r"githubusercontent\.com/(\S+)/b; do", open(f"{FILES}/a").read())[1].split("/")[:2]
+    re.search(r"githubusercontent\.com/(\S+)/b ", open(f"{FILES}/a").read())[1].split("/")[:2]
 )
 for f in "a", "b", "b2", "c", "t", "day1", "day3":
     shutil.copyfile(f"{FILES}/{f}", d / f)
@@ -133,7 +137,7 @@ wpa_passphrase=green umbrella
 beside(PYTHON, "-I", INTERNET, str(d), CERTS)
 storage(1, ("ab12cd34", "made-up-1"))
 storage(2, ("ef56gh78", "made-up-2"))
-shutil.copyfile(f"{DISKS}/vars.fd", d / "vars.fd")
+shutil.copyfile(SECURE[1] if signed else f"{DISKS}/vars.fd", d / "vars.fd")
 DISKS = os.environ.get("DISKS", DISKS)  # another Linux, see image.sh
 for f in "disk", "two":  # what the laptop writes lies in small files of its own
     subprocess.run(
@@ -152,10 +156,12 @@ def console(text, limit=900):
     global seen
     end = time.time() + limit
     while time.time() < end:
-        for i in range(seen, len(m.full_console_log)):
-            if re.search(text, m.full_console_log[i]):
-                seen = i + 1
-                return
+        new = m.full_console_log[seen:]
+        # the kernel writes its lines into the middle of those of systemd. Without them the pieces fit together again
+        pieces = [re.sub(r"\[ *\d+\.\d+\] (?!systemd\[).*", "", x) for x in new]
+        if re.search(text, "\n".join([*new, "".join(pieces)])):
+            seen += len(new)
+            return
         time.sleep(0.1)
     raise Exception(f"'{text}' did not come")
 
@@ -287,8 +293,7 @@ def start():
     m.start()
     global seen
     seen = 0
-    # Linux itself writes in the middle of these lines at times, so more than one of them counts
-    asks = r"Cryptography Setup for (disk|home|swap)|Password Requests to Plymouth\."
+    asks = "Cryptography Setup for (disk|home|swap)"
     # only when no disk has a question any more. NixOS asks for all three at once
     opened = r"Local Encrypted Volumes\.|Switch Root\.|Switching root"
     console(asks)
@@ -378,6 +383,13 @@ def quiet():
     assert min(used) < 500, m.succeed("ps aux --sort=-%cpu | head -20")
 
 
+def sudo_asks():
+    "the Debian laptop speaks German, and the last one is of Ubuntu"
+    screen(f"password for {PERSON}|Passwort f.*{PERSON}|authenticate. Password")
+    time.sleep(1)
+    typed("normal")
+
+
 def ready_and_click(session, private=False, line=LINE, places_gone=None):
     "the public line, and 'Power off'"
     places_gone = session == 2 if places_gone is None else places_gone
@@ -385,11 +397,7 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     if private:
         private_wifi()
     typed("clear; sudo -i")
-    screen(
-        f"password for {PERSON}|Passwort f.*{PERSON}|authenticate. Password"
-    )  # the last one is of Ubuntu
-    time.sleep(1)
-    typed("normal")
+    sudo_asks()
     prompt("root")
     typed("sh")
     screen(r"sh-5|(?m:^# *$)")  # bash, or the dash of Debian
@@ -412,7 +420,7 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     assert "Ready." in text
     group = "/sys/fs/cgroup/user.slice/user-*.slice"  # Fedora puts sudo into a session of its own
     m.succeed(f"cat {group}/session-*.scope/memory.swap.max | grep -x 0")
-    assert ("Only 1 of 2 places had this program" in text) == places_gone, text
+    assert ("Only 2 of 3 places had this program" in text) == places_gone, text
     left = m.succeed("ls -A /run").split()
     assert not [x for x in left if x == NAME or x.startswith("y.")], left
     power_off()
@@ -432,7 +440,8 @@ def closed(session):
 
 def refused():
     "with full rights: nothing writes to the disks and nothing switches swap on"
-    disks = "vda", "vda2", "nvme0n1", "nvme0n1p2", "mapper/disk", "mapper/home"
+    disks = ["vda", "vda2", "nvme0n1", "nvme0n1p2", "mapper/disk", "mapper/home"]
+    disks += ["vda3", "mapper/laptop--vg-root"] if signed else []
     tries = [f"dd if=/dev/zero of=/dev/{x} bs=512 count=1 oflag=direct conv=nocreat" for x in disks]
     tries += [
         "swapon /dev/nvme0n1p1",
@@ -526,6 +535,12 @@ def services():
     assert (
         "active" not in m.execute("systemctl is-active cron crond cronie rsyslog auditd")[1].split()
     ), "they should rest"
+    kinds = "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate"
+    units = " ".join(f"{x}.target systemd-{x}.service" for x in kinds)
+    assert m.succeed(f"systemctl show -P LoadState {units}").split() == ["masked"] * 8, "no sleep"
+    login1 = "org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
+    assert m.succeed(f"busctl call {login1} CanSuspend") == 's "no"\n', "no desktop may offer it"
+    m.fail("systemctl start systemd-suspend")
 
 
 def in_order():
@@ -920,7 +935,7 @@ with subtest("an ordinary day afterwards"):
     marks += [ACCOUNT, "nailsrun.uber.space"]
     search = " ".join(f"-e '{x}'" for x in [*marks, "a normal letter"])
     found = m.succeed(
-        "sync; cat /dev/mapper/disk /dev/mapper/home /dev/mapper/swap | tr -s '\\000' '\\n' |"
+        "sync; cat $(lsblk -rnpo NAME,TYPE | awk '/ crypt$/ {print $1}' | sort -u) | tr -s '\\000' '\\n' |"
         f" grep -aoF {search} | sort | uniq -c",
         timeout=3000,
     )

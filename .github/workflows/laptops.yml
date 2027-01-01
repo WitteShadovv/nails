@@ -1,7 +1,7 @@
-# Both sessions on laptops with the packages that Arch, Fedora 45, Debian sid and Ubuntu 27.04 have today,
-# after every change and every morning. This is no part of the check "all", because a mirror or a Linux
-# that is not finished can have a bad day and no change should wait for that. So look at why it is red:
-# "just laptop" makes the laptop first, and only what comes after "is ready" can be a fault of ours.
+# Both sessions on laptops with the packages that Arch, Fedora 44 and 45, Debian 13 and sid, and Ubuntu 26.04
+# and 27.04 have today, after every change and every morning. This is no part of the check "all", because a
+# mirror or a Linux that is not finished can have a bad day and no change should wait for that. So look at why
+# it is red: "just laptop" makes the laptop first, and only what comes after "is ready" can be a fault of ours.
 name: laptops
 on:
   push:
@@ -23,6 +23,7 @@ jobs:
     with:
       orders: |
         ["laptop arch", "laptop fedora", "laptop debian", "laptop ubuntu",
+         "laptop fedora44", "laptop debian13", "laptop ubuntu2604",
          "laptop fedora tor", "laptop fedora vpn", "laptop debian tor"]
     permissions:
       contents: read

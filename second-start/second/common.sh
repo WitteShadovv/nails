@@ -54,9 +54,11 @@ reach() { # does this place let us in? If not, "note" says why
     429) note='It was asked too often and wants a pause, perhaps an hour.' ;; *) note='Look at your account there.' ;; esac
   note="$(name_of "$place") says no ($code). $note"
   [ "$code" != 000 ] || note="$(name_of "$place") can't be reached."; return 1; }
-restic_read() { timeout 600 $restic -q "$@" --stuck-request-timeout 20s --no-cache --no-lock --host home 2> /dev/null; }
+restic_read() { # $1 runs every second meanwhile. What restic says goes to 3
+  each=$1; shift; timeout 1800 $restic -q "$@" --stuck-request-timeout 60s --no-cache --no-lock --host home >&3 2> /dev/null &
+  job=$!; attend $each; }
 saves_at() { # the times of all saves at the places $1, the newest last. Each save has its as a tag
-  for p in $1; do use "$p"; restic_read snapshots --json; done |
+  for p in $1; do use "$p"; restic_read : snapshots --json 3>&1; done |
     grep -o '"t[0-9]*"' | tr -d 't"' | sort -nu; }
 moved() { awk '!/ lo:/ && sub(/.*:/, "") {n += $1 + $9} END {printf "%d", n / 1e3}' /proc/net/dev; } # in kB
 attend() { # waits for the program "job" and runs $1 every second. Three silent looks end the job. On a

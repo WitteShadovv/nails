@@ -74,7 +74,9 @@ newest_place() { # sets "best". One that has just failed is left out when there 
   for p in $places; do
     [ "$p" != "$failed" ] || [ "$p" = "$places" ] || { lost=$(name_of "$p"); continue; }
     use "$p"; reach || { lost=$(name_of "$p"); [ "$code" = 404 ] || unasked=1; continue; }
-    saved=$(restic_read dump latest $which /.saved | sed -n '2s/^\([0-9]*\)$/\1/p')
+    restic_read show_files dump latest $which /.saved 3> $my/date
+    ! bare || { vpn; through_tor; newest_place; return; } # else the files would come without the VPN
+    saved=$(sed -n '2s/^\([0-9]*\)$/\1/p' $my/date)
     [ "$saved" ] || [ "$which" ] || lost=$(name_of "$p")
     [ "${saved:-0}" -le $newest ] || best=$p newest=${saved:-0}
   done; [ "$best" ] || { failed=; return 1; }
@@ -88,8 +90,7 @@ show_files() { # off is taken while the files come
 lay_names() {
   t=t$newest d=$up/.second net=$ours/net o=metacopy=on,redirect_dir=on
   rm -rf $d; mkdir -m 700 $d; mkdir -p $d/names $d/work $d/work2 $d/all $net
-  # with our own fusermount3 first, because AppArmor lets the one of the system mount only in some folders
-  PATH=$ours/bin:$PATH $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s \
+  $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s \
     --host home --path-template %t $net > $my/shown 2>&1 4>&- 5>&- 6>&- & # not our screen all the time
   shows=$!; echo -1000 2> /dev/null > /proc/$shows/oom_score_adj # full memory does not end it
   until mountpoint -q $net; do sleep .2; kill -0 $shows 2> /dev/null || { # a weak line ended it. One more try

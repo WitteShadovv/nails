@@ -27,6 +27,10 @@ let
       new internal/repository/key.go '500 * time.Millisecond' '20 * time.Millisecond'
       new internal/backend/retry/backend_retry.go '= time.Hour' '= 20 * time.Second'
       new vendor/github.com/anacrolix/fuse/fs/serve.go '1 * time.Minute' '1000 * time.Hour'
+      # root can show a save without the helper of the system (fusermount3), which AppArmor lets mount only in some folders
+      new vendor/github.com/anacrolix/fuse/mount_linux.go 'close(ready)' 'close(ready)
+        fusefd, _ = os.OpenFile("/dev/fuse", os.O_RDWR, 0)
+        return fusefd, "", nil, syscall.Mount("restic", dir, "fuse", 7, fmt.Sprintf("fd=%d,rootmode=40000,user_id=0,group_id=0", fusefd.Fd()))'
       new internal/restorer/filerestorer.go "// repository index is messed up, can't do anything" \
         'if r.sanitizeError(file, err) == nil { continue }'
       new internal/fuse/file.go 'blockSize - 1) / blockSize' 'blockSize - 1) / blockSize | 1'
@@ -76,11 +80,6 @@ let
     '';
     doCheck = false;
     doInstallCheck = false;
-  };
-  # restic shows a save with it. Without the old list of mounts (mtab) it needs no "mount" of the Nix
-  # store, a laptop has another one there
-  fuse = static.fuse3.overrideAttrs {
-    postPatch = "sed -i '1i #define IGNORE_MTAB' lib/mount_util.c";
   };
   # Only the part of Tor that asks. Without the one that carries the connections of others
   tor = static.stdenv.mkDerivation {
@@ -135,7 +134,6 @@ let
     cp ${./addresses.sh} $second/addresses.sh; cp ${./version.sh} $second/version.sh
     cp ${./window/window.sh} $second/window.sh # without this line all is text, see window/default.nix
     install -m 755 ${restic}/bin/.restic-wrapped $second/restic
-    install -D ${fuse}/bin/fusermount3 $second/bin/fusermount3
     # nothing in our files depends on the day or the computer, so everybody gets the same ones
     pack() { tar --owner=0 --group=0 --numeric-owner --sort=name --mtime=@1 -c "$@" | gzip -n; }
     mkdir $out t2; install -m 755 ${tor}/bin/tor ${nft}/bin/nft t2
@@ -146,13 +144,15 @@ let
     install -D -m 755 ${./empty.sh} t/run/initramfs/shutdown
     mkdir -p $systemd/{system.control,system-generators} # an empty file there switches the real one off
     touch $systemd/system.control/{{,mkinitcpio-}generate-shutdown-ramfs,dracut-shutdown,finalrd}.service
+    # after sleep the disks could open again
+    for s in suspend hibernate hybrid-sleep suspend-then-hibernate; do touch $systemd/system.control/{$s.target,systemd-$s.service}; done
     units=${./units}
     install -D -m 644 -t $systemd/system $units/second-start*.service
     put() { for u in "''${@:2}"; do install -D -m 644 $1 $systemd/$u.d/second-start.conf; done; }
     # the second one is what systemd starts of a person, with "linger" also without a login
     put $units/sessions.conf system/{systemd-user-sessions,user@,display-manager}.service
     # by its name it comes last there, so no file of the laptop wins (Debian gives each line of the log to syslog)
-    for s in system logind sleep coredump journald; do
+    for s in system logind coredump journald; do
       install -D -m 644 $units/$s.conf $systemd/$s.conf.d/zz-second-start.conf; done
     # A folder that the normal system mounts in the home would hide the hidden files, and no save would have them. A
     # start picture (Plymouth) and the welcome of Ubuntu would lie over our screens. KDE (discover) would fetch the

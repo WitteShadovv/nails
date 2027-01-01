@@ -170,7 +170,7 @@ def last_day():
     print("history:", m.execute(f"tail -n 99 /root/.*history {hosts}")[1].split("\n"))
     search = " ".join(f"-e '{x}'" for x in [*marks, "a normal letter"])
     found = m.succeed(
-        "sync; cat /dev/mapper/disk /dev/mapper/home /dev/mapper/swap | tr -s '\\000' '\\n' |"
+        "sync; cat $(lsblk -rnpo NAME,TYPE | awk '/ crypt$/ {print $1}' | sort -u) | tr -s '\\000' '\\n' |"
         f" grep -aoF {search} | sort | uniq -c",
         timeout=3600,
     )
@@ -622,9 +622,7 @@ def tor():
         m.succeed("rm -f /tmp/said")
         typed(f"clear; {who} bash /tmp/kinds > /tmp/said 2>&1; mv /tmp/said /tmp/done")
         if who:
-            screen("password for")
-            time.sleep(1)
-            typed("normal")
+            sudo_asks()
         m.wait_until_succeeds("test -e /tmp/done", timeout=600)
         print(f"{who or 'alice'}:", m.succeed("cat /tmp/done; rm /tmp/done"))
 
@@ -853,6 +851,15 @@ def write(text, delay=0.05):
     m.send_chars(text + "\n", delay)
 
 
+def let_go():
+    """the keyboard of the emulator drops what a busy Linux does not take in time. When that is the end of a
+    key, the desktop types this key for ever. A key that is up already stays so"""
+    for key in range(1, 256):
+        up = {"down": False, "key": {"type": "number", "data": key}}
+        m.qmp_client.send("input-send-event", {"events": [{"type": "key", "data": up}]})
+        time.sleep(0.02)
+
+
 def insist(do):
     "a slow desktop loses keys and takes some of them twice, so all of it once more until it worked"
     for _ in range(9):
@@ -860,6 +867,7 @@ def insist(do):
             return do()
         except Exception as e:
             print("ONCE MORE:", e)
+            let_go()
             point(1279, 400)  # or it stands on the words that somebody wants to read
     return do()
 
@@ -892,7 +900,12 @@ def terminal():
         # the click gives it the keyboard, and that can take a while
         press(r"alice@laptop|bash-\d", limit=60)
         write("echo keys-$((6 * 7))")
-        see("keys-42", 60)
+        try:
+            see("keys-42", 60)
+        except Exception:
+            let_go()
+            m.send_key("ctrl-c")  # a terminal full of "*" has no prompt for the next look
+            raise
 
     see(r"\d:\d\d")  # the clock of the desktop. KDE has no picture for minutes on a slow computer
     insist(search)

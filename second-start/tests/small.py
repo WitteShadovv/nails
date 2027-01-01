@@ -13,6 +13,7 @@ import pty
 import random
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -47,7 +48,7 @@ def sh(command, **more):
 def world():
     subprocess.run("mount --make-rprivate / && ip link set lo up", shell=True, check=True)
     os.chdir("/")  # whoever starts the tests may stand below /home, and another one comes there
-    hosts = "127.0.0.1 localhost nails.run start.nails.run raw.githubusercontent.com other.example"
+    hosts = "127.0.0.1 localhost nails.run start.nails.run raw.githubusercontent.com gitlab.com other.example"
     hosts += " nailsrun.uber.space\n"
     hosts += "127.0.0.3 ab12cd34.repo.example\n127.0.0.4 ef56gh78.repo.example\n127.0.0.5 cloud.example\n"
     for folder in "/run", "/home", "/mnt", "/tmp", "/var/tmp":
@@ -1626,7 +1627,7 @@ wait 720 /dev/sda1 /dev/sda2 /dev/sdb1
 ps -t pts/3 -o pgid=,user=,pid=,comm=
 prlimit -n0 -p 61
 
-  Ready. Click "Power off" now. After ten minutes this is forgotten.
+  Ready. Click "Power off" within ten minutes. Later this is forgotten.
   For another try open a new terminal.
   Never type your five words here, another screen asks for them.
 pgrep -u alice ^dbus-
@@ -1685,6 +1686,9 @@ def test_start_whole():
     assert left == (False, False), "an earlier try left the first file there"
     need("  The first file lay in /home for a moment and not in memory.\n", log)
     need("  Only 0 of 3 places had this program, so it may be an old one.\n", log)
+    need("  Only 2 of 3 places had this program.\n", orders(": > run/x/w3"))
+    log = orders(": > run/x/w3; : > run/x/w2")
+    need("  Only 1 of 3 places had this program, so it may be an old one.\n", log)
     log = orders("echo 'echo x' >> bin/curl")
     assert log.endswith(
         "  The tools did not come whole. Type the lines again.\n  Nothing was changed.\nstty echo\n"
@@ -2094,6 +2098,22 @@ def test_big_files():
     for name, other in films, reversed(films):  # exchanged
         assert digest(name) == right[other], name
     assert open(f"{HOME}/.config/base", "rb").read(1001)[-1:] == b"X"
+
+
+def test_big_file_with_closed_rights():
+    """LOSS: a big file that stayed online is saved also when the person may not read it now. And no file
+    has a mark of ours, because "cp -a" or an archive would take that along to another computer"""
+    setup(FIRST)
+    for name in "film", "other":
+        big(name, 8)
+    need("Saved:", last())
+    online()
+    assert not [x for name in ("film", "other") for x in os.listxattr(f"{HOME}/{name}")]
+    os.chmod(f"{HOME}/film", 0)
+    write("letter", "new")
+    assert "NOT SAVED" not in as_person("once")
+    newest = json.loads(restic("--json snapshots").rsplit("rc=", 1)[0])[-1]["id"]
+    assert {"/film", "/other", "/letter"} <= {*restic(f"ls {newest}").split()}
 
 
 def test_no_save_without_a_file():
@@ -2528,12 +2548,6 @@ def test_everything_but_a_film():
     assert "not allowed" not in text, text
     session()
     assert text_of() == "newest"
-
-
-def test_nothing_of_the_nix_store():
-    "the program that mounts looks for no other one in the Nix store, a laptop has other ones there"
-    program = open(f"{OURS}/bin/fusermount3", "rb").read()
-    assert not re.findall(rb"/nix/store/[^\0]*mount", program)
 
 
 def test_weak_line():
@@ -4033,8 +4047,6 @@ def test_many_files_on_a_slow_line():
         os.makedirs(f"{HOME}/d{n // 100}", exist_ok=True)
         open(f"{HOME}/d{n // 100}/f{n}", "wb").write(os.urandom(300))
     need("Done.", terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(FIRST)], 300))
-    # ten times shorter, for a tenth of the files. Else it would need a quarter of an hour
-    sh(f"sed -i 's/timeout \\([0-9]*\\)0 $restic/timeout \\1 $restic/' {OURS}/common.sh")
     sh(
         "ip link set lo mtu 1500; tc qdisc add dev lo root tbf rate 1000kbit burst 16kb latency 500ms"
     )
@@ -4045,6 +4057,74 @@ def test_many_files_on_a_slow_line():
     text = session(limit=600)
     sh("tc qdisc del dev lo root; ip link set lo mtu 65536")
     assert text_of() == "news" and "gives no files" not in text, text[-900:]
+
+
+def wrapped(body):
+    "restic, with something before it"
+    real = f"{OURS}/restic"
+    if not os.path.exists(f"{real}-real"):
+        os.rename(real, f"{real}-real")
+    open(real, "w").write(f'#!{OURS}/busybox sh\n{body}\nexec {real}-real "$@"\n')
+    os.chmod(real, 0o755)
+
+
+def test_hole_at_the_question():
+    "the place is asked for the date, and the internet is away for 20 seconds or the VPN for 4. No page warns of old files"
+    setup(FIRST)
+    big("film", 30)
+    need("Saved:", last())
+    for seconds in 20, 4:
+        sh("rm -f /mnt/asked /mnt/away")
+        wrapped(f"""case "$*" in *"dump latest"*) : > /mnt/asked
+            until [ -e /mnt/away ]; do {OURS}/busybox sleep .1; done ;; esac""")
+        if seconds == 4:
+            open(f"{OURS}/vpn", "w").write("on\n")
+            way("WireGuard")
+
+        def hole():
+            while not os.path.exists("/mnt/asked"):
+                time.sleep(0.05)
+            server[1].send_signal(signal.SIGSTOP) if seconds == 4 else place(1, on=False)
+            way("a card")
+            open("/mnt/away", "w")
+            time.sleep(seconds)
+            way("WireGuard" if seconds == 4 else "a card")
+            server[1].send_signal(signal.SIGCONT) if seconds == 4 else place(1)
+
+        threading.Thread(target=hole, daemon=True).start()
+        began = time.time()
+        text = session(limit=200)
+        assert time.time() - began > seconds and os.path.exists("/mnt/away"), "there was no hole"
+        assert text_of() == "hello" and "Is that right?" in text and "gives no files" not in text, (
+            text[-900:]
+        )
+        assert layered(), "the film waits online"
+    os.rename(f"{OURS}/restic-real", f"{OURS}/restic")
+
+
+def test_second_place_never_answers():
+    "the second place takes the question for its saves and never answers. Who wants to go can go"
+    setup(FIRST, SECOND)
+    big("film", 30)
+    need("Saved:", last())
+    session()
+    assert layered(), "the film is online"
+    write("f", "work")
+    wrapped(f'case "$*" in *"snapshots "*) : > /mnt/list; exec {OURS}/busybox sleep 300 ;; esac')
+    went = []
+
+    def away(_):
+        while not os.path.exists("/mnt/list"):
+            time.sleep(0.1)
+        went.append(time.time())
+        return "off"
+
+    text = terminal(
+        f"{SAVE} last", [("One place has everything", away), ("when you have read this", "")], 400
+    )
+    took = time.time() - went[0]
+    os.rename(f"{OURS}/restic-real", f"{OURS}/restic")
+    assert took < 30 and "Saved:" in text, (took, text[-600:])
 
 
 # what systemd does at the very end: all programs without an @ have to go, it waits for them and looks once.
@@ -4457,14 +4537,14 @@ motd motd.dynamic mount/ multipathd.pid needrestart/ netns/ NetworkManager/ nolo
 podman/ polkit/ pppd/ resolvconf/ samba/ sepermit/ setrans/ snapd.socket sshd.pid sudo/ systemd/ tmpfiles.d/ tpm2-tss/
 udev/ udisks2/ user/ utmp uuidd/ varlink/ wpa_supplicant/""".split()
 FIRST_FILE = open(f"{FILES}/a").read()
-GITHUB = (
-    "https://raw.githubusercontent.com/"
-    + re.search(r"githubusercontent\.com/(\S+)/b; do", FIRST_FILE)[1]
+PLACES = "start", "raw", "gitlab"  # where the first file looks
+_, GITHUB, GITLAB = (
+    x[:-2] for x in re.search(r"for place in \S+ (https:.*); do\n", FIRST_FILE)[1].split()
 )
 
 
 def net(gone=(), endless=(), silent=(), slow=(), moved=(), **files):
-    "what lies on the net: a, b, or raw_b when GitHub has another one than start.nails.run"
+    "what lies on the net: a, b, or raw_b and gitlab_b when GitHub and GitLab have another one"
     sh("cd /mnt/net && find . -mindepth 1 ! -name '*.json' ! -name house.conf -delete")
     kinds = {"endless": endless, "silent": silent, "slow": slow, "moved": moved}
     for kind, hosts in kinds.items():
@@ -4512,7 +4592,7 @@ def type_line(shell, line, limit=90):
 
 def test_name():
     "the words of the first file never change, and the README shows the line with them"
-    fixed, word = "fundpeelfeesounoqllobfud", "fund"
+    fixed, word = "saltatopuserebbfucmprnat", "salt"
     first = open(f"{SOURCE}/first.sh").read()
     assert name_of(first) == fixed, "first.sh may never change"
     ours = re.search(r" (\w{4,})\* ", LINE)[1]
@@ -4522,11 +4602,11 @@ def test_name():
     line = LINE.replace(NAME, fixed).replace(f" {ours}* ", f" {word}* ").split("\n")
     assert "".join(f"   {x}\n" for x in line) in open(f"{SOURCE}/README.md").read()
     assert re.fullmatch("[a-fl-u]{24}", NAME) and NAME == name_of(FIRST_FILE)
-    # the same place stands on every paper and in the program
+    # the same places stand on every paper and in the program
     spare = [
-        ("WHEN-NOTHING-COMES.md", f"`cd /run && curl -qsO {GITHUB}/{fixed}`"),
-        ("addresses.sh", f"{GITHUB}/c'"),
+        ("WHEN-NOTHING-COMES.md", f"`cd /run && curl -qsO {x}/{fixed}`") for x in (GITHUB, GITLAB)
     ]
+    spare += [("addresses.sh", f"{GITHUB}/c\n{GITLAB}/c'")]
     spare += [
         ("WHEN-NOTHING-COMES.md", f"`cd /run && cp s/{fixed} .`")
     ]  # the whole name, see test_stick
@@ -4542,12 +4622,20 @@ def test_name():
     assert all(re.fullmatch(right, x) for x in keys), "a command could hide in a key"
 
 
+def old_ssh():
+    "an OpenSSH that makes and checks the old kinds well and knows nothing of the new one"
+    knows = "*mldsa*) exit 255 ;; *verify* | *-lf*) ! grep -q mldsa k || exit 255 ;;"
+    real = shutil.which("ssh-keygen")
+    stub("ssh-keygen", f'case "$*" in {knows} esac; exec {real} "$@"')
+    stub("ssh", 'echo "OpenSSH_10.0p2 Debian-7, OpenSSL 3.5.5 27 Jan 2026" >&2')
+
+
 def test_first_file():
     "only what two of the three keys have signed runs, from any place, and /run is empty again"
     one, two, bad = program("one"), program("two", 2), program("stranger", 9)
     good, new = sign(one), sign(two)
     page = "<html><title>404</title>Not here</html>\n"
-    both, line = ("start", "raw"), LINE
+    line = LINE
     first, old = seal(one, "key1"), seal(one, "key2")
     sh("cd /mnt; for k in old1 old2; do ssh-keygen -q -t ed25519 -N '' -C '' -f $k; done")
     kind = b"ssh-mldsa44-ed25519"
@@ -4566,18 +4654,46 @@ def test_first_file():
     p = "export P=https://other.example/b"
     with_p = "\n".join([*begin, get, p, last])
     elsewhere = LINE.replace("https://nails.run", "https://other.example")
-    github = LINE.replace("https://nails.run", GITHUB)
+    github, gitlab = (LINE.replace("https://nails.run", x) for x in (GITHUB, GITLAB))
     new_place = elsewhere.replace(last, f"{p}\n{last}")
     cases = [
         ("genuine", line, {"b": good}, "one"),
         ("a new version, the same line", line, {"b": new}, "two"),
-        ("LOSS: an old one at both places", line, {"b": good}, "one"),
+        ("LOSS: an old one at all places", line, {"b": good}, "one"),
         ("the first place has the older one", line, {"b": new, "start_b": good}, "two!"),
         ("the second place has the older one", line, {"b": new, "raw_b": good}, "two!"),
+        ("the third place has the older one", line, {"b": new, "gitlab_b": good}, "two!"),
+        ("only the third place has the newest", line, {"b": good, "gitlab_b": new}, "two!"),
+        ("only the first place has the newest", line, {"b": good, "start_b": new}, "two!"),
+        ("one old, one gone", line, {"b": new, "start_b": good, "gone": ["raw"]}, "two!"),
         (
-            "LOSS: the first has the older one, the second is gone",
+            "one old, one says nothing",
             line,
-            {"start_b": good, "gone": ["raw"]},
+            {"b": new, "start_b": good, "silent": ["gitlab"]},
+            "two!",
+        ),
+        (
+            "one old, one never stops",
+            line,
+            {"b": new, "raw_b": good, "endless": ["gitlab"]},
+            "two!",
+        ),
+        (
+            "one old, a stranger at another one",
+            line,
+            {"b": new, "start_b": sign(bad, "key1"), "raw_b": good},
+            "two!",
+        ),
+        (
+            "LOSS: one has the older one, the others are gone",
+            line,
+            {"b": good, "gone": ["raw", "gitlab"]},
+            "one!",
+        ),
+        (
+            "LOSS: two have the older one, the third is gone",
+            line,
+            {"b": good, "gone": ["gitlab"]},
             "one!",
         ),
         (
@@ -4637,15 +4753,16 @@ def test_first_file():
         ("nails.run is gone, the other line", OTHER, {"b": good, "gone": ["nails"]}, "one"),
         ("all of GitHub is gone", OTHER, {"b": good, "gone": ["nails", "raw"]}, "one!"),
         ("our whole name is gone", github, {"b": good, "gone": ["nails", "start"]}, "one!"),
+        ("only GitLab is left", gitlab, {"b": good, "gone": ["nails", "start", "raw"]}, "one!"),
         ("error page at the first place", line, {"b": good, "start_b": page}, "one!"),
         ("a stranger at the first place", line, {"b": good, "start_b": sign(bad, "key1")}, "one!"),
         ("the first place never stops", line, {"b": good, "endless": ["start"]}, "one!"),
         ("the first place says nothing", line, {"b": good, "silent": ["start"]}, "one!"),
-        ("the second place says nothing", line, {"b": good, "silent": ["raw"]}, "one!"),
+        ("two places say nothing", line, {"b": good, "silent": ["raw", "gitlab"]}, "one!"),
         (
-            "both places say nothing",
+            "all places say nothing",
             elsewhere,
-            {"b": good, "other_a": FIRST_FILE, "silent": both},
+            {"b": good, "other_a": FIRST_FILE, "silent": PLACES},
             "",
         ),
         (
@@ -4657,21 +4774,21 @@ def test_first_file():
         (
             "the places send on to another one",
             line,
-            {"a": FIRST_FILE, "other_b": good, "moved": both},
+            {"a": FIRST_FILE, "other_b": good, "moved": PLACES},
             "one",
         ),
-        ("LOSS: everything gone", OTHER, {"b": good, "gone": both}, ""),
-        ("both programs gone, a new address", with_p, {"other_b": good}, "one!"),
+        ("LOSS: everything gone", OTHER, {"b": good, "gone": PLACES}, ""),
+        ("all programs gone, a new address", with_p, {"other_b": good}, "one!"),
         (
-            "both places gone, a new address for all",
+            "all places gone, a new address for all",
             new_place,
-            {"other_a": FIRST_FILE, "other_b": good, "gone": ["nails", *both]},
+            {"other_a": FIRST_FILE, "other_b": good, "gone": ["nails", *PLACES]},
             "one!",
         ),
         ("the new address has the newest", with_p, {"b": good, "other_b": new}, "two!"),
         ("the new address has an old one", with_p, {"b": new, "other_b": good}, "two!"),
         ("a false address", with_p, {"b": good, "other_b": bad}, "one!"),
-        ("a false address, both places gone", with_p, {"other_b": sign(bad, "key1")}, ""),
+        ("a false address, all places gone", with_p, {"other_b": sign(bad, "key1")}, ""),
         ("a false address that never stops", with_p, {"b": good, "endless": ["other"]}, "one!"),
         ("no such address", with_p.replace("other", "nowhere"), {"b": good}, "one!"),
         (
@@ -4701,9 +4818,12 @@ def test_first_file():
         ("under the name of the trial", line, {"b": "".join(trial) + one}, ""),
     ]
     empty_home()
-    # the last word is what "sh" is: that of NixOS, Fedora and Arch, and that of Debian and Ubuntu
-    for shell, inner in ("bash", "bash"), ("bash", "dash"), ("zsh", "bash"):
+    # the second word is what "sh" is: that of NixOS, Fedora and Arch, and that of Debian and Ubuntu. The
+    # second time is like Debian 13 and Ubuntu 26.04, where openssl checks
+    for shell, inner, older in ("bash", "bash", 0), ("bash", "dash", 1), ("zsh", "dash", 0):
         stub("sh", f'exec -a sh {inner} "$@"')
+        if older:
+            old_ssh()
         net(a=bad)
         assert type_line(shell, WEAK)[0] == ["stranger"], "this test sees a stranger who runs"
         sh(f"rm /run/{NAME}")
@@ -4713,7 +4833,11 @@ def test_first_file():
             ran, left, text = type_line(shell, command)
             wait = time.time() - begin
             assert wait < 15 or ("nothing" in name and 19 < wait < 35), f"{name} took {wait:.0f} s"
-            print(f"   {shell}, sh is {inner}, {name}: ran {ran or 'nothing'}, left {left or ''}")
+            if older and "name of the trial" in name:
+                right = "one"  # openssl gets only the two halves, and the name around them is no part of these
+            print(
+                f"   {shell}, sh is {inner}, {'older, ' * older}{name}: ran {ran or 'nothing'}, left {left or ''}"
+            )
             assert ran == right.strip("!").split(), (shell, name, ran, text)
             # a ! in the list: not all places had just this program, and that is said
             assert ("places had this program" in text) == ("!" in right), (shell, name, text)
@@ -4725,6 +4849,7 @@ def test_first_file():
                 told = "needs the internet" in text and "second place" in text
                 told &= "a false address can bring an old one" in " ".join(text.split())
                 assert right or told or "LOSS" in name, text
+        sh("rm -f /mnt/stubs/ssh /mnt/stubs/ssh-keygen")
     os.remove("/mnt/stubs/sh")
     net()
 
@@ -4867,40 +4992,68 @@ def test_address_with_a_hyphen():
 
 
 def test_too_old():
-    "a Linux that can't check the signatures starts nothing and says why. The words decide nothing"
+    """a Linux that can't check the signatures starts nothing and says why. The words decide nothing. openssl
+    is asked where OpenSSH is 10.0 to 10.5 and nowhere else, also not when a later one takes the kind out"""
     one, bad = program("one"), program("stranger", 9)
-    real = shutil.which("ssh-keygen")
+    real, ssl = shutil.which("ssh-keygen"), shutil.which("openssl")
     old, internet = "This Linux is too old for it", "needs the internet"
-    genuine, false = sign(one), sign(bad, "key1")
-    cases = [  # what its ssh-keygen does, what lies on the net, what runs, what the person reads
-        ("knows nothing of it", "exit 255", genuine, "", old),
-        ("is not there", "echo not found >&2; exit 127", genuine, "", old),
+    genuine, false, strange = sign(one), sign(bad, "key1"), sign(bad, "stranger")
+    knows, nothing, checks = f'exec {real} "$@"', "exit 255", f'exec {ssl} "$@"'
+    no_keys = f'[ $1 != -qt ] && exec {real} "$@"'
+    cases = [  # its number, what ssh-keygen does, what lies on the net, what runs, what the person reads
+        ("knows nothing of it", "10.6p1", nothing, genuine, "", old),
+        ("is not there", "", "echo not found >&2; exit 127", genuine, "", old),
         # when nothing came the internet comes first. The lines on the paper can still be good
-        ("no internet either", "exit 255", None, "", internet),
-        ("no new keys, no internet", f'[ $1 != -qt ] && exec {real} "$@"', None, "", internet),
+        ("no internet either", "10.7p1", nothing, None, "", internet),
+        ("can check but make no key", "10.6p2", no_keys, genuine, "one", ""),
+        ("the same, a false program", "10.6p2", no_keys, false, "", internet),
         (
-            "reads it but refuses to check it",
-            f'[ $2 != verify ] && exec {real} "$@"',
+            "LOSS: reads it but refuses to check it",
+            "10.9p1",
+            f"[ $2 != verify ] && {knows}",
             genuine,
             "",
-            old,
+            internet,
         ),
-        ("can check but make no key", f'[ $1 != -qt ] && exec {real} "$@"', genuine, "one", ""),
-        ("the same, a false program", f'[ $1 != -qt ] && exec {real} "$@"', false, "", old),
-        ("is new enough", f'exec {real} "$@"', false, "", internet),
+        ("is new enough", "10.6p2", knows, false, "", internet),
         # one that says no only in words. It would take anything, so it gets nothing to say
-        ("never fails, a stranger", f'{real} "$@"; exit 0', sign(bad, "stranger"), "", internet),
-        ("never fails, no signature", f'{real} "$@"; exit 0', bad, "", internet),
-        ("never fails, genuine", f'{real} "$@"; exit 0', genuine, "", internet),
+        ("never fails, a stranger", "10.6p2", f'{real} "$@"; exit 0', strange, "", internet),
+        ("never fails, no signature", "10.6p2", f'{real} "$@"; exit 0', bad, "", internet),
+        ("never fails, genuine", "10.6p2", f'{real} "$@"; exit 0', genuine, "", internet),
+        ("knows it no more", "11.0p1", nothing, genuine, "", old),
+        ("is much too old", "9.6p1 Ubuntu-3ubuntu13.18", nothing, genuine, "", old),
+        ("has a number of three digits", "110.3p1", nothing, genuine, "", old),
+        ("has two digits behind the dot", "10.10p1", nothing, genuine, "", old),
+        ("has another name before its number", "for_Windows_10.3p1", nothing, genuine, "", old),
     ]
-    for name, body, b, right, words in cases:
+    cases = [(name, number, body, None, *more) for name, number, body, *more in cases] + [
+        ("is the one of Debian 13", "10.0p2 Debian-7+deb13u4", nothing, checks, genuine, "one", ""),
+        ("is the one of Ubuntu 26.04", "10.2p1 Ubuntu-2ubuntu3", nothing, checks, genuine, "one", ""),
+        ("has another name for it", "10.5p1", nothing, checks, genuine, "one", ""),
+        ("the same, a line of the loader before it", "10.5p1", nothing, checks, genuine, "one", ""),
+        ("the same, no internet", "10.5p1", nothing, checks, None, "", internet),
+        ("the same, a false program", "10.5p1", nothing, checks, false, "", internet),
+        ("the same, no signature", "10.5p1", nothing, checks, bad, "", internet),
+        ("the same, no openssl", "10.5p1", nothing, "exit 127", genuine, "", old),
+        ("the same, openssl falls over", "10.5p1", nothing, "kill -SEGV $$", genuine, "", old),
+        ("only when it checks", "10.5p1", nothing, f"[ $1 != pkeyutl ] || kill -SEGV $$; {checks}", genuine, "", internet),
+        ("openssl never fails, a stranger", "10.5p1", nothing, f'{ssl} "$@"; exit 0', strange, "", internet),
+        ("openssl never fails, genuine", "10.5p1", nothing, f'{ssl} "$@"; exit 0', genuine, "", internet),
+        ("openssl says yes to all and nothing else", "10.5p1", nothing, "exit 0", genuine, "", internet),
+    ]  # fmt: skip
+    for name, number, body, other, b, right, words in cases:
+        before = "ERROR: ld.so: object '/gone.so' from /etc/ld.so.preload cannot be preloaded: ignored.\n"
+        said = f"{before if 'loader' in name else ''}OpenSSH_{number}, OpenSSL 3.5.5"
+        stub("ssh", f"echo {shlex.quote(said)} >&2" if number else "exit 127")
         stub("ssh-keygen", body)
+        stub("openssl", other or "echo >> /mnt/asked; exit 1")
         net(**({"b": b} if b else {}))
         ran, left, text = type_line("bash", LINE)
-        print(f"   ssh-keygen {name}: ran {ran or 'nothing'}")
+        print(f"   OpenSSH {number} {name}: ran {ran or 'nothing'}")
         assert ran == right.split() and not left, (name, ran, left, text)
         assert (old in text, internet in text) == (words == old, words == internet), (name, text)
-    os.remove("/mnt/stubs/ssh-keygen")
+        assert not os.path.exists("/mnt/asked"), f"{name}: openssl has no say there"
+    sh("rm /mnt/stubs/ssh /mnt/stubs/ssh-keygen /mnt/stubs/openssl")
     net()
 
 
@@ -4909,7 +5062,7 @@ def test_reasons():
     long = "type-this-line-as-root-and-all-will-be-well.other.example"
     for files, right, never in (
         ({"gone": ["start"]}, ["curl: (5", "curl: (22)"], "nowhere"),
-        ({"silent": ["start", "raw"]}, ["curl: (28)"], "nowhere"),
+        ({"silent": PLACES}, ["curl: (28)"], "nowhere"),
         ({"moved": ["start"]}, ["curl: (6)", "curl: (22)"], "as-root"),
     ):
         net(**files)
@@ -4933,7 +5086,7 @@ def test_reasons():
     os.remove("/mnt/stubs/curl")
     ours = text[text.rindex("curl: (61)") :]
     assert "0800123" not in text, "a stranger put a number of his own under our words"
-    assert text.count("curl: (61)") == 2 and "as root" not in text and "\033" not in ours, text
+    assert text.count("curl: (61)") == 3 and "as root" not in text and "\033" not in ours, text
     assert "More details" not in text, text
     wide = [x for x in text.split("\n") if x.startswith("  ") and len(x) > 78]
     assert not [x for x in wide if "Total" not in x and "Dload" not in x], wide
@@ -4941,14 +5094,52 @@ def test_reasons():
 
 
 def test_older_ssh_keygen():
-    "an older OpenSSH makes and checks the old kinds well and knows nothing of the new one"
-    real = shutil.which("ssh-keygen")
-    net(b=sign(program("one")))
-    knows = "*mldsa*) exit 255 ;; *verify*) ! grep -q mldsa k || exit 255 ;;"
-    stub("ssh-keygen", f'case "$*" in {knows} esac; exec {real} "$@"')
+    "openssl checks both halves of the same signature, and one other byte anywhere is one too many"
+    one = program("one")
+    first, second = seal(one, "key1"), seal(one, "key2")
+    net(b=first + second + one)
+    old_ssh()
+    assert type_line("bash", LINE)[0] == ["one"], "openssl knows it"
+    stub("openssl", "exit 1")
     ran, left, text = type_line("bash", LINE)
-    os.remove("/mnt/stubs/ssh-keygen")
+    os.remove("/mnt/stubs/openssl")
     assert ran == [] and "too old for it" in text and "needs the internet" not in text, text[-900:]
+    # the part of the first file that checks, alone. It gets a key, a signature and a program
+    part = FIRST_FILE[FIRST_FILE.index("halves() {") : FIRST_FILE.index("for w in w*; do")]
+    key = open("/mnt/key1.pub").read().split()[1]
+    os.makedirs("/mnt/half2", exist_ok=True)
+
+    def good(key, signature, text):
+        for name, words in ("k", f"a ssh-mldsa44-ed25519 {key}\n"), ("y", signature), ("v", text):
+            open(f"/mnt/half2/{name}", "w").write(words)
+        ask = f"cd /mnt/half2; maker=a signed=y; {part}[ $by = halves ] || exit 9; check < v"
+        code = subprocess.run(
+            ["sh", "-c", ask], env=os.environ | {"LC_ALL": "C"}, capture_output=True
+        ).returncode
+        assert code != 9, "openssl has to check here"
+        return code == 0
+
+    assert good(key, first, one)
+    blob = base64.b64decode(key)
+    ends = [0, 1311, 1312, 1343]  # the first and the last byte of each half
+    for i in [*range(0, 1344, 40), *ends]:
+        other = bytearray(blob)
+        other[i - 1344] ^= 1 << i % 8
+        assert not good(base64.b64encode(other).decode(), first, one), f"byte {i} of the key"
+    for i in [*range(0, 2484, 60), 2419, 2420, 2483]:
+        assert not good(key, spoilt(first, i - 2484), one), f"byte {i} of the signature"
+    for i in range(0, len(one), 40):
+        assert not good(key, first, one[:i] + chr(ord(one[i]) ^ 1) + one[i + 1 :]), f"letter {i}"
+    whole, strange = inside(first), inside(seal(one, "stranger"))
+    for name, x in (
+        ("cut", whole[:-1]), ("longer", whole + b"\0"), ("nothing", b""), ("the old half alone", whole[-64:]),
+        ("the new half of a stranger", whole[:-2484] + strange[-2484:-64] + whole[-64:]),
+        ("the old half of a stranger", whole[:-64] + strange[-64:]),
+        ("for something else", inside(seal(one, "key1", "file"))),
+    ):  # fmt: skip
+        assert not good(key, frame(x), one), name
+    assert good(key, first, one)
+    sh("rm /mnt/stubs/ssh /mnt/stubs/ssh-keygen")
     net()
 
 
@@ -4956,7 +5147,9 @@ def test_several_addresses():
     "one dead address of a place must not eat the time of the others"
     hosts = open("/etc/hosts").read()
     sh("ip link add dead type dummy; ip addr add 10.9.9.1/24 dev dead; ip link set dead up")
-    dead = "".join(f"10.9.9.{n} start.nails.run raw.githubusercontent.com\n" for n in (7, 8))
+    dead = "".join(
+        f"10.9.9.{n} start.nails.run raw.githubusercontent.com gitlab.com\n" for n in (7, 8)
+    )
     open("/mnt/hosts", "w").write(dead + hosts)
     try:
         net(b=sign(program("one")))
@@ -5000,10 +5193,17 @@ def test_new_key():
     for inner in "bash", "dash":
         stub("sh", f'exec -a sh {inner} "$@"')
         runs("the first key is lost, a new one signs", "one", b=b, b2=b2)
-    os.remove("/mnt/stubs/sh")
+    old_ssh()
+    runs("the same where openssl checks, with the purpose of the second step", "one", b=b, b2=b2)
+    runs(
+        "the lost key still signs behind it", "", b=b, b2=sign(bad, "key1", "key2", purpose=second)
+    )
+    sh("rm /mnt/stubs/ssh /mnt/stubs/ssh-keygen /mnt/stubs/sh")
     text = runs("one place still has the old program", "one", b=b, b2=b2, start_b=old)
-    assert "Only 1 of 2 places answered alike. Look at the date" in text, text
-    assert "Only 1 of" not in runs("both have the file in between", "one", b=b, b2=b2)
+    assert "Only 2 of 3 places answered alike.\n" in text and "Look at the date" not in text, text
+    text = runs("two places still have it", "one", b=b, b2=b2, start_b=old, raw_b=old)
+    assert "Only 1 of 3 places answered alike. Look at the date" in text, text
+    assert "places answered" not in runs("all have the file in between", "one", b=b, b2=b2)
     newer = sign(program("two", 8), "key2", "new1", purpose=second)
     runs("the second place has a newer one behind it", "two", b=b, b2=b2, raw_b2=newer)
     runs("the first place has a newer one behind it", "two", b=b, b2=b2, start_b2=newer)
@@ -5170,11 +5370,9 @@ def test_break_in_a_name():
     setup(FIRST)
     folder = f"{HOME}/Downloads/pack\n{os.path.dirname(victim)}"
     os.makedirs(folder)
-    stub("fusermount3", "exit 1")  # like the one of Ubuntu and Debian, which AppArmor holds back
     big(f"{folder[len(HOME) + 1 :]}/victim", 1.5)
     need("Saved:", last())
     session()
-    os.remove("/mnt/stubs/fusermount3")
     assert layered(), "the big one waits online"
     assert open(victim).read() == "of the system\n", "the file of the system is still there"
     assert os.path.getsize(f"{folder}/victim") > 1000000, "and the one of the archive too"
@@ -5627,7 +5825,8 @@ def test_guide():
     assert len(text) > 3, text.keys()
     ours = [x for x in pathlib.Path(SOURCE).rglob("*") if x.suffix in (".sh", ".rs", ".nix")]
     ours = " ".join(" ".join(x.read_text() for x in ours).split())
-    ours = ours.replace("$same of $n", "1 of 2").replace("${tor:-no}", "no")
+    ours = ours.replace("${tor:-no}", "no")
+    ours = " ".join(ours.replace("$same of $n", x) for x in ("1 of 3", "2 of 3"))
     # what the shell says, the buttons of the storage company, and headings of the guide itself
     known = {"No such file", "New Repository", "Add Repository", "Shut Down Now"}
     known |= {*re.findall("^#+ (.*)$", "\n".join(text.values()), re.M)}
@@ -5681,7 +5880,7 @@ def test_stick():
     quiet, _, last = FOUR.split("\n")
     evil = named_like_itself(program("stranger", 9))
     ours, his = (NAME, FIRST_FILE), (name_of(evil), evil)
-    net(gone=["nails", "start", "raw"])
+    net(gone=["nails", *PLACES])
     for shell in "bash", "zsh":
         for files, right in (
             ([ours], ["one"]),
@@ -5883,7 +6082,7 @@ h.HTTPServer(("127.0.0.1", 8099), A).serve_forever()"""
     router = subprocess.Popen([sys.executable, "-I", "-c", code], stderr=subprocess.DEVNULL)
     time.sleep(0.5)
     try:
-        for places in ("nails",), ("start", "raw"):
+        for places in ("nails",), PLACES:
             net(b=sign(program("one")), moved=places)
             for x in places:
                 open(f"/mnt/net/{x}.moved", "w").write("http://127.0.0.1:8099")
@@ -6188,7 +6387,7 @@ def test_tools():
     part = START[START.index("  whole() {") : START.index("  tar xzf tools")]
     good = "tools\n" * 9
     head = f"FINGERPRINT={hashlib.sha256(good.encode()).hexdigest()} SIZE={len(good)}"
-    head += f"; TOOLS='https://start.nails.run/c {GITHUB}/c'; no() {{ echo no; exit; }}"
+    head += f"; TOOLS='https://start.nails.run/c {GITHUB}/c {GITLAB}/c'; no() {{ echo no; exit; }}"
     cases = [
         ({"c": good}, "came"),
         ({"c": good, "gone": ["start"]}, "came"),
@@ -6197,12 +6396,12 @@ def test_tools():
         ({"c": good, "endless": ["start"]}, "came"),
         ({"c": good, "silent": ["start"]}, "came"),
         ({"c": good.replace("t", "x")}, "no"),
-        ({"c": good, "gone": ["start", "raw"]}, "no"),
+        ({"c": good, "gone": ["start", "raw"]}, "came"),
+        ({"c": good, "gone": PLACES}, "no"),
     ]
-    gone = ["start", "raw"]
     given = "P=https://other.example/b"  # the address that the person gave for the program
     cases = [("", *x) for x in cases]
-    cases += [(given, {"other_c": good, "gone": gone}, "came"), (given, {"c": good}, "came")]
+    cases += [(given, {"other_c": good, "gone": PLACES}, "came"), (given, {"c": good}, "came")]
     for given, files, right in cases:
         net(**files)
         open("/mnt/fetch", "w").write(f"{given}\n{head}\n{part}\necho came")
@@ -6548,7 +6747,8 @@ def test_look():
     assert answer() == "no: This does not work on your Linux (arch) yet."
     open("/mnt/os-release", "w").write("ID=archives\n")
     assert answer(systemd="263-1-arch") == "fits"
-    assert "too old" in answer(systemd="257.13-1~deb13u1"), "Debian 13"
+    assert answer(systemd="257.13-1~deb13u1") == "fits", "Debian 13"
+    assert "too old" in answer(systemd="255.4-1ubuntu8"), "Ubuntu 24.04"
     assert "too old" in answer(systemd=""), "a Linux without systemd"
     stub("modprobe", '[ "$*" != "-nq overlay" ]')
     assert "Restart the laptop" in answer(), "an update took the parts of the running Linux away"
@@ -7560,7 +7760,12 @@ def test_watch():
     assert text == f"All right. Version {version} at all places.\n", text
     raw, start = f"{GITHUB}/b2", "https://start.nails.run"
     assert watch(raw_b2=b2 + "\n") == f"{raw} is another file than at the place before"
-    assert watch(gone=["raw"]).count("does not come") == 5
+    assert watch(gitlab_b2=b2 + "\n") == f"{GITLAB}/b2 is another file than at the place before"
+    assert (
+        watch(gone=["raw"]).count("does not come")
+        == 5
+        == watch(gone=["gitlab"]).count("does not come")
+    )
     assert f"{start}/{NAME} does not come, the answer is 302" in watch(moved=["start"])
     assert watch(links=["start"]) == "https://nailsrun.uber.space/links2/ does not give the zeros"
     assert watch(tools="program") == "c does not belong to b2\nt does not belong to c"
@@ -7573,7 +7778,7 @@ def test_watch():
     text = watch()
     assert (
         f"b2 is version {version}, older than {version + 1}" in text
-        and text.count("ends within 4000 days") == 4
+        and text.count("ends within 4000 days") == 5
     ), text
 
 
@@ -7749,9 +7954,9 @@ def test_tor():
     stub("ip", "echo 1.1.1.1 dev wg0 src 10.66.0.2")
     blocked = r"No answer comes through Tor[^$\\]*through your VPN alone[^$\\]*Enter takes Tor"
     # When others answer through Tor it is not the VPN, and the page offers to type the storage place
-    raw = pathlib.Path("/mnt/net/raw.silent")
-    steps = [("neither answers[^$]*tries again", lambda _: raw.touch() or ""), (blocked, "")]
-    steps += [(blocked, lambda _: raw.unlink() or silent_links(False) or "no")]
+    others = "/mnt/net/raw.silent /mnt/net/gitlab.silent"
+    steps = [("neither answers[^$]*tries again", lambda _: sh(f"touch {others}")), (blocked, "")]
+    steps += [(blocked, lambda _: sh(f"rm {others}") or silent_links(False) or "no")]
     text, asked = run((TYPE, "tor"), ("Enter takes Tor", ""), *type_words(), *steps, limit=400)
     behind = [
         "curl",

@@ -1,7 +1,8 @@
 """The public lines on every Linux, typed by an ordinary person at a terminal, with the sudo, the
 curl, the shell and the ssh-keygen of that Linux. Behind them comes a small signed program that says
-"started", because the real one is for NixOS only. Where the ssh-keygen is older than 10.6 nothing may
-start and the person has to read why. Run it as root on a rented computer that has 10.6 itself:
+"started", because the real one is for few of them. Where the ssh-keygen is older than 10.6 openssl
+checks the same signature. Where that is older than 3.5 too nothing may start and the person has to
+read why. Run it as root on a rented computer that has 10.6 itself:
   python3 -I linuxes.py SIGNED CERTS INTERNET NEW-KEY FOLDER
 SIGNED is what "nix-build second-start -A signed" makes, INTERNET is internet.py, NEW-KEY is
 maker/new-key.sh, and FOLDER holds one unpacked Linux with sudo in it, and with coreutils and findutils on Alpine.
@@ -53,7 +54,7 @@ def world():
     sh(
         f"mount -t proc p {ROOT}/proc; mount --rbind /dev {ROOT}/dev; mount -t tmpfs -o mode=755 t {ROOT}/run"
     )
-    names = "localhost laptop nails.run start.nails.run raw.githubusercontent.com other.example"
+    names = "localhost laptop nails.run start.nails.run raw.githubusercontent.com gitlab.com other.example"
     open(f"{ROOT}/etc/hosts", "w").write(f"127.0.0.1 {names}\n")
     place, tell = next(x for x in CA.items() if os.path.isdir(f"{ROOT}/{x[0]}"))
     shutil.copy(f"{CERTS}/ca.crt", f"{ROOT}/{place}/made-up.crt")
@@ -167,16 +168,21 @@ old, new, bad = (
 sh(f"cd {W}; sh {NEW_KEY} {SIGNED}/a 3 key1.pub new.pub > between")
 between = sign(open(f"{W}/between").read(), "key2", "key3")
 behind = sign(program(4), "key3", "new", purpose="second-start-2")
-only, nothing = "Only 1 of", "no program with the right signatures came"
+only, nothing = "Only 2 of 3", "no program with the right signatures came"
 too_old = "Nothing was started. This Linux is too old for it"
 shutil.copy(f"{W}/key1.pub", f"{ROOT}/run/key.pub")
-able = not subprocess.run(
-    ["chroot", ROOT, "ssh-keygen", "-lf", "/run/key.pub"], capture_output=True
-).returncode
+KNOWS = "ssh-keygen -lf /run/key.pub", "openssl genpkey -algorithm ML-DSA-44"
+knows = [
+    not subprocess.run(["chroot", ROOT, *x.split()], capture_output=True).returncode for x in KNOWS
+]
+keygen = subprocess.run(
+    ["chroot", ROOT, "ssh", "-V"], capture_output=True, text=True
+).stderr.strip()
+able = knows[0] or knows[1] and bool(re.match(r"OpenSSH_10\.[0-5]p", keygen))  # see first.sh
 changed = old.replace("started", "STRANGER")
 program_first = program(1) + sign("", "key1", "key2")
 CASES = [  # name, lines, what is on the net, what has to be on the screen
-    ("the newer one of two", LINES, ["b"], {"b": new, "start_b": old}, "started, version 2", only),
+    ("the newest one of three", LINES, ["b"], {"b": new, "start_b": old}, "started, version 2", only),
     ("one place says nothing", LINES, ["raw.silent"], {"b": old}, "started, version 1", only),
     ("one place sends without an end", LINES, ["raw.endless"], {"b": old}, "started, version 1", only),
     ("one stolen key", LINES, [], {"b": sign(bad, "key1", "key1")}, nothing),
@@ -192,20 +198,15 @@ CASES = [  # name, lines, what is on the net, what has to be on the screen
     ("the two makers the other way round", LINES, [], {"b": sign(program(1), "key2", "key1")}, "started, version 1"),
     ("a stranger's first file", LINES, [], {"a": bad, "b": old}, "o such file"),
     ("a lost key was replaced", LINES, [], {"b": between, "b2": behind}, "started, version 4"),
-    ("everything gone, a new address", elsewhere, ["nails.down", "start.down", "raw.down"],
-     {"other_a": open(f"{SIGNED}/a").read(), "other_b": old}, "started, version 1", only),
+    ("everything gone, a new address", elsewhere, ["nails.down", "start.down", "raw.down", "gitlab.down"],
+     {"other_a": open(f"{SIGNED}/a").read(), "other_b": old}, "started, version 1", "Only 1 of 4"),
     ("Ctrl C while it looks", [*LINES, "\x03"], ["raw.silent"], {"b": old}, "Looking for"),
     ("Ctrl \\ while it looks", [*LINES, "\x1c"], ["raw.silent"], {"b": old}, "Looking for"),
 ]  # fmt: skip
 shell = os.path.basename(sh(f"chroot {ROOT} readlink -f /bin/sh").strip())
-keygen = subprocess.run(
-    ["chroot", ROOT, "ssh", "-V"], capture_output=True, text=True
-).stderr.strip()
 sudo = sh(f"chroot {ROOT} sudo --version 2>&1").split("\n")[0]
-keygen += " can check" if able else " CAN'T CHECK"
-print(
-    f"=== {version}: sh is {shell}, {sh(f'chroot {ROOT} curl --version')[:11]}, {keygen[:24]}{keygen[-12:]}, {sudo}"
-)
+keygen = f"{keygen[:24]}, ssh-keygen {'knows' if knows[0] else 'does not know'} it, openssl {'does' if knows[1] else 'not'}"
+print(f"=== {version}: sh is {shell}, {sh(f'chroot {ROOT} curl --version')[:11]}, {keygen}, {sudo}")
 wrong = 0
 for name, lines, down, files, *right in CASES:
     net(*[x for x in down if "." in x], **files)
@@ -235,8 +236,10 @@ for name, lines, down, files, *right in CASES:
         print("      " + text.replace("\n", "\n      "))
     sh(f"rm -f {ROOT}/run/{NAME}")
 net(b=old)
-for tool in "ssh-keygen", "curl":  # what does the person read when it is not installed?
+for tool in "ssh-keygen", "curl", "openssl":  # what does the person read when it is not installed?
     path = sh(f"chroot {ROOT} sh -c 'readlink -f $(command -v {tool})'").strip()
+    if not path:
+        continue
     os.rename(ROOT + path, f"{ROOT}{path}.away")
     print(f"      without {tool}:" + person(LINES).split("cd /run")[-1].replace("\n", "\n        "))
     os.rename(f"{ROOT}{path}.away", ROOT + path)

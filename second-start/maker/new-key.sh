@@ -48,7 +48,7 @@ done
 places=${places:-$(was | sed -n 's/^for place in [^ ]* \(.*\); do$/\1/p')}
 hosts=$(printf '%s\n' $places | cut -d / -f 3 | sort)
 [ "$(echo "$hosts" | count)" -gt 1 ] && [ "$(echo "$hosts" | uniq -d)" = '' ] ||
-  no 'It needs two addresses at two computers. One place alone could send an old program and nobody
+  no 'It needs at least two addresses, each at another computer. One place alone could send an old program and nobody
 would be told.'
 for place in $places; do line="$line ${place%/*}/b$n"; done
 
@@ -73,7 +73,7 @@ export CAME="${CAME-$OLDPWD}"; n=0 same=0; for w in w*; do n=$((n + 1)); [ "$(se
 END
 )
 step="$step
-[ \$same = \$n ] || echo \"  Only \$same of \$n places answered alike. Look at the date of the program below.\" # step"
+[ \$same = \$n ] || echo \"  Only \$same of \$n places answered alike.\$([ \$same -gt 1 ] || echo ' Look at the date of the program below.')\" # step"
 now=$(printf '%s\n' "VERSION=$version DATE=$day" "$step" "$now")
 {
   echo "Version $version of $day. It goes up as b$last and is signed for second-start${last:+-$last}."

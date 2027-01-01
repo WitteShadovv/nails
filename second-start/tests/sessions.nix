@@ -24,7 +24,7 @@ let
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=test-ca -keyout ca.key -out ca.crt
     openssl req -newkey rsa:2048 -nodes -subj /CN=x.example -keyout key.pem -out csr
     printf 'subjectAltName=DNS:x.example' > ext
-    for name in nails.run start.nails.run raw.githubusercontent.com other.example nailsrun.uber.space \
+    for name in nails.run start.nails.run raw.githubusercontent.com gitlab.com other.example nailsrun.uber.space \
       ab12cd34.repo.example ef56gh78.repo.example cloud.example; do printf ',DNS:%s' $name; done >> ext
     openssl x509 -req -in csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out cert.pem
   '';
@@ -309,6 +309,8 @@ pkgs.testers.runNixOSTest {
     }", "${certs}", "${diskPassword}"
     VPN_KEY, VPN_PEER = "${ends.peer0.privateKey}", "${lib.trim ends.peer1.publicKey}"
     TORNET = "${brings.TORNET}"
+    # for a laptop that starts only what has a signature, with the keys of Microsoft
+    SECURE = "${pkgs.OVMFFull.firmware}", "${pkgs.OVMFFull.variablesMs}"
     QEMU_IMG = "${pkgs.qemu_test}/bin/qemu-img"
     PYTHON, INTERNET = "${pkgs.python3}/bin/python3", "${./internet.py}"
     REST_SERVER = "${pkgs.restic-rest-server}/bin/rest-server"

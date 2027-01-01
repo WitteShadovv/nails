@@ -27,7 +27,7 @@ case $XDG_CURRENT_DESKTOP in
       -p /backdrop/screen0/monitor$screen/workspace0/last-image; done ;;
 esac
 for t in kgx:-- ptyxis:-- gnome-terminal:-- konsole:-e xfce4-terminal:-x mate-terminal:-x \
-  qterminal:-e xterm:-e; do # the setup, in the terminal that this desktop has
+  qterminal:-e velocitty:-e xterm:-e; do # the setup, in the terminal that this desktop has
   ! command -v ${t%:*} > /dev/null ||
     exec ${t%:*} ${t#*:} sh -c "sh /run/setup; exec ${SHELL:-sh}" # the window stays open
 done

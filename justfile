@@ -36,7 +36,7 @@ fix:
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
     @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|.*\.png|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2425 is the most."; [ $lines -le 2425 ]
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2438 is the most."; [ $lines -le 2438 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:
@@ -53,10 +53,11 @@ test what:
     nix-build second-start -A {{ what }} -o result-{{ what }} {{ newest }}
     [ ! -d result-{{ what }}/bin ] || result-{{ what }}/bin/*
 
-# the small tests as root, four beside each other. "just small 1/2" is the first half of them
+# They begin with the last one. The long ones stand there, and one that begins last would run alone at the end
+# the small tests as root, four beside each other. "just small 1/2" is half of them
 small part="1/1":
     nix-build second-start -A small -o result-small {{ newest }}
-    sed -n 's/^def test_\(\w*\).*/\1/p' second-start/tests/small.py | awk -v p={{ part }} \
+    sed -n 's/^def test_\(\w*\).*/\1/p' second-start/tests/small.py | tac | awk -v p={{ part }} \
       '{split(p, x, "/")} NR % x[2] == x[1] % x[2]' | sudo xargs -P 4 -n 1 result-small/bin/second-start-small
 
 # chosen small tests many times, each time with other moments: "just again 20 pulled_plug ctrl_c"
@@ -64,7 +65,7 @@ again times +names:
     nix-build second-start -A small -o result-small {{ newest }}
     seq {{ times }} | sudo xargs -P 4 -I N result-small/bin/second-start-small N {{ names }}
 
-# both sessions on a laptop with another Linux, as root: "just laptop arch", fedora, debian or ubuntu.
+# both sessions on a laptop with another Linux, as root: "just laptop arch". The names: tests/image.sh
 # "just laptop arch tor" is the story with Tor there, and with "vpn" the one with a VPN. "just laptop
 # arch-kde desktop" goes by the screen and the mouse, also on ubuntu-gnome, fedora-gnome and debian-gnome
 laptop name story="sessions":

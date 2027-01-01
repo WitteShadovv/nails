@@ -54,7 +54,8 @@ inner=$(sed -n 's/.* -Y verify .* -n \(second-start[-0-9]*\) .*/\1/p' "$d/x" | s
 } >&2
 read -r answer || answer=
 [ "$answer" = yes ] || no 'You did not type yes.'
-seal=$(ssh-keygen -q -Y sign -f "$key" -n "$purpose" < "$d/x")
+# first.sh knows no other hash on a Linux where openssl checks
+seal=$(ssh-keygen -q -Y sign -O hashalg=sha512 -f "$key" -n "$purpose" < "$d/x")
 echo "$number $purpose${inner:+ $inner}" >> "$key.numbers"
 echo "$seal"
 echo "Signed version $number for $purpose." >&2
