@@ -3,7 +3,8 @@
 
 # A stranger chooses the name of a net. So nothing in it may be an order for our screen, also not
 # U+0080 to U+009F, and we never begin a line with it, see harmless in common.sh
-net_state() { nmcli -t -f TYPE,STATE,CONNECTION dev | grep -E '^(wifi|ethernet):' | harmless; }
+# gsm is a SIM card in the laptop, bt the internet of a phone over Bluetooth
+net_state() { nmcli -t -f TYPE,STATE,CONNECTION dev | grep -E '^(wifi|ethernet|gsm|bt):' | harmless; }
 joined() { net_state | grep -q ':connected'; }
 internet() { for l in $LINKS $TOOLS; do curl -q -sI -m 8 -o /dev/null "$l" && return; done; return 1; }
 
@@ -16,10 +17,8 @@ saved_for() { # what this laptop knows about the net $1
     [ "$(nmcli -e no -g 802-11-wireless.ssid con show "$id")" != "$1" ] || echo "$id"
   done; }
 only_desktop() { # its password is kept by the desktop, and that is not open yet
-  for id in $(saved_for "$1"); do
-    kept=$(nmcli -g connection.permissions,802-11-wireless-security.psk-flags con show "$id")
-    case $(echo "$kept" | tr -d '\n') in '' | 0*) ;; *) return 0 ;; esac
-  done; return 1; }
+  for id in $(saved_for "$1"); do nmcli -t con show "$id"; done |
+    grep -qE '^connection.permissions:.|^802-1.*(key|psk|password)-flags:[1-9]'; }
 one_joins_by_itself() {
   while IFS= read -r net; do
     [ -z "$(saved_for "${net#*:}")" ] || only_desktop "${net#*:}" || return 0
@@ -34,10 +33,10 @@ pick_net() { # sets "net"
   else set -- 'Choose your Wi-Fi' 'None of the Wi-Fi here lets this laptop in by itself. A cable works too.'; fi
   # on a slow laptop Linux finds the card late
   [ -s $ours/nets ] || { late=n10; set -- 'No Wi-Fi here' 'This laptop sees no Wi-Fi yet. A cable works too.' ''; }
-  top "$@" 'A Wi-Fi that opens a web page first does not work. The internet of a phone does.'
+  top "$@" 'A Wi-Fi that opens a web page first works only when you were online in it before. A phone works too.'
   note=; set --; while IFS= read -r net; do set -- "$@" "$(($# + 1)):${net#*:}"; done < $ours/nets
   choose_or_off $late 'Type the number. Enter looks again:' "$@" ':Look again' '.off:Switch off'
-  case $answer in [1-8]) net=$(sed -n "${answer}p" $ours/nets) ;; *) net= ;; esac; [ "$net" ]; }
+  case $answer in [1-8]) net=$(sed -n "${answer}p" $ours/nets) ;; esac; [ "$net" ]; }
 # only in memory, the disk keeps what it knows
 forget() { for id in $(saved_for "$ssid"); do nmcli con delete "$id" > /dev/null; done; }
 pick() { # one try to join. "again" is set when only the password was wrong
@@ -77,8 +76,8 @@ wifi() { # ends when there is a net. $1 is set when the person wants another one
   else # as long as the laptop itself still tries. When nothing here is known, only four looks
     top 'One moment' 'Looking for the internet.'
     # the password that the desktop gave before the click, see start.sh. With it the laptop joins by itself
-    IFS= read -r known < $ours/wifi && [ "$known" ] && nmcli con modify "${known%% *}" \
-      connection.permissions '' wifi-sec.psk-flags 0 wifi-sec.psk "${known#* }"; : > $ours/wifi
+    IFS= read -r known < $ours/wifi && [ "$known" ] && id=${known%% *} known=${known#* } && nmcli con modify "$id" \
+      connection.permissions '' "${known%% *}-flags" 0 "${known%% *}" "${known#* }"; : > $ours/wifi
     while ! joined && [ $quiet -lt 30 ] && [ $i -lt 60 ]; do
       if net_state | grep -q ':connecting'; then quiet=0; else quiet=$((quiet + 1)); fi
       [ $quiet -lt 4 ] || { look_around; [ ! -s $ours/nets ] || one_joins_by_itself || break; }

@@ -7,7 +7,7 @@ set -u
 here=$(dirname "$(realpath "$0")") bad=0
 first=$here/../first.sh
 . "$here/../addresses.sh"
-FILES='b b2' LEAST=4 # what lies there, the last one is the program, and its version. See CEREMONY.md
+FILES='b b2' LEAST=5 # what lies there, the last one is the program, and its version. See CEREMONY.md
 ONLY_FIRST=https://nails.run # this place gives out nothing but the first file
 DAYS=7 # so long every certificate has to last
 

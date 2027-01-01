@@ -2,29 +2,41 @@
 # The very last step of the second session. systemd has closed everything and leaves the rest to this,
 # with "poweroff" or "reboot" as the first word. Memory keeps what was in it for some seconds without
 # current, and through a restart, so zeros go over it.
-/busybox mkdir -p /bin /zeros; /busybox --install -s /bin; export PATH=/bin; exec > /dev/null 2>&1
-# When something stalls here, Linux itself switches off or restarts. That needs no memory at all. When
-# Linux gives up, it restarts after a second
-case $1 in reboot) key=b ;; *) key=o ;; esac; echo 1 > /proc/sys/kernel/panic
-(sleep 60; echo '<1>second-start: the memory is not emptied' > /dev/kmsg; echo $key > /proc/sysrq-trigger) &
-umount -l /oldroot; umount -l /run; /lock close # else the key of the normal disk stays
-echo 0 > /sys/kernel/mm/lru_gen/min_ttl_ms; vm=/proc/sys/vm
-# Linux keeps back as little as it can, also for each processor. With a boost it would keep more than
-# the 8 MB below, and end us
-echo 0 0 0 0 > $vm/lowmem_reserve_ratio; echo 1000000 > $vm/percpu_pagelist_high_fraction
-echo 0 > $vm/watermark_boost_factor; echo 1024 > $vm/min_free_kbytes
+/busybox mkdir -p /bin /zeros /ram /ram2 /cgroup; /busybox --install -s /bin; export PATH=/bin; exec > /dev/null 2>&1
+# When something stalls here, Linux itself switches off or restarts. That needs no memory at all. A driver that
+# hangs can stall the switching off too, then it restarts. When Linux gives up, it restarts after a second. The second
+# file makes it drop what programs shared with each other and left behind
+case $1 in reboot) key=b ;; *) key=o ;; esac; echo 1 | tee /proc/sys/kernel/panic /proc/sys/kernel/shm_rmid_forced
+(echo -1000 > /proc/self/oom_score_adj; sleep 60; echo '<1>second-start: the memory is not emptied' > /dev/kmsg
+  for k in $key b; do echo $k > /proc/sysrq-trigger; sleep 10; done) &
+# A network that is off has no packets any more, with the names of places in them. "&", because a driver can hang
+# What programs left in /dev/shm and /run would stay as it is
+for n in /sys/class/net/*; do ip link set "${n##*/}" down & done; umount -l /oldroot /run /dev/shm; vm=/proc/sys/vm
+# Nothing of this shell, of dd or rm goes into the swap (zram) any more. At the end Linux would have no room to bring it
+# back, and would give up. The swap itself can't be switched off, see lock.rs
+mount -t cgroup2 z /cgroup; echo 0 > "/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/memory.swap.max"
+# Linux keeps nothing back for itself, for one processor or for one part of the memory
+echo 0 > /sys/kernel/mm/lru_gen/min_ttl_ms; echo 0 0 0 0 > $vm/lowmem_reserve_ratio
+echo 1000000 > $vm/percpu_pagelist_high_fraction
+for x in watermark_boost_factor min_free_kbytes panic_on_oom; do echo 0 > $vm/$x; done
+# What went through a socket, and the names of files, lie in small pieces that Linux shares out itself. It gives
+# back those that nobody uses. Then /lock takes the key of the normal disk away, and writes zeros into the others
+give_back() { echo 3 > $vm/drop_caches; for s in /sys/kernel/slab/*/shrink; do echo 1 > "$s"; done; }
+give_back; /lock close
 # First all pieces of 2 MB. Linux fills them with zeros and says no when there is none left. Four beside
 # each other. With "&" and "wait" it never goes on here, because systemd has blocked the signal for that
-echo 99999999 > $vm/nr_overcommit_hugepages; mount -t hugetlbfs z /zeros; fallocate -l 128M /zeros/0
+echo 99999999 > $vm/nr_overcommit_hugepages; mount -t hugetlbfs z /zeros
 fill() { fallocate -l 999G /zeros/$1; }; fill 1 | fill 2 | fill 3 | fill 4
-# Then what is smaller, but for 8 MB, or Linux would end us. Each processor keeps some free pieces for
-# itself and gives them back when it is switched off, so only the first one stays on
-for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done
-room() { awk '/^MemFree/ {print int($2 / 1024) - 8}' /proc/meminfo; }
-zeros() { dd if=/dev/zero of="$1" bs=1M count="$2"; }; zeros /small "$(room)"
-# What was in pipes lies mostly in those 8 MB, also the five words. Linux keeps it apart by kind and by
-# place. So 128 MB come back from both ends of the memory, and a file of each kind takes them by turns
-rm /zeros/0; truncate -s $(($(du -m /zeros/1 | cut -f1) - 128))M /zeros/1
-mkdir /ram; mount -t ramfs z /ram; half=$(($(room) / 2)); zeros /ram/z $half | zeros /last $half
-rm /zeros/1 # switching off needs some memory too
+# Each processor keeps some free pieces for itself and gives them back when it is switched off. Only the first stays on.
+# Its pieces of 8 to 32 KB, as the network card had them, come only to somebody who wants that much, as /lock does
+for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done; give_back; /lock close
+# Then what is smaller, until nothing at all is left and Linux ends who asks for more. Only dd allows that. What was
+# in pipes, also the five words, lies in what Linux takes last, and it keeps memory apart by kind. So one dd takes the
+# kind that can be moved, and one the other kind. And all of it twice, because the last processor gives its own free
+# pieces only back when many new ones come
+mount -t tmpfs -o noswap,size=100% z /ram; mount -t ramfs z /ram2
+# The 8 MB that dd has for itself are free again when it ends, for rm and what comes after it. Fedora lets only rm
+# touch these files and not this shell
+zeros() { (echo 1000 > /proc/self/oom_score_adj; exec dd if=/dev/zero of="$1" bs=8M); }
+for f in /ram/z /ram2/z /ram/z /ram2/z; do rm -f $f; zeros $f; done; rm /zeros/1
 "$1" -f # without "exec", see the labels in power-off.sh

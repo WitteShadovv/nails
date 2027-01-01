@@ -265,6 +265,11 @@ def test_first_one_stays():
     for _ in range(3):
         time.sleep(1.1)  # now it would take a new name
         assert host.put(name, new()[1]) in answers
+    with sqlite3.connect(host.list) as list_of_names:
+        count = list_of_names.execute(
+            "SELECT count(*) FROM links WHERE name = ?", [name]
+        ).fetchone()
+    assert count == (1,), "and nobody can fill the list with one name"
 
 
 def test_flood():

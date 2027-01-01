@@ -151,22 +151,25 @@ let
     put() { for u in "''${@:2}"; do install -D -m 644 $1 $systemd/$u.d/second-start.conf; done; }
     # the second one is what systemd starts of a person, with "linger" also without a login
     put $units/sessions.conf system/{systemd-user-sessions,user@,display-manager}.service
-    for s in logind sleep coredump journald; do put $units/$s.conf $s.conf; done
-    # a folder that the normal system mounts in the home would hide the hidden files, and no save would have them
-    put $units/rests.conf system/home-.{mount,automount}
-    # a start picture (Plymouth) and the welcome of Ubuntu would lie over our screens
-    put $units/rests.conf system/plymouth-{start,poweroff,reboot}.service user/gnome-initial-setup-first-login.service
-    put $units/patience.conf system/{poweroff,reboot}.target
+    # by its name it comes last there, so no file of the laptop wins (Debian gives each line of the log to syslog)
+    for s in system logind sleep coredump journald; do
+      install -D -m 644 $units/$s.conf $systemd/$s.conf.d/zz-second-start.conf; done
+    # A folder that the normal system mounts in the home would hide the hidden files, and no save would have them. A
+    # start picture (Plymouth) and the welcome of Ubuntu would lie over our screens. KDE (discover) would fetch the
+    # lists of all updates into memory, and Ubuntu (apport, whoopsie) would send the memory of a crashed program away
+    put $units/rests.conf {system,user}/timer system/{home-.{mount,automount},plymouth-{start,poweroff,reboot}.service} \
+      system/{cron,crond,cronie,fcron,atd,rsyslog,auditd,unattended-upgrades}.service \
+      system/{apport-autoreport,whoopsie}.{path,service} \
+      user/{gnome-initial-setup-first-login,app-org.kde.discover.notifier@autostart}.service
+    put $units/patience.conf system/{poweroff,reboot,halt}.target
     put $units/services.conf system/service
-    put $units/rests.conf {system,user}/timer system/{cron,crond,cronie,fcron,atd}.service
-    # these would send the memory of a crashed program to Ubuntu
-    put $units/rests.conf system/{apport-autoreport,whoopsie}.{path,service}
     # The logins (on some Linuxes ly and xdm are no display-manager), the save, and what mounts a folder for
     # everybody. The crash service of Linux 6.19 and newer starts again without end when it can't write its setting
     put /dev/null system/{user-runtime-dir@,getty@,serial-getty@,kmsconvt@,ly@,ly-kmsconvt@,xdm,udisks2}.service \
       system/{systemd-coredump-register,systemd-journald,second-start{,-save,-last}}.service
-    for s in nix-daemon packagekit flatpak-system-helper docker snapd; do # another name, or services.conf rests there
-      install -D -m 644 $units/person.conf $systemd/system/$s.service.d/second-start-tor.conf; done
+    # both files count there, and the one whose name comes later wins
+    for s in nix-daemon packagekit dnf5daemon-server flatpak-system-helper docker snapd; do
+      install -D -m 644 $units/person.conf $systemd/system/$s.service.d/second-tor.conf; done
     # what the normal system wants to mount or to open at its start (fstab, crypttab) rests. It would wait
     # for disks that are closed
     touch $systemd/system-generators/{systemd-fstab-generator,systemd-cryptsetup-generator,zram-generator}

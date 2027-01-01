@@ -29,7 +29,7 @@ case $1 in
       systemctl stop --job-mode=ignore-dependencies $u 2> /dev/null; done
     # a network drive in the hidden home that is gone would hold everything below for ever
     umount -a -l -t nfs,nfs4,cifs
-    chvt 9; $ours/window end < /dev/tty9 # a desktop that did not want to end has kept the screen until now
+    $ours/window end < /dev/tty0; chvt 9; $ours/window end < /dev/tty9 # a desktop that hangs has kept it until now
     # What programs left here only takes memory from the save. A laptop with 2.7 GB, one film in the home
     # and one in /tmp has less than 100 MB for the save if it does not go. It stays when it is the hidden home
     # under another name or lies on another computer, and so does what services still use

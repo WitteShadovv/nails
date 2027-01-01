@@ -8,7 +8,7 @@ order=$1; set --; . /run/second/save.sh # without an order of its own it saves n
 # Two at once would each write their own key, and the one that ends last would bring the old words back
 exec 8> $my/setup; flock -n 8 || { say 'The setup is open in another window already. Go on there.'; exit 1; }
 said=$my/said-setup # the save every five minutes runs meanwhile and has notes of its own
-trap '' INT TSTP QUIT; trap 'stty echo' EXIT; stty -echo; cd "$HOME" || exit 1
+trap '' INT TSTP QUIT; trap 'stty echo' EXIT; cd "$HOME" || exit 1
 salt=${salt:-$(id -un)} old=$name new= gone= had= two= weak=
 
 hosts() { echo "$1" | sed 's|https://[^ ]*@||g'; } # how the company calls these places

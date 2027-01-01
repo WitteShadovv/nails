@@ -25,7 +25,7 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 - Read this on your phone in a private window, because the laptop starts again after step 9 and its browser writes the name of this page to the disk. If you opened it there already, delete it from the history. A search of the whole disk can perhaps still find it.
 - Write the three lines of step 7 on paper and also the three points of "Copy this part" from [WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md). They are no secret, but the paper shows that you use this.
 - If you have a VPN or proxy program, read [LAPTOP.md](LAPTOP.md) first. Many write `nails.run` into a log on your disk.
-- A Wi-Fi that opens a web page first, like in a hotel, does not work on our page, and neither does one that wants a name, like eduroam. The internet of your phone does. Have the password of your Wi-Fi ready, because on some laptops our page asks for it, for example with Fedora.
+- A Wi-Fi that opens a web page first, like in a hotel, can work when you were online in it as you typed the lines. If not, take the internet of your phone. Have the password of your Wi-Fi ready, because on some laptops our page asks for it, for example with Fedora. One that wants a name too, like eduroam, works only when you were in it as you typed the lines, and not with Fedora.
 - The first session can also be on the laptop of a friend with one of these Linuxes, because your words work on all of them. It is easier when your login name is the same there.
 - You can look around before you decide anything. Do steps 1 to 12 and type `stop` in the setup. At "Power off" everything you did is forgotten.
 
@@ -47,7 +47,7 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
    `l` is always the small letter L. The number 1 stands only in `-L1`. `-qsO` ends with the big letter O. The long name has no number and no blank in it. One wrong sign in the last line can start a false file, so compare each line before you press Enter. The first two show nothing. If a text appears there, don't do what it says.
 8. Wait for "Ready". On a slow Wi-Fi that can take some minutes.
-9. GNOME and KDE now ask if the laptop should switch off. Click yes, because Enter can mean no there. Without an answer it goes off within a minute. On any other desktop, or when the question goes away again, click "Power off" within ten minutes. Later it only switches the laptop off, and "Restart" is an ordinary restart.
+9. GNOME and KDE now ask if the laptop should switch off. Click yes, because Enter can mean no there. Without an answer it goes off within a minute. On any other desktop, or when no question comes, click "Power off" yourself within ten minutes. Later it only switches the laptop off, and "Restart" is an ordinary restart. When you read "Updates are waiting", say no to them there, or our page does not come.
 
    ![The question of GNOME. Cancel has the blue ring, so click Power Off](pictures/power-off.png)
 10. A page asks for five words. Do you want Tor, so that your Wi-Fi and your storage company learn less about you? Then read [TOR.md](TOR.md) before you begin and click "Tor: no" here first. You have no words yet, so click "First time here?". When the page is only text, as always on Fedora, type `new` and press Enter.

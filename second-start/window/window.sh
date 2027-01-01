@@ -15,7 +15,6 @@ leave_screen() { $ours/window end < /dev/tty9 || :; chvt 1; setlogcons 0; }
 as_text() { no_window=1 window=; . $ours/common.sh; "$@"; } # from here on
 
 [ "${window:-}" ] || return 0 # a terminal of the desktop
-moves= five= page=
 failed() { $ours/window end 2> /dev/null; printf '\033[?25h'; as_text top "$page"; }
 draw() { # neither a page nor the words stand in a file or in the words of a command
   [ -z "$moves" ] || { kill $moves; wait $moves; moves=; } 2> /dev/null

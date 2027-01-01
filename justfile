@@ -36,7 +36,7 @@ fix:
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
     @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|.*\.png|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2407 is the most."; [ $lines -le 2407 ]
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2425 is the most."; [ $lines -le 2425 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:
@@ -48,7 +48,7 @@ build:
     nix-build second-start
     cd result && sha256sum a c t line program
 
-# one test: links maker lock window shells sessions stories.zsh .fish .change .nothing .gone .vpn .tor
+# one test: links maker lock empty window shells sessions stories.zsh .fish .change .nothing .gone .vpn .tor
 test what:
     nix-build second-start -A {{ what }} -o result-{{ what }} {{ newest }}
     [ ! -d result-{{ what }}/bin ] || result-{{ what }}/bin/*
@@ -65,7 +65,8 @@ again times +names:
     seq {{ times }} | sudo xargs -P 4 -I N result-small/bin/second-start-small N {{ names }}
 
 # both sessions on a laptop with another Linux, as root: "just laptop arch", fedora, debian or ubuntu.
-# "just laptop arch tor" is the story with Tor there, and with "vpn" the one with a VPN
+# "just laptop arch tor" is the story with Tor there, and with "vpn" the one with a VPN. "just laptop
+# arch-kde desktop" goes by the screen and the mouse, also on ubuntu-gnome, fedora-gnome and debian-gnome
 laptop name story="sessions":
     nix-build second-start -A laptop.{{ story }} -o result-laptop
     sudo result-laptop/bin/second-start-laptop {{ name }}

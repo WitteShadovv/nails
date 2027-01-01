@@ -15,6 +15,11 @@ import time
 memory = os.environ.get("MEMORY", "3072")  # MB, for a run with another laptop
 PERSON, UID = "alice", 1000  # who types, another one in stories.py
 m = create_machine(QEMU.replace("3072M", f"{memory}M"), name="laptop")
+# the driver asks stty for the width, and the stty of Ubuntu also sets the terminal again with every question.
+# That can undo what our program sets in the same moment, and then it waits for an Enter that nobody presses
+m.get_tty_text = lambda tty: m.execute(
+    f"fold -w $(od -An -tu1 -j1 -N1 /dev/vcsa{tty}) /dev/vcs{tty}"
+)[1]
 machines_qemu.append(m)  # so it also ends when the test fails
 d = m.state_dir
 
@@ -157,10 +162,10 @@ def console(text, limit=900):
 
 def typed(text, delay=0.05):
     """The keyboard of the emulator keeps only five letters while Linux is busy, the others get lost. So
-    a line for the shell has to stand there whole before Enter. Answers and passwords go as they are"""
+    a line for the shell and an address have to stand there whole before Enter. All else goes as it is"""
     for _ in range(9):
         m.send_chars(text, delay)
-        if not re.search("[;|&]", text):
+        if not re.search("[;|&]|^rest:", text):
             break
         time.sleep(0.5)
         if "".join(text.split()) in "".join(m.get_tty_text("1").split()):
@@ -180,7 +185,16 @@ def connect():
 
 
 def screen(text, tty="1", limit=900):
-    m.wait_until_tty_matches(tty, text, timeout=limit)
+    try:
+        m.wait_until_tty_matches(tty, text, timeout=limit)
+    except (
+        Exception
+    ):  # who waits for what? Without this only the picture is left of a program that hangs
+        print(
+            "WAITS:",
+            m.execute("ps -eo pid,ppid,stat,wchan:24,tty,args | grep -v '\\]$' | tail -n 60")[1],
+        )
+        raise
 
 
 def ours(text, limit=900):
@@ -365,13 +379,15 @@ def quiet():
 
 
 def ready_and_click(session, private=False, line=LINE, places_gone=None):
-    "the public line, 'Power off', and both disks are copied in the moment they are closed"
+    "the public line, and 'Power off'"
     places_gone = session == 2 if places_gone is None else places_gone
     login()
     if private:
         private_wifi()
     typed("clear; sudo -i")
-    screen(f"password for {PERSON}|authenticate. Password")  # the second one is of Ubuntu
+    screen(
+        f"password for {PERSON}|Passwort f.*{PERSON}|authenticate. Password"
+    )  # the last one is of Ubuntu
     time.sleep(1)
     typed("normal")
     prompt("root")
@@ -400,6 +416,11 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     left = m.succeed("ls -A /run").split()
     assert not [x for x in left if x == NAME or x.startswith("y.")], left
     power_off()
+    closed(session)
+
+
+def closed(session):
+    "both disks are copied in the moment they are closed"
     console("second-start: the disks are closed")
     m.send_monitor_command("stop")
     for f in KEPT:
@@ -481,13 +502,30 @@ def services():
     )
     desktop = m.succeed("systemctl show display-manager -P BindReadOnlyPaths -P DropInPaths")
     assert "/home" not in desktop, ("the login of the desktop has to see the hidden home", desktop)
-    # the log has names of hidden files, and some services send it to another computer
-    look = "sh -c 'journalctl -q -n 3 -o cat || :'; cat /run/said"
-    seen = [m.succeed(f"{run} {unit} {look}").strip() for unit in ("", "--unit plain")]
-    assert not seen[0] and seen[1], ("a service reads the log, or this test is blind", seen)
-    assert "active" not in m.execute("systemctl is-active cron crond cronie")[1].split(), (
-        "it is a timer too"
+    # the log and the one of Linux itself have names of hidden files, and some services send them to another computer
+    for log in (
+        "journalctl -q -n 3 -o cat",
+        "head -n 1 /dev/kmsg",
+    ):  # SELinux lets "dmesg" write into no file of ours
+        look = f"sh -c '{log} 2> /dev/null || :'; cat /run/said"
+        seen = [m.succeed(f"{run} {unit} {look}").strip() for unit in ("", "--unit plain")]
+        assert not seen[0] and seen[1], (
+            "a service reads the log, or this test is blind",
+            log,
+            seen,
+        )
+    hears = "systemd-analyze cat-config systemd/journald.conf | grep ^ForwardToSyslog | tail -n 1"
+    assert m.succeed(hears) == "ForwardToSyslog=no\n", (
+        "syslog of Debian gets each line, when its file comes after ours"
     )
+    closes = [
+        m.succeed(f"systemctl show {s} -P ProtectKernelLogs").strip()
+        for s in ("plain", "nix-daemon", "NetworkManager")
+    ]
+    assert closes == ["no", "no", "yes"], ("Nix builds without its walls then", closes)
+    assert (
+        "active" not in m.execute("systemctl is-active cron crond cronie rsyslog auditd")[1].split()
+    ), "they should rest"
 
 
 def in_order():
@@ -520,8 +558,9 @@ def rebuilt():
 def fill():
     "/ and the hidden home take no more, and a save goes through all the same"
     m.succeed("install -d -o alice /home/alice/.cache")
-    # with real programs, because Linux has a short way for zeros
-    much = "while tar -c $(ls -d /nix /usr 2> /dev/null) 2> /dev/null; do :; done"
+    # with real programs, because Linux has a short way for zeros. What is packed already can't be pressed together
+    packed = " ".join(f"--exclude=*.{x}" for x in ("zst", "xz", "gz", "snap"))
+    much = f"while tar -c {packed} $(ls -d /nix /usr 2> /dev/null) 2> /dev/null; do :; done"
     for place in ["/home/alice/.cache", "/"]:
         m.execute(f"{much} | dd of={place}/fill bs=1M iflag=fullblock", timeout=1800)
     print(m.succeed("df -BM / /home; free -m"))
@@ -545,10 +584,14 @@ def fill():
     assert set(os.listdir(d / "place1" / "snapshots")) - set(saves), said
 
 
-def end_of(session, meanwhile=lambda: None, restart=False):
+def end_of(session, meanwhile=lambda: None, restart=False, switch=power_off):
     """power off or restart in the hidden session. Then both disks have to be the same as when they were
     closed. The emulator ends at a restart too"""
-    m.reboot() if restart else power_off()
+    if restart:  # somebody from Windows holds the keys, and Linux counts a held key many times
+        m.send_monitor_command("sendkey ctrl-alt-delete 3000")
+        m.connected = False
+    else:
+        switch()
     meanwhile()
     for i in range(300):
         if m.process.poll() is not None:
@@ -587,12 +630,16 @@ def emptied():
     assert not any("the memory is not emptied" in x for x in m.full_console_log), (
         "it came to no end"
     )
+    # then it would restart, and the emulator ends in the same way
+    assert not any("Kernel panic" in x for x in m.full_console_log), (
+        "Linux gave up in the last step"
+    )
     assert not any('comm="fallocate"' in x for x in m.full_console_log), (
         "SELinux keeps it from the fast way"
     )
-    # some of the 10000 pieces of 4 KB that the film has may stay, each has 205 of these lines
+    # one of the 10000 pieces of 4 KB that the film has may stay, each has 205 of these lines
     film, *secrets = left.values()
-    assert film < 2000 and sum(secrets) < 3 and not any(left[x] for x in SECRETS), left
+    assert film < 300 and sum(secrets) < 3 and not any(left[x] for x in SECRETS), left
 
 
 def online():
@@ -609,7 +656,10 @@ with subtest("an ordinary day before"):
     # the house and the shell of this test are no part of the laptop: no units/services.conf for them
     for x in "house", "backdoor":
         drop = f"/etc/systemd/system.control/{x}.service.d/second-start.conf"
-        m.succeed(f"install -D -m 644 /dev/null {drop}")
+        # when memory is full Linux ends one program, and without this systemd would end the whole shell of this test
+        m.succeed(
+            f"install -D -m 644 /dev/null {drop}; printf '[Service]\\nOOMPolicy=continue\\n' > {drop}"
+        )
     m.wait_until_succeeds("nmcli dev wifi connect Home password 'green umbrella'", timeout=900)
     online()
     m.succeed("timedatectl set-timezone Europe/Berlin")
@@ -702,11 +752,11 @@ with subtest("the first session: new"):
     m.succeed(
         "install -o alice -m 600 /dev/null /run/alive"
     )  # not in /dev/shm, that is emptied at a logout
-    typed("(trap '' TERM HUP; while :; do date +%s > /run/alive; sleep 1; done) &")
+    typed("(trap '' TERM HUP; while :; do date +%s >> /run/alive; sleep 1; done) &")
     m.wait_until_succeeds("test -s /run/alive", timeout=30)
     begun = int(m.succeed("date +%s"))
     m.succeed("/run/second/busybox sh /run/second/save-as-person.sh last", timeout=900)
-    lived = int(m.succeed("cat /run/alive; rm /run/alive")) - begun
+    lived = int(m.succeed("tail -n 1 /run/alive; rm /run/alive")) - begun
     print(f"a program that does not want to end lived {lived} s longer")
     assert 20 < lived < 60
     m.screenshot("saved")
@@ -784,6 +834,7 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     why = m.succeed("cat /run/second/my/shown; df -BM /home; findmnt; dmesg | tail")
     assert int(m.succeed(room)) < 10, why
     print("the home:", m.succeed("findmnt -no FSTYPE,OPTIONS /home/alice"))
+    m.fail("dmesg | grep 'inode number too big'")  # after that stands the name of a hidden file
     print(m.succeed("systemctl show home-alice.mount -p Before; pgrep -af 'restic -q mount'"))
     # so the home stays until the last save is done, because every service comes after local-fs.target
     assert "local-fs.target" in m.succeed("systemctl show home-alice.mount -P Before").split()
@@ -822,8 +873,8 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     # No place answers at the end, for longer than systemd waits. Here that is one minute, not 30
     limit = "/run/systemd/system/poweroff.target.d/overrides.conf"
     m.succeed(f"printf '[Unit]\\nJobTimeoutSec=60s\\n' > {limit}; systemctl daemon-reload")
-    limits = m.succeed("systemctl show poweroff.target reboot.target -p JobTimeoutUSec")
-    assert limits.count("infinity") == 2, limits
+    limits = m.succeed("systemctl show poweroff.target reboot.target halt.target -p JobTimeoutUSec")
+    assert limits.count("infinity") == 3, limits
     places[2].kill()
 
     def nobody_answers():

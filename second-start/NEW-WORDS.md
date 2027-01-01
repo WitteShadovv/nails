@@ -31,8 +31,14 @@ In the first session the desktop is plain dark green with GNOME, KDE Plasma, Xfc
 The hidden home begins empty, so your programs start like new. These lines bring the settings of your normal desktop and shell along, once. What you change later in the normal system does not follow. Everything in these settings comes along, also a password that you wrote there.
 
 ```sh
-XDG_CONFIG_HOME="$HOME/Normal files/.config" dconf dump / | dconf load -f /   # GNOME
-cp -rL ~/"Normal files"/.config/fish ~/.config/                               # fish
+# GNOME
+XDG_CONFIG_HOME="$HOME/Normal files/.config" dconf dump /org/gnome/desktop/ | dconf load -f /org/gnome/desktop/
+# fish
+cp -rL ~/"Normal files"/.config/fish ~/.config/
+# sway, and the same with hypr or i3 in its place
+cp -rL ~/"Normal files"/.config/sway ~/.config/
 ```
 
-The first one also brings your normal background. Choose another one, so that you always know where you are.
+Never bring all settings of GNOME (`dconf dump /`), and copy no settings of a program that saves or sends by itself, like a backup or a sync of files. It would begin in the hidden desktop too and take your hidden files.
+
+The line for GNOME also brings your normal background. Choose another one, so that you always know where you are.

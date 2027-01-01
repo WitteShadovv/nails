@@ -1,0 +1,68 @@
+# One small emulated computer whose memory is a file, so one sees what is still in it when it is off. Without the
+# last step of the second session many marks have to be left, else the try itself is wrong. With it nearly none may.
+#   nix-build second-start -A empty     both
+{ pkgs, programs }:
+let
+  static = pkgs.pkgsStatic;
+  marks =
+    static.runCommandCC "second-start-marks" { nativeBuildInputs = [ static.buildPackages.rustc ]; }
+      ''
+        cp ${./marks.rs} marks.rs
+        rustc --edition 2024 --target x86_64-unknown-linux-musl -C linker=$CC -C strip=symbols -o $out marks.rs
+      '';
+  inherit (pkgs.linuxPackages) kernel;
+  tools = with pkgs; [
+    kmod
+    cpio
+    xz
+  ];
+  initrd = pkgs.runCommand "second-start-empty-initrd" { nativeBuildInputs = tools; } ''
+    mkdir -p r/mods
+    modprobe -d ${kernel.modules or kernel} -S ${kernel.modDirVersion} --show-depends -a zram e1000e |
+      awk '$1 == "insmod" {print $2}' | while read -r m; do
+      n=$(basename "$m" .xz); xz -dc "$m" > "r/mods/$n"; echo "$n"; done > order
+    mv order r/mods/; cp ${static.busybox}/bin/busybox ${programs}/lock r/; cp ${marks} r/marks
+    cp ${./marks.sh} r/init; cp ${../empty.sh} r/empty.sh; chmod 755 r/init
+    (cd r; find . | cpio -o -H newc --quiet) | gzip -1 > $out
+  '';
+  run =
+    how: check:
+    pkgs.runCommand "second-start-empty-${how}"
+      {
+        nativeBuildInputs = with pkgs; [
+          qemu_test
+          python3
+        ];
+        requiredSystemFeatures = [ ];
+      }
+      ''
+        timeout 1500 qemu-system-x86_64 -M q35,accel=kvm:tcg,memory-backend=ram \
+          -object memory-backend-file,id=ram,size=2G,mem-path=ram,share=on -cpu max -smp 4 -m 2048 -nodefaults \
+          -serial stdio -display none -no-reboot -kernel ${kernel}/bzImage \
+          -nic "user,model=e1000e,restrict=on,guestfwd=tcp:10.0.2.100:7-cmd:cat" \
+          -initrd ${initrd} -append "console=ttyS0 panic=-1 ${how}" < /dev/null | tr -d '\r' > log
+        grep 'MARKS are left' log
+        python3 -I - << 'PROGRAM' | tee $out
+        import collections, re
+        left = collections.Counter()
+        with open("ram", "rb") as ram:
+            while piece := ram.read(4096):
+                left.update({x.decode() for x in re.findall(rb"MARK-([A-Z]{4}) barley", piece)})
+        print("pages with a mark:", dict(left))
+        ${check}
+        PROGRAM
+        ! grep -E 'not emptied|Kernel panic|nearly empty' log
+      '';
+  parts = {
+    without = run "without" ''
+      assert all(left[x] > 30 for x in ("PIPE", "LINE", "SOCK", "NAME", "HEAP", "ARGS", "FILE", "CARD", "DESK", "IPCS")), "the try is wrong"
+    '';
+    emptied = run "emptied" ''
+      # the last processor keeps two pieces of 32 KB for network cards. One page is the program that leaves the
+      # marks. Some names of files stay where Linux still has others
+      assert left.pop("CARD", 0) < 17 and left.pop("NAME", 0) < 40, "packets or names"
+      assert sum(left.values()) < 3, "something keeps what was in it"
+    '';
+  };
+in
+pkgs.linkFarm "second-start-empty" parts // parts

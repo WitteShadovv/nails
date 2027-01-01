@@ -1,7 +1,8 @@
 # Both sessions of sessions.py on a laptop with another Linux that image.sh makes, with its packages of
 # today. It needs root, KVM, the net and about 10 GB in /var/tmp, where also the pictures lie afterwards:
 #   nix-build second-start -A laptop.sessions && sudo ./result/bin/second-start-laptop arch|fedora|debian|ubuntu
-# With laptop.tor or laptop.vpn it is that story of stories.py.
+# With laptop.tor or laptop.vpn it is that story of stories.py, and laptop.desktop wants arch-kde, debian-gnome,
+# fedora-gnome or ubuntu-gnome.
 { pkgs, sessions }:
 pkgs.writeShellApplication {
   name = "second-start-laptop";

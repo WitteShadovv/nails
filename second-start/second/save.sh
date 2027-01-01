@@ -137,7 +137,7 @@ tidy() { # the last 3 saves stay, one a day for 5 days, one a week for 4 weeks
   exec 9> $my/lock; flock 9; result=0
   for p in $good; do
     use "$p"; forget --keep-last 3 --keep-daily 5 --keep-weekly 4 || result=1
-  done; exec 9>&-; return $result; }
+  done; return $result; }
 once() { # every five minutes. In the first save of the session and then once an hour it also tidies and
   # brings the link to a service that lacks it
   unsaved=$(cat $my/unsaved 2> /dev/null); echo yes > $my/unsaved

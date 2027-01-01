@@ -50,8 +50,13 @@ def world():
     hosts = "127.0.0.1 localhost nails.run start.nails.run raw.githubusercontent.com other.example"
     hosts += " nailsrun.uber.space\n"
     hosts += "127.0.0.3 ab12cd34.repo.example\n127.0.0.4 ef56gh78.repo.example\n127.0.0.5 cloud.example\n"
-    for folder in "/run", "/home", "/mnt":
+    for folder in "/run", "/home", "/mnt", "/tmp", "/var/tmp":
         subprocess.run(["mount", "-t", "tmpfs", "t", folder], check=True)
+    # nothing of a test stays on the computer. Its settings are a copy, and the rest can only be read
+    subprocess.run("mkdir /mnt/etc && cp -a /etc/. /mnt/etc", shell=True)
+    subprocess.run(
+        "mount --bind /mnt/etc /etc && mount -o remount,bind,ro /", shell=True, check=True
+    )
     os.makedirs("/mnt/net")
     os.makedirs(HOME)
     open("/mnt/hosts", "w").write(hosts)
@@ -342,7 +347,7 @@ def change(*where, steps=(), limit=120, rights=""):
 def empty(*typed):
     "deletes what the old words open. typed: what is typed at each question for them"
     steps = [(TYPE, "-".join(x) if isinstance(x, list) else x) for x in typed]
-    return terminal(f"{SETUP} empty", steps)
+    return terminal(f"cd /; {SETUP} empty", steps)
 
 
 NO_TOR = [
@@ -399,6 +404,7 @@ def session(steps=None, limit=90, name="root", env=""):
     part = open(f"{SOURCE}/second/before-login.sh").read()
     before = re.search(r'^mkdir -p "\$home.*', part, re.M)[0]
     after = part[part.index("|| exit 1") + 9 : part.index('[ ! -d "$ours/low')]
+    after = after.replace("/etc/skel", "/mnt/skel")  # the one of this computer is not ours
     head = f". {OURS}/common.sh; home={HOME} person=root; "
     print(sh(f"{OURS}/busybox sh -euc '{head}{before}' 2>&1"), end="")
     steps = [*(steps or type_words()), (DATE, go_on)]
@@ -411,13 +417,14 @@ def session(steps=None, limit=90, name="root", env=""):
 
 
 def text_of(name="f"):
-    return open(f"{HOME}/{name}").read().strip() if os.path.exists(f"{HOME}/{name}") else None
+    name = f"{HOME}/{name}"
+    return open(name, errors="surrogateescape").read().strip() if os.path.exists(name) else None
 
 
-def restic(command, where=FIRST, key=None):
+def restic(command, where=FIRST, key=None, limit=""):
     key = key or re.search(r"key='([^']*)'", open(f"{OURS}/my/key").read())[1]
     env = f"RESTIC_REPOSITORY=rest:{where} RESTIC_PASSWORD={key}"
-    return sh(f"{env} {OURS}/restic -q --no-cache {command} 2>&1; echo rc=$?")
+    return sh(f"{env} {limit} {OURS}/restic -q --no-cache {command} 2>&1; echo rc=$?")
 
 
 # ---- the tests
@@ -536,7 +543,8 @@ def test_going_on_with_old_files():
     need("Saved:", last())
     place(2, on=False)
     write("newer", "written while one place was away")
-    need("Only in one of your two places", last())
+    need("Only in one of your two places", said := last())
+    need("Press Enter when you have read this:", said)
     place(2)
     place(1, on=False)
     text = session([*type_words(), ("Which one", ""), ("Which one", "off")])
@@ -605,6 +613,25 @@ def test_home_below_a_folder():
     assert sh("stat -c %a /home/firm /home/firm/alice /mnt/m") == "755\n700\n700\n"
 
 
+def test_login_from_a_server():
+    "an account of a company's server is in no file of the laptop. The hidden session gives it a line, else no save runs"
+    stub("getent", "echo 'mara@firm.example:x:20001:20001:Mara:/home/firm/mara:/bin/bash'")
+    line = re.search(r"^  printf '%s\\n' \"\$1\" .*", START, re.M)[0]
+    sh("sh -s mara@firm.example", input=f"cd {OURS}\n{line}")
+    os.remove("/mnt/stubs/getent")
+    who = f"{OURS}/busybox su -s /bin/sh mara@firm.example -c '{OURS}/busybox id; echo $HOME' 2>&1"
+    need("unknown user", sh(who))
+    part = open(f"{SOURCE}/second/before-login.sh").read()
+    gives = part[part.index("read -r person") : part.index("home=$(getent")]
+    for _ in 1, 2:
+        sh(f"{OURS}/busybox sh -euc 'ours={OURS}; {gives}'")
+    assert sh(who) == "uid=20001(mara@firm.example) gid=20001 groups=20001\n/home/firm/mara\n", sh(
+        who
+    )
+    # with "x" there the login would want a line in /etc/shadow
+    assert sh("grep -c '^mara@firm.example:[*]:20001:' /etc/passwd") == "1\n"
+
+
 def test_long_address():
     "two long ones go to the link services in pieces, and the words alone bring them back"
     long = [f"{x}/{'folder' * 15}" for x in (FIRST, SECOND)]
@@ -614,8 +641,82 @@ def test_long_address():
     )
     assert opens(words) == "hello"
     place(1, on=False)
+    link_service("start", False)
+    real = shutil.which("curl")
+    stub(
+        "curl",
+        f"""[ "$1$2$3" = -q-sS-f ] || exec {real} "$@"
+        conf=$(cat); echo "$conf" >> /mnt/links; exec {real} "$@" <<< "$conf" """,
+    )
     assert opens(words) == "hello"
+    os.remove("/mnt/stubs/curl")
+    link_service("start", True)
+    asked = open("/mnt/links").read()
+    assert asked.count("//start.nails.run/") == 2, (
+        "one look, and later one try to give it what it may lack"
+    )
     place(1)
+
+
+def test_done_only_when_it_is_true():
+    "LOSS: it reads everything back with the new words, over the links, before anybody throws something away"
+    fresh()
+    real, hidden = shutil.which("curl"), []
+    # a link service says yes to the text, and then it knows nothing of it
+    stub(
+        "curl",
+        f"""case "$*" in *'-K -'*) ;; *) exec {real} "$@" ;; esac
+        conf=$(cat); [ -e /mnt/knows ] || [[ ! $conf =~ data\\ =\\ \\"[0-9a-f]{{28}}\\" ]] || exit 0
+        exec {real} "$@" <<< "$conf" """,
+    )
+
+    def knows(_):
+        open("/mnt/knows", "w").close()
+        hidden.append(pieces()[-1])
+        os.rename(hidden[0], "/mnt/piece")
+        return ""
+
+    steps = [("do not lead to your files yet[^$]*tries it now", knows)]
+    steps += [
+        (
+            "did not give everything back[^$]*tries it now",
+            lambda _: os.rename("/mnt/piece", hidden[0]) or "",
+        )
+    ]
+    text = terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(FIRST), *steps])
+    os.remove("/mnt/stubs/curl")
+    assert hidden and not os.path.exists("/mnt/piece"), f"Done was said too early: {text[-900:]}"
+    assert "Done." in text and opens(words) == "hello", text[-900:]
+
+
+def test_address_of_a_place():
+    "what was pasted becomes an address, or the person hears what is wrong with it"
+    open(
+        "/mnt/part", "w"
+    ).write(f""". {OURS}/common.sh; . {OURS}/words.sh; name=abcd note=; code=$2 given=$3
+        use() {{ :; }}; reach() {{ :; }}; top() {{ echo "$*"; }}; choose() {{ answer=$given; }}
+        typed_place "$1" && echo "$address" || echo "$note" """)
+    other = "This is not the address. It begins with rest:https:// and has a password."
+    asks = "Your {} there Many clouds have a password of its own for WebDAV, see their settings."
+    with_name = "https://{}@c.example/x".format
+    right = with_name("a:b%40")
+    for typed, code, given, said in (
+        (f' export RESTIC_REPOSITORY="rest:{right}/"\r', "", "", right),
+        ("", "", "", "The field is empty. Copy the address on the storage page, then paste it."),
+        (right + "$(id)", "", "", "There is a wrong sign in it. Copy it again."),
+        (right + "/../y", "", "", "There is a wrong sign in it. Copy it again."),
+        ("https://a@c.example/x", "401", "=x", other),
+        ("http://a:b@c.example/x", "401", "=x", other),
+        ("words-and-nothing", "401", "=x", other),
+        ("https://c.example/x", "404", "=x", "This is a page for the browser. Your cloud has an address for "
+            "WebDAV, see its settings."),
+        ("https://c.example/x", "401", "", asks.format("name") + "\nThen type the address once more."),
+        ("https://c.example/x", "401", "=ü@", "\n".join(map(asks.format, ("name", "password"))) +
+            "\n" + with_name("%c3%bc%40:%c3%bc%40") + "/backup-d802.dav"),
+    ):  # fmt: skip
+        run = [f"{OURS}/busybox", "sh", "/mnt/part", typed, code, given]
+        answer = subprocess.run(run, capture_output=True, text=True).stdout
+        assert answer == said + "\n", (typed, code, answer)
 
 
 def test_hiccup_in_the_setup():
@@ -637,7 +738,6 @@ def test_late_card_joins_by_itself():
         "nmcli",
         """now=$(date +%s); card=$(cat /mnt/card 2> /dev/null || echo 9999999999)
         case "$*" in
-          *permissions*) printf '\\n0\\n' ;;
           *UUID,TYPE*) echo u1:802-11-wireless ;;
           *'ssid con show'*) echo Home ;;
           *TYPE,STATE*) if [ $now -ge $((card + 9)) ]; then echo wifi:connected:Home
@@ -703,6 +803,7 @@ def test_words_and_links():
     other = "derive tulip-agency-gullible-ajar-unusual; "
     assert ask(f'{other} locked "{FIRST}"; put_links; echo $?') == ["0"]
     assert ask(find)[0] == "1" and ask(other + find)[:2] == ["0", FIRST]
+    time.sleep(1)
     twice = f'pieces=; locked "{FIRST} {SECOND}"; put_links; ' * 2
     assert ask(f"{twice} echo $?") == ["0"]
     assert ask(find)[:3] == ["0", FIRST, SECOND]
@@ -741,6 +842,54 @@ def test_words_and_links():
     assert ask(find)[0] == "2" and time.time() - begin < 15, "an answer without an end is none"
     for name in "start", "nailsrun":
         os.remove(f"/mnt/net/{name}.endless")
+
+
+def test_other_words_in_the_same_program():
+    "nothing of the words before stays, no place and no mark of Tor. The page of somebody else is no link"
+    fresh()
+    head = f". {OURS}/common.sh; . {OURS}/words.sh; salt=alice; "
+    w = "tulip-agency-gullible"
+    sets = (
+        f'{w}-ajar-unusual "{FIRST} {SECOND}" ,',
+        f'{w}-unusual-ajar "{SECOND}"',
+        f'{w}-ajar-ajar "https://x;id"',
+    )
+    put = 'put() { derive $1; pieces= mark=$3; locked "$2"; put_links; sleep 1; }; ' + "; ".join(
+        f"put {x}" for x in sets
+    )
+    sh(f"{OURS}/busybox sh -c '{head}{put}'")
+    links = json.load(open("/mnt/net/start.json"))
+    first = next(iter(links))
+    json.dump(links | {first: "0" * 276}, open("/mnt/net/start.json", "w"))
+    find = 'find() { derive $1; find_places; echo "$? <$places> <$mark> <$changed>"; }; '
+    find += "; ".join(f"find {x.split()[0]}" for x in (*sets[:2], f"{w}-unusual-unusual", sets[2]))
+    find += f"; touch /mnt/net/start.down /mnt/net/nailsrun.down; find {w}-unusual-ajar; "
+    find += "curl() { printf blocked; }; end=; ask_link https://a/b || echo no; "
+    find += "curl() { printf %0276d 0; }; ask_link https://a/b && echo yes; pieces=x; put_links || echo $missing"
+    assert sh(f"{OURS}/busybox sh -c '{head}{find}' 2>&1").splitlines() == [
+        f"0 <{FIRST} {SECOND}> <,> <1>",
+        f"0 <{SECOND}> <> <>",
+        "1 <> <> <>",
+        "1 <> <> <>",
+        "2 <> <> <>",
+        "no",
+        "yes",
+        "start.nails.run/links/ nailsrun.uber.space/links2/",
+    ]
+
+
+def test_words_for_ever():
+    "LOSS: when the way from the words to the keys or to the links changes, nobody comes to older files any more"
+    fresh()
+    run = f". {OURS}/common.sh; . {OURS}/words.sh; salt=alice; derive tulip-agency-gullible-unusual-ajar; "
+    run += f'locked "{FIRST}"; echo $key $account $name $(hash "$lock" 32) $(hash "$pieces" 32)'
+    assert sh(f"{OURS}/busybox sh -c '{run}'").split() == [
+        "3ae85b66ec7e331c3f230f244e47a076",
+        "669fb2b594704607b96ecb694a2760a2",
+        "fd51facb1d4a6b7c8524664a62d7",
+        "0f26cd7e27454200ac6a8e6ac2c1bc8e",
+        "94377bb6625107d082541ec68080fa2a",
+    ]
 
 
 def test_setup_and_next_session():
@@ -850,6 +999,7 @@ def test_full_of_waste():
     for i in range(10):
         big(f".mail/{i}", 1)
     need("Saved:", last(*GIVE_UP))
+    assert "additional files" not in restic("check"), "what a step could not end goes again"
     left = int(sh("du -sb /mnt/place1").split()[0])
     assert left < size * 0.7, f"{left} of {size}"
     session()
@@ -905,6 +1055,74 @@ def test_place_over_its_limit():
     assert text_of() == "day 3"
 
 
+def test_save_that_took_long():
+    "LOSS: what was written while a long save ran comes along with a second one. Only when that one is good it is saved"
+    setup(FIRST)
+    clock, real = shutil.which("date"), f"{OURS}/restic"
+    stub(
+        "date",
+        f'case "$*" in +%s) echo $(($({clock} +%s) + $(cat /mnt/later))) ;; *) exec {clock} "$@" ;; esac',
+    )
+    os.rename(real, f"{real}-real")
+    open(real, "w").write(f"""#!{OURS}/busybox sh
+        case " $* " in *' backup '*) ;; *) exec {real}-real "$@" ;; esac
+        [ ! -e /mnt/long ] || [ ! -e /mnt/breaks ] || exit 1
+        {real}-real "$@"; code=$?
+        [ -e /mnt/long ] || {{ : > /mnt/long; echo $(($(cat /mnt/later) + 100)) > /mnt/later; echo "$work" > {HOME}/f; }}
+        exit $code\n""")
+    os.chmod(real, 0o755)
+    for work, later in ("the work of an hour", 0), ("more work", 999):
+        open("/mnt/later", "w").write(str(later))
+        os.environ["work"] = work
+        said = as_person("once")
+        assert ("NOT SAVED" in said) == os.path.exists("/mnt/breaks"), said
+        right = "the work of an hour\n"  # the second time the short save does not get there
+        assert restic("dump latest /f").startswith(right), (work, said)
+        open("/mnt/breaks", "w").close()
+        os.remove("/mnt/long")
+    os.rename(f"{real}-real", real)
+    os.remove("/mnt/stubs/date")
+
+
+def test_place_that_forgets_the_save():
+    "LOSS: the place takes everything and says yes, and then the save is not in its list. So it is made again"
+    setup(FIRST)
+    write("f", "work of today")
+    real = f"{OURS}/restic"
+    os.rename(real, f"{real}-real")
+    open(real, "w").write(f"""#!{OURS}/busybox sh
+        case " $* " in *' backup '*) ;; *) exec {real}-real "$@" ;; esac
+        before=$(ls /mnt/place1/snapshots); {real}-real "$@"; code=$?
+        [ -e /mnt/forgot ] || for x in $(ls /mnt/place1/snapshots); do
+          case $before in *$x*) ;; *) rm -f /mnt/place1/snapshots/$x; : > /mnt/forgot ;; esac; done
+        exit $code\n""")
+    os.chmod(real, 0o755)
+    need("Saved:", last())
+    os.rename(f"{real}-real", real)
+    assert os.path.exists("/mnt/forgot") and restic("dump latest /f").startswith("work of today")
+
+
+def test_what_a_place_says():
+    "the reason of each No is told. Without the VPN nobody is asked, and a place counts as silent only after half a minute"
+    open("/mnt/part", "w").write(f""". {OURS}/common.sh; places='https://a https://b'; use https://a
+        for got in 200 401 429 403 000; do web() {{ echo $got; }}; note=; reach && echo fine || echo "$note"; done
+        web() {{ : > /mnt/was-asked; echo 200; }}; rm -f /mnt/was-asked
+        bare() {{ :; }}; reach || echo "$note"; [ ! -e /mnt/was-asked ] || echo asked
+        bare() {{ false; }}; reach() {{ false; }}; moved() {{ echo 0; }}
+        silent=2; sleep 11 & job=$!; attend; echo $?""")
+    assert (
+        sh(f"{OURS}/busybox sh /mnt/part 2>&1")
+        == """fine
+Your first storage place says no (401). It does not take your name and password.
+Your first storage place says no (429). It was asked too often and wants a pause, perhaps an hour.
+Your first storage place says no (403). Look at your account there.
+Your first storage place can't be reached.
+Your VPN is not there.
+0
+"""
+    )
+
+
 def test_place_that_forgets():
     "after Saved it moves pieces into new ones. The place says yes and loses one, so it goes there again"
     setup(FIRST)
@@ -920,12 +1138,564 @@ def test_place_that_forgets():
         need("Saved:", last())
     # The lists of the folders. A piece of the film could nobody bring back, it is not on the laptop
     newest = "find /mnt/place1/data -type f -size -1000k -printf '%T@ %p\\n' | sort -n | tail -1"
-    lose = f'case " $* " in *" prune "*) rm $({newest} | cut -d " " -f 2) ;; esac'
+    lose = f'case " $* " in *" prune "*) : > /mnt/tidied; rm $({newest} | cut -d " " -f 2) ;; esac'
     stub("timeout", f'{shutil.which("timeout")} "$@"; code=$?; {lose}; exit $code')
     need("Saved:", last())
     os.remove("/mnt/stubs/timeout")
+    assert os.path.exists("/mnt/tidied")
     text = session(limit=60)
     assert text_of("papers/1") == "a paper" and text_of() == "day 2", text[-600:]
+
+
+# For what runs before there is a screen: a computer that is only files. Each of its programs writes down how
+# it was called and does what the next line looks at. What stands in the file "busy" does not obey
+PRETENDED = r"""
+mkdir -p /mnt/pc0; cd /mnt/pc0; real=busybox-real; cp /run/second/busybox $real
+mkdir -p bin dev proc/7/root proc/sys/kernel/usermodehelper t/run/second t/run/initramfs run/second
+(mkdir low; cd low; mkdir -p home/films proc sys var)
+(mkdir new; cd new; mkdir -p dev home proc run sys/fs/selinux var etc/selinux/x/contexts/files)
+(mkdir sys; cd sys; mkdir -p block class/block class/net/lo class/net/wlan0 devices fs/cgroup/a/b fs/pstore
+  mkdir -p kernel/mm/lru_gen)
+chmod 711 low/var; ln -s /bin run/second/bin; : > t/run/initramfs/shutdown
+cp /run/second/*.sh run/second; rm run/second/window.sh; cp /run/second/disks.sh t/run/second; echo 7 > number
+mkdir -p etc/skel run/second/low/home/alice run/second/my sys/firmware/efi/efivars; echo of Linux > etc/skel/.profile
+for x in $(./$real --list); do ln -s /$real bin/$x; done
+program() { rm -f $1; { echo "#!/$real sh"
+  echo 'PATH=/bin; echo "${0##*/}${*:+ $*}" >> /log; for last; do :; done'
+  echo 'free() { ! echo "$0 $*" | grep -qwFf /busy; }'; cat; } > $1; chmod 755 $1; }
+for x in chvt ip mkswap pivot_root restorecon rmmod setlogcons setvtrgb sleep stty su sync systemd-run udevadm usermod; do
+  echo 'free "$@"' | program bin/$x; done
+echo 'free "$@"' | program t/run/second/lock
+program run/second/window << 'E'
+read -r page; [ -z "$page" ] || echo "it has our screen" >> /log; free "$@"
+E
+cp run/second/window t/run/second
+program bin/systemctl << 'E'
+case $1 in list-jobs) cat /jobs ;; list-units) printf '%s loaded\n' second-start-save.service user@1000.service ;;
+  *) free "$@" ;; esac
+E
+program run/second/busybox << 'E'
+case $1 in setsid) echo here; echo fault >&2; cat /key > /run/second/my/key; [ ! -e /refused ] ;; sleep) exec /busybox-real "$@" ;; esac
+E
+program bin/fuser << 'E'
+[ ! -e /held ] || : > /busy
+E
+program bin/poweroff << 'E'
+kill -9 $PPID
+E
+program bin/blockdev << 'E'
+! free "$@" || echo 1 > /sys/class/block/${last#/dev/}/ro
+E
+program bin/mount << 'E'
+free "$@" && [ -d "$last" ] && case $* in *workdir=*) w=${*##*workdir=}; [ -d ${w%% *} ] ;; esac ||
+  { echo "not mounted" >> /log; exit 1; }
+! echo "$*" | grep -o '/dev/.* .*' >> /proc/mounts || :
+E
+program bin/umount << 'E'
+free "$@" && ! grep -q " $last/" /proc/mounts || exit 1; grep -v " $last " /proc/mounts > /m; cat /m > /proc/mounts
+E
+program bin/chroot << 'E'
+! free "$@" || echo $last >> /proc/filesystems
+E
+program bin/findmnt << 'E'
+case $* in *TARGET,SOURCE,FSTYPE*) cat /in-use ;; *SOURCE*) cut -d ' ' -f 2 /in-use ;; *noexec*) [ -e /noexec ] ;;
+  *) grep "^$last " /kinds | cut -d ' ' -f 2 ;; esac
+E
+# and those that start.sh calls
+program bin/curl << 'E'
+kill -QUIT $$; cat /sent
+E
+program bin/ps << 'E'
+case "$*" in *tty*) echo pts/3 ;; '-o pgid='*) echo '   50' ;;
+  *) printf ' %s\n' '50 root 51 sh' '60 root 61 bash' '60 root 62 vi' '70 alice 71 zsh' ;; esac
+E
+program bin/setfont << 'E'
+read -r sign < /dev/tty9; [ "$sign" = . ] && free "$@"
+E
+for x in unshare setsid; do echo '[ "$1" != -m ] || shift; "$@"' | program bin/$x; done
+program bin/pgrep << 'E'
+[ -e /started ] && echo 7
+E
+program wait << 'E'
+: > /started; read -r line; [ -z "$line" ] || echo "it takes what is $line" >> /log; echo noise
+E
+for x in nmcli prlimit; do : | program bin/$x; done
+program bin/timeout << 'E'
+while [ "$1" != curl ]; do shift; done; "$@"
+E
+program bin/getent << 'E'
+grep "^$last:" /etc/passwd
+E
+cat > busybox << 'E'
+#!/busybox-real sh
+case $1 in --install) ;; env) echo "$*" >> /log ;; pivot_root | umount) "$@" ;; *) exec /busybox-real "$@" ;; esac
+E
+chmod 755 busybox; ln -s /log dev/kmsg; ln -s /log dev/tty; mknod dev/null c 1 3; : > dev/tty0; : > busy; : > proc/cmdline
+# disks with parts and without, one that only holds another, one that is seen twice, and a drive without a disc
+for x in sda:9 sda/sda1:4 sda/sda2:5 sdb:9 sdb/sdb1:9 sdc:9 sdd:9 vda:9 vdb:9 nvme0n1:9 nvme0c0n1:9 mmcblk0:9 sr0:0 \
+  zram0:7; do n=${x%:*} d=${x%:*}; n=${n#*/}; mkdir -p sys/devices/$d/holders sys/devices/$d/device
+  echo 0 > sys/devices/$d/ro; echo ${x#*:} > sys/devices/$d/size; : > sys/devices/$d/dev
+  mknod dev/$n b 120 1 # a number that no disk ever has
+  ln -s ../../devices/$d sys/class/block/$n
+  case $d in */*) echo ${n#sd?} > sys/devices/$d/partition ;; *) ln -s ../devices/$d sys/block/$n ;; esac; done
+cd sys/devices; : > sdd/holders/dm-0; rm nvme0c0n1/dev; mkdir nvme0n1/device/device mmcblk0/device/x
+for x in sda sdb sdc sdd vda sr0; do : > $x/device/delete; done; : > vdb/remove; : > nvme0n1/device/device/remove
+mkdir nvme0c0n1/device/device; : > nvme0c0n1/device/device/remove; cd ../..
+printf '/dev/%s /oldroot%s ext4 rw 0 0\n' sda1 '' sda2 /home sdb1 /home/films vda /var tmpfs /run > proc/mounts
+echo 'Filename Type Size Used Priority' > proc/swaps; echo 'MemTotal: 8000000 kB' > proc/meminfo; : > proc/filesystems
+cd proc/7/root; echo alice > person; echo alice > /mnt/pc0/run/second/person; : > keyboards; : > vpn; : > wifi
+tar czf tools -C /mnt/pc0/t run; printf '/%s /dev/%s %s\n' '' sda1 'ext4 /' home sda2 'btrfs /@home' \
+  home/films sdb1 'ext4 /' var vda 'ext4 /' > mounts; cd /mnt/pc0
+printf '/ overlay\n/home tmpfs\n' > kinds; echo alice:x:1000:1000::/home/alice:/bin/sh > etc/passwd
+echo on > run/second/vpn; : > key; echo '9 poweroff.target start running' > jobs; echo page > dev/tty9
+"""
+
+
+def pretended(script, change):
+    "what a script of ours does in there, after an order that changes something"
+    if not os.path.exists("/mnt/pc0"):
+        sh(PRETENDED)
+    if not os.path.exists("/mnt/pc0/dev/sda"):
+        raise NoLayer
+    sh("rm -rf /mnt/pc; cp -a /mnt/pc0 /mnt/pc")
+    open("/mnt/pc/script", "w").write(re.sub("> /dev/(kmsg|tty)\\b", r">> /dev/\1", script))
+    sh(f"cd /mnt/pc; {change}")
+    run = "echo typed | chroot /mnt/pc /busybox-real env PATH=/nowhere /busybox-real sh /script > /mnt/pc/said 2>&1"
+    first = 'trap "echo systemd shows nothing any more >> /mnt/pc/log" 55; sleep 99 & p=$!'
+    sh(f"unshare -fp --kill-child bash -c '{first}; {run}; kill -0 $p && echo > /mnt/pc/lives'")
+    return open("/mnt/pc/log").read()
+
+
+def said_beside():
+    "what came out of it without being written to a place of its own"
+    return open("/mnt/pc/said").read()
+
+
+def removed():
+    "the drives that power-off.sh took out of Linux"
+    gone = sh("cd /mnt/pc/sys/devices; grep -rlx 1 --include=delete --include=remove * | sort")
+    return " ".join(gone.split())
+
+
+# all that it asks Linux for when everything fits
+ORDERS = """mount -o remount,kmsg_bytes=0 /sys/fs/pstore
+stty -echo
+umount /oldroot/run
+umount /oldroot/var
+umount /oldroot/home/films
+umount /oldroot/home
+umount /oldroot
+sync
+blockdev --setro /dev/mmcblk0
+blockdev --setro /dev/nvme0c0n1
+blockdev --setro /dev/nvme0n1
+blockdev --setro /dev/sda
+blockdev --setro /dev/sda1
+blockdev --setro /dev/sda2
+blockdev --setro /dev/sdb
+blockdev --setro /dev/sdb1
+blockdev --setro /dev/sdc
+blockdev --setro /dev/sdd
+blockdev --setro /dev/vda
+blockdev --setro /dev/vdb
+<5>second-start: the disks are closed
+mount -t ext4 -o ro,noload /dev/sda1 /low/
+mount -t btrfs -o ro,subvol=/@home /dev/sda2 /low/home
+mount -t ext4 -o ro,noload /dev/sdb1 /low/home/films
+mount -t ext4 -o ro,noload /dev/vda /low/var
+sleep .5
+lock hide /dev/sda 1
+lock hide /dev/sda 2
+lock hide /dev/sdb 1
+mount --bind /proc /low/proc
+mount --bind /sys /low/sys
+chroot /low /sbin/modprobe overlay
+umount /low/proc /low/sys
+mount -t tmpfs -o mode=755,size=2734m m /mem
+mount -t overlay -o lowerdir=/low/,upperdir=/mem/up1,workdir=/mem/work1 o /new/
+mount -t overlay -o lowerdir=/low/var,upperdir=/mem/up2,workdir=/mem/work2 o /new/var
+mount -t tmpfs -o mode=755,nosuid,nodev r /new/run
+mount -t tmpfs -o mode=700,size=100%,noswap i /new/run/initramfs
+chroot /new /run/second/busybox --install -s /run/second/bin
+mount -t tmpfs -o mode=755,nosuid,nodev,size=3515m h /new/home
+mount --rbind /low /new/run/second/low
+ip addr flush dev wlan0
+window end
+chvt 1
+stty -echo
+mount -t proc -o nosuid,noexec,nodev proc /new/proc
+mount -t sysfs -o nosuid,noexec,nodev sysfs /new/sys
+mount -t devtmpfs -o nosuid,mode=755 devtmpfs /new/dev
+rmmod zram
+mount --bind /proc /low/proc
+mount --bind /sys /low/sys
+chroot /low /sbin/modprobe zram
+umount /low/proc /low/sys
+mkswap /dev/zram0
+chroot /new /run/second/busybox swapon /dev/zram0
+umount -l /low
+umount -l /mem
+umount -l /run
+umount -l /sys
+umount -l /dev
+umount -l /proc
+env -i HOME=/ TERM=linux /busybox switch_root -c /dev/console /new /run/second/lock /sbin/init
+"""
+
+
+def test_disks_are_closed_or_the_laptop_goes_off():
+    "power-off.sh closes them before anything else, and nothing happens any more when one thing does not fit"
+    script = open(f"{SOURCE}/power-off.sh").read()
+    log = pretended(script, "")
+    assert log == ORDERS and not os.path.exists("/mnt/pc/lives"), log
+    # what nobody needs goes away, and nothing else
+    assert (
+        removed() == "nvme0n1/device/device/remove sdc/device/delete sr0/device/delete vdb/remove"
+    ), removed()
+    files = sh(
+        "cd /mnt/pc/new/run; find . -type f | sort; stat -c %a second/my /mnt/pc/mem/up2"
+    ).split()
+    assert " ".join(files).replace("./", "") == (
+        "initramfs/busybox initramfs/lock initramfs/shutdown "
+        "second/disks.sh second/keyboards second/lock second/mounts second/person second/vpn second/wifi second/window 700 711"
+    )
+    values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled sys/block/zram0/disksize"
+    values = sh(f"cd /mnt/pc; cat {values} sys/kernel/mm/lru_gen/min_ttl_ms").split("\n")
+    assert values == ["4288020479 511", "1", "12500M", "1000", ""], values
+    assert os.listdir("/mnt/pc/sys/fs/cgroup") == []
+    second = log.split("\n")[-2].replace("/sbin/init", "{}/init\n")
+    # NixOS makes its passwords itself, and for that it sees the normal home for a moment
+    log = pretended(
+        script, "echo init=/nix/store/old/init init=/nix/store/a-nixos/init quiet > proc/cmdline"
+    )
+    nixos = "/nix/store/a-nixos"
+    need(f"chroot /low {nixos}/sw/bin/modprobe -d {nixos}/kernel-modules overlay\n", log)
+    need(
+        f"mount --bind /low/home /new/home\nchroot /new {nixos}/prepare-root\numount /new/home\n",
+        log,
+    )
+    assert log.endswith(second.format(nixos)), log[-900:]
+    # Fedora: SELinux only watches until systemd reads its rules, and the new folders get their labels
+    log = pretended(script, "mkdir -p sys/fs/selinux; echo 1 > sys/fs/selinux/enforce")
+    assert open("/mnt/pc/sys/fs/selinux/enforce").read() == "0\n" and log.endswith(
+        second.format("/sbin")
+    ), log[-900:]
+    need("mount -t selinuxfs s /new/sys/fs/selinux\nchroot /new /sbin/restorecon -F / /home ", log)
+    need("/var /home\nchroot /new /sbin/restorecon -RF /run\n", log)
+    labels = open("/mnt/pc/new/etc/selinux/x/contexts/files/file_contexts.local").read()
+    assert labels == "/run/(second|initramfs/busybox)(/.*)? system_u:object_r:bin_t:s0\n"
+    need(
+        "mount -t pstore -o kmsg_bytes=0 p /sys/fs/pstore\n",
+        pretended(script, "echo /sys/fs/pstore > busy"),
+    )
+    need(
+        "not mounted\nmount -t tmpfs -o mode=700,size=100% i /new/run/initramfs\nchroot",
+        pretended(script, "echo noswap > busy"),
+    )
+    # a program that holds the normal system is ended, and then all goes on
+    log = pretended(script, "echo /oldroot/home > busy; : > held")
+    need("fuser -k -m /oldroot /oldroot/home /oldroot/home/films\numount -l /oldroot/dev\n", log)
+    need("umount -l /oldroot/proc\numount -l /oldroot/sys\numount -l /oldroot/run\n", log)
+    assert log.endswith(ORDERS[ORDERS.index("sync\n") :]), log
+    for change, why in (
+        (": > proc/7/root/mounts", "the tools are missing"),
+        ("echo /oldroot > busy", "the normal system is still in use"),
+        (
+            "echo '/dev/sdb /elsewhere ext4 rw 0 0' >> proc/mounts",
+            "the normal system is still in use",
+        ),
+        ("echo '/dev/sda2 partition 9 0 -2' >> proc/swaps", "the normal system is still in use"),
+        ("echo /dev/sda2 > busy", "still open: sda2"),
+        ("echo /low/home > busy", "/home of the normal system can not be read"),
+        ("echo overlay > busy", "no overlay in this Linux"),
+        ("echo /new/ > busy", "no memory"),
+        ("echo /new/home > busy", "no memory for the home"),
+        ("mkdir proc/sys/kernel/usermodehelper/bset", "Linux keeps its rights"),
+    ):
+        log = pretended(script, change)
+        assert log.endswith(f"<1>second-start: {why}, switching off\nsleep 3\npoweroff -f\n"), (
+            why,
+            log[-900:],
+        )
+        # Linux can't close a drive for discs that holds none, so it goes before all are looked at
+        assert removed() == "sr0/device/delete" or "sda2" not in why, removed()
+
+
+def test_run_of_the_normal_system_is_empty():
+    "it stays below the second system. Our own folder in it and what is mounted there are left alone"
+    script = open(f"{SOURCE}/power-off.sh").read()
+    log = pretended(
+        script,
+        """mkdir -p run/udev/data run/initramfs/bin run/user; mount -t tmpfs t run/user; ln -s x run/link
+        echo x | tee run/nologin 'run/udev/data/a b' run/initramfs/bin/x run/user/x""",
+    )
+    left = sh("cd /mnt/pc/run; find . ! -type d | sort; umount user").split("\n")
+    assert left == ["./initramfs/bin/x", "./user/x", ""], left
+    assert log == ORDERS, log
+    # without any file there, and without the folder itself, all goes on too
+    for change in ("rm -r run/*", "rm -r run"):
+        log = pretended(script, change)
+        assert log.endswith(ORDERS[ORDERS.index("umount -l /low") :]), log[-900:]
+
+
+CLOSED = "for x in sys/class/block/*/ro; do echo 1 > $x; done; "
+
+
+def test_second_look_before_the_login():
+    "the second system looks once more at the disks and the memory. Else the laptop goes off"
+    script = open(f"{OURS}/before-login.sh").read()
+    script = script[: script.index("# only for the person")] + 'echo "goes on with $home" >> /log'
+    log = pretended(script, CLOSED)
+    assert log.endswith("goes on with /home/alice\n"), log
+    for change, why in (
+        ("echo 0 > sys/class/block/sda1/ro", "still open: sda1"),
+        ("echo / ext4 > kinds", "no memory on top"),
+        ("echo / overlay > kinds", "no memory for the home"),
+        ("echo '/dev/sda2 partition 9 0 -2' >> proc/swaps", "swap is on"),
+        (": > etc/passwd", "nobody to log in"),
+    ):
+        log = pretended(script, CLOSED + change)
+        assert log.endswith(f"<1>second-start: {why}, switching off\nsleep 3\n"), (why, log[-900:])
+
+
+# what before-login.sh does when it finds nothing wrong
+BEFORE = """findmnt -no FSTYPE /
+findmnt -no FSTYPE /home
+getent passwd alice
+getent passwd alice
+restorecon /home/alice
+mount -o remount,ro /sys/firmware/efi/efivars
+setvtrgb /run/second/colors
+setlogcons 1
+chvt 9
+window end
+it has our screen
+udevadm settle -t 20
+systemctl start systemd-vconsole-setup
+setfont -d -C /dev/tty9
+busybox setsid -c /run/second/busybox sh /run/second/screen.sh /home/alice alice
+fault
+mount --rbind /run/second/low/home/alice /home/alice/Normal files
+busybox sh /run/second/save-as-person.sh timer
+systemctl start --job-mode=ignore-dependencies second-start-last
+chvt 1
+setlogcons 0
+systemd shows nothing any more
+"""
+
+
+def test_before_the_login():
+    "our screen comes first, then the saves begin. Without a good end of our screen nobody can log in"
+    script = "set -eu\n" + open(f"{OURS}/before-login.sh").read()
+    made = f"""{CLOSED} echo 'alice:x:1000:100::/home/alice:/bin/sh' > etc/passwd; echo A=1 > etc/environment
+        mkdir -p home/alice/drive; ln -s /etc 'home/alice/Normal files'; ln -s /etc/passwd home/alice/link
+        mount -t tmpfs t home/alice/drive; : > home/alice/drive/file; echo "tor='yes'" > key"""
+    log = pretended(script, made)
+    owner = sh("cd /mnt/pc; stat -c %u etc/passwd home/alice/drive/file; umount home/alice/drive")
+    assert log == BEFORE, log
+    assert owner == "0\n0\n", "what a link or a network drive leads to belongs to somebody else"
+    shown = "run/second/color.ppm etc/environment run/environment.d/* run/second/my/vpn"
+    shown = sh(f"cd /mnt/pc; cat {shown}; head -qc 9 run/second/colors").split("\n")
+    words = ["", "TRACKER_EXTRACTOR_RULES_DIR=/", "TOR_PROVIDER=none"]
+    assert shown == ["P3 1 1 255 44 79 64", "A=1", *words, *words, "on", "44,170,0,"], shown
+    assert open("/mnt/pc/dev/tty9").read() == "here\n", "our screen has a text screen of its own"
+    for name, of in {
+        "home/alice": "1000 100 700",
+        "home/alice/Normal files": "1000 100 755",  # no link, that could lead our mount anywhere
+        "run/second/my/key": "1000 100 644",
+        "etc/NetworkManager/dispatcher.d/50-second-start": "0 0 755",
+    }.items():
+        assert sh(f"stat -c '%u %g %a' '/mnt/pc/{name}'") == of + "\n", name
+    # none of these has to be there or to work
+    ends = "second-start-last\nchvt 1\nsetlogcons 0\nsystemd shows nothing any more\n"
+    less = f"""{CLOSED} mkdir -p etc/xdg/plasma-welcomerc; rm -r run/second/low; : > bin/tour; chmod 755 bin/tour
+        ln -s tour bin/gnome-tour; printf '%s\\n' efivars window udevadm vconsole setfont tour > busy"""
+    log = pretended(script, less)
+    need(
+        "sh /run/second/screen.sh /home/alice alice\nfault\nmount --bind /dev/null /bin/tour\n", log
+    )
+    assert log.endswith(ends) and "welcomerc: Is a directory\n" in log, log
+    assert said_beside() == "", "who looks for a fault finds all of them in one log"
+    assert "TOR_PROVIDER" not in open("/mnt/pc/etc/environment").read(), (
+        "only who takes Tor needs the word"
+    )
+    worse = f"""{CLOSED} mkdir -p home/alice etc/environment etc/xdg/autostart/second-start.desktop
+        : > 'home/alice/Normal files'; echo files > busy; echo "tor='yes'" > key"""
+    log = pretended(script, worse)
+    assert log.endswith(ends), log
+    log = pretended(script, CLOSED + ": > refused; rm bin/restorecon")
+    assert log.endswith(
+        "second/screen.sh /home/alice alice\nfault\nsystemd shows nothing any more\n"
+    ), log
+    # a login shell in the normal home, of Homebrew or Nix. Without one nobody gets in
+    log = pretended(script, made.replace(":/bin/sh'", ":/home/alice/.nix-profile/bin/zsh'"))
+    need("\nusermod -s /bin/sh alice\n", log)
+
+
+# the last hour of a session. All programs of the person end before the last save
+LAST = """setlogcons 1
+chvt 9
+systemctl list-units --plain --no-legend second-start-save.service *getty@* *kmsconvt@* ly@* user@* session-*
+systemctl stop --job-mode=ignore-dependencies display-manager
+systemctl stop --job-mode=ignore-dependencies xdm
+systemctl stop --job-mode=ignore-dependencies second-start-save.service
+systemctl stop --job-mode=ignore-dependencies user@1000.service
+umount -a -l -t nfs,nfs4,cifs
+window end
+chvt 9
+window end
+it has our screen
+getent passwd alice
+getent passwd alice
+getent passwd alice
+busybox setsid -c /run/second/busybox su -s /run/second/bin/sh alice -c cd; exec /run/second/busybox sh /run/second/save.sh last
+sleep 4
+systemctl list-jobs
+systemctl poweroff -f
+systemctl kill -s KILL user@* session-*
+systemd shows nothing any more
+"""
+
+
+def test_power_off_of_the_session():
+    "the last save comes after the programs of the person, whatever does not want to end, and then the laptop goes off"
+    script = open(f"{SOURCE}/second/save-as-person.sh").read()
+    script = script.replace("sleep 30;", "sleep 2;").replace(
+        "(chvt 9 &)", "chvt 9"
+    )  # in a fixed order
+    script = f"set -- last\n{script}\n/busybox-real sleep 3"
+    made = """mkdir -p home/alice/drive tmp var/tmp; : > home/alice/made-with-sudo
+        ln -s /etc/passwd home/alice/link; mount -t tmpfs t home/alice/drive; : > home/alice/drive/file
+        """
+
+    def orders(change):
+        log = pretended(script, made + change).replace("busybox sleep 2\n", "")
+        owner = sh(
+            "cd /mnt/pc; stat -c %u etc/passwd home/alice/drive/file; umount home/alice/drive"
+        )
+        assert owner == "0\n0\n", "what a link or a network drive leads to belongs to somebody else"
+        return log
+
+    each = "sh -c while /run/second/busybox sleep 300; do /run/second/busybox sh /run/second/save-as-person.sh"
+    log = pretended(script.replace("set -- last", "set -- timer"), "")
+    need(
+        f"--unit second-start-save --slice second -p OOMPolicy=continue /run/second/busybox {each} once; done\n",
+        log,
+    )
+
+    log = orders("")
+    assert log == LAST, log
+    assert os.stat("/mnt/pc/home/alice/made-with-sudo").st_uid == 1000, (
+        "later nobody can give it back"
+    )
+    page = open("/mnt/pc/dev/tty9").read()
+    assert page == "fault\n" and said_beside() == "", (
+        page,
+        said_beside(),
+    )  # the last one to write there
+    log = orders(": > refused")
+    assert log == LAST.replace("sleep 4\n", ""), "who gave up the save has read it already"
+    log = orders("echo 9 reboot.target start running > jobs")
+    assert log == LAST.replace("systemctl poweroff -f\n", ""), "a restart is no power-off"
+
+
+# what start.sh shows and does when the laptop fits
+FETCHED = """  Version 9 of 2027-01-01.
+nmcli -t -f UUID,TYPE con show --active
+nmcli -g 802-1x.password-flags con show none
+nmcli -e no -g connection.permissions,802-11-wireless-security.psk-flags con show none
+stty -echo
+findmnt -O noexec /run
+
+  Fetching the tools ...
+unshare -m sh /script fetch alice de-latin1 fr us
+mount -t ramfs -o mode=700 r /run/second
+getent passwd alice
+timeout --foreground 600 curl -qfsS --connect-timeout 20 -y 20 -Y 1000 --max-filesize 99 -- https://start.nails.run/c
+curl -qfsS --connect-timeout 20 -y 20 -Y 1000 --max-filesize 99 -- https://start.nails.run/c
+findmnt -vrno TARGET,SOURCE,FSTYPE,FSROOT,OPTIONS
+ip route get 1.1.1.1
+findmnt -vrno SOURCE -t nosquashfs
+setsid unshare
+unshare
+mount --bind /dev dev
+mount -t proc p proc
+pivot_root . old
+umount -l /old
+wait 720 /dev/sda1 /dev/sda2 /dev/sdb1
+ps -t pts/3 -o pgid=,user=,pid=,comm=
+prlimit -n0 -p 61
+
+  Ready. Click "Power off" now. After ten minutes this is forgotten.
+  For another try open a new terminal.
+  Never type your five words here, another screen asks for them.
+pgrep -u alice ^dbus-
+stty echo
+"""
+
+
+def test_start_whole():
+    "the public lines fetch the tools into memory and leave the small program waiting, or change nothing"
+    script = "export PATH=/bin CAME=/run; FINGERPRINT=$(sha256sum < /sent | cut -c1-64) SIZE=99\n"
+    script += (
+        open(f"{SOURCE}/addresses.sh").read()
+        + "VERSION=9 DATE=2027-01-01 NAME=public-words; cd /run/x\n"
+    )
+    script += START[: START.index("look() {")] + "look() { person=alice home=/home/alice; }\n"
+    script += START[START.index("as_person() {") :] + "\nwait\n"
+    make = """mkdir -p c usr/share/systemd run/current-system/systemd/share/systemd etc/default proc/self run/x
+        cp busybox wait c; echo off > c/shutdown; tar czf sent -C c busybox wait shutdown; rm -r c run/second
+        for x in run/x/w1 run/x/w2; do { printf '%s\\n' public '-----END 1' keys '-----END 2'; cat script; } > $x; done
+        echo 'de-latin1 de pc105 - x' > usr/share/systemd/kbd-model-map
+        echo 'fr fr pc105 - x' > run/current-system/systemd/share/systemd/kbd-model-map
+        echo 'XKBLAYOUT="de,fr"' > etc/default/keyboard; echo 0::/a > proc/self/cgroup
+        printf '%s\\n' '/ /dev/sda1 ext4 / rw' '/srv /dev/sda1 ext4 /srv rw' '/boot /dev/sdb1 ext4 / rw' \
+          '/home /dev/sda2 btrfs /@home rw,subvol=/@home' '/data /dev/sda2 btrfs /@home/x rw,subvol=/@home' \
+          '/run tmpfs tmpfs / rw' > in-use
+        """
+
+    def orders(change=""):
+        log = re.sub(" *\n *\n", "\n\n", pretended(script, make + change)).replace(" \n", "\n")
+        log = re.sub(r"unshare -m sh -ec\n(.*\n){4}", "unshare\n", log)
+        # the order of these is not always the same
+        return re.sub(r"(pgrep -u 0 -f \^@wait|sleep .2|ps -o .*)\n", "", log)
+
+    log = orders()
+    assert log == FETCHED and said_beside() == "", (log, said_beside())
+    files = sh(
+        "cd /mnt/pc/run/second; cat person keyboards mounts; stat -c '%a %n' busybox shutdown tools vpn wait wifi"
+    )
+    assert files.split("\n") == [
+        "alice",
+        "alice:*:1000:1000::/home/alice:/bin/sh",
+        "de-latin1 fr us ",
+        "/ /dev/sda1 ext4 /",
+        "/home /dev/sda2 btrfs /@home",
+        *("755 busybox", "644 shutdown", "644 tools", "644 vpn", "755 wait", "600 wifi", ""),
+    ], files
+    assert open("/mnt/pc/sys/fs/cgroup/a/memory.swap.max").read() == "0\n"
+    assert open("/mnt/pc/sys/fs/cgroup/cgroup.procs").read().strip().isdigit(), (
+        "the log counts nothing"
+    )
+    log = orders(
+        "mkdir root; : > public-words; : > root/public-words; : > noexec; : > run/x/w3; sed -i s,CAME=/run,CAME=/home, script"
+    )
+    need("\nmount -o remount,exec /run\n", log)
+    left = os.path.exists("/mnt/pc/public-words"), os.path.exists("/mnt/pc/root/public-words")
+    assert left == (False, False), "an earlier try left the first file there"
+    need("  The first file lay in /home for a moment and not in memory.\n", log)
+    need("  Only 0 of 3 places had this program, so it may be an old one.\n", log)
+    log = orders("echo 'echo x' >> bin/curl")
+    assert log.endswith(
+        "  The tools did not come whole. Type the lines again.\n  Nothing was changed.\nstty echo\n"
+    ), log
+    for change in "echo x > sent", "echo ramfs > busy":
+        log = orders(change)
+        assert log.endswith("  No memory.\n  Nothing was changed.\nstty echo\n"), log
+    log = orders(": > wait")
+    need(
+        "  The waiting program did not start. Type the lines again.\n  Nothing was changed.\n", log
+    )
 
 
 def limits(total):
@@ -1092,11 +1862,20 @@ def test_somebody_was_there_first():
 def test_forgotten_setup():
     "who types new and forgets the setup is told so every five minutes"
     fresh()
-    need("Nothing is saved yet. Finish the setup.", as_person("once"))
+    mine = "old=1 new=1 gone=1 had=1 two=mine weak=mine known=1"  # a person can have words like these in the settings
+    need("There is no storage place yet. Type:  sh /run/setup", terminal(f"{SETUP} second"))
+    said = as_person("once")
+    assert (
+        said.endswith("type: sh /run/setup") and "Nothing is saved yet. Finish the setup." in said
+    ), said
+    assert last() == "Nothing is saved This session is forgotten."
     # and when it is done the desktop takes that away
     open(f"{OURS}/my/message", "w").write("u 7\n")
     stub("busctl", 'echo "$*" >> /mnt/taken')
-    need("Done.", terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(FIRST)]))
+    text = terminal(
+        f"{mine} {SETUP}", [(DRAW, slip), (TYPE, "new"), *type_words(), *addresses(FIRST)]
+    )
+    assert "Done." in text and "mine" not in text, text[-600:]
     assert open("/mnt/taken").read().endswith("CloseNotification u 7\n")
 
 
@@ -1178,7 +1957,7 @@ def test_one_link_service():
     link_service("nailsrun", False)
     steps = [(DRAW, slip), *type_words(), *addresses(FIRST), ("type  one", "one")]
     text = terminal(SETUP, steps, 90)
-    assert "Done." in text, text[-500:]
+    assert "Done." in text and "With one of the two you can go on." in text, text[-500:]
     need("not both do. It tries again in an hour.", as_person("once"))
     link_service("nailsrun", True)
     session()
@@ -1275,6 +2054,8 @@ def test_big_files():
     if not layered():
         assert memory() > 20 and digest("film one") == right["film one"], "all files are here then"
         raise NoLayer
+    folder = "stat -c %a /home/.second; cat /proc/$(pgrep -f '[r]estic -q mount')/oom_score_adj"
+    assert sh(folder) == "700\n-1000\n", "only for root, and full memory ends others first"
     used = memory()
     assert 8 <= used < 12, f"only the hidden big file is here: {used}"
     assert digest("film one") == right["film one"]
@@ -1626,6 +2407,8 @@ def test_file_with_a_hole():
     big(".mail", 30)
     right = digest(".mail")
     need("Saved:", last())
+    write("f", "new")  # the list of this save lies elsewhere, so the same save is tried again
+    need("Saved:", last())
     piece = pieces()[-1]
     os.rename(piece, "/mnt/piece")
     hole = f"{HOLE}[^$]*tries again"
@@ -1637,8 +2420,9 @@ def test_file_with_a_hole():
 def test_piece_away_for_a_moment():
     "a save made a new list without this piece. When it is back all files come by themselves"
     setup(FIRST)
-    big("film", 9)
-    right = digest("film")
+    for x in "film", ".mail":
+        big(x, 9)
+    right = digest("film"), digest(".mail")
     need("Saved:", last())
     online()
     piece = pieces()[-1]
@@ -1646,9 +2430,64 @@ def test_piece_away_for_a_moment():
     write("f", "new")
     need("NOT SAVED", as_person("once"))
     os.rename("/mnt/piece", piece)
+    real = f"{OURS}/restic"
+    key = re.search(r"key='([^']*)'", open(f"{OURS}/my/key").read())[1]
+    other = {**os.environ, "RESTIC_REPOSITORY": f"rest:{FIRST}", "RESTIC_PASSWORD": key}
+    plug = subprocess.Popen([real, "-q", "backup", "--stdin"], env=other, stdin=subprocess.PIPE)
+    while not os.listdir("/mnt/place1/locks"):
+        time.sleep(0.1)
+    plug.kill()  # somebody pulled the plug of a save, and its lock is still there
+    os.rename(real, f"{real}-real")
+    open(real, "w").write(f"""#!{OURS}/busybox sh
+        case $* in *'repair index'*) sleep 4; : > /mnt/listed ;; *restore*) [ ! -e /mnt/listed ] || rm /mnt/listed ;; esac
+        exec {real}-real "$@"\n""")
+    os.chmod(real, 0o755)
     text = session(limit=60)
+    os.rename(f"{real}-real", real)
     need("Look at the date", text)
-    assert digest("film") == right and "tries again" not in text, text
+    assert (digest("film"), digest(".mail")) == right and "tries again" not in text, text
+
+
+def test_other_words_after_an_older_save():
+    "who types the words again begins with the newest save again, not with the older one that did not come either"
+    setup(FIRST)
+    write("letter", "one")
+    for x in "older", "newest":
+        write("f", x)
+        need("Saved:", last())
+    lose(1, FIRST, "one")
+    again = f"{HOLE}[^$]*tries again"
+    text = session(
+        [*type_words(), (again, "old"), (again, "words"), *type_words(), (again, "rest")]
+    )
+    assert text_of() == "newest" and text_of("Lost files") == "/letter", text[-900:]
+    saved = open(f"{HOME}/.saved").readline().strip()
+    need("  Your words are being checked.\n", text)
+    need(f"  You last saved on\n      {saved}\n", text)
+
+
+def test_older_save_with_a_film():
+    "the newest save has lost a letter. The older one comes with its own film, and nothing of the newer one"
+    setup(FIRST)
+    big("film one", 8)
+    write("letter", "one")
+    right = digest("film one")
+    need("Saved:", last())
+    session()
+    online = layered()
+    big("film two", 8)
+    write("letter", "two")
+    need("Saved:", last())
+    write("f", "new")  # the newest save opens, and the big files of it are shown already
+    need("Saved:", last())
+    lose(1, FIRST, "two")
+    text = session([*type_words(), *[(f"{HOLE}[^$]*tries again", "old")] * 2])
+    assert text_of("letter") == "one" and not os.path.exists(f"{HOME}/film two"), text[-900:]
+    assert digest("film one") == right and layered() == online, text[-900:]
+    assert memory() < 4 or not online, memory()
+    need("Saved:", last())
+    session()
+    assert text_of("letter") == "one" and digest("film one") == right
 
 
 def test_old_film_and_a_full_place():
@@ -1734,19 +2573,131 @@ def test_other_login_name():
     assert "Done." in text and re.search("down too:  root", text), text[-500:]
     session(steps, name="bob")
     assert text_of() == "hello", "the new words belong to the old login name too"
+    who = "mara@firm.example"  # an account of a company's server
+    stub("id", f'[ "$*" = -un ] && echo {who} || exec {OURS}/busybox id "$@"')
+    setup(FIRST)
+    os.remove("/mnt/stubs/id")
+    session([*steps[:-1], ("login name in", f"{who} ")], name="bob")
+    assert text_of() == "hello", "her name on another laptop"
+
+
+# a whole page, as the terminal gets it
+PAGE = """early
+\033[2J\033[H
+  One
+  two
+  \n  a          First
+  c          Last
+
+  Your name: blue
+<=blue>
+
+  Enter tries it now: <>
+done
+  list       Others
+
+  Your name: list
+<list>
+  Put hyphens between them. Or type one of these:
+  
+  a          First
+
+  Words: one
+  Alone: one
+  0000000000000000000000000000000000000000000000000000000000000000000000 
+  morewords
+"""
+
+
+def test_question():
+    "what was typed too early does not count, no old answer counts again, and only an answer can be seen"
+    script = f""". {OURS}/common.sh; printf 'begin '; sleep 1; top One "~two"
+        choose text 'Your name:' .a:First '' ':Only Enter' c:Last; echo "<$answer>"; printf 'pause '; sleep 1; echo
+        choose n1 'Enter tries it now:'; echo "<$answer>"; echo done
+        choose text 'Your name:' list:Others; echo "<$answer>"; choose words 'Words:' a:First; choose words 'Alone:'
+        say "$(printf '%070d' 0) morewords" """
+    text = terminal(
+        script,
+        [
+            ("begin", "early"),
+            ("Your name:", "blue"),
+            ("pause", "hidden"),
+            ("Others[^$]*name:", "list"),
+            ("Words:", "one"),
+            ("Alone:", "one"),
+        ],
+    )
+    assert text.replace("begin ", "").replace("pause ", "") == PAGE, repr(text)
+
+
+def test_keyboard_of_the_screen():
+    "each name comes in its turn. Debian makes them out of those of the desktop, and a wrong one leaves the American"
+    screen = open(f"{OURS}/screen.sh").read()
+    part = screen[screen.index("keyboard() {") : screen.index("sure() {")]
+    stub(
+        "loadkeys",
+        'echo "load $*" >> /mnt/keys; case $2 in de | us) ;; "") [ "$(cat)" = "fr latin9" ] ;; *) exit 1 ;; esac',
+    )
+    stub("ckbcomp", 'echo "$*"')
+    sh("mkdir -p /usr/share/systemd; rm -f /mnt/keys")
+    open("/mnt/model", "w").write("fr-x fr pc105 latin9 x\nxx xx pc105 - x\n")
+    part = part.replace("/usr/share/systemd/kbd-model-map", "/mnt/model")
+    part += "\nfor layouts in 'de ' 'de fr-x xx '; do for _ in 1 2 3 4; do keyboard; echo \"$layout $other_keys\"; done; done"
+    open("/mnt/part", "w").write(part)
+    said = sh(f"{OURS}/busybox sh /mnt/part 2>&1")
+    assert open("/mnt/keys").read().endswith("load -q xx\nload -q\nload -q us\nload -q de\n")
+    assert said == "de \n" * 4 + "".join(
+        f"{x} .keyboard:Keyboard: {x}\n" for x in ("de", "fr-x", "us", "de")
+    ), said
+
+
+def test_wifi_for_all():
+    "a Wi-Fi of one person would end with the desktop, before the last save. So each one belongs to all"
+    stub(
+        "nmcli",
+        'echo "$*" >> /mnt/asked; [ "$*" != "-g connection.permissions con show u1" ] || echo user:alice',
+    )
+    os.makedirs(
+        "/run/current-system/sw/bin", exist_ok=True
+    )  # the network program looks there for nothing
+    os.symlink("/mnt/stubs/nmcli", "/run/current-system/sw/bin/nmcli")
+    for what, more in ("w up", 1), ("w vpn-up", 1), ("w down", 0), ("w vpn-down", 0):
+        for net in "u1", "u2":
+            open("/mnt/asked", "w").close()
+            sh(f"env -i CONNECTION_UUID={net} {OURS}/busybox sh {OURS}/wifi-for-all.sh {what}")
+            done = open("/mnt/asked").read().count(f"con modify {net} connection.permissions \n")
+            assert done == (more and net == "u1"), (what, net)
+    os.remove("/run/current-system/sw/bin/nmcli")
+    stub("nmcli", "echo wifi:connected:Home")
 
 
 def test_wrong_keys():
-    "four words are told, Ctrl D ends nothing, too little memory is no wrong word"
+    "four words are told, Ctrl C and Ctrl D end nothing, too little memory is no wrong word"
     setup(FIRST)
-    four = "-".join(words[:4])
-    text = session([(TYPE, "\x04"), (TYPE, four), ("are not five", ""), *type_words()])
+    steps = [
+        (TYPE, "\x03\x1a\x1c\x04"),
+        (TYPE, ""),
+        (TYPE, "-".join(words[:4])),
+        ("are not five", ""),
+    ]
+    text = session([*steps, *type_words()])
     assert text_of() == "hello", text[-500:]
+    assert "Not in the list" not in text, text
+    told = [text.count(x) for x in ("are not five", "First time here?")]
+    assert told == [1, 1], "Enter alone says nothing, and the list of the answers comes only once"
     os.rename(f"{OURS}/argon2", f"{OURS}/real")
     body = f'[ -e /mnt/failed ] || {{ touch /mnt/failed; exit 1; }}; exec {OURS}/real "$@"'
     open(f"{OURS}/argon2", "w").write(f"#!{OURS}/busybox sh\n{body}\n")
     os.chmod(f"{OURS}/argon2", 0o755)
-    text = session([*type_words(), ("too little free memory", "")])
+    open("/mnt/failed", "w").close()
+    again = lambda _: os.remove("/mnt/failed") or "-".join(words)  # noqa: E731
+    wrong = [(TYPE, "tulip-agency-gullible-unusual-ajar"), (f"open nothing[^$]*{TYPE}", again)]
+    text = session([*wrong, ("too little free memory", "")])
+    assert "Type the storage place" not in text, "there is no key for it"
+    os.remove("/mnt/failed")
+    text += terminal(f"{SETUP} change", type_words())
+    need("There is too little free memory to make the key.\n", text)
+    need("Nothing has changed. Your old words still open your files.\n", text)
     os.rename(f"{OURS}/real", f"{OURS}/argon2")
     assert text_of() == "hello", text[-500:]
 
@@ -1774,20 +2725,87 @@ def test_way_out_of_the_setup():
     assert files(1) == 0, "nothing stays there, so the same repository can be used again"
     link_service("start", True)
     link_service("nailsrun", True)
-    text = terminal(SETUP, steps)
+    place(1, on=False)
+    on = lambda _: place(1) or f"rest:{FIRST}"
+    text = terminal(SETUP, [*steps, (r"does not answer \(000\)[^$]*The address:", on)])
     assert "Done." in text, text[-500:]
     text = terminal(f"{SETUP} last", limit=30)
     assert "switches itself off" not in text and "setup is done" in text, text[-500:]
 
 
+def test_give_up_asks_twice():
+    "LOSS: Enter alone on the second page tries again, so a click too much gives nothing up"
+    setup(FIRST)
+    write("f", "work of today")
+    place(1, on=False)
+    first, second = GIVE_UP[0], "Nobody can bring it back[^$]*keeps trying"
+    steps = [first, (second, ""), first, (second, lambda _: place(1) or "")]
+    begin = []
+    steps.append(("Remember this date", lambda _: begin.append(time.time())))
+    text = terminal(f"{SAVE} last; echo rc=$?", steps)
+    assert "Saved:" in text and "Given up" not in text, text[-600:]
+    need("Please leave the laptop on.", text)
+    dates = re.findall(r"(?:good save:|save stays:) (\w+ \d\d \w+, \d\d:\d\d)\.", text)
+    assert len(dates) == 4, "what one gives up, and what stays"
+    assert text.count("Enter keeps trying:") == 2 and restic("dump latest /f").startswith(
+        "work of today"
+    )
+    assert time.time() - begin[0] > 3.5 and "rc=1" in text, (
+        "there is time to read it, and it was read"
+    )
+
+
+def test_hidden_home_is_full():
+    "no save without its date, else the next login shows an older one"
+    setup(FIRST)
+    before = saves()
+    sh(f"mount -t tmpfs -o size=1M t {HOME}; head -c 2M /dev/zero > {HOME}/big")
+    said = as_person("once")
+    sh(f"umount {HOME}")
+    need("The hidden home is full. Delete something.", said)
+    assert saves() == before, said
+
+
+def test_time_for_the_second_place():
+    "14 minutes, then it is asked to end, and after one more it is ended. Nothing new begins then"
+    fresh()
+    open(f"{OURS}/my/key", "w").close()
+    script = f""". {OURS}/common.sh; . {OURS}/save.sh; my=/mnt said=/mnt/said show=:
+        good=' https://one' place=https://two restic='echo ran'
+        job() {{ sh -c "trap '$1' TERM; sleep 1 & wait; sleep 1; exit 3" & job=$!; sleep .3; look; wait $job; echo $?; }}
+        : > $said; watched x; cat $said # in the setup nobody counts the time
+        for t in 800 850 910; do since=$(($(cut -d. -f1 /proc/uptime) - t)); : > $said; watched x; cat $said
+          job ''; [ $t = 910 ] || job 'exit 4'; done"""
+    open("/mnt/part", "w").write(script)
+    said = sh(f"{OURS}/busybox sh /mnt/part 2> /mnt/wrong").split("\n")
+    right = [
+        "ran --cache-dir /mnt/cache x",
+        "ran --cache-dir /mnt/cache x",
+        "3",
+        "3",
+        "3",
+        "4",
+        "137",
+        "",
+    ]
+    assert said == right, (said, open("/mnt/wrong").read())
+
+
 def test_time_of_the_clock():
     "the date is the one of the clock of the laptop, also in the second round"
-    os.environ["TZ"] = "ABC-9"
+    # a file, because restic does not know the short form "ABC-9" and would take UTC
+    zone = struct.pack(">4s16x6llBB4s", b"TZif", 0, 0, 0, 0, 1, 4, 9 * 3600, 0, 0, b"ABC")
+    open("/mnt/zone", "wb").write(zone)
+    os.environ["TZ"] = "/mnt/zone"
     setup(FIRST)
+    # the save before was long ago. The number of a save counts for the order and for what is tidied
+    saved = pathlib.Path(f"{HOME}/.saved")
+    saved.write_text(re.sub(r"\n\d+\n", "\n1700000000\n", saved.read_text(), count=1))
     place(1, on=False)
     threading.Timer(15, lambda: place(1)).start()
     said = last()
     now = sh("date +%H")
+    assert time.time() - int(saved.read_text().split("\n")[1]) < 60, saved.read_text()
     del os.environ["TZ"]
     assert re.search(rf"Saved: .* {now.strip()}:\d\d ", said), (now, said)
     zones = restic("snapshots --json")
@@ -1849,6 +2867,31 @@ def test_two_places():
     place(1)
     session()
     assert text_of() == "second", "the newest save counts"
+
+
+def test_first_place_is_silent():
+    "the save every five minutes goes to the second one then, and each place gets each save once"
+    setup(FIRST, SECOND)
+    session()
+    open(f"{OURS}/my/count", "w").write("1")  # no tidying
+    before = saves(1), saves(2)
+    write("f", "work")
+    said = as_person("once")
+    assert said == "", said
+    assert (saves(1), saves(2)) == (before[0] + 1, before[1] + 1), before
+    place(1, on=False)
+    open(f"{OURS}/my/count", "w").write("12")  # an hour later
+    said = as_person("once")
+    need(
+        "Saved, but only in one of your two places. Your first storage place can't be reached.",
+        said,
+    )
+    session()
+    date = open(f"{HOME}/.saved").read().split("\n")[0]
+    place(2, on=False)
+    need(f"Your files are NOT SAVED since {date}", as_person("once"))
+    place(1)
+    place(2)
 
 
 def test_list_is_missing():
@@ -2252,10 +3295,13 @@ def test_half_files_in_a_cloud():
     assert opens(words) == "work"
     new = halves[0].with_name("f" * 64 + ".half")  # another laptop sends it right now
     shutil.copy(halves[0], new)
-    for x in halves:
+    own = halves[0].with_name("a file of the person")
+    own.write_text("x")
+    for x in *halves, own:
         os.utime(x, (0, time.time() - 4000))
     as_person("once")
     assert [*pathlib.Path("/mnt/place3").glob("*/*/*.half")] == [new], "the old halves are gone"
+    assert own.exists(), "and nothing else"
     # and a cloud that says yes and has lost the end of each file
     done = threading.Event()
 
@@ -2277,10 +3323,10 @@ def test_half_files_in_a_cloud():
     cloud(on=False)
 
 
-class Full(http.server.BaseHTTPRequestHandler):
-    "a cloud that takes a file and then has no room to give it its name"
+class Cloud(http.server.BaseHTTPRequestHandler):
+    "a cloud that takes everything and keeps nothing. says are its other answers"
 
-    asked = []
+    asked, says, to, list = [], {}, [], b"<multistatus/>"
 
     def log_message(self, *_):
         pass
@@ -2288,8 +3334,9 @@ class Full(http.server.BaseHTTPRequestHandler):
     def answer(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.asked.append((self.command, self.path))
-        lists = b"<multistatus/>" if self.command == "PROPFIND" else b""
-        self.send_response({"MOVE": 507, "HEAD": 404, "PROPFIND": 207}.get(self.command, 201))
+        self.to.extend(self.headers.get_all("Destination") or [])
+        lists = self.list if self.command == "PROPFIND" else b""
+        self.send_response(({"HEAD": 404, "PROPFIND": 207} | self.says).get(self.command, 201))
         self.send_header("DAV", "1")
         self.send_header("Content-Length", str(len(lists)))
         self.end_headers()
@@ -2298,17 +3345,48 @@ class Full(http.server.BaseHTTPRequestHandler):
     do_HEAD = do_MKCOL = do_PROPFIND = do_PUT = do_MOVE = do_DELETE = answer
 
 
+def ask_cloud(command, limit="", **says):
+    "what restic says and what it asked, when an ordinary cloud answers so"
+    Cloud.says = says
+    Cloud.asked.clear()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cloud)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://mara:secret@127.0.0.1:{server.server_port}/backup-ab12.dav"
+    text = restic(command, at, "made-up", limit)
+    server.shutdown()
+    return text, [x for way, x in Cloud.asked if way == "PUT"]
+
+
 def test_no_room_for_a_name():
     "what a full cloud took goes again at once. Else each try takes more room and no old save makes enough"
-    full = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Full)
-    threading.Thread(target=full.serve_forever, daemon=True).start()
-    text = restic(
-        "init", f"http://mara:x@127.0.0.1:{full.server_port}/backup-ab12.dav", key="made-up"
-    )
-    full.shutdown()
-    put = [x for way, x in Full.asked if way == "PUT"]
+    text, put = ask_cloud("init", MOVE=507)
     assert "(507)" in text and put, text
-    assert all(x.endswith(".half") and ("DELETE", x) in Full.asked for x in put), Full.asked
+    assert all(x.endswith(".half") and ("DELETE", x) in Cloud.asked for x in put), Cloud.asked
+    assert Cloud.to and not any("secret" in x for x in Cloud.to), (
+        "the password stands in no other line"
+    )
+
+
+def test_cloud_that_says_no():
+    "LOSS: a file that the cloud did not take whole never gets its name, and no answer is no empty folder"
+    text, put = ask_cloud("init", PUT=507)
+    assert "507" in text and put and "MOVE" not in [way for way, _ in Cloud.asked], (
+        text,
+        Cloud.asked,
+    )
+    assert all(("DELETE", x) in Cloud.asked for x in put), Cloud.asked
+    text, put = ask_cloud("init", MKCOL=403)
+    assert "403" in text and not put and len(Cloud.asked) < 9, (text, Cloud.asked)
+    text, put = ask_cloud("init", MKCOL=405)  # the folders are there already
+    assert len({x for way, x in Cloud.asked if way == "MKCOL"}) == 6 and put, (text, Cloud.asked)
+    text, put = ask_cloud("init", PROPFIND=403)
+    assert "403" in text and not put, (text, Cloud.asked)
+    Cloud.list = b"<multistatus><response>"  # the line broke in the middle of it
+    text, put = ask_cloud("init", "timeout 4")  # restic asks for it again and again
+    Cloud.list = b"<multistatus/>"
+    assert "rc=0" not in text and not put, (text, Cloud.asked)
+    text, put = ask_cloud("init")
+    assert "rc=0" in text and put and "DELETE" not in [way for way, _ in Cloud.asked], Cloud.asked
 
 
 def test_silent_place_has_an_end():
@@ -2358,6 +3436,8 @@ def test_no_link_left():
     steps += [(f"{PLACE}{TYPE}", "place"), ("The address:", f"rest:{SECOND}")]
     text = session([*type_words(), *steps])
     assert text_of() == "work", text[-900:]
+    account = re.search(r"account='(.*)'", open(f"{OURS}/my/key").read())[1]
+    need(f"If your words are right the password is {account}", " ".join(text.split()))
     assert "My words are right" not in text[: text.index("checked")], (
         "only after the words opened nothing"
     )
@@ -2573,6 +3653,8 @@ def test_change():
     new = list(words)
     end = text.split("\033[2J\033[H")[-1]
     assert "Done." in end and "keep both" in end and "made with sudo" in end, end
+    assert re.search(r"Your password there:\s+[0-9a-f]{32}\n", text), text
+    assert "That was not right" not in text, "the old words are no first try at the new ones"
     assert "repository that you use now:\n    ab12cd34.repo.example" in text, text
     os.remove(f"{HOME}/made with sudo")
     need("Not yet", empty())
@@ -2674,28 +3756,31 @@ def test_newer_files():
 
 def test_change_without_a_film():
     "the old place can not give a film, and rest leaves it out. Then its only copy is never deleted"
-    setup(FIRST)
-    big("film", 30)
-    right = digest("film")
-    need("Saved:", last())
-    old = list(words)
-    online()
-    piece = pieces()[-1]
-    os.rename(piece, "/mnt/piece")
-    # and the short save at the end, right after the new words count, finds nobody for a moment
-    refuse = f"grep -q ef56gh78 {OURS}/my/key && mkdir /mnt/refused 2> /dev/null && exit 7"
-    stub("curl", f'{refuse}\nexec {shutil.which("curl")} "$@"')
-    text = change(SECOND, steps=[("Not saved yet[^$]*rest  [^$]*tries it now", "rest")], limit=300)
-    os.remove("/mnt/stubs/curl")
-    assert os.path.isdir("/mnt/refused"), "nobody was refused"
-    end = text.split("\033[2J\033[H")[-1]
-    assert "Done." in end and "can not be read now" in end and "not allowed" not in end, end
-    os.rename("/mnt/piece", piece)
-    session()
-    need("did not come along", empty(old))
-    words[:] = old
-    session()
-    assert digest("film") == right
+    for refused in True, False:
+        setup(FIRST)
+        big("film", 30)
+        right = digest("film")
+        need("Saved:", last())
+        old = list(words)
+        online()
+        piece = pieces()[-1]
+        os.rename(piece, "/mnt/piece")
+        # and the short save at the end, right after the new words count, finds nobody for a moment
+        refuse = f"[ {refused} = True ] && grep -q ef56gh78 {OURS}/my/key && mkdir /mnt/refused 2> /dev/null && exit 7"
+        stub("curl", f'{refuse}\nexec {shutil.which("curl")} "$@"')
+        text = change(
+            SECOND, steps=[("Not saved yet[^$]*rest  [^$]*tries it now", "rest")], limit=300
+        )
+        os.remove("/mnt/stubs/curl")
+        assert os.path.isdir("/mnt/refused"), "nobody was refused"  # in the first round
+        end = text.split("\033[2J\033[H")[-1]
+        assert "Done." in end and "can not be read now" in end and "not allowed" not in end, end
+        os.rename("/mnt/piece", piece)
+        session()
+        need("did not come along", empty(old))
+        words[:] = old
+        session()
+        assert digest("film") == right
 
 
 def test_film_away_for_a_moment_in_the_change():
@@ -2867,7 +3952,12 @@ def test_change_when_the_net_comes_back():
     setup(FIRST)
     old = list(words)
     link_service("nailsrun", False)
-    need("Done.", change(SECOND, steps=[("type  one", "one")]))
+
+    def one(_):
+        sh(f"flock -n {OURS}/my/lock true")  # who thinks about it for long holds no save meanwhile
+        return "one"
+
+    need("Done.", change(SECOND, steps=[("type  one", one)]))
     new = list(words)
     assert opens(new) == "hello"
     # a long address goes to the next line
@@ -2936,6 +4026,81 @@ def test_saves_beside_the_change():
     need("Done.", empty(old))
 
 
+def test_many_files_on_a_slow_line():
+    "a home with very many files is saved and found again over a slow line, and no page says something else"
+    fresh()
+    for n in range(20000):
+        os.makedirs(f"{HOME}/d{n // 100}", exist_ok=True)
+        open(f"{HOME}/d{n // 100}/f{n}", "wb").write(os.urandom(300))
+    need("Done.", terminal(SETUP, [(DRAW, slip), *type_words(), *addresses(FIRST)], 300))
+    # ten times shorter, for a tenth of the files. Else it would need a quarter of an hour
+    sh(f"sed -i 's/timeout \\([0-9]*\\)0 $restic/timeout \\1 $restic/' {OURS}/common.sh")
+    sh(
+        "ip link set lo mtu 1500; tc qdisc add dev lo root tbf rate 1000kbit burst 16kb latency 500ms"
+    )
+    write("f", "news")
+    text = terminal(f"{SAVE} last", [("tries it now", "off"), ("keeps trying", "off")], 400)
+    need("Saved:", text)
+    assert "Not saved yet" not in text, text[-900:]
+    text = session(limit=600)
+    sh("tc qdisc del dev lo root; ip link set lo mtu 65536")
+    assert text_of() == "news" and "gives no files" not in text, text[-900:]
+
+
+# what systemd does at the very end: all programs without an @ have to go, it waits for them and looks once.
+# Its name and its first word are those of the real one, see wait.rs
+SYSTEMD = r"""exec 2> /dev/null; asked=
+for p in /proc/[1-9]*; do
+  n=${p#/proc/}; IFS= read -r name < $p/cmdline
+  case $n$name in 1sh*|*[0-9]@*) ;; *) kill $n && asked="$asked $n" ;; esac
+done
+i=0; for n in $asked; do while grep -q . /proc/$n/cmdline && [ $i -lt 100 ]; do usleep 50000; i=$((i + 1)); done; done
+cmp /shutdown /run/initramfs/shutdown > /dev/null && [ $i -lt 100 ] && echo there > /was || echo late $i > /was
+sleep 9"""
+
+
+def test_sooner_than_systemd():
+    "our program lies at the place for the last step before systemd looks, however quick the laptop is"
+    started = START[START.index("  setsid unshare -m sh -ec '") :]
+    started = started[: started.index("\n}")].replace("$WAIT", "60").replace("$disks", "")
+    for there in (
+        "",
+        "mount -t tmpfs t /mnt/w/run/initramfs",
+        "true",
+    ):  # nothing, NixOS, and dracut on Fedora and Ubuntu
+        sh(
+            "mkdir /mnt/w; mount -t tmpfs t /mnt/w; mkdir -p /mnt/w/run /mnt/w/tools /mnt/w/dev /mnt/w/proc; mount -t tmpfs t /mnt/w/tools"
+        )
+        sh(
+            f"mkdir -p /mnt/w/run/initramfs/bin; {there}; cd /mnt/w/run/initramfs; mkdir -p bin; seq 9 | tee shutdown > bin/sh"
+            if there
+            else ""
+        )
+        sh(
+            f"cd /mnt/w/tools; tar xzf {FILES}/c busybox wait shutdown; cp busybox shutdown ..; cp busybox ../systemd-shutdown"
+        )
+        sh(
+            "cd /mnt/w; mkdir bin; for x in $(./busybox --list); do ln -s /busybox bin/$x; done; mount --rbind /dev dev"
+        )
+        open("/mnt/w/poweroff", "w").write(SYSTEMD)
+        open("/mnt/w/first", "w").write(
+            f"export PATH=/bin; mount -t proc p /proc; cd /tools\n{started}\n"
+            "cd /; until pgrep -f ^@wait > /dev/null; do usleep 9999; done; exec -a sh /systemd-shutdown poweroff\n"
+        )
+        run = subprocess.Popen(
+            ["unshare", "-mpf", "--kill-child", "chroot", "/mnt/w", "/busybox", "sh", "/first"]
+        )
+        for _ in range(200):
+            if os.path.exists("/mnt/w/was"):
+                break
+            time.sleep(0.1)
+        was, files = sh("cat /mnt/w/was").strip(), sorted(os.listdir("/mnt/w/run/initramfs"))
+        run.kill()
+        run.wait()
+        sh("umount -l /mnt/w; rmdir /mnt/w")
+        assert was == "there" and files == ["busybox", "number", "shutdown"], (there, was, files)
+
+
 def test_save_that_waited_for_the_change():
     "a save that began with the old words and had to wait goes to the new place"
     setup(FIRST)
@@ -2980,6 +4145,71 @@ def crowd(number, count=600):
         name = hashlib.sha256(b"made up %d" % i).hexdigest()
         with open(f"/mnt/place{number}/data/{name[:2]}/{name}", "wb") as file:
             file.write(b"x" * 1000)
+
+
+def test_what_may_be_deleted():
+    "LOSS: a place is emptied only when it is sure that everything there is old. In doubt nothing goes"
+    part = open(f"{OURS}/setup.sh").read()
+    cut = lambda a, b: part[part.index(a) : part.index(b)]  # noqa: E731
+    part = cut("clear_begun() {", "take() {") + cut("is_cloud() {", "empty() {")
+    open("/mnt/part", "w").write(f"""{part}
+        in_use='https://a/now https://b/now' my=/mnt/way name=abcd; bare() {{ [ "$alone" ]; }}; name_of() {{ echo The place; }}
+        use() {{ :; }}; reach() {{ code=$reached; [ "$code" = 200 ]; }}; 
+        web() {{ case $* in *DELETE) echo "$1" >> /mnt/deleted ;; 
+          *"/$only/ "*) printf "$keys" ;; *) printf '[] 200' ;; esac; }}
+        ids() {{ [ "$saves" != closed ] && printf "$saves"; }}
+        ${{2:-is_old}} "$1" && echo old || echo "$note" """)
+    os.makedirs("/mnt/way/.changed")
+    open("/mnt/way/.changed/abcd", "w").write("one\ntwo\n")
+    key, none = "a" * 64 + " 200", "[] 200"
+    later, strange = (
+        "files that did not come along to your new words.",
+        "files that these words do not open.",
+    )
+    for where, reached, saves, keys, said in (
+        ("https://c/old", "200", "one\\ntwo\\n", key, "old"),
+        ("https://c/old", "404", "", none, "old"),
+        ("https://c/old", "000", "one\\n", key, ""),
+        ("https://a/now", "200", "one\\n", key, "Your files of now are at this place."),
+        ("https://b/now", "404", "", none, "Your files of now are at this place."),
+        ("https://c/old", "200", "one\\none1\\n", key, f"The place has {later}"),
+        ("https://c/old", "200", "closed", key, f"The place has {strange}"),
+        ("https://c/old", "200", "closed", none, "old"),  # the deleting was stopped after the keys
+        ("https://c/old", "200", "closed", "<html> 200", f"The place has {strange}"),
+        ("https://c/old", "200", "closed", "no 500", f"The place has {strange}"),
+        ("https://c/old", "200", "closed", "no 404", f"The place has {strange}"),
+    ):
+        env = dict(os.environ, reached=reached, saves=saves, keys=keys, only="keys", note="")
+        run = [f"{OURS}/busybox", "sh", "/mnt/part", where]
+        answer = subprocess.run(run, capture_output=True, text=True, env=env, cwd="/mnt/way").stdout
+        assert answer == said + "\n", (where, reached, saves, keys, answer)
+    shutil.rmtree("/mnt/way/.changed")
+    for more, said in (
+        (dict(saves="one\\n", keys=key), later),  # the list of the change is not there
+        (
+            dict(saves="closed", keys=none, alone="1"),
+            strange,
+        ),  # the VPN has ended, so nobody is asked
+    ):
+        run = [f"{OURS}/busybox", "sh", "/mnt/part", "https://c/old"]
+        answer = subprocess.run(
+            run, capture_output=True, text=True, env=env | more, cwd="/mnt/way"
+        ).stdout
+        assert answer == f"The place has {said}\n", (more, answer)
+    config = ["https://c/old/config"]
+    for order, only, reached, keys, said, deleted in (
+        ("clear_begun", "", "404", none, "old", config),  # a new storage that was begun
+        ("clear_begun", "snapshots", "404", key, "", []),  # there are files of somebody
+        ("clear_begun", "index", "404", key, "", []),
+        ("clear_begun", "data", "404", key, "", []),
+        ("delete_all", "keys", "404", key, "", []),  # the keys did not go, so nothing else does
+        ("delete_all", "", "200", none, "", config),  # it did not let go of the last one
+    ):
+        sh("rm -f /mnt/deleted")
+        env |= dict(reached=reached, keys=keys, only=only)
+        answer = subprocess.run([*run, order], capture_output=True, text=True, env=env).stdout
+        gone = open("/mnt/deleted").read().split() if os.path.exists("/mnt/deleted") else []
+        assert (answer, gone) == (said + "\n", deleted), (order, only, answer, gone)
 
 
 def test_stopped_emptying():
@@ -3086,6 +4316,7 @@ def test_silent_place():
     begin, before = time.time(), snapshots()
     text = terminal(f"{SAVE} last", limit=200)
     assert "Saved:" in text and "Sent so far: less than 1 MB" in text, text[-500:]
+    assert re.search(r"Sent so far: \d+ MB, \d+% is done", text), text[-500:]
     sent = [int(x) for x in re.findall(r"Sent so far: (\d+) MB", text)]
     assert sent[-1] > 100 and sent == sorted(sent) and len(sent) > 30, sent
     assert time.time() - begin > 60 and len(snapshots() - before) == 2, (
@@ -3980,6 +5211,35 @@ def test_save_of_a_bad_program():
     assert os.path.isdir(f"{HOME}/Normal files")
 
 
+def test_home_like_every_other():
+    "a new home has the files of this Linux for new people, and only a new one. What the person changed or linked stays"
+    os.makedirs("/mnt/skel/.config")
+    for name in (".bashrc", ".profile", ".config/colors"):
+        open(f"/mnt/skel/{name}", "w").write("of Linux")
+    line = re.search(
+        r'^mkdir -p "\$home/Normal.*skel.*', open(f"{SOURCE}/second/before-login.sh").read(), re.M
+    )[0]
+    fresh()
+    sh(f"home={HOME}; {line.replace('/etc/skel', '/mnt/skel')}")
+    assert [text_of(x) for x in (".bashrc", ".profile", ".config/colors")] == ["of Linux"] * 3
+    setup(FIRST)
+    write("f", "hello")
+    write(".bashrc", "of the person")
+    sh(f"rm -rf {HOME}/.profile {HOME}/.config")
+    os.makedirs("/mnt/elsewhere", exist_ok=True)
+    os.symlink("/mnt/elsewhere", f"{HOME}/.config")
+    need("Saved:", last())
+    for _ in "ab":
+        session()
+        assert [text_of(x) for x in (".bashrc", ".profile", "f")] == [
+            "of the person",
+            None,
+            "hello",
+        ]
+        assert os.listdir("/mnt/elsewhere") == [], "nothing goes where a link leads"
+        shutil.rmtree("/mnt/skel", ignore_errors=True)  # NixOS has no such files
+
+
 def test_restic_of_the_normal_system():
     "its settings for another restic change nothing here"
     open("/mnt/pw", "w").write("password of the normal backup\n")
@@ -4018,20 +5278,27 @@ def spoil(lost, gone=False):
 
 def test_lost_piece():
     """the place has lost a piece of one old file or the list of a folder, or a piece there is spoilt. All
-    other files open, and the next save and the next session are right again"""
+    other files open, and the next save and the next session are right again. One name is no UTF-8, like
+    those of an old zip"""
+    old = "old \udcff letter"
     for how in "gone", "spoilt", "folder":
         setup(FIRST)
-        write("old letter", f"from January, {how}")
-        hit = "papers" if how == "folder" else "old letter"
+        write("Lost files", "/of another time")
+        need("Saved:", last())
+        write(old, f"from January, {how}")
+        hit = {"folder": "papers", "spoilt": ".box"}.get(how, old)
         if how == "folder":
             os.mkdir(f"{HOME}/papers")
             write("papers/1", "x")
+        if how == "spoilt":  # one piece in the middle
+            big(".box", 9)
         need("Saved:", last())
         lost = hashlib.sha256(f"from January, {how}\n".encode()).hexdigest()
-        if how == "folder":  # restic keeps the lists of folders in pieces of their own
+        if how != "gone":  # restic keeps the lists of folders in pieces of their own
             read = lambda x: json.loads(restic(x).rsplit("rc=", 1)[0])  # noqa: E731
             root = read(f"cat blob {read('snapshots --json latest')[-1]['tree']}")["nodes"]
-            lost = next(x["subtree"] for x in root if x["name"] == "papers")
+            node = next(x for x in root if x["name"] == hit)
+            lost = node["subtree"] if how == "folder" else node["content"][1]
         for x in "one", "two":
             write(x, f"{x} {how}")
             need("Saved:", last())
@@ -4093,13 +5360,13 @@ def test_spoilt_at_one_place():
         assert f"rc={0 if repaired else 1}" in restic("check --read-data"), restic(
             "check --read-data"
         )
+        left = [x for d in (f"{OURS}/my", HOME) for x in os.listdir(d) if x.startswith("pack-")]
+        assert not left, left
         place(1)
     place(2, on=False)
     session()
     place(2)
     assert text_of("old letter") == "from January", "the first place alone has everything again"
-    left = [x for d in (f"{OURS}/my", HOME) for x in os.listdir(d) if x.startswith("pack-")]
-    assert not left, left
 
 
 def lose(number, where, text):
@@ -4109,6 +5376,35 @@ def lose(number, where, text):
         for pack in json.loads(restic(f"cat index {name}", where).rsplit("rc=", 1)[0])["packs"]:
             if lost in [x["id"] for x in pack["blobs"]]:
                 os.remove(f"/mnt/place{number}/data/{pack['id'][:2]}/{pack['id']}")
+
+
+def test_all_the_others_on_a_weak_line():
+    "LOSS: who opens all the others while the line breaks would begin with a part of them and hear nothing"
+    setup(FIRST)
+    write("old letter", "from January")
+    need("Saved:", last())
+    write("f", "new")
+    need("Saved:", last())
+    lose(1, FIRST, "from January")
+    real = f"{OURS}/restic"
+    os.rename(real, f"{real}-real")
+    open(real, "w").write(f"""#!{OURS}/busybox sh
+        {real}-real "$@"; code=$?
+        case $* in *restore*) [ ! -e /mnt/weak ] || {{ echo 'ignoring error for /f: Get "https": EOF' >&2; code=1; }} ;; esac
+        exit $code\n""")
+    os.chmod(real, 0o755)
+    weak = "does not give all[^$]*tries again"
+    steps = [
+        ("has lost a piece[^$]*tries again", lambda _: open("/mnt/weak", "w").close() or "rest")
+    ]
+    steps += [
+        (weak, lambda _: os.remove("/mnt/weak") or ""),
+        ("has lost a piece[^$]*tries again", "rest"),
+    ]
+    text = session([*type_words(), *steps])
+    os.rename(f"{real}-real", real)
+    assert not os.path.exists("/mnt/weak"), f"it took a part for all: {text[-900:]}"
+    assert text_of() == "new" and text_of("Lost files") == "/old letter", text[-900:]
 
 
 def test_all_the_others():
@@ -4269,13 +5565,13 @@ def test_right_words_after_others():
 
 
 def test_ctrl_s():
-    "it does not stop the setup, that would hold every save"
+    "neither this nor Ctrl C ends or stops the setup or the last save, and then the terminal is as before"
     setup(FIRST)
     big("big", 60)
-    text = terminal(
-        f"{SETUP} second", [("second address", f"rest:{SECOND}"), ("Saving everything", "\x13")]
-    )
-    assert "both companies" in text, text[-600:]
+    steps = [("second address", f"rest:{SECOND}"), ("Saving everything", "\x03\x1a\x1c\x13")]
+    text = terminal(f"trap : INT TSTP QUIT; {SETUP} second; stty -a", steps)
+    assert "both companies" in text and re.search(r"\secho\s", text), text[-900:]
+    need("Saved:", last(("Saving your files", "\x03\x1a\x1c\x13")))
 
 
 def test_cut_upload():
@@ -4333,12 +5629,8 @@ def test_guide():
     ours = " ".join(" ".join(x.read_text() for x in ours).split())
     ours = ours.replace("$same of $n", "1 of 2").replace("${tor:-no}", "no")
     # what the shell says, the buttons of the storage company, and headings of the guide itself
-    known = {
-        "No such file",
-        "New Repository",
-        "Add Repository",
-        *re.findall("^#+ (.*)$", "\n".join(text.values()), re.M),
-    }
+    known = {"No such file", "New Repository", "Add Repository", "Shut Down Now"}
+    known |= {*re.findall("^#+ (.*)$", "\n".join(text.values()), re.M)}
     for name, page in text.items():
         for quote in re.findall(r'"([A-Z][^"\n]{2,70})"', page):
             assert quote in ours or quote in known, f"{name}: nothing of ours says {quote!r}"
@@ -5157,6 +6449,7 @@ def test_older_program():
 def test_drawing():
     "new draws a whole new set, and a slip in the trial shows the same words again"
     fresh()
+    stub("shuf", f'echo "$*" > /mnt/drawn; exec {shutil.which("shuf")} "$@"')
     trial = [(DRAW, slip), (TYPE, "tulip-agency-gullible-unusual-ajar"), ("Once more", slip)]
     text = terminal(
         SETUP, [(DRAW, "new"), (DRAW, "new"), *trial, *type_words(), ("The address:", "stop")]
@@ -5166,6 +6459,9 @@ def test_drawing():
     known = set(open(f"{OURS}/words.txt").read().split())
     assert len(known) == 7771 and all(set(x.split("-")) <= known for x in sets), sets
     assert "Nothing is set up yet" in text, text[-500:]
+    need("\033[2J\033[H\n  Step 2 of 3. Type them once from memory\n", text)
+    drawn = open("/mnt/drawn").read()  # from Linux itself, and each word can come twice
+    assert drawn.startswith("-n 5 -r --random-source=/dev/urandom "), drawn
 
 
 def test_keyboards():
@@ -5199,28 +6495,32 @@ def test_look():
     head = "LEAST=1; LINUXES=arch; SUDO_USER=alice; waiting() { false; }"
     look = look.replace("/etc/os-release", "/mnt/os-release").replace("/sys/fs/btrfs", "/mnt/btrfs")
     open("/mnt/os-release", "w").write("ID=arch\nVERSION=9\n")
+    look = look.replace("/proc/filesystems", "/mnt/types").replace("/proc/sys/kernel/", "/mnt/")
+    open("/mnt/types", "w").write("ext4\n")
+    open("/mnt/modules_disabled", "w").write("0\n")
     stub("modprobe", "true")
     head += "\nno() { echo no: $1; exit 1; }\n"
     mounts = "/ /dev/mapper/a ext4,/home /dev/mapper/b ext4,/boot /dev/sda1 vfat"
 
     def answer(
         mounts=mounts, blocks="sda disk,sda1 part,a crypt", maps="crypt,linear", nm=0, home=HOME,
-        without="", late="shutdown.target", systemd="260.5", fstab="",
+        without="", late="shutdown.target", systemd="260.5", fstab="", own="b",
     ):  # fmt: skip
         fields = "$([[ $* = *FSTYPE* ]] && echo 1,3 || echo 1,2)"  # as "findmnt -v" gives them
-        one = "case $* in *'SOURCE /home') echo /dev/mapper/b ;; *'SOURCE /') echo /dev/mapper/a ;;"
+        one = f"case $* in *'SOURCE /home') echo /dev/mapper/{own} ;; *'SOURCE /') echo /dev/mapper/a ;;"
         one += f" -s*) echo {fstab} ;; *nosquashfs*) shown=squashfs ;;& *)"
         stub(
             "findmnt",
             f"{one} tr , '\\n' <<< '{mounts}' | grep -v ${{shown:-nothing}} | cut -d' ' -f{fields} ;; esac",
         )
-        one = "case $* in *mapper*) echo ${!#} crypt | cut -c13- ;; *)"
+        one = "case $* in *TYPE*mapper*) echo ${!#} crypt | cut -c13- ;; *mapper*) echo ${!#} | cut -c13- ;; *)"
         stub("lsblk", f"{one} tr , '\\n' <<< '{blocks}' ;; esac")
         stub("dmsetup", f"tr , '\\n' <<< '{maps}' | sed 's/.*/x: 0 9 & 1 2/'")
-        unit = "show -P Conflicts systemd-cryptsetup@b.service"
+        unit = f"show -P Conflicts systemd-cryptsetup@{own}.service"
         said = f"'{unit}') echo {late} ;; 'show -P Version') echo {systemd} ;;"
         stub("systemctl", f'case "$*" in {said} esac; exit {nm}')
         stub("ip", "true")
+        stub("systemd-inhibit", "[ ! -e /mnt/locks ] || cat /mnt/locks")
         stub("getent", f"[ $2 = alice ] && echo alice:x:1000:100::{home}:/bin/sh")
         open("/mnt/look", "w").write(f"{head}{look}\nlook; echo fits")
         if not without:
@@ -5235,6 +6535,15 @@ def test_look():
         return sh("PATH=/mnt/few; sh /mnt/look 2>&1").strip()
 
     assert answer() == "fits"
+    assert answer(own="a", late="umount.target") == "fits", "the disk of / is in use anyway"
+    open("/mnt/modules_disabled", "w").write("1\n")
+    assert answer().startswith("no: Your Linux takes no new parts"), answer()
+    open("/mnt/types", "w").write("nodev\toverlay\n")
+    assert answer() == "fits", "it has that part already"
+    for wrong in "SUDO_USER=root", "SUDO_USER=", "SUDO_USER=alice; id() { echo 1000; }":
+        right, head = head, head.replace("SUDO_USER=alice", wrong)
+        assert answer().startswith("no: Type sudo -i first"), wrong
+        head = right
     head = head.replace("LINUXES=arch", "LINUXES='nixos archives'")
     assert answer() == "no: This does not work on your Linux (arch) yet."
     open("/mnt/os-release", "w").write("ID=archives\n")
@@ -5270,6 +6579,10 @@ def test_look():
     )
     assert "one more disk" in answer(mounts + ",/data /dev/mapper/c ext4", fstab="/ /data")
     assert "one more disk" in answer(mounts + ",/data /dev/loop0 ext4", fstab="/ /data")
+    vera = mounts + ",/media/veracrypt1 /dev/mapper/veracrypt1 vfat"
+    assert "one more disk" in answer(
+        vera, blocks="sda disk,sda1 part,a crypt,loop0 loop,veracrypt1 dm"
+    )
     snap = "/snap/firefox/1 /dev/loop0 squashfs"
     assert answer(f"{mounts},{snap}", blocks="sda disk,sda1 part,a crypt,loop0 loop") == "fits"
     assert "from the network" in answer(mounts + f",{HOME} nas:/alice nfs4")
@@ -5281,6 +6594,34 @@ def test_look():
     assert "ZFS" in answer()
     sh("umount /sys/module")
     assert answer() == "fits"
+    # what "systemd-inhibit --list" shows on Ubuntu and Fedora. Only who forbids it counts, and not one who delays it
+    locks = """WHO  UID  USER  PID  COMM  WHAT  WHY  MODE
+Unattended Upgrades Shutdown 0 root 1076 unattended-upgr shutdown Stop ongoing upgrades delay
+alice 1000 alice 2424 gsd-media-keys handle-power-key:handle-suspend-key GNOME handling keypresses block
+alice 1000 alice 2301 gnome-session-i sleep:shutdown user session inhibited block
+UPower 0 root 1290 upowerd sleep Pause device polling block-weak
+"""
+    now = "no: Your Linux installs something now. Wait until that has ended."
+    for one, right in (
+        ("", "fits"),
+        ("APT 0 root 4711 apt-get shutdown APT is installing or removing packages block", now),
+        (
+            "libdnf5 0 root 4711 dnf5daemon-serv shutdown:sleep:idle Package transaction is running block",
+            now,
+        ),
+        (
+            "fwupd 0 root 4711 fwupd shutdown:sleep:idle:handle-lid-switch Firmware Update in Progress block",
+            now,
+        ),
+    ):
+        open("/mnt/locks", "w").write(f"{locks}{one}\n\n{5 if one else 4} inhibitors listed.\n")
+        assert answer() == right, one
+    os.remove("/mnt/locks")
+    for name, right in ("pacman-key", "fits"), ("pacman", now):
+        stub(name, "read x")
+        with subprocess.Popen([f"/mnt/stubs/{name}"], stdin=subprocess.PIPE):  # it waits for a line
+            time.sleep(0.3)
+            assert answer() == right, name
     assert "because of the disk b" in answer(late="umount.target shutdown.target")
     assert "NetworkManager" in answer(nm=3)
     for home in "/data/alice", "/root", "/home", "/home/", "/homes/alice", "":
@@ -5298,21 +6639,73 @@ def test_desktop_asks():
     part = start[start.index("desktop_asks() {") : start.index('if [ "$1" = fetch ]')]
     helper = start[start.index("as_person() {") : start.index("wifi_password() {")]
     open("/mnt/part", "w").write(f"person=alice\n{helper}\n{part}\ndesktop_asks")
-    stub("id", '[ "$1" = -u ] && echo 1000 || echo 100')
-    stub("setpriv", 'echo "$1 $2 $3 $4" > /mnt/who; while [ "$1" != env ]; do shift; done; "$@"')
+    stub("id", "case $1 in -u) echo 1000 ;; -g) echo 100 ;; esac")
+    stub("setpriv", 'echo "$1 $2 $3 $4 $5" > /mnt/who; while [ "$1" != env ]; do shift; done; "$@"')
     stub("busctl", "touch /mnt/asked")
     stub("pgrep", "exit 1")
     sh("rm -f /mnt/asked; sh /mnt/part")
     assert not os.path.exists("/mnt/asked"), "nobody is asked where no desktop runs"
     stub("pgrep", '[ "$2" = alice ]')
     for desk in "gnome", "kde", "none":
-        stub("busctl", f'echo "$XDG_RUNTIME_DIR $*" >> /mnt/asked; [[ $* == *{desk}* ]]')
-        sh("rm -f /mnt/asked; sh /mnt/part")
+        stub("busctl", f'echo "$SECRET$XDG_RUNTIME_DIR $*" >> /mnt/asked; [[ $* == *{desk}* ]]')
+        sh("rm -f /mnt/asked; SECRET=1 sh /mnt/part")
         asked = open("/mnt/asked").read().split("\n")[:-1]
         assert len(asked) == (1 if desk == "gnome" else 2), asked
         assert asked[0].endswith("org.gnome.SessionManager Shutdown"), asked
         assert asked[-1].startswith("/run/user/1000 --user call org."), asked
-    assert open("/mnt/who").read() == "--reuid 1000 --regid 100\n"
+    assert open("/mnt/who").read() == "--reuid 1000 --regid 100 --init-groups\n"
+    sh("cd /mnt/stubs; rm id setpriv busctl pgrep")
+
+
+def test_waiting_update():
+    """an update that waits in the normal system. Its question would be a restart into the update, so the person
+    reads about it first. And the hidden session knows nothing of it, or it would come in place of our page"""
+    waits = {
+        "PackageKit": "var/lib/PackageKit/prepared-update",
+        "a new release": "var/lib/PackageKit/prepared-upgrade",
+        "dnf": "usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml",
+    }
+    part = START[START.index("say '' 'Ready.") :]
+    assert "prepared-up*" not in part, (
+        "a star lists the folder, and Linux writes down when that was"
+    )
+    for f, n in ("/var/lib/PackageKit/prepared-up", 2), ("/usr/lib/sysimage/libdnf5", 1):
+        assert part.count(f) == n, f
+        part = part.replace(f, f"/mnt/normal{f}")
+    say = re.search(r"^say\(\).*$", START, re.M)[0].replace("/dev/tty", "/dev/stdout")
+    open("/mnt/part", "w").write(
+        f"{say}\ndesktop_asks() {{ echo 'the desktop asks'; }}\n{part}\nwait\n"
+    )
+    power_off = open(f"{SOURCE}/power-off.sh").read()
+    forgets = re.search(r"^\(cd /new && rm .*$", power_off, re.M)[0]
+    assert (
+        power_off.index("-t overlay")
+        < power_off.index(forgets)
+        < power_off.index("#=== the second start")
+    )
+    sh("rm -rf /mnt/normal; mkdir /mnt/normal")
+    assert "the desktop asks" in sh("sh /mnt/part") and "pdates" not in sh("sh /mnt/part")
+    for name, f in waits.items():
+        sh(
+            f"rm -rf /mnt/normal; mkdir -p /mnt/normal/etc $(dirname /mnt/normal/{f}); echo x > /mnt/normal/{f}"
+        )
+        text = sh("sh /mnt/part")
+        assert (
+            "Updates are waiting" in text and "the desktop asks" not in text and "\\" not in text
+        ), (name, text)
+        sh(
+            f"ln -s /{os.path.dirname(f)} /mnt/normal/system-update; ln -s /{f} /mnt/normal/etc/system-update"
+        )
+        before = sh("find /mnt/normal | sort")
+        sh("mkdir -p /mnt/top /mnt/new; mount -t tmpfs t /mnt/top; mkdir /mnt/top/up /mnt/top/work")
+        sh(
+            "mount -t overlay -o lowerdir=/mnt/normal,upperdir=/mnt/top/up,workdir=/mnt/top/work o /mnt/new"
+        )
+        sh(forgets.replace("/new", "/mnt/new"))
+        left = sh("cd /mnt/new; find . ! -type d")
+        sh("umount /mnt/new /mnt/top")
+        assert not left, (name, left)
+        assert sh("find /mnt/normal | sort") == before, "the normal system has lost its update"
 
 
 def test_first_login():
@@ -5321,13 +6714,22 @@ def test_first_login():
     os.makedirs("/run/user", exist_ok=True)
     open("/run/setup", "w").write("echo the setup is here\n")
     part = open(f"{SOURCE}/second/before-login.sh").read()
-    part = part[part.index("# Every desktop starts") : part.index("# Tor Browser")]
+    part = part[part.index("# Every desktop starts") : part.index("# A Wi-Fi of one")]
     stub("real-tour", "")
     os.symlink("real-tour", "/mnt/stubs/gnome-tour")  # as on NixOS
-    open("/mnt/part", "w").write(f"ours={OURS} color=2c4f40\n{part}")
-    sh(f"{OURS}/busybox sh -eu /mnt/part")
+    open("/mnt/part", "w").write(f"ours={OURS} my={OURS}/my color=2c4f40\n{part}")
+    for tor in "", "tor='yes'\n":
+        open(f"{OURS}/my/key", "w").write(tor)
+        sh(f"{OURS}/busybox sh -eu /mnt/part")
+        words_for_all = open("/run/environment.d/second-start.conf").read()
+        assert open("/etc/environment").read().endswith(words_for_all)
+        assert (
+            words_for_all.split()
+            == ["TRACKER_EXTRACTOR_RULES_DIR=/", "TOR_PROVIDER=none"][: 2 if tor else 1]
+        )
     assert "desktop.sh 2c4f40\n" in open("/etc/xdg/autostart/second-start.desktop").read()
-    assert open("/etc/xdg/plasma-welcomerc").read() == "[General]\nLastSeenVersion=99\n"
+    kde = "[General]\nLastSeenVersion=99\nonly basic indexing=true\n"
+    assert open("/etc/xdg/plasma-welcomerc").read() == open("/etc/xdg/baloofilerc").read() == kde
     assert not shutil.which("gnome-tour"), "its welcome lies over the setup"
     sh("umount /mnt/stubs/real-tour; rm /mnt/stubs/*-tour")
     stub(
@@ -5341,7 +6743,7 @@ def test_first_login():
         """case $2 in
           get-property) echo "b $(cat /mnt/view)" ;;
           set-property) [ "$6 $7 $8" = "OverviewActive b false" ] || exit 1
-            [ -e /mnt/started ] || touch /mnt/dead; (sleep .5; echo false > /mnt/view) > /dev/null & ;;
+            [ -e /mnt/started ] || touch /mnt/dead; (sleep .5; echo false > /mnt/gone; mv /mnt/gone /mnt/view) > /dev/null & ;;
         esac""",
     )
     stub("plasma-apply-wallpaperimage", "")
@@ -5361,9 +6763,24 @@ def test_first_login():
     looks = open("/mnt/looks").read()
     assert "set org.gnome.desktop.background primary-color #2c4f40\n" in looks
     assert "set org.cinnamon.desktop.background picture-uri-list [{'picture-options'" in looks
+    # no updates of the whole Linux into memory, and no "Power off" that is a restart to install them
+    assert looks.count("set org.gnome.software download-updates false\n") == 4, looks
+    assert looks.count("set org.gnome.software allow-updates false\n") == 4, looks
+    # KDE looks for updates with a program of its own, and on Fedora the one for GNOME must go through Tor like the others
+    packed = sh(f"tar -tzf {FILES}/c")
+    assert (
+        "/user/app-org.kde.discover.notifier@autostart.service.d/second-start.conf\n" in packed
+    ), packed
+    assert "/system/dnf5daemon-server.service.d/second-tor.conf\n" in packed, packed
+    # by its name systemd reads it after all files of the laptop
+    assert "/journald.conf.d/zz-second-start.conf\n" in packed, packed
     setup(FIRST)
     os.remove("/mnt/looks")
-    assert sh(desktop) == "" and not os.path.exists("/mnt/looks")
+    assert sh(desktop) == "", "the setup opens once"
+    later = "".join(f"set org.gnome.software {k}-updates false\n" for k in ("download", "allow"))
+    assert open("/mnt/looks").read() == later, (
+        "what the person changed is gone, or a home from before fetches updates"
+    )
 
 
 def test_names_of_strangers():
@@ -5398,16 +6815,16 @@ def test_other_wifi_after_the_words():
     stub(
         "nmcli",
         """case "$*" in
-          *permissions* | *UUID,TYPE*) ;;
+          *UUID,TYPE*) ;;
           *TYPE,STATE*) echo "wifi:connected:$(cat /mnt/joined)" ;;
           'radio wifi') echo enabled ;;
           *'wifi list'*) printf '%s\\n' ':Hotel' ':Open' ;;
-          *'connect Open') echo Open > /mnt/joined; rm -f /mnt/net/*.down ;;
+          *'connect Open') echo Open > /mnt/joined; ;;
         esac""",
     )
     open("/mnt/joined", "w").write("Hotel\n")
-    link_service("start", False)
-    link_service("nailsrun", False)
+    real = shutil.which("curl")
+    stub("curl", f'[ "$(cat /mnt/joined)" = Open ] || exit 7; exec {real} "$@"')
     steps = [
         *type_words(),
         ("Another Wi-Fi[^$]*tries again", "wifi"),
@@ -5416,8 +6833,8 @@ def test_other_wifi_after_the_words():
     ]
     text = session(steps, 120)
     stub("nmcli", "echo wifi:connected:Home")
-    link_service("start", True)
-    link_service("nailsrun", True)
+    os.remove("/mnt/stubs/curl")
+    need("The Wi-Fi is joined, but the internet does not answer.", text)
     assert text_of() == "hello", text[-900:]
 
 
@@ -5468,7 +6885,8 @@ def asked():
 def test_way_out():
     "what counts as a VPN, and what start.sh leaves for the hidden session"
     note = re.search(r"^  (\{ ! tunnel .*) > vpn$", START, re.M)[1]
-    stub("nmcli", "printf '802-11-wireless:u1\\nvpn:u2\\nbridge:u3\\nwireguard:u4\\n'")
+    active = "printf '802-11-wireless:u1\\nvpn:u2\\nbridge:u3\\nwireguard:u4\\n'"
+    stub("nmcli", f'[ "$*" != "-t -f TYPE,UUID con show --active" ] || {active}')
     for kind, (_, _, right) in WAYS.items():
         way(kind)
         open("/mnt/part", "w").write(f". {SOURCE}/addresses.sh\n{note}\n")
@@ -5486,7 +6904,7 @@ def test_other_wifi_does_not_come():
     stub(
         "nmcli",
         """case "$*" in
-          *permissions* | *UUID,TYPE*) ;;
+          *UUID,TYPE*) ;;
           *TYPE,STATE*) echo "wifi:connected:$(cat /mnt/joined)" ;;
           'radio wifi') echo enabled ;;
           *'wifi list'*) printf '%s\\n' 'WPA2 802.1X:Office' ':Train' ':Open' ;;
@@ -5518,7 +6936,10 @@ def test_vpn_is_missing():
     setup(FIRST)
     need("Saved:", last())
     open(f"{OURS}/vpn", "w").write("on\nu2\n")
-    stub("nmcli", '[[ $* = *u2 ]] && echo "$*" >> /mnt/started; echo wifi:connected:Home')
+    stub(
+        "nmcli",
+        'echo "$* " >> /mnt/all; [[ $* = *u2 ]] && echo "$*" >> /mnt/started; echo wifi:connected:Home',
+    )
     failed = "printf '%s.service loaded failed failed x\\n' auditd wg-quick@wg0"  # the first one refuses it
     stub(
         "systemctl",
@@ -5551,6 +6972,9 @@ def test_vpn_is_missing():
     )
     started = open("/mnt/started").read()  # each look tries to start both
     assert started.count("con up u2") == started.count("restart wg-quick@wg0.service") == 2, started
+    need(
+        "con modify u2 connection.permissions ", open("/mnt/all").read()
+    )  # else it is only for the desktop
     before.clear()
     way("a card")
     begin = time.time()
@@ -5558,11 +6982,15 @@ def test_vpn_is_missing():
     assert text_of() == "hello" and "It was on when" not in text and time.time() - begin < 40, text[
         -600:
     ]
+    way("a card")  # Enter waits for it once more
+    text = session([*type_words(), (page, count("", "WireGuard"))])
+    assert text_of() == "hello" and text.count("It was on when") == 1, text[-600:]
     way("a card")
     text = session([(TYPE, count("-".join(words))), (page, "off")])
     assert "Switching off" in text and before[-1] == asked(), text[-600:]
     way("a card")  # somebody who is here for the first time is told too
-    need("It was on when", session([(TYPE, "new"), (page, "off")]))
+    text = session([(TYPE, "new"), (page, "wifi"), ("Type the number", "off")], 60)
+    assert "It was on when" in text and "Choose your Wi-Fi" in text, text[-600:]
     way("no net")  # then it is not the VPN that is missing
     link_service("start", False)
     link_service("nailsrun", False)
@@ -5583,7 +7011,7 @@ def test_tor_waits_for_the_vpn():
     stub(
         "nmcli",
         """case "$*" in
-          *permissions* | *UUID,TYPE*) ;;
+          *UUID,TYPE*) ;;
           *TYPE,STATE*) echo wifi:connected:Home ;;
           'radio wifi') echo enabled ;;
           *'wifi list'*) echo :Open ;;
@@ -5651,6 +7079,10 @@ def test_vpn_that_ends():
     assert sh(f"{OURS}/busybox sh /mnt/part") == "Your VPN is not there.\n", (
         "it ended before the links came"
     )
+    open("/mnt/part", "a").write(
+        "\nbare() { false; }; internet() { false; }; joined() { false; }; why_no_links; echo $note"
+    )
+    need("The Wi-Fi is gone.", sh(f"{OURS}/busybox sh /mnt/part"))
     assert asked() == begun, "the setup or our page asked somebody"
     way("WireGuard")
     assert as_person("once") == "Now your files are saved."
@@ -5879,7 +7311,7 @@ def test_wifi_that_comes_late():
     stub(
         "nmcli",
         """case "$*" in
-          *permissions*) printf 'user:alice\\n1\\n' ;;
+          '-t con show u1') printf '%s\\n' connection.permissions:user:alice 802-11-wireless-security.psk-flags:0 ;;
           *UUID,TYPE*) echo u1:802-11-wireless ;;
           *'ssid con show'*) echo Home ;;
           *TYPE,STATE*) [ -e /mnt/joined ] && echo wifi:connected:Home || echo wifi:unavailable: ;;
@@ -5900,13 +7332,26 @@ def test_wifi_that_comes_late():
     assert "Wi-Fi: Home" in text, text[-900:]
 
 
+def test_wifi_that_is_joining():
+    "as long as the laptop itself still tries nobody is asked anything"
+    stub(
+        "nmcli",
+        """case "$*" in *TYPE,STATE*) [ $(date +%s) -ge $(cat /mnt/then) ] && echo wifi:connected:Home ||
+        echo wifi:connecting:Home ;; *'wifi list'*) echo WPA2:Cafe ;; 'radio wifi') echo enabled ;; esac""",
+    )
+    open("/mnt/then", "w").write(str(int(time.time()) + 8))
+    text = session([(TYPE, "off")], 40)
+    stub("nmcli", "echo wifi:connected:Home")
+    need("  One moment\n  Looking for the internet.\n", text)
+    assert "Wi-Fi: Home" in text and "Choose" not in text and "No Wi-Fi" not in text, text
+
+
 def test_slow_choice():
     "somebody needs 14 seconds to choose another net while the old one is still there"
     fresh()
     stub(
         "nmcli",
         """case "$*" in
-          *permissions*) printf '\\n0\\n' ;;
           *UUID,TYPE*) echo u1:802-11-wireless ;;
           *'ssid con show'*) echo Home ;;
           *TYPE,STATE*) echo "wifi:connected:$(cat /mnt/joined)" ;;
@@ -5927,51 +7372,83 @@ def test_slow_choice():
     assert "Wi-Fi: Open" in text, text[-900:]
 
 
+# what the program orders while somebody goes through all of this
+WIFI_ORDERS = """radio wifi on
+-w 45 con up u1
+con delete u1
+-w 45 dev wifi connect Cafe: Mokka password zwei
+con delete u1
+-w 45 dev wifi connect Cafe: Mokka password zwei kaffee
+-w 45 dev wifi connect Phone password red
+-w 45 dev wifi connect Phone password green
+-w 45 dev wifi connect Phone password blue
+-w 45 dev wifi connect Open
+"""
+
+
 def test_wifi():
-    "the list of nets, wrong passwords, a net that wants a name, and other nets later"
+    "the list of nets, wrong passwords, a net that wants a name, and other nets later, in every language"
     fresh()
     stub(
         "nmcli",
-        """case "$*" in
-          *permissions*) ;;
+        """case "$*" in *' up '* | *delete* | *' connect '* | *'wifi on') echo "$*" >> /mnt/asked ;; esac
+        case "$*" in
           *UUID,TYPE*) [ ! -s /mnt/saved ] || echo u1:802-11-wireless ;;
           *'ssid con show'*) cat /mnt/saved ;;
           *'con up'*) exit 4 ;;
           *'con delete'*) rm /mnt/saved ;;
           *TYPE,STATE*) [ -s /mnt/joined ] && echo "wifi:connected:$(cat /mnt/joined)" ||
             echo wifi:disconnected: ;;
-          'radio wifi') echo enabled ;;
+          'radio wifi') grep -q 'wifi on' /mnt/asked && echo enabled || echo disabled ;;
           *'wifi list'*) printf '%s\\n' 'WPA2:Cafe: Mokka' 'WPA2:Cafe: Mokka' \
             'WPA2 802.1X:Office' ':Open' 'WPA2 WPA3:Phone' 'WPA2:' ;;
           *'connect Cafe: Mokka password zwei kaffee') echo Cafe > /mnt/joined ;;
           *'connect Open') echo Open > /mnt/joined ;;
           *'connect Phone password blue') echo Phone > /mnt/joined ;;
+          *'connect Phone password green') echo 'Error: Timeout expired (45 seconds)'; exit 3 ;;
           *'connect Phone'*) rm -f /mnt/joined # what a real phone led to
             echo 'Error: Connection activation failed: The Wi-Fi network could not be found.'
             exit 4 ;;
           *connect*) echo 'Cafe: Mokka' > /mnt/saved # it keeps a wrong password too
-            echo 'Error: Secrets were required, but not provided.'; exit 4 ;;
+            [ "$LC_ALL" = C.UTF-8 ] && echo 'Error: Secrets were required, but not provided.' ||
+              echo 'Fehler: Es wurden Geheimnisse gebraucht, aber nicht angegeben.'
+            exit 4 ;;
         esac""",
     )
     open("/mnt/saved", "w").write("Cafe: Mokka\n")  # with an old password
+    sh("rm -f /mnt/asked /mnt/joined; touch /mnt/asked")
+    nets = "Choose your Wi-Fi[^$]*Type the number"
     steps = [
-        ("1 +Cafe: Mokka\\s+2 +Office\\s+3 +Open\\s+4 +Phone[^$]*Type the number", "1"),
-        ("does not answer[^$]*Type the number", "2"),
+        (
+            "Looking for the[^$]*1 +Cafe: Mokka\\s+2 +Office\\s+3 +Open\\s+4 +Phone[^$]*Type the number",
+            "1",
+        ),
+        ('Joining "Cafe: Mokka"[^$]*Mokka" does not answer[^$]*Type the number', ""),
+        (nets, "2"),
         ("wants a name[^$]*Type the number", "1"),
         ('Password of "Cafe: Mokka"', "zwei"),
-        ("not right[^$]*Password of", "zwei kaffee"),
+        ('Joining "Cafe: Mokka"[^$]*not right[^$]*Password of', "list"),
+        (nets, "1"),
+        ('switch off\\.\\s+list[^$]*Password of "Cafe: Mokka"', "zwei kaffee"),
         (f"Wi-Fi: Cafe.[^$]*{TYPE}", "wifi"),
-        ("Type the number", "4"),
+        (nets, "4"),
         ('Password of "Phone"', "red"),
-        ("Is the password right[^$]*Password of", "blue"),
+        ("Is the password right[^$]*Password of", "green"),
+        ('Phone" does not answer[^$]*Type the number', "4"),
+        ('switch off\\.\\s+list[^$]*Password of "Phone"', "blue"),
         (f"Wi-Fi: Phone.[^$]*{TYPE}", "wifi"),
-        ("Type the number", "3"),
+        (nets, "3"),
         (f"Wi-Fi: Open.[^$]*{TYPE}", "off"),
     ]
     text = session(steps, 150)
     assert "Switching off" in text, text[-800:]
+    orders = open("/mnt/asked").read()
+    assert orders == WIFI_ORDERS, orders
     stub("nmcli", "echo wifi:unavailable:; echo ethernet:connected:Wired connection 1")
     need("Switching off", session([(f"wifi +Cable\\s[^$]*{TYPE}", "off")]))
+    for card in "gsm", "bt":  # a SIM card, and a phone over Bluetooth
+        stub("nmcli", f"echo {card}:connected:Mein Netz; echo wifi:disconnected:")
+        need("Switching off", session([(f"wifi +Mein Netz\\s[^$]*{TYPE}", "off")]))
     stub("nmcli", "echo wifi:connected:Home")
 
 
@@ -5980,25 +7457,39 @@ def test_wifi_password_of_the_desktop():
     part = START[START.index("as_person() {") : START.index("# of NixOS, and of all others")]
     ask = "wifi_password; printf '<%s>' \"$wifi\""
     open("/mnt/part", "w").write(f"person=alice wifi=\n{part}\n{ask}")
-    stub("id", '[ "$1" = -u ] && echo 1000 || echo 100')
-    stub("setpriv", 'echo "$1 $2 $3 $4" > /mnt/who; while [ "$1" != env ]; do shift; done; "$@"')
+    stub("id", "case $1 in -u) echo 1000 ;; -g) echo 100 ;; esac")
+    stub("setpriv", 'echo "$1 $2 $3 $4 $5" > /mnt/who; while [ "$1" != env ]; do shift; done; "$@"')
 
-    def asked(owner="user:alice", flags=1, own="yes", system="auth", secret="red: \\\\ 7 "):
+    def asked(
+        owner="user:alice",
+        flags=1,
+        own="yes",
+        system="auth",
+        secret="red: \\\\ 7 ",
+        name="",
+        word="psk",
+    ):
         stub(
             "nmcli",
             f"""case "$*" in
               *'con show --active') echo u0:802-3-ethernet; echo u1:802-11-wireless ;;
-              '-e no '*'psk-flags con show u1') echo '{owner}'; echo '{flags}' ;;
-              *'general permissions') p=org.freedesktop.NetworkManager.settings.modify
+              '-g 802-1x.password-flags con show u1') echo '{name}' ;;
+              '-e no '*'.{word}-flags con show u1') echo '{owner}'; echo '{flags}' ;;
+              # by itself it gives up after ten seconds, and on a slow laptop polkit needs longer to start
+              *'general permissions') [ "$1 $2" = '-w 30' ] || exit 8; p=org.freedesktop.NetworkManager.settings.modify
                 echo $p.system:{system}; echo $p.own:{own} ;;
-              '-s -e no '*'.psk con show u1') touch /mnt/asked; [ "$XDG_RUNTIME_DIR" ] && printf '%s\\n' '{secret}' ;;
+              '-s -e no '*'.{word} con show u1') touch /mnt/asked; [ "$XDG_RUNTIME_DIR" ] && printf '%s\\n' '{secret}' ;;
             esac""",
         )
         sh("rm -f /mnt/asked /mnt/who")
         return sh("sh /mnt/part"), os.path.exists("/mnt/asked")
 
-    assert asked() == ("<u1 red: \\\\ 7 >", True), asked()
-    assert open("/mnt/who").read() == "--reuid 1000 --regid 100\n"
+    psk, university = "802-11-wireless-security.psk", "802-1x.password"
+    assert asked() == (f"<u1 {psk} red: \\\\ 7 >", True), asked()
+    assert open("/mnt/who").read() == "--reuid 1000 --regid 100 --init-groups\n"
+    got = asked(name="1", word="password")
+    assert got == (f"<u1 {university} red: \\\\ 7 >", True), got
+    assert asked(owner="", flags=0, name="0", word="password") == ("<>", False)
     assert asked(owner="", flags=0) == ("<>", False), "Linux knows it by itself"
     assert asked(owner="", system="yes")[0] != "<>"
     assert asked(owner="") == ("<>", False), "no window may open"
@@ -6010,7 +7501,7 @@ def test_wifi_password_of_the_desktop():
     assert asked() == ("<>", False), "the keyring of Fedora writes into the log that it was asked"
     os.remove("/mnt/stubs/pgrep")
     # it lies in our memory before the download, else curl and all others there have it in their environment
-    part = START[START.index('  echo "$1" > person') : START.index("  tar xzf tools")]
+    part = START[START.index("  printf '%s\\n' \"$1\"") : START.index("  tar xzf tools")]
     stub("curl", "env | grep -c '^wifi=' > /mnt/env")
     head = "mkdir -p /mnt/t; cd /mnt/t; no() { exit; }; TOOLS=x FINGERPRINT=x SIZE=9; export wifi='u1 red'"
     sh("sh", input=f"{head}\n{part}")
@@ -6021,7 +7512,7 @@ def test_wifi_password_of_the_desktop():
         "nmcli",
         """case "$*" in
           'con modify'*) printf '<%s>' "$@" > /mnt/told; echo Home > /mnt/joined ;;
-          *permissions*) printf 'user:alice\\n1\\n' ;;
+          '-t con show u1') printf '%s\\n' connection.permissions: 802-11-wireless-security.psk-flags:1 ;;
           *UUID,TYPE*) echo u1:802-11-wireless ;;
           *'ssid con show'*) echo Home ;;
           *'wifi list'*) echo WPA2:Home ;;
@@ -6029,13 +7520,15 @@ def test_wifi_password_of_the_desktop():
           'radio wifi') echo enabled ;;
         esac""",
     )
-    open(f"{OURS}/wifi", "w").write("u1 red: \\ 7 \n")
-    text = session([(TYPE, "off")])
-    assert "Only your desktop" not in text and "Wi-Fi: Home" in text, text[-900:]
-    said = open("/mnt/told").read()
-    now = "<connection.permissions><><wifi-sec.psk-flags><0><wifi-sec.psk><red: \\ 7 >"
-    assert said.endswith(f"<u1>{now}"), said
-    assert not os.path.getsize(f"{OURS}/wifi")
+    for word in university, psk:
+        sh("rm -f /mnt/joined")
+        open(f"{OURS}/wifi", "w").write(f"u1 {word} red: \\ 7 \n")
+        text = session([(TYPE, "off")])
+        assert "Only your desktop" not in text and "Wi-Fi: Home" in text, text[-900:]
+        said = open("/mnt/told").read()
+        now = f"<connection.permissions><><{word}-flags><0><{word}><red: \\ 7 >"
+        assert said.endswith(f"<u1>{now}"), said
+        assert not os.path.getsize(f"{OURS}/wifi")
     os.remove("/mnt/joined")  # without it the page asks as before
     number = "Type the number"
     text = session([(number, "1"), ('Password of "Home"', "=list"), (number, "off")])
@@ -6114,6 +7607,46 @@ def test_vpn_of_wg_quick():
         # wg-quick has to find its rule again when it stops, so the table stays one that iptables can read
         sh("iptables -t raw -S")
         sh(f"iptables -t raw -F; {OURS}/nft destroy table ip wg-quick-wg0")
+
+
+def test_open_way_to_a_name_server():
+    """A question for a name that came from the same port as one shortly before. The Wi-Fi saw the name of the
+    storage place in it, some seconds after Tor was ready"""
+    sh(
+        f"tar xzf {FILES}/t -C {OURS}; ip link add wl type dummy; ip addr add 10.9.9.2/24 dev wl; ip link set wl up"
+    )
+    router = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3))
+    router.bind(("wl", 0))
+    router.settimeout(1)
+    tor = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tor.bind(("127.0.0.1", 9253))
+    tor.settimeout(1)
+
+    def asks(way):
+        "who gets to know it"
+        with contextlib.suppress(PermissionError):
+            way.send(b"my storage place")
+        for who, at in ("router", router), ("tor", tor):
+            with contextlib.suppress(TimeoutError):
+                while b"my storage place" not in at.recv(2000):
+                    pass
+                return who
+
+    def service():
+        way = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        way.connect(("10.9.9.1", 53))
+        return way
+
+    # Linux follows connections only when some rule wants it, as the firewall of every desktop does
+    rules = open(f"{OURS}/tor.nft").read()
+    wall = "type filter hook output priority 0; ct state established accept;"
+    sh(f"{OURS}/nft 'table ip f {{ chain o {{ {wall} }}; }}'")
+    old = service()
+    assert asks(old) == "router", "the test itself"
+    # the groups of programs are those of the computer of this test, and no name service is in one of them
+    open("/mnt/rules", "w").write("".join(x for x in rules.splitlines(True) if "cgroupv2" not in x))
+    sh(f"{OURS}/nft -f /mnt/rules")
+    assert (asks(old), asks(service())) == (None, "tor")
 
 
 def test_tor():

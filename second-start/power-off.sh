@@ -29,9 +29,7 @@ for i in $(seq 25); do # up to five seconds
   fuser -k -m $(grep '^/dev/' /proc/mounts | cut -d ' ' -f 2)
   for m in dev proc sys run; do umount -l /oldroot/$m 2> /dev/null; done; sleep .2
 done
-! grep -q ' /oldroot' /proc/mounts || off 'the normal system is still in use'
-! grep '^/dev/' /proc/mounts || off 'a disk is still in use'
-[ "$(wc -l < /proc/swaps)" = 1 ] || off 'swap is on'
+! cat /proc/mounts /proc/swaps | grep -E '^/| /oldroot' || off 'the normal system is still in use' # or a disk or swap
 
 #=== every disk is closed and looked at again
 # Linux can't close a drive for discs that holds none. The hidden session gets no such drive
@@ -77,6 +75,9 @@ while read -r where _; do
     off 'no memory'
 done < $ours/mounts
 mount -t tmpfs -o mode=755,nosuid,nodev r /new/run
+# An update that waits for the next start belongs to the normal system. Here it would come in place of our page, and
+# later "Power off" would be a restart into it
+(cd /new && rm -rf system-update etc/system-update var/lib/PackageKit/prepared-up* usr/lib/sysimage/libdnf5/offline/*)
 # memory of its own for the very last step, see empty.sh. It never goes into the zram below, which would
 # live to the end then and keep old pieces of the session. Before Linux 6.4 nobody can forbid that
 mkdir /new/run/initramfs; for o in ,noswap ''; do
@@ -97,7 +98,10 @@ echo '4288020479 511' > /proc/sys/kernel/usermodehelper/bset || off 'Linux keeps
 echo 1 > /proc/sys/kernel/kexec_load_disabled # another Linux would have no lock at all
 # the network program would take the old addresses for foreign ones
 for i in /sys/class/net/*; do [ "${i##*/}" = lo ] || ip addr flush dev "${i##*/}"; done
-find /sys/fs/cgroup -mindepth 1 -depth -type d -exec rmdir {} + 2> /dev/null; chvt 1
+find /sys/fs/cgroup -mindepth 1 -depth -type d -exec rmdir {} + 2> /dev/null
+# The start picture (Plymouth) was killed with the screen in its hands. Then Linux shows no other screen,
+# and chvt would wait for that forever
+$ours/window end < /dev/tty0; chvt 1; stty -echo < /dev/tty0
 
 #=== the second start
 mount -t proc -o nosuid,noexec,nodev proc /new/proc
@@ -120,7 +124,9 @@ echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
     echo '/run/(second|initramfs/busybox)(/.*)? system_u:object_r:bin_t:s0' >> "$f/file_contexts.local"; done
   chroot /new /sbin/restorecon -F $(cut -d ' ' -f 1 $ours/mounts) /home
   chroot /new /sbin/restorecon -RF /run; }
+# Our root is a folder in the /run of the normal system, so that one stays in the memory below the whole second
+# system. Its small files would go into the zram between the pieces of the session, and hold those to the very end
+find /run -xdev ! -path '/run/initramfs/*' ! -type d -exec rm -f {} +
 for m in /low /mem /run /sys /dev /proc; do umount -l $m; done
 /busybox touch /init # switch_root wants to see one
-exec /busybox env -i HOME=/ TERM=linux /busybox switch_root -c /dev/console /new \
-  /run/second/lock "${nixos:-/sbin}/init"
+exec /busybox env -i HOME=/ TERM=linux /busybox switch_root -c /dev/console /new /run/second/lock "${nixos:-/sbin}/init"

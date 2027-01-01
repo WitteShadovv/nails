@@ -31,6 +31,7 @@ What each sign is:
 What you see and what helps:
 
 - **`sudo -i` does not ask for a password:** never type it then, or it can stay on the disk. After `sh` a name or a folder still stands there: type `sh` again. Never leave out the `sh`, because the shell of root can keep every line on the disk.
+- **"curl: not found":** a new Ubuntu or Debian comes without it. Close the window, type `sudo apt install curl` in a new one, and then the lines once more.
 - **The second line writes a text:** a sign is wrong, often a blank inside the long name. The text can come from a stranger.
 - **The second line hangs for half a minute:** use the rule, best in another Wi-Fi. When it hangs again take the other place, see 3 above.
 - **"Looking for the program" does not come:** it has not started. Use the rule. After "Looking for the program" do what the screen says. When one of the two places is silent it takes about a minute.
@@ -38,6 +39,8 @@ What you see and what helps:
   - **`fund*`:** you left out `sudo -i`, the second line has a mistake or nothing came from the internet. Look for the `#` and compare that line first. Then open a web page in the browser, because some Wi-Fis want a login there first. Look at the clock of the laptop. Take another Wi-Fi. Then take the other place, see 3 above.
   - **A long name:** a wrong file came, or a line has a mistake. Never type that name. It can be the name of a false file and would start it. Compare once more. When it comes again, take the other place. After a wrong file the same name also comes when the internet is away, so look at the Wi-Fi too.
 - **A window of your desktop asks for a password after the last line:** the desktop has locked away the password of your Wi-Fi. Close the window and go on. Our page asks for that password once.
+- **"Updates are waiting":** the normal system wants to install them at the end, and then it would start itself again without our page. So power off yourself and say no to them this time. In the question of GNOME that is the one tick there, take it away. KDE has two buttons to switch off, take the one without updates ("Shut Down Now"). On Ubuntu there is neither, so just click.
+- **The laptop installs updates, and our page does not come:** nobody said no to them. Let it end, start the laptop again and type the lines once more. Nothing is lost.
 - **You give up before "Ready":** press Ctrl C, type `export HISTFILE=` once more, look at every letter and then close the window. When it was looking for the program, wait half a minute before you switch off, or the log can name `curl`. Never type the lines in a second terminal while the first one still works or hangs.
 
 ## Another address
@@ -53,7 +56,9 @@ Never type other lines than the ones on your paper before you have compared them
 ## When a page stops you
 
 - **Your right words open nothing.** Then both of our websites may have lost the way to your files, and you type the address yourself. At a cloud it is the address for WebDAV, and the page asks for the name and the password. After that your words are enough again. Do the same when the page says that your storage place says no (401) or can't be reached, because the company has a new address or your cloud a new password. A second place has to be added again.
+- **"Choose your Wi-Fi" does not show yours:** the page lists only the eight strongest ones and none that hides its name. Go nearer to yours. When your laptop knows a hidden one, wait half a minute and press Enter.
 - **The page is only text on dark green:** type the short word that stands before each answer and press Enter. That is always so on Fedora, and on any laptop that can't draw the page.
+- **The desktop of somebody else opens and not yours:** this laptop logs that person in by itself. Nothing is saved there. Log out and log in with your own name.
 - **"Open an older save"** is the last way when the newest one does not come. Everything you did after that save is missing then.
 - **"Save everything else"** comes when one file can't be read. It saves all the others.
 - **You have two storage places and one does not answer:** then you say yourself if the date is right.

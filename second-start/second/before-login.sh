@@ -8,9 +8,13 @@ open=$(open_disks); [ -z "$open" ] || off "still open: $open"
 [ "$(findmnt -no FSTYPE /home)" = tmpfs ] || off 'no memory for the home'
 ! sed '1d; /^\/dev\/zram0 /d' /proc/swaps | grep . || off 'swap is on' # that one is only memory
 read -r person < $ours/person
+# An account from the server of a company is not in there, and our busybox looks nowhere else
+cut -d: -f1 /etc/passwd | grep -qxF "$person" || sed 1d $ours/person >> /etc/passwd
 home=$(getent passwd "$person" | cut -d: -f6); [ "$home" ] || off 'nobody to log in'
+# A login shell below the normal home (Homebrew, Nix) is not here, and without one nobody gets in and no save runs
+[ -x "$(getent passwd "$person" | cut -d: -f7)" ] || usermod -s /bin/sh "$person" || :
 # only for the person, but in /home/firm/alice the first one is for everybody
-mkdir -p "$home" $my; chmod 700 "$home" $my; : > $my/key; cp $ours/vpn $my/
+mkdir -p "$home" $my; chmod 700 "$home" $my; cp $ours/vpn $my/
 ! command -v restorecon > /dev/null || restorecon "$home" # its name for SELinux
 mount -o remount,ro /sys/firmware/efi/efivars || : # not every laptop has these
 
@@ -30,22 +34,25 @@ on_screen $busybox sh $ours/screen.sh "$home" "$person" || exit 1
 
 # Only now, because nothing of ours may stand in the way of what the person keeps in the home.
 [ ! -L "$home/Normal files" ] || rm "$home/Normal files" # a link could lead our mount anywhere
-mkdir -p "$home/Normal files" || :
+# A new home begins with the files that this Linux has for new people, and only a new one. NixOS has none
+mkdir -p "$home/Normal files" || :; [ -e "$home/.saved" ] || cp -r --update=none /etc/skel/. "$home" 2> /dev/null || :
 # All of it, because on another laptop the same person can have another number. But nothing that
 # a service of the normal system has mounted there from the network
 find "$home" $my -xdev -exec chown -h "$person:$(id -g "$person")" {} + || :
 [ ! -d "$ours/low$home" ] || mount --rbind "$ours/low$home" "$home/Normal files" || :
 
 # Every desktop starts what lies in "autostart". Gnome and KDE would lay a welcome over our setup. The one of Gnome comes
-# only when its tour can run, on NixOS too, where nobody can delete a program. KDE now thinks that it was seen
+# only when its tour can run, on NixOS too, where nobody can delete a program. KDE now thinks that it was seen. And its
+# search program takes only the names of the files, else it gets a part of each photo from the storage company at every login
 ! tour=$(command -v gnome-tour) || mount --bind /dev/null "$(readlink -f "$tour")" || :
-mkdir -p /etc/xdg/autostart; printf '[General]\nLastSeenVersion=99\n' > /etc/xdg/plasma-welcomerc || :
+mkdir -p /etc/xdg/autostart /run/environment.d
+printf '[General]\nLastSeenVersion=99\nonly basic indexing=true\n' | tee /etc/xdg/plasma-welcomerc > /etc/xdg/baloofilerc || :
 printf '[Desktop Entry]\nType=Application\nName=Desktop color\nExec=sh %s %s\n' \
   $ours/desktop.sh $color > /etc/xdg/autostart/second-start.desktop || :
-# Tor Browser has a Tor of its own, that can't go through ours. With this word it takes ours. Some desktops get
-# such words from the first file, the others from the second one
-! grep -q '^tor=.*yes' $my/key || { mkdir -p /run/environment.d
-  printf '\nTOR_PROVIDER=none\n' | tee -a /etc/environment > /run/environment.d/second-start.conf; } || :
+# The search program of Gnome reads no file when it finds no rules for it. And Tor Browser has a Tor of its own, that can't
+# go through ours. With this word it takes ours. Some desktops get such words from the first file, the others from the second
+{ printf '\nTRACKER_EXTRACTOR_RULES_DIR=/\n'; ! grep -q '^tor=.*yes' $my/key || echo TOR_PROVIDER=none; } |
+  tee -a /etc/environment > /run/environment.d/second-start.conf || :
 
 # A Wi-Fi of one person only would end with the desktop, before the last save. In memory it
 # belongs to everybody.

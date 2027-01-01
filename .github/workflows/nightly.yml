@@ -32,6 +32,15 @@ jobs:
     permissions:
       contents: read
 
+  desktops: # sessions by the screen and the mouse, on laptops with the whole desktop of today
+    uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
+    with:
+      orders: |
+        ["laptop ubuntu-gnome desktop", "laptop fedora-gnome desktop",
+         "laptop debian-gnome desktop", "laptop arch-kde desktop"]
+    permissions:
+      contents: read
+
   program: # can it still be built with the newest restic, Rust and busybox?
     name: the program of tomorrow
     runs-on: ubuntu-24.04
@@ -43,6 +52,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: connect-timeout = 120
       - run: nix-build second-start --arg pkgs 'import second-start/tests/newest.nix'
 
   linux: # the public lines on other Linuxes as they are today
@@ -69,6 +80,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: connect-timeout = 120
       - env:
           IMAGE: ${{ matrix.image }}
         run: nix develop --command just linux "$IMAGE"

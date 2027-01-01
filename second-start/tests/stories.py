@@ -8,7 +8,8 @@
 #            save, and in the next session our own computer is gone, with a link service and one
 #            place of the program
 #   change   new words in the first session, the old files are deleted in the second one. The first one
-#            ends with "Restart", and a program of the person needs its time to end
+#            ends with "Restart", and a program of the person needs its time to end. Its Wi-Fi is one of a
+#            university, that wants a name too
 #   nothing  "new" and no setup. Nothing is saved, and nothing may stay. The Wi-Fi belongs to alice
 #            alone, and our page does not ask for its password
 #   gone     big files, together more than the hidden home can hold, and files made with sudo. The
@@ -19,8 +20,12 @@
 #            our own Tor goes through it too
 #   tor      our own Tor: chosen in the first session, forgotten in the two others. What the router sees
 #            of the hidden side beside it, from the click to the last save, also of programs with full rights
+#   desktop  only the eyes, the mouse and the keyboard of a person, on a laptop of image.sh with GNOME or KDE:
+#            its login, its terminal, its questions and its menu. The other stories read and type text
+#            screens, so they saw neither a page on a dark screen nor a desktop that took no click
 import hashlib
 import signal
+from concurrent.futures import ThreadPoolExecutor
 
 PERSON, UID = {"zsh": ("zoe", 1001), "fish": ("finn", 1002)}.get(STORY, ("alice", 1000))
 # what the timer does every five minutes. Not with systemd-run, a service sees only the normal home
@@ -44,7 +49,10 @@ def ordinary_day():
     m.wait_for_unit("multi-user.target", timeout=900)
     m.succeed(f"install -d -m 700 -o {PERSON} -g users /home/{PERSON}")  # only Alice has one so far
     login()
-    m.succeed(f"loginctl enable-linger {PERSON}")  # programs of the person start without a login
+    if STORY != "desktop":
+        m.succeed(
+            f"loginctl enable-linger {PERSON}"
+        )  # programs of the person start without a login
     typed("clear; echo a normal letter > letter.txt")
     m.wait_until_succeeds(f"grep 'a normal letter' /home/{PERSON}/letter.txt", timeout=60)
     for x in "house", "backdoor":
@@ -152,7 +160,10 @@ def home(command):
 def last_day():
     "nothing of ours on the opened disks, deleted files and free room too"
     start()
-    failed = m.succeed("systemctl --failed --plain --no-legend | grep -v wait-online || :")
+    # the start picture of the normal system crashes on a very slow emulator now and then
+    failed = m.succeed(
+        "systemctl --failed --plain --no-legend | grep -vE 'wait-online|plymouth-start' || :"
+    )
     assert not failed.strip(), failed
     assert home("cat letter.txt") == "a normal letter\n"
     hosts = f"/home/{PERSON}/.*history /home/{PERSON}/.local/share/fish/fish_history"
@@ -257,12 +268,39 @@ def fish():
             restic(n, "check", "--read-data")
 
 
+def university():
+    "a Wi-Fi that wants a name too, like eduroam. It belongs to alice alone, and the certificate lies in her home"
+    conf = (
+        (d / "house.conf")
+        .read_text()
+        .replace("ssid=Home", "ssid=eduroam")
+        .replace("WPA-PSK", "WPA-EAP")
+    )
+    conf = re.sub(
+        "wpa_passphrase=.*\n", "ieee8021x=1\neap_server=1\neap_user_file=/run/house.users\n", conf
+    )
+    conf += "".join(f"{x}=/run/house.pem\n" for x in ("ca_cert", "server_cert", "private_key"))
+    # not the other certificate, it has names that are looked for on the disks, and Linux logs them
+    pem = [open(f"{CERTS}/ca.{x}").read() for x in ("crt", "key")]
+    conf += "".join(f"#pem {x}\n" for x in "".join(pem).splitlines())
+    conf += '#users "alice@uni.example" PEAP\n#users "alice@uni.example" MSCHAPV2 "velvet radish: 83" [2]\n'
+    m.succeed(f"cat > /home/alice/ca.pem << 'E'\n{pem[0]}E")
+    wants = "wifi-sec.key-mgmt wpa-eap 802-1x.eap peap 802-1x.phase2-auth mschapv2 802-1x.identity alice@uni.example"
+    wants += " 802-1x.password 'velvet radish: 83' 802-1x.ca-cert /home/alice/ca.pem"
+    m.succeed(
+        f"nmcli con add type wifi ssid eduroam connection.permissions user:alice {wants}; sync"
+    )
+    (d / "house.conf").write_text(conf)
+
+
 def change():
     global KEY
     with subtest("new words in the first session"):
+        house = (d / "house.conf").read_text()
+        university()
         before(1)
         ready_and_click(1)
-        new_session()
+        new_session()  # our first page is the one for the words, so the Wi-Fi is there
         typed(f"clear; echo '{LETTER}' > letter.txt; sh /run/setup")
         old_words = new_words_and_places(FIRST)
         KEY = old_key = key()
@@ -283,6 +321,7 @@ def change():
         )
         screen("active +running")
         end_of(1, restart=True)
+        (d / "house.conf").write_text(house)
         assert "after the change" in restic(2, "dump", "latest", "/letter.txt")
         assert restic(2, "dump", "latest", "/bye.txt") == "bye\n"
         KEY = old_key
@@ -729,6 +768,233 @@ def tor():
         assert "with Tor again" in restic(1, "dump", "latest", "/letter.txt")
 
 
+def read(picture):
+    """the words on a picture and their places, line by line. Each look finds what the others miss. All at once,
+    because the question of KDE is only there for 30 seconds"""
+
+    def look(how):
+        command = [
+            f"{EYES[0]}/magick",
+            picture,
+            "-colorspace",
+            "gray",
+            "-resize",
+            "300%",
+            *how.split(),
+            "png:-",
+        ]
+        shown = subprocess.run(command, check=True, capture_output=True, env=alone).stdout
+        command = [f"{EYES[1]}/tesseract", "-", "-", "--psm", "11", "tsv"]
+        said = subprocess.run(command, input=shown, check=True, capture_output=True, env=alone)
+        words = [
+            x
+            for x in (x.split("\t") for x in said.stdout.decode().split("\n")[1:])
+            if len(x) > 11 and x[11].strip()
+        ]
+        return " ".join(x[11] for x in words), words
+
+    alone = {"OMP_THREAD_LIMIT": "1"}  # one processor for each, the laptop needs some too
+    with ThreadPoolExecutor() as pool:
+        return [
+            *pool.map(
+                look, ("", "-lat 90x90+4%", "-negate -lat 90x90+4%", "-negate -threshold 50%")
+            )
+        ]
+
+
+def see(text, limit=900, above=0):
+    "waits until somebody can read this on the screen under this place, and gives every place (y, x) of it"
+    global seen_so_far
+    seen_so_far += 1
+    picture, end = f"{m.out_dir}/eyes-{seen_so_far:02}.png", time.time() + limit
+    while time.time() < end:
+        m.send_monitor_command(f"screendump {d}/seen")
+        subprocess.run([f"{EYES[0]}/magick", d / "seen", picture], check=True)
+        found, lines = [], read(picture)
+        for line, words in lines:
+            for x in re.finditer(text, line):
+                left, top, wide, high = map(int, words[line[: x.start()].count(" ")][6:10])
+                found.append(((top + high // 2) // 3, (left + wide // 2) // 3, x[0]))
+        if found := sorted(x for x in found if x[0] > above):
+            print(f"SEEN on {picture}:", found)
+            return found
+        time.sleep(3)
+    raise Exception(f"nobody can read '{text}' on {picture}, only", lines[0][0])
+
+
+def point(x, y):
+    "the mouse goes to this point of 1280 x 800"
+    places = [("x", x * 32767 // 1280), ("y", y * 32767 // 800)]
+    m.qmp_client.send(
+        "input-send-event",
+        {"events": [{"type": "abs", "data": {"axis": a, "value": v}} for a, v in places]},
+    )
+    time.sleep(0.3)
+
+
+def at(x, y):
+    "and clicks there"
+    point(x, y)
+    for down in True, False:
+        m.qmp_client.send(
+            "input-send-event",
+            {"events": [{"type": "btn", "data": {"button": "left", "down": down}}]},
+        )
+        time.sleep(0.3)
+
+
+def press(text, above=0, beside=0, limit=900):
+    "a click on these words, where they stand nearest under this place"
+    y, x, _ = min(see(text, limit, above), key=lambda x: x[0] - above + abs(x[1] - beside))
+    at(x, y)
+
+
+def write(text, delay=0.05):
+    m.send_chars(text + "\n", delay)
+
+
+def insist(do):
+    "a slow desktop loses keys and takes some of them twice, so all of it once more until it worked"
+    for _ in range(9):
+        try:
+            return do()
+        except Exception as e:
+            print("ONCE MORE:", e)
+            point(1279, 400)  # or it stands on the words that somebody wants to read
+    return do()
+
+
+def log_in():
+    "the login of the desktop, as it is after a start"
+
+    def name_and_password():
+        press("(?i)alice")
+        time.sleep(3)  # until there is a field for the password
+        write("normal")
+        m.succeed(
+            f"timeout 60 sh -c 'until pgrep -u {PERSON} -x \"gnome-shell|plasmashell\"; do sleep 1; done'"
+        )
+
+    insist(name_and_password)
+
+
+def terminal():
+    "the key with the sign, a word and Enter, in every desktop"
+
+    def search():
+        for key in "esc", "esc", "meta_l":
+            m.send_key(key)
+            time.sleep(1)
+        see("(?i)search|All *Applications", 60)
+        m.send_chars("terminal", 0.3)
+        see("Konsole|Terminal", 60)
+        m.send_key("ret")
+        # the click gives it the keyboard, and that can take a while
+        press(r"alice@laptop|bash-\d", limit=60)
+        write("echo keys-$((6 * 7))")
+        see("keys-42", 60)
+
+    see(r"\d:\d\d")  # the clock of the desktop. KDE has no picture for minutes on a slow computer
+    insist(search)
+
+
+def yes(limit=900):
+    """the desktop asks with a clock that runs, and a click under it says yes. The same words can stand in
+    the terminal behind it"""
+    y, x, _ = see(r"(down|automatically) *in *\d+", limit)[-1]
+    press(r"Shut *Down *Now|Power *[Oo][Ff]+", y, x, 60)
+    m.connected = False
+
+
+def menu():
+    "'Power off' in the menu of the desktop"
+
+    def choose():
+        if m.execute("pgrep -x plasmashell")[0] == 0:
+            at(25, 778)
+            press("Shut *Down", limit=60)
+        else:
+            at(1240, 16)
+            see("Dark *Style|Do *Not|Power *Mode|Balanced", 60)
+            at(1236, 76)
+            press("Power *[Oo][Ff]+", see("Restart", 60)[-1][0], limit=60)
+        yes(60)
+
+    insist(choose)
+
+
+def public_lines(session):
+    write("clear; sudo -i")
+    see("assword")
+    write("normal")
+    see("root@laptop")
+    write("sh")
+    # a quick laptop asks before somebody has read a line
+    insist(lambda: (write(LINE), see(r"Looking *for|Ready[.]|(down|automatically) *in *\d+", 60)))
+    try:
+        yes(200)
+    except Exception:
+        # KDE takes its question away when that is not ready after three seconds. Then the guide says "Power off"
+        if os.access("/dev/kvm", os.W_OK):
+            raise
+        menu()
+    closed(session)
+    see("Type *your *five *words")  # it is not enough that the program runs, the screen can be dark
+    ours("Type your five words")
+
+
+def saved_and_off(session):
+    # a moment for the click. The Enter that comes next would be "Cancel" in the question of Gnome
+    end_of(session, lambda: time.sleep(3), switch=menu)
+    last = sorted(m.out_dir.glob(f"end{session}-*.png"), reverse=True)
+    assert any("Saved" in line for x in last for line, _ in read(x)), (
+        "nobody could read that it is saved"
+    )
+
+
+def desktop():
+    global marks
+    # snapd on Ubuntu writes every name in the certificate of this test into the log
+    marks = [x for x in marks if x not in ("nails.run", "nailsrun.uber.space", "ab12cd34")]
+    with subtest("the first session, by the screen and the mouse"):
+        terminal()
+        public_lines(1)
+        click(828, 888) if picture() else give("new")
+        log_in()
+        # the setup comes by itself and has the keyboard
+        words = [x[2] for x in see("[a-z]+(-[a-z]+){4}")]
+        words = max(words, key=words.count)  # one look can take a letter for another
+        SECRETS.append(words.encode())
+        marks.append(words)
+        write("")
+        see("Your *five *words:")
+        write(words)
+        see("The *address:")
+        write(f"rest:{FIRST}/")
+        see("Done[.]")
+        key()
+        write(f"clear; echo '{LETTER}' > letter.txt; cat letter.txt")
+        see("violet *teapot")
+        saved_and_off(1)
+    with subtest("the second session"):
+        start()
+        log_in()
+        online()
+        terminal()
+        public_lines(2)
+        give(words)
+        see("You *last *saved *on")
+        click(600, 740) if picture() else give("")
+        log_in()
+        terminal()
+        write("clear; cat letter.txt")
+        see("violet *teapot")
+        saved_and_off(2)
+
+
+if STORY == "desktop":
+    seen_so_far, typed = 0, write
+    login = lambda: (log_in(), terminal())  # noqa: E731
 with subtest("an ordinary day before"):
     ordinary_day()
 {
@@ -739,6 +1005,7 @@ with subtest("an ordinary day before"):
     "gone": gone,
     "vpn": vpn,
     "tor": tor,
+    "desktop": desktop,
 }[STORY]()
 with subtest("an ordinary day afterwards"):
     last_day()

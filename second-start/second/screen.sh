@@ -11,7 +11,7 @@ keyboard() { # the ones of the desktop, found before the click. "keyboard" takes
   # Debian has none for the text screen, but makes them out of those of the desktop
   loadkeys -q $layout 2> /dev/null || ckbcomp $(awk -v k=$layout '$1 == k {sub("^-$", "", $4); print $2, $4}' \
     /usr/share/systemd/kbd-model-map) 2> /dev/null | loadkeys -q 2> /dev/null || { loadkeys -q us; layout=us; }
-  other_keys=; [ "$layouts" = "$layout " ] || other_keys=".keyboard:Keyboard: $layout"; }
+  [ "$layouts" = "$layout " ] || other_keys=".keyboard:Keyboard: $layout"; }
 sure() { # Enter alone is no answer here. $1 is what stands at "on"
   until choose_or_off none 'Which one?' 'off:Switch off' "on:$1"; [ "$answer" = on ]; do :; done; }
 
@@ -24,7 +24,7 @@ welcome() { # sets "words", the five or "new". Fails when the person wants anoth
     # nothing here says what this is, others see it too
     top Welcome 'Type your five words.' "${notice:+>> $notice}" \
       "~Program: version $VERSION of $DATE. Days since then: $days."
-    net_name=$(net_state | sed -n 's/^wifi:connected[^:]*:/Wi-Fi: /p; s/^eth.*:connected.*/Cable/p' | head -1)
+    net_name=$(net_state | sed -n 's/^wifi:connected[^:]*:/Wi-Fi: /p; s/^eth.*:connected.*/Cable/p; s/^.*:connected[^:]*://p' | head -1)
     ask_words ':Open my files' ".wifi:${net_name:-No Wi-Fi}" \
       ${derived:+'place:My words are right'} ${other_keys:+"$other_keys"} \
       ".tor:Tor: ${tor:-no}" "$third" '.off:Switch off' && return
@@ -35,7 +35,7 @@ welcome() { # sets "words", the five or "new". Fails when the person wants anoth
       login) top 'Your login name' 'The one that you had when you got your five words. It is on your paper.'
         choose_or_off text 'Your login name in the setup:' ':Go on' 'back:Back' '.off:Switch off'
         case $answer in =?*) ;; *) continue ;; esac
-        salt=$(printf %s "${answer#=}" | tr -cd 'A-Za-z0-9._-') derived= hand= words=$tried
+        salt=$(printf %s "${answer#=}" | tr -d " '") derived= hand= words=$tried
         [ -z "$words" ] || return 0 ;;
     esac
   done; }
@@ -80,13 +80,13 @@ newest_place() { # sets "best". One that has just failed is left out when there 
   done; [ "$best" ] || { failed=; return 1; }
   [ $newest -ge ${at_least:-0} ] || [ -z "$failed" ] || { failed=; newest_place; }; } # nobody asked for an older one
 show_files() { # off is taken while the files come
-  answer=; tick '' "Here so far: $(mb $($busybox df -m "$up" | awk 'END {print $3}'))" '.off:Switch off'
-  [ "$answer" != off ] || { kill $job; gone; }; }
+  tick '' "Here so far: $(mb $($busybox df -m "$up" | awk 'END {print $3}'))" '.off:Switch off'
+  [ "$answer" != off ] || gone; }
 # A big file comes when it is opened. Until then its name, size and date lie in memory and say where
 # the rest is, in the save that restic shows as a folder. Linux puts both under the home (overlay).
 # So a save sees every file, also without internet. If this fails all files come before the login.
 lay_names() {
-  t=t$newest d=$up/.second net=$ours/net o=metacopy=on,redirect_dir=on,xino=on
+  t=t$newest d=$up/.second net=$ours/net o=metacopy=on,redirect_dir=on
   rm -rf $d; mkdir -m 700 $d; mkdir -p $d/names $d/work $d/work2 $d/all $net
   # with our own fusermount3 first, because AppArmor lets the one of the system mount only in some folders
   PATH=$ours/bin:$PATH $restic -q mount --cache-dir $ours/cache --no-lock --stuck-request-timeout 20s \
@@ -100,7 +100,7 @@ lay_names() {
       for f; do mkdir -p "x/${f%/*}"; mv "$f" "x/$f"; done' - {} +; cd /; umount $d/all)
   # what containers delete (a device 0/0) can not lie in an overlay. Then all files come now
   [ "$(find $net/$t -type c 2>> $my/shown)" ] || mount -t overlay -o \
-    "nosuid,nodev,lowerdir=$d/names/x/$t::$net,upperdir=$home,workdir=$d/work2,$o" o "$home" 2>> $my/shown
+    "nosuid,nodev,lowerdir=$d/names/x/$t::$net,upperdir=$home,workdir=$d/work2,$o,xino=on" o "$home" 2>> $my/shown
   umount -l $net; }
 clear_home() { # a service of the normal system can have made something here meanwhile
   umount -l "$home" 2> /dev/null; shows=
@@ -118,16 +118,17 @@ bring_files() { # all of them or none. A second try goes on where the first one 
   [ "$1" ] || ! grep -qE ': (Unknown blob|id .* not found in repository)' $my/said || { begun=
     (timeout 60 $restic -q unlock --remove-all; exec $restic -q repair index) > /dev/null 2>&1 &
     job=$!; attend show_files; bring_files again; return; }
-  # Files with a piece that the place has lost or spoilt. LINE is any other error, that can pass
-  holes=$(sed -nE '/: lchown .*: no such file or directory$/d
+  # Files with a piece that the place has lost or spoilt. LINE is any other error, that can pass. In the language C
+  # a dot is any byte, also one in the name of an old file that is no UTF-8
+  holes=$(LC_ALL=C sed -nE '/: lchown .*: no such file or directory$/d
     s/^ignoring error for (.*): (ReadFull\(|decrypting blob ).*(does not exist|verification failed)$/\1/p; t
     s/^ignoring error for (.*): (Unknown blob|id) [0-9a-f]*( not found in repository)?$/\1/p
     t; s/^ignoring error.*/LINE/p; s/^Summary.*/ENDED/p' $my/said | sort -u)
   case $holes in *LINE* | ENDED | */../*) holes= ;; *ENDED*) ! reach || whole=1 ;; esac
   # When the list of a folder is lost, the folder stays and is empty. Only the home tells the names
-  [ -z "$whole" ] || [ "$at_least" != $newest ] || { rm -f "$home/Lost files"; echo "$holes" | grep / |
+  [ -z "$whole" ] || [ "$at_least" != $newest ] || { rm -f "$home/Lost files"; echo "$holes" | LC_ALL=C grep / |
     while IFS= read -r f; do [ -d "$home$f" ] || rm -f "$home$f"; echo "$f" >> "$home/Lost files"; done; return 0; }
-  sed -n 's/^ignoring error.* from pack \([0-9a-f]*\) failed: .*/\1/p' $my/said | sort -u > "$(spoilt_at "$best")"
+  LC_ALL=C sed -n 's/^ignoring error.* from pack \([0-9a-f]*\) failed: .*/\1/p' $my/said | sort -u > "$(spoilt_at "$best")"
   ! grep -q '^ignoring error' $my/said || begun= # a file with a hole has the right size and date
   reach || { note="$note Nothing is lost."; return 1; }
   failed=$best older=1 note="$(name_of "$best") does not give all your files. \

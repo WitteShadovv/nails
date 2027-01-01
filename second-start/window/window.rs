@@ -629,12 +629,13 @@ fn main() {
                     exit(3); // our text screen is gone
                 }
                 k.extend(one);
-                let order = k.len() > 2 && one[0] > 63 && one[0] != b'[';
+                let order = k == b"\x1b\t" || k.len() > 2 && one[0] > 63 && one[0] != b'[';
                 if order || k[0] != 27 && (k.len() > 3 || str::from_utf8(&k).is_ok()) {
                     break;
                 }
             }
-            press = w.key(&k, kind);
+            // Shift and Tab, as most keyboards of Linux send it
+            press = w.key(if k == b"\x1b\t" { b"\x1b[Z" } else { &k }, kind);
         }
         match press.and_then(|p| w.spots.get(p).cloned()) {
             Some((_, Answer::Look(i))) => (w.at, w.again) = (i, true),

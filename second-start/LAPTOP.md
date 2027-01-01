@@ -4,10 +4,14 @@ The program looks at most of this too, says what does not fit and changes nothin
 
 The laptop needs
 
-- NixOS 26.05 or newer, Arch Linux, Fedora 45, Debian sid or Ubuntu 27.04, on a PC with a 64 bit processor and 2.6 GB of memory. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Linux Mint. On all but NixOS it ran so far only in an emulator, never on a real computer. There we tried Fedora and Ubuntu with their whole desktop, the others with a text login
-- OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`
+- NixOS 26.05 or newer, Arch Linux, Fedora 45, Debian sid or Ubuntu 27.04, on a PC with a 64 bit processor and 2.6 GB of memory. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Linux Mint. On all but NixOS it ran so far only in an emulator, never on a real computer. There we tried Fedora, Debian and Ubuntu with GNOME and Arch with KDE, each with its whole desktop
+- OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`. A new Ubuntu or Debian has no `curl`, and `sudo apt install curl` brings it. A new Fedora 45 has OpenSSH 10.5, so install its updates first
 - disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work
-- a home below `/home`
+- a home below `/home`. A login from the server of a company or a university is fine when its home is there too. We tried that in an emulator with Debian and `sssd`
+- a person who may use `sudo`. A Debian that was set up with a password for root does not allow it. There type `su -`, then `apt install sudo` and `adduser NAME sudo` with the login name, and log in again. When somebody else has the rights on this laptop, they can't type the lines for you, because the hidden home belongs to whoever types `sudo -i`
+- a login that needs no file in the home. A security key or a code as the second step often keeps one there (`~/.config/Yubico/u2f_keys`, `~/.google_authenticator`). The hidden home does not have it, so you can't log in. Let PAM look for it in `/etc` first
+- somebody who can read our page on the screen. It has no voice, and no screen reader runs there. A dock with DisplayLink does not show it, so open the lid of the laptop
+- a firewall that lets a program through when nobody answers its question. OpenSnitch does so as it comes. With `deny` at its `DefaultAction` our page reaches nothing
 - a keyboard that is built in or on a cable. Our page comes before the login, and there we never tried one with Bluetooth. A tablet without a keyboard does not work
 - no other locked disk open. An ordinary second disk is fine when it stands in `/etc/fstab`, and a stick has to be out
 - `boot.crashDump` or `kdump` switched off, because it writes the memory to a disk when Linux crashes. On most laptops with Ubuntu it is on by itself, and `sudo systemctl disable --now kdump-tools` switches it off for good

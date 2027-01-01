@@ -27,6 +27,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: connect-timeout = 120
       - run: nix develop --command just check
 
   build:
@@ -41,6 +43,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: connect-timeout = 120
       - id: build
         run: |
           nix-build second-start
@@ -68,6 +72,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: connect-timeout = 120
       - name: Build and compare
         env:
           HASHES: ${{ needs.build.outputs.hashes }}

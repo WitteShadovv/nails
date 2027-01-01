@@ -138,12 +138,18 @@ sh("eval \"$(sed -n '/^setlogcons/,/setfont/p' /login.sh)\"")
 assert sh(SHOW) == "0", "a quiet Linux gives no window"
 sh("/window end < /dev/tty9")
 # The same where Linux had its text screen before the desktop, and our page is text (Fedora)
-for part in "'/^setlogcons/,/setfont/p' /login.sh", "'/^    chvt 9/p' /last.sh":
+for part in "'/^setlogcons/,/setfont/p' /login.sh", "'/chvt 9; /p' /last.sh":
     sh(f'chvt 2; {python}/bin/python3 -I /desktop.py < /dev/tty2; eval "$(sed -n {part})"')
     sh("printf '\\033[2J\\033[HThis text has to be seen after a desktop too' > /dev/tty9")
     assert sum(x > 99 for x in shot("dark")[1]) > 999, (
         "our text is dark after a desktop that was killed"
     )
+# A start picture (Plymouth, on a laptop that Ubuntu's installer made) leaves its picture and nobody whom Linux could
+# ask. Then Linux shows no other screen, and a plain chvt waits for ever: at the closing, or before the last save
+for part, screen in ("'/chvt 1;/p' /off.sh", "tty1"), ("'/chvt 9; /p' /last.sh", "tty9"):
+    sh(f"chvt 2; {python}/bin/python3 -I -c 'import fcntl; fcntl.ioctl(0, 0x4B3A, 1)' < /dev/tty2")
+    sh(f'ours=; (eval "$(sed -n {part})") & sleep 9')
+    assert sh("cat /sys/class/tty/tty0/active") == screen, f"{part} waits for ever for its screen"
 sh(
     "chvt 9; printf '\\033[2J\\033[H\\n  This text has to be readable again.\\n' > /dev/tty9; printf '\\033[?25l' > /dev/tty9"
 )

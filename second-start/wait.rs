@@ -37,7 +37,7 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     // Many Linuxes unpack a small system of their own there at every power-off, with other programs
-    // of the same names (dracut on Fedora)
+    // of the same names (dracut on Fedora and Ubuntu)
     _ = fs::remove_dir_all(LAST);
     _ = fs::DirBuilder::new().mode(0o700).create(LAST);
     fs::write(format!("{LAST}/number"), process::id().to_string())?; // where the tools lie
@@ -47,11 +47,13 @@ fn main() -> io::Result<()> {
         fs::rename(format!("{LAST}/half"), format!("{LAST}/{file}"))?;
     }
     // with it SELinux lets our program do what an ordinary service may. Others do not look at this
-    let label = "setfattr -n security.selinux -v system_u:object_r:usr_t:s0";
+    let set = format!("setfattr -n security.selinux -v system_u:object_r:usr_t:s0 {LAST}/busybox");
     _ = process::Command::new("/busybox")
-        .args(label.split(' '))
-        .arg(format!("{LAST}/busybox"))
+        .args(set.split(' '))
         .status();
+    // systemd looks only once if our file is there, and a quick laptop would be there before us. But
+    // first it waits for all programs to end. One of them reads from here and ends now, see start.sh
+    unsafe { close(1) };
     loop {
         thread::park(); // keeps the disks and the tools until our program ends this one
     }

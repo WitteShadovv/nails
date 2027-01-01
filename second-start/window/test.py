@@ -298,7 +298,8 @@ def test_keys():
         (T, b"a" * 63 + b"\n", "=" + "a" * 63), (T, b"latte\x1b[3~\n", "=latte"),
         (T, "k\u00e4se\n".encode(), "=k\u00e4se"), (T, "k\u00e4\x7fse\n".encode(), "=kse"),
         (T, b"my cafe\n", "=my cafe"), (T, b"latte\x1b[D\n", "=latte"), (T, b"latte\t\t\n", "list"),
-        (N, b"\n", None), (N, b"\t\n", "off"), (N, b"\t\t\n", "on"), (W, b"b o u d f \n", None),
+        (N, b"\n", None), (N, b"\t\n", "off"), (N, b"\t\t\n", "on"), (N, b"\t\t\x1b[Z\n", "off"), (N, b"\t\t\x1b\t\n", "off"),
+        (W, b"b o u d f \n", None),
     ]  # fmt: skip
     again = [(b"\n", FIVE), (five + b"\n", FIVE), (b"\t\nbarley \n", FIVE),
              (b"\t\t\t\nunplanned\n", FIVE.replace("unplug", "unplanned"))]  # fmt: skip
@@ -622,6 +623,7 @@ def test_noise(rounds=int(os.environ.get("ROUNDS", "150"))):
         "\x1b[A",
         "\x1b[D",
         "\x1b[Z",
+        "\x1b\t",
         " ",
         "-",
         "\x7f",

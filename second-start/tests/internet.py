@@ -103,8 +103,10 @@ class Internet(http.server.BaseHTTPRequestHandler):
         with LOCK:
             file = f"{FOLDER}/{host}.json"
             links = json.load(open(file)) if os.path.exists(file) else {}
-            if asked[28:]:
-                links.setdefault(asked[:28], asked[28:])
+            # like links/index.php, that takes one new name a second
+            busy = links and time.time() - os.path.getmtime(file) < 0.5
+            if asked[28:] and asked[:28] not in links and not busy:
+                links[asked[:28]] = asked[28:]
                 json.dump(links, open(file, "w"))
         return self.say(200, links.get(asked[:28], "").encode())
 

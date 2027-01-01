@@ -1,10 +1,10 @@
 # Looks if this laptop fits, fetches the tools into memory and leaves a small program waiting.
 # Nothing is written to the disk.
-WAIT=600   # seconds until the waiting program forgets itself
+WAIT=720   # seconds until the waiting program forgets itself. We say ten minutes, and switching off takes time too
 LEAST=2600 # MB of memory
 LINUXES='nixos arch fedora debian ubuntu' # where whole sessions were tried. Relatives count as unknown until somebody tries them
 
-unset LC_ALL # the first file sets it for its own tools
+export LC_ALL=C.UTF-8 # we read what other programs say, and they do not say it in every language
 umask 022 # careful people have a stricter one, but the person has to read some of our files
 say() { printf '%s\n' "$@" | fold -s -w 76 | sed 's/^/  /' > /dev/tty; }
 no() { say "$@" 'Nothing was changed.'; exit 1; }
@@ -33,18 +33,23 @@ look() {
       'Switch that off in your normal system first.'
   ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home|nix|var)? ' | grep -qvE ' (ext4|btrfs)$' ||
     no 'This needs ext4 or btrfs disks. Yours is another kind.'
+  # A question that says yes by itself must not end an installation in the middle, or worse, new firmware. Apt, dnf,
+  # PackageKit and fwupd all lock the power-off meanwhile, only pacman does not. Who just delays it does nothing now
+  ! { systemd-inhibit --list; pgrep -lx pacman; } | grep -qE ' root .*shutdown.* block *$| pacman$' ||
+    no 'Your Linux installs something now. Wait until that has ended.'
+  # Fine are another part of the same disk, the programs of snap, and what the person mounts at each start (fstab).
+  # But an encrypted one would be locked too late, see below. This comes before the RAID, because an open
+  # volume of VeraCrypt is of no kind that lsblk knows
+  more=$(findmnt -vrno TARGET,SOURCE -t nosquashfs | awk -v kept=" $(findmnt -srno TARGET | tr '\n' ' ')" '
+    $2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" || $2 !~ "^/dev/(mapper|dm-|loop)" && index(kept, " " $1 " ") {next}
+    $1 ~ "^/(home|nix|var)?$" {own[$2]} !($2 in own) {print $1}')
+  [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject it, then type the lines again.'
   # Linux itself still writes to the parts of a RAID after they are closed, so only plain disks
   [ ! -d /sys/module/zfs ] && [ -z "$(
     lsblk -rno NAME,TYPE | awk '/^bcache/ || $2 !~ /^(disk|part|crypt|lvm|rom|loop)$/'
     printf '%s\n' /sys/fs/btrfs/*-*/devices/* | awk -F/ 'had[$5]++' # one btrfs on two disks
     dmsetup table | awk 'NF > 3 && $4 !~ /^(crypt|linear|striped)$/')" ] ||
     no 'This laptop has a RAID, ZFS, a cache or thin volumes.' 'I can not close those safely.'
-  # Fine are another part of the same disk, the programs of snap, and what the person mounts at each start (fstab).
-  # But an encrypted one would be locked too late, see below
-  more=$(findmnt -vrno TARGET,SOURCE -t nosquashfs | awk -v kept=" $(findmnt -srno TARGET | tr '\n' ' ')" '
-    $2 !~ "^/dev/" || $1 ~ "^/(boot|boot/efi|efi)$" || $2 !~ "^/dev/(mapper|dm-|loop)" && index(kept, " " $1 " ") {next}
-    $1 ~ "^/(home|nix|var)?$" {own[$2]} !($2 in own) {print $1}')
-  [ -z "$more" ] || no "There is one more disk in use: $more" 'Eject it, then type the lines again.'
   # A home on an encrypted disk of its own. Linux wants to lock it before the log ends, and the log would
   # tell that it could not, because ours holds it. The one of / is in use at every power-off, also without us
   late=$(lsblk -rnso NAME,TYPE "$(findmnt -vno SOURCE /home)" 2> /dev/null | awk '$2 == "crypt" {print $1}')
@@ -53,8 +58,7 @@ look() {
     no "The log would tell of your sessions, because of the disk $late." "In /etc/crypttab its line needs the \
 word  x-initrd.attach  among the last ones, with a comma before it. Then restart."
   systemctl -q is-active NetworkManager || no 'This needs NetworkManager.'
-  [ $(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024)) -ge $LEAST ] ||
-    no 'This laptop has too little memory.'
+  [ $(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024)) -ge $LEAST ] || no 'This laptop has too little memory.'
   ! waiting || no 'It is ready already. Click "Power off".'; }
 
 as_person() { # with the rights of the person and out of their group, else it counts as a stranger's call
@@ -64,15 +68,17 @@ as_person() { # with the rights of the person and out of their group, else it co
     env -i "PATH=$PATH" "XDG_RUNTIME_DIR=/run/user/$uid" "$@" 2> /dev/null; }
 wifi_password() { # one that only the desktop knows is out of reach after the click. So it comes along in memory
   id=$(nmcli -t -f UUID,TYPE con show --active 2> /dev/null | sed -n 's/:802-11-wireless$//p')
-  kept=$(nmcli -e no -g connection.permissions,802-11-wireless-security.psk-flags con show "${id:-none}" 2> /dev/null)
+  # one that wants a name too, like eduroam, has its password at another place
+  word=802-1x.password; [ "$(nmcli -g $word-flags con show "${id:-none}" 2> /dev/null)" ] || word=802-11-wireless-security.psk
+  kept=$(nmcli -e no -g connection.permissions,$word-flags con show "${id:-none}" 2> /dev/null)
   # what belongs to two people counts like what belongs to all
   case $(echo "$kept" | tr -d '\n') in '' | 0*) return ;; *,* | [1-9]*) right=system ;; *) right=own ;; esac
   # The network program asks the desktop then. Who may not order that would see a window, and the log tells of it
   # The keyring of Fedora (oo7) always writes into the log that it was asked
-  as_person nmcli -t -f PERMISSION,VALUE general permissions | grep -q "settings.modify.$right:yes" &&
+  as_person nmcli -w 30 -t -f PERMISSION,VALUE general permissions | grep -q "settings.modify.$right:yes" &&
     ! pgrep -u "$person" '^oo7-daemon$' > /dev/null || return
-  secret=$(as_person timeout 9 nmcli -s -e no -g 802-11-wireless-security.psk con show "$id")
-  export wifi="${secret:+$id $secret}"; }
+  secret=$(as_person timeout 30 nmcli -s -e no -g $word con show "$id")
+  export wifi="${secret:+$id $word $secret}"; }
 
 # of NixOS, and of all others
 KEYBOARD_NAMES="/run/current-system/systemd/share/systemd/kbd-model-map /usr/share/systemd/kbd-model-map"
@@ -101,7 +107,9 @@ fetch() {
   echo $$ > /sys/fs/cgroup/cgroup.procs
   mkdir -p /run/second && mount -t ramfs -o mode=700 r /run/second && cd /run/second ||
     no 'No memory.'
-  echo "$1" > person; echo "$2" > keyboards; (umask 77; printf '%s\n' "$wifi" > wifi); unset wifi
+  # with the line of /etc/passwd, see before-login.sh. Anything but "*" there would want one in /etc/shadow too
+  printf '%s\n' "$1" "$(getent passwd "$1" | sed 's/:[^:]*/:*/')" > person
+  echo "$2" > keyboards; (umask 77; printf '%s\n' "$wifi" > wifi); unset wifi
   whole() { [ "$(cat tools 2> /dev/null | sha256sum)" = "$FINGERPRINT  -" ]; }
   # P is an address that the person gave, see first.sh. The tools lie beside it. A place that sends
   # almost nothing for 20 seconds is left for the next one
@@ -120,12 +128,13 @@ fetch() {
   disks=$(findmnt -vrno SOURCE -t nosquashfs | grep '^/dev/' | sort -u | tr '\n' ' ')
   export WAIT disks
   # The waiting program has only our memory as its root, so it never holds the normal system open.
-  # systemd leaves a program of root alive until the end when its name begins with @
+  # systemd leaves a program of root alive until the end when its name begins with @. It waits for
+  # "cat" before it looks for what we put there, and that ends when the waiting program is ready
   # shellcheck disable=SC2016 # the inner shell fills these in
   setsid unshare -m sh -ec '
-    mkdir -p proc dev old; mount --bind /dev dev; mount -t proc p proc
+    trap "" TERM; mkdir -p proc dev old; mount --bind /dev dev; mount -t proc p proc
     ./busybox pivot_root . old; cd /
-    exec /busybox sh -ec "/busybox umount -l /old; exec -a @wait /wait $WAIT $disks"
+    exec /busybox sh -ec "{ /busybox umount -l /old; exec -a @wait /wait $WAIT $disks & } | /busybox cat"
   ' < /dev/null > /dev/null 2>&1 &
 }
 
@@ -170,7 +179,12 @@ waiting || no 'The waiting program did not start. Type the lines again.'
 # can open a file any more. What runs here is a group of its own
 ps -t "$(ps -o tty= $$)" -o pgid=,user=,pid=,comm= | awk -v ours="$(ps -o pgid= $$)" '
   $1 != ours + 0 && $2 == "root" && $4 ~ /sh$/ {print $3}' | xargs -rn 1 prlimit -n0 -p
-say '' 'Ready. Click "Power off" now. After ten minutes this is forgotten.' \
-  'For another try open a new terminal.' \
+say '' 'Ready. Click "Power off" now. After ten minutes this is forgotten.' 'For another try open a new terminal.' \
   'Never type your five words here, another screen asks for them.'
+# With a waiting update "Power off" is a restart into it, when nobody says no to that. The question would hide this text
+# and say yes by itself, so then it does not come. Nobody opens these files, because Linux writes down when that was
+for f in /var/lib/PackageKit/prepared-update /var/lib/PackageKit/prepared-upgrade \
+  /usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml; do
+  [ ! -e $f ] || { say '' "Updates are waiting. Power off yourself. If there is a tick for them, take it away. \
+Choose no button that names them. Else the laptop only installs them, and you type the lines again."; exit; }; done
 desktop_asks &

@@ -4,9 +4,9 @@
 //   lock hide DISK NUMBER   takes one part of a disk out of this running Linux, not off the disk
 //   lock close   closes the mapped disks that nobody uses, and Linux forgets their keys
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::{fs::OpenOptionsExt, process::CommandExt};
+use std::os::unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt};
 use std::process::{Command, exit};
 
 // Rust has no words of its own for these
@@ -113,7 +113,16 @@ fn main() {
         [close] if close == "close" => {
             let mut all = [0i32; 78]; // struct dm_ioctl, with its version and its size
             (all[0], all[3]) = (4, 312);
-            order("/dev/mapper/control", 0xc138fd01, &all) // DM_REMOVE_ALL
+            let closed = order("/dev/mapper/control", 0xc138fd01, &all); // DM_REMOVE_ALL
+            // What went through the sockets of programs, also the clipboard and the Wi-Fi password, lies in small
+            // pieces that Linux shares out itself. So zeros go through there too, in all sizes
+            let pairs: Vec<_> = (0..200).filter_map(|_| UnixStream::pair().ok()).collect();
+            for (n, pair) in pairs.iter().enumerate() {
+                let mut one = &pair.0;
+                _ = one.set_nonblocking(true);
+                while one.write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
+            }
+            closed
         }
         [program, rest @ ..] => {
             let news = socket(16, 0o2000003, 15); // what Linux tells about devices

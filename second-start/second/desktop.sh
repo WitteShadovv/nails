@@ -1,6 +1,8 @@
-# The desktop starts this at every login of the hidden session. Only the first session gets the
-# color and the setup, so what the person changes later stays. $1 is the color, color.ppm one point
-# of it for those that want a picture.
+# The desktop starts this at every login of the hidden session.
+# Gnome would fetch all updates of this Linux into memory, and "Power off" would be a restart to install them
+for k in download allow; do gsettings set org.gnome.software $k-updates false; done
+# Only the first session gets the color and the setup, so what the person changes later stays.
+# $1 is the color, color.ppm one point of it for those that want a picture.
 . /run/second/my/key; [ -z "$places" ] || exit 0
 picture=/run/second/color.ppm
 for desk in org.gnome.desktop org.cinnamon.desktop org.mate; do
@@ -21,10 +23,8 @@ case $XDG_CURRENT_DESKTOP in
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do plasma-apply-wallpaperimage $picture; sleep 5; done & ;;
   *LXQt*) pcmanfm-qt --set-wallpaper $picture --wallpaper-mode stretch ;;
   *XFCE*)
-    for screen in $(xrandr | sed -n 's/ connected.*//p'); do
-      xfconf-query -c xfce4-desktop -n -t string -s $picture \
-        -p /backdrop/screen0/monitor$screen/workspace0/last-image
-    done ;;
+    for screen in $(xrandr | sed -n 's/ connected.*//p'); do xfconf-query -c xfce4-desktop -n -t string -s $picture \
+      -p /backdrop/screen0/monitor$screen/workspace0/last-image; done ;;
 esac
 for t in kgx:-- ptyxis:-- gnome-terminal:-- konsole:-e xfce4-terminal:-x mate-terminal:-x \
   qterminal:-e xterm:-e; do # the setup, in the terminal that this desktop has

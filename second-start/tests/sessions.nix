@@ -141,6 +141,8 @@ let
       };
     in
     {
+      # like all other Linuxes, so the Wi-Fi program finds a certificate in the home
+      networking.wireless.enableHardening = lib.mkForce false;
       programs.zsh.enable = true;
       programs.fish.enable = true;
       users.users = {
@@ -189,6 +191,7 @@ let
   brings = {
     VPN = lib.optionalString (story == "vpn") "${ends.peer1.privateKey} ${ends.peer0.publicKey}";
     TORNET = lib.optionalString with_tor tornet;
+    MEMORY = if story == "desktop" then "4096" else "3072";
   };
   # The house has a small Tor network of its own
   with_tor = story == "tor" || story == "vpn";
@@ -311,6 +314,9 @@ pkgs.testers.runNixOSTest {
     REST_SERVER = "${pkgs.restic-rest-server}/bin/rest-server"
     RESTIC = "${pkgs.restic}/bin/restic"
     SSH_KEYGEN = "${pkgs.openssh}/bin/ssh-keygen"
+    EYES = "${
+      lib.optionalString (story == "desktop") "${pkgs.imagemagick}/bin ${pkgs.tesseract}/bin"
+    }".split()
     QEMU = " ".join("""
       ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg,memory-backend=ram,vmport=off -cpu max -smp 3 -m 3072M
       -object memory-backend-file,id=ram,size=3072M,mem-path=ram,share=on
@@ -322,6 +328,7 @@ pkgs.testers.runNixOSTest {
       -drive if=none,id=b,format=qcow2,file=two.qcow2 -device nvme-subsys,id=two
       -device nvme,id=c,serial=two,subsys=two -device nvme-ns,drive=b,bus=c,nsid=1,shared=on
       -netdev user,id=n,ipv6=off -device virtio-net-pci,netdev=n,id=cable
+      ${lib.optionalString (story == "desktop") "-device qemu-xhci -device usb-tablet"}
     """.split())
   ''
   + (

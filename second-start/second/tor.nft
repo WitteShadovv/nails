@@ -16,6 +16,9 @@ table inet second {
   chain wall {
     type filter hook output priority 0
     fib daddr type local accept
+    # Linux takes a question from the same port as one shortly before for the same connection, and shows it no new way.
+    # So that one is refused, and the next try comes from another port and goes to Tor
+    meta l4proto { tcp, udp } th dport { 53, 853 } reject
     socket cgroupv2 level 1 { "second.slice", "user.slice", "machine.slice" } reject
   }
   # containers and virtual machines that a service runs

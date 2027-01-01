@@ -13,7 +13,6 @@ derive() { # takes a gigabyte of memory for a moment, for everybody who tries ou
   account=$(printf %s "$long" | cut -c93-124)
   name=$(hash "$seed:links" 28) lock=$(hash "$seed:lock" 64); }
 keep() { # what the session needs of them. In one step, so it is never half written
-  umask 077
   # and when big files are online: the save they come from, its place, the program that shows them
   for v in places lost pieces key salt name lock account base best shows mark tor which; do eval "echo \"$v='\$$v'\""; done \
     > $my/key.new && mv $my/key.new $my/key; }
@@ -72,11 +71,11 @@ put_links() { # gives "pieces" to both services. A piece that is already there c
     done
   done; [ -z "$missing" ]; }
 find_places() { # the places behind these words. 0 found, 1 nothing known, 2 no service answers
-  places= pieces= mark= line= n= next= no_answer= answered= changed= end=1
+  pieces= mark= line= n= next= no_answer= answered= changed= end=1
   while [ "$end" ]; do # until no service has a next piece. One that was silent is not asked again
     for l in $LINKS; do
-      end=; case "$no_answer " in *" ${l#https://} "*) continue ;; esac
-      ask_link "$l" && answered=1 || { no_answer="$no_answer ${l#https://}" end=; continue; }
+      case "$no_answer " in *" ${l#https://} "*) continue ;; esac
+      ask_link "$l" && answered=1 || { no_answer="$no_answer ${l#https://}" end=; }
       [ "$end" ] || continue
       text=${end%????????????????????}; sealed=${end#"$text"}; text=$(mix "$text" $sealed)
       [ "$(seal "$text")" != "$sealed" ] || break

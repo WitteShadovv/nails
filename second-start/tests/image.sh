@@ -6,8 +6,8 @@
 # sets both for the stories "vpn" and "tor" (see "brings" in sessions.nix).
 # FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
 # one, and /etc/crypttab opens its home. fedora has btrfs with subvolumes, and SELinux.
-# arch-kde, debian-gnome, fedora-gnome, fedora-kde and ubuntu-gnome have their whole desktop. They are to look
-# at by hand, sessions.py reads text screens only. The login comes after some minutes without KVM.
+# arch-kde, debian-gnome, fedora-gnome, fedora-kde and ubuntu-gnome have their whole desktop, for the story
+# "desktop" or to look at by hand. sessions.py reads text screens only.
 # shellcheck disable=SC2016,SC2086 # several words, and dollars that others fill in
 set -eu
 [ "${INSIDE:-}" ] || INSIDE=1 exec unshare -m bash "$0" "$@" # all mounts end with it
@@ -33,7 +33,9 @@ if [ ! -e packages ]; then
   rm -rf --one-file-system maker "$root"; mkdir -p maker "$root"
   case $linux in
     arch)
-      fetch https://geo.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.tar.zst m
+      # the newest one is missing for some hours on the first day of a month
+      for m in latest "$(date -d "$(date +%Y-%m-01) -1 month" +%Y.%m.01)"; do
+        fetch "https://geo.mirror.pkgbuild.com/iso/$m/archlinux-bootstrap-x86_64.tar.zst" m && break; done
       tar -C maker --strip-components=1 --numeric-owner -xpf m
       echo 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' > maker/etc/pacman.d/mirrorlist
       cp /etc/resolv.conf maker/etc/resolv.conf
@@ -71,7 +73,7 @@ if [ ! -e packages ]; then
       within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y $few install \
         $own dracut cryptsetup systemd-cryptsetup network-manager polkitd wpasupplicant sudo \
         openssh-client curl ca-certificates plymouth plymouth-themes console-setup kbd systemd-boot \
-        zstd psmisc apparmor systemd-timesyncd systemd-coredump $house ;;
+        zstd psmisc apparmor systemd-timesyncd systemd-coredump locales $house ;;
   esac
   umount -R maker/mnt "$root" 2> /dev/null || :; : > packages
 fi
@@ -115,7 +117,10 @@ esac
 printf '%s\n' "$mounts" 'LABEL=ESP /boot vfat rw,relatime,fmask=0077,dmask=0077 0 2' \
   '/dev/mapper/swap none swap defaults 0 0' > "$new/etc/fstab"
 printf 'home UUID=%s none luks,x-initrd.attach\nswap UUID=%s none luks\n' $home $swap > "$new/etc/crypttab"
-echo laptop > "$new/etc/hostname"; echo LANG=C.UTF-8 > "$new/etc/locale.conf"
+echo laptop > "$new/etc/hostname"; language=C.UTF-8
+# one of them speaks German, because we read what other programs say. The story "desktop" reads English
+[ $linux$desktop != debian ] || { language=de_DE.UTF-8; within "$new" localedef -i de_DE -f UTF-8 $language; }
+rm -f "$new/etc/locale.conf"; echo LANG=$language | tee "$new/etc/locale.conf" > "$new/etc/default/locale"
 [ -L "$new/etc/vconsole.conf" ] || echo KEYMAP=us > "$new/etc/vconsole.conf" # on Debian it is another file
 ln -sf ../usr/share/zoneinfo/UTC "$new/etc/localtime"
 echo '%wheel ALL=(ALL:ALL) ALL' > "$new/etc/sudoers.d/wheel"

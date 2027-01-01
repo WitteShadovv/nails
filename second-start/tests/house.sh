@@ -53,6 +53,7 @@ while :; do
     pkill hostapd || true
     sleep 1
     printf '%s\n' "$new" | sed "s/CARD/$card/" > /run/house.conf
+    for x in pem users; do sed -n "s/^#$x //p" /run/house.conf > /run/house.$x; done # for a Wi-Fi that wants a name
     hostapd /run/house.conf &
     case $new in *'no tor'*) for n in 1 2 3 4; do # this house blocks it, without an answer
       ip addr del "203.0.113.1$n/32" dev lo; ip route add blackhole "203.0.113.1$n"; done ;; esac
