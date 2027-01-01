@@ -47,14 +47,11 @@ func (d *dav) RoundTrip(req *http.Request) (*http.Response, error) {
 			if resp, err = ask("MKCOL", d.top.JoinPath(folder+"/"), "Depth", "0"); err != nil {
 				return nil, err
 			}
-			if resp.StatusCode == http.StatusMethodNotAllowed { // it is there already
-				resp.StatusCode = http.StatusOK
-			}
-			if resp.StatusCode/100 != 2 {
+			if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusMethodNotAllowed { // it is there already
 				break
 			}
 			_ = drainAndClose(resp)
-			resp.Body = http.NoBody
+			resp.Body, resp.StatusCode = http.NoBody, http.StatusOK
 		}
 	case req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/"):
 		resp, err = ask("PROPFIND", req.URL, "Depth", "1")
@@ -98,16 +95,12 @@ func list(resp *http.Response, remove func(string)) (*http.Response, error) {
 	if _ = drainAndClose(resp); err != nil {
 		return nil, err
 	}
-	type file struct {
-		Name string `json:"name"`
-		Size int64  `json:"size"`
-	}
-	files := []file{}
+	files := []map[string]any{}
 	now, _ := http.ParseTime(resp.Header.Get("Date"))
 	for _, f := range found.Files {
 		name := path.Base(f.Href)
 		if len(name) == 64 {
-			files = append(files, file{name, f.Size})
+			files = append(files, map[string]any{"name": name, "size": f.Size})
 		} else if date, err := http.ParseTime(f.Date); strings.HasSuffix(name, half) && err == nil && now.Sub(date) > time.Hour {
 			remove(name)
 		}

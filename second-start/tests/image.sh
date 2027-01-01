@@ -6,8 +6,8 @@
 # sets both for the stories "vpn" and "tor" (see "brings" in sessions.nix).
 # FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
 # one, and /etc/crypttab opens its home. fedora has btrfs with subvolumes, and SELinux.
-# fedora-gnome and ubuntu-gnome have their whole desktop. They are to look at by hand, sessions.py reads
-# text screens only. gdm comes after some minutes when the computer has no KVM.
+# arch-kde, debian-gnome, fedora-gnome, fedora-kde and ubuntu-gnome have their whole desktop. They are to look
+# at by hand, sessions.py reads text screens only. The login comes after some minutes without KVM.
 # shellcheck disable=SC2016,SC2086 # several words, and dollars that others fill in
 set -eu
 [ "${INSIDE:-}" ] || INSIDE=1 exec unshare -m bash "$0" "$@" # all mounts end with it
@@ -41,7 +41,7 @@ if [ ! -e packages ]; then
       within "$PWD/maker" pacman-key --init; within "$PWD/maker" pacman-key --populate
       mount --bind "$root" maker/mnt
       within "$PWD/maker" pacstrap /mnt base linux mkinitcpio cryptsetup btrfs-progs networkmanager \
-        sudo openssh plymouth zram-generator $house ;;
+        sudo openssh plymouth zram-generator $house ${desktop:+plasma-meta sddm konsole dolphin kate} ;;
     fedora)
       base=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Container/x86_64/images
       name=$(curl -fsSL $base/ | grep -o 'Fedora-Container-Base-Generic-45[^"]*oci.tar.xz' | head -1)
@@ -50,17 +50,18 @@ if [ ! -e packages ]; then
       cp /etc/resolv.conf maker/etc/resolv.conf
       mkdir "$root/proc" "$root/sys" "$root/dev" "$root/run" "$root/tmp"
       enter "$root"; enter "$PWD/maker"; mount --rbind "$root" maker/mnt
-      weak=0; [ -z "$desktop" ] || { weak=1; house="$house @base-graphical @gnome-desktop @firefox \
-        @networkmanager-submodules fedora-release-workstation uresourced plocate"; }
+      weak=0; [ -z "$desktop" ] || { weak=1; house="$house @base-graphical @${desktop#-}-desktop @firefox \
+        @networkmanager-submodules uresourced plocate"; }
+      case $desktop in -gnome) house="$house fedora-release-workstation" ;; -kde) house="$house fedora-release-kde" ;; esac
       within "$PWD/maker" dnf -y --installroot=/mnt --releasever=45 --use-host-config --setopt=install_weak_deps=$weak \
         install @core kernel kernel-modules-internal cryptsetup btrfs-progs NetworkManager-wifi audit \
         plymouth plymouth-system-theme zram-generator-defaults systemd-boot-unsigned systemd-oomd-defaults systemd-pam polkit \
         procps-ng psmisc glibc-langpack-en tar $house ;;
     debian | ubuntu)
-      from=debian/forky to='http://deb.debian.org/debian sid main' own=linux-image-amd64
-      [ $linux = debian ] || { from=ubuntu/stonking own='linux-image-generic snapd squashfs-tools finalrd'
+      from=debian/forky to='http://deb.debian.org/debian sid main' own=linux-image-amd64 whole=task-gnome-desktop
+      [ $linux = debian ] || { from=ubuntu/stonking own='linux-image-generic snapd squashfs-tools finalrd' whole=ubuntu-desktop-minimal
         to='http://archive.ubuntu.com/ubuntu tenacious main universe'; }
-      few=--no-install-recommends; [ -z "$desktop" ] || few='' own="$own ubuntu-desktop-minimal"
+      few=--no-install-recommends; [ -z "$desktop" ] || few='' own="$own $whole"
       base=https://images.linuxcontainers.org/images/$from/amd64/default
       fetch "$base/$(curl -fsSL $base/ | grep -oE '20[0-9]{6}_[0-9%A:]+' | tail -1)/rootfs.tar.xz" m
       tar -C "$root" --numeric-owner -xpf m; rm -rf "$root/etc/resolv.conf" "$root/etc/apt/sources.list.d/"*
@@ -182,11 +183,13 @@ printf '[Manager]\nShowStatus=no\nDefaultTimeoutStartSec=900\nDefaultDeviceTimeo
 within "$new" systemctl mask serial-getty@ttyS0 serial-getty@hvc0 kmsconvt@.service \
   dnsmasq hostapd systemd-networkd
 within "$new" systemctl enable NetworkManager house backdoor
-if [ "$desktop" ]; then within "$new" systemctl set-default graphical; else within "$new" systemctl enable anydm getty@tty1; fi
+if [ "$desktop" ]; then within "$new" systemctl set-default graphical; [ $linux != arch ] || within "$new" systemctl enable sddm; else within "$new" systemctl enable anydm getty@tty1; fi
 
 #=== how it starts
 words="root=/dev/mapper/disk rw rd.luks.name=$disk=disk quiet splash plymouth.ignore-serial-consoles"
-words="$words console=ttyS0 console=tty0 clocksource=acpi_pm loglevel=7 systemd.default_device_timeout_sec=1800"
+# Linux writes its lines only to the wire, where the test reads them all. On the screen they would switch on what
+# stays dark on a real laptop
+words="$words console=ttyS0 clocksource=acpi_pm loglevel=7 systemd.default_device_timeout_sec=1800"
 with_dracut() {
   version=$(ls "$new/usr/lib/modules")
   within "$new" dracut --force --no-hostonly --kver "$version" --add "crypt plymouth $*" \

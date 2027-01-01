@@ -7,15 +7,16 @@ for desk in org.gnome.desktop org.cinnamon.desktop org.mate; do
   look() { gsettings set "$desk.background" "$1" "$2"; }
   look picture-options none; look picture-filename ''
   look color-shading-type solid; look primary-color "#$1"
+  look picture-uri-list "[{'picture-options': <'none'>, 'primary-color': <'#$1'>}]" # Cinnamon since 6.8
 done
 case $XDG_CURRENT_DESKTOP in
-  *GNOME*) # it begins with its overview, and a window that opens below that never gets the keyboard.
-    # So this waits until the overview is there, closes it and waits until it is gone
+  *GNOME*) # it begins with its overview, and a window that opens below that never gets the keyboard. So this closes it
+    # and waits until it is gone. Gnome has to end its start before, or no click gets through any more, also none on
+    # "Power off". At that end a first start writes its version here. When none comes, the person clicks on the setup
     view() { busctl --user $1-property org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive $2; }
-    for want in true false; do
-      i=0; until [ "$(view get)" = "b $want" ] || [ $i = 40 ]; do sleep .2; i=$((i + 1)); done
-      view set 'b false'
-    done ;;
+    i=0; until gsettings get org.gnome.shell welcome-dialog-last-shown-version | grep -q '[.]' || [ $i = 150 ]; do
+      sleep .2; i=$((i + 1)); done
+    while [ $i -lt 150 ] && view set 'b false' && [ "$(view get)" = 'b true' ]; do sleep .2; i=$((i + 1)); done ;;
   *KDE*) # it says yes also when its desktop is not there yet, so once more every five seconds
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do plasma-apply-wallpaperimage $picture; sleep 5; done & ;;
   *LXQt*) pcmanfm-qt --set-wallpaper $picture --wallpaper-mode stretch ;;

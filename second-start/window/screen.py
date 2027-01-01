@@ -7,11 +7,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import window  # noqa: E402
 
 program, kernel, initrd, python, folder = sys.argv[1:]
+# "quiet" and a picture from the start on (vga), like on most laptops: then the text screen comes late.
 # with KVM Linux takes the mouse for one of VMware (vmport), and then no step of ours arrives
 laptop = subprocess.Popen(
     f"qemu-system-x86_64 -M pc,accel=kvm:tcg,vmport=off -cpu max -m 1500 -nodefaults -vga std -nic none -no-reboot -display none "
     f"-serial stdio -qmp unix:q,server,nowait -kernel {kernel} -initrd {initrd} -append".split()
-    + ["console=ttyS0 quiet panic=-1"], stdin=-1, stdout=-1, bufsize=0)  # fmt: skip
+    + ["console=ttyS0 quiet panic=-1 vga=0x344"], stdin=-1, stdout=-1, bufsize=0)  # fmt: skip
 atexit.register(laptop.kill)
 
 
@@ -83,11 +84,27 @@ def start(page, *args):
     words = " ".join("'" + a.replace("'", "'\\''") + "'" for a in args)
     sh(f"cat > /page << 'END'\n{page}\nEND")
     sh(
-        f"""rm -f /pid; setsid -c sh -c 'echo $$ > /pid; exec /window "$@" 3< /page 4<> /dev/fb0 \
-      5< /dev/input/mice 6<> /place > /said' x {words} < /dev/tty9 2> /err & W=$!
+        f"""rm -f /pid; eval "$(grep 'modprobe mousedev' /window.sh)"; export mouse; setsid -c sh -c 'echo $$ > /pid; exec /window "$@" 3< /page 4<> /dev/fb0 \
+      5< $mouse 6<> /pointer > /said' x {words} < /dev/tty9 2> /err & W=$!
       until grep -q '^23 ' /proc/$(cat /pid)/syscall; do sleep .1; done 2> /dev/null""",
         200,
     )
+
+
+# a touch screen (uinput) of 4096 x 4096 points, and a finger on it at X Y
+FINGER = """
+import fcntl, os, struct, sys, time
+touch, pad = 330, os.open("/dev/uinput", os.O_WRONLY)
+for what, number in (100, 1), (100, 3), (101, touch), (103, 0), (103, 1):  # it has keys and places: this key, X, Y
+    fcntl.ioctl(pad, 0x40045500 + what, number)
+os.write(pad, struct.pack("80s4HI256i", b"finger", 24, 1, 1, 1, 0, 4096, 4096, *[0] * 254))
+fcntl.ioctl(pad, 0x5501)
+time.sleep(2)
+for down in 1, 0:
+    for event in (3, 0, int(sys.argv[1])), (3, 1, int(sys.argv[2])), (1, touch, down), (0, 0, 0):
+        os.write(pad, bytes(16) + struct.pack("2Hi", *event))
+    time.sleep(1)
+"""
 
 
 def ended():
@@ -104,6 +121,29 @@ print(
         "uname -r; ls /dev/input; cat /sys/class/graphics/fb0/name /sys/class/graphics/fb0/virtual_size /sys/class/graphics/fb0/bits_per_pixel /sys/class/graphics/fb0/stride"
     )
 )
+SHOW = "/window show '' < /dev/tty9 3< /page 4<> /dev/fb0; echo $?"
+sh("echo Title > /page; chvt 9")
+assert sh(SHOW) == "3", "Linux has its text screen from the start on, so this test shows nothing"
+# a desktop holds the screen of tty2 with its picture, and it is killed like that when the laptop goes off
+DESKTOP = """
+import fcntl, os, struct
+fcntl.ioctl(0, 0x5602, struct.pack("2B3h", 1, 0, 10, 10, 0))  # VT_SETMODE: it wants to be asked before a change
+fcntl.ioctl(0, 0x4B3A, 1)  # KDSETMODE: a picture
+os.kill(os.getpid(), 9)
+"""
+sh(
+    f"cat > /desktop.py << 'END'\n{DESKTOP}\nEND\nchvt 2; {python}/bin/python3 -I /desktop.py < /dev/tty2"
+)
+sh("eval \"$(sed -n '/^setlogcons/,/setfont/p' /login.sh)\"")
+assert sh(SHOW) == "0", "a quiet Linux gives no window"
+sh("/window end < /dev/tty9")
+# The same where Linux had its text screen before the desktop, and our page is text (Fedora)
+for part in "'/^setlogcons/,/setfont/p' /login.sh", "'/^    chvt 9/p' /last.sh":
+    sh(f'chvt 2; {python}/bin/python3 -I /desktop.py < /dev/tty2; eval "$(sed -n {part})"')
+    sh("printf '\\033[2J\\033[HThis text has to be seen after a desktop too' > /dev/tty9")
+    assert sum(x > 99 for x in shot("dark")[1]) > 999, (
+        "our text is dark after a desktop that was killed"
+    )
 sh(
     "chvt 9; printf '\\033[2J\\033[H\\n  This text has to be readable again.\\n' > /dev/tty9; printf '\\033[?25l' > /dev/tty9"
 )
@@ -135,14 +175,13 @@ for _ in range(60):
     move(-60, -60)
 scale = min(size[0] / 1300, size[1] / 1080)
 x, y = (
-    int(size[i] // 2 + (at - mid) * scale) for i, (at, mid) in enumerate(((1200, 960), (740, 540)))
+    int(size[i] // 2 + (at - mid) * scale) * steps // size[i]
+    for i, (at, mid, steps) in enumerate(((1200, 960, 1024), (740, 540, 576)))
 )
-while x > 1 or y > 1:  # two steps of the mouse are three points
-    a, b = min(20, x * 2 // 3), min(20, y * 2 // 3)
+while x or y:
+    a, b = min(20, x), min(20, y)
     move(a, b)
-    x, y = x - a * 3 // 2, y - b * 3 // 2
-    if not a and not b:
-        break
+    x, y = x - a, y - b
 shot("mouse")
 click()
 for _ in range(30):  # a busy laptop loses some steps of the mouse
@@ -155,6 +194,16 @@ else:
 said = ended()
 assert said == "0 on", said
 print("clicked with a real mouse:", said)
+
+start("Old\nText", *window.N)
+x, y = (
+    int(4096 * (0.5 + (at - mid) * scale / size[i]))
+    for i, (at, mid) in enumerate(((1200, 960), (740, 540)))
+)
+sh(f"cat > /finger.py << 'END'\n{FINGER}\nEND\n{python}/bin/python3 -I /finger.py {x} {y}")
+said = ended()
+assert said == "0 on", said
+print("touched with a finger:", said)
 
 for sign, code in ((9, 137), (11, 139), (6, 134)):
     start(page, *W)

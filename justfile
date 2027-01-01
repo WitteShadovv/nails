@@ -36,7 +36,7 @@ fix:
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
     @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|.*\.png|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2443 is the most."; [ $lines -le 2443 ]
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2407 is the most."; [ $lines -le 2407 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:

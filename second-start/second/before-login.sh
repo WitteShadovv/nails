@@ -9,8 +9,8 @@ open=$(open_disks); [ -z "$open" ] || off "still open: $open"
 ! sed '1d; /^\/dev\/zram0 /d' /proc/swaps | grep . || off 'swap is on' # that one is only memory
 read -r person < $ours/person
 home=$(getent passwd "$person" | cut -d: -f6); [ "$home" ] || off 'nobody to log in'
-mkdir -p "${home%/*}" # in /home/firm/alice the first one is for everybody
-(umask 77; mkdir -p "$home" $my); : > $my/key; cp $ours/vpn $my/ # only for the person
+# only for the person, but in /home/firm/alice the first one is for everybody
+mkdir -p "$home" $my; chmod 700 "$home" $my; : > $my/key; cp $ours/vpn $my/
 ! command -v restorecon > /dev/null || restorecon "$home" # its name for SELinux
 mount -o remount,ro /sys/firmware/efi/efivars || : # not every laptop has these
 
@@ -20,11 +20,12 @@ set -- $(echo $color | sed 's/../0x& /g')
 printf '%s\n' $(($1)),170,0,170,0,170,0,170,85,255,85,255,85,255,85,255 \
   $(($2)),0,170,85,0,0,170,170,85,85,255,255,85,85,255,255 \
   $(($3)),0,0,0,170,170,170,170,85,85,85,85,255,255,255,255 > $ours/colors
-setvtrgb $ours/colors
-# a graphics card that is found late makes Linux set the letters and the keyboard once more
-udevadm settle -t 20 || :; systemctl start systemd-vconsole-setup || :
-# neither Linux nor systemd writes over our lines
-setlogcons 1; kill -55 1; chvt 9; setfont -d -C /dev/tty9 || : # letters twice as big
+setvtrgb $ours/colors; echo "P3 1 1 255 $(($1)) $(($2)) $(($3))" > $ours/color.ppm # and a picture of one point
+# neither Linux nor systemd writes over our lines. One that starts with "quiet" has no text screen before its first sign,
+# and a desktop that was ended with its picture leaves the screen switched off. The window switches it on
+setlogcons 1; kill -55 1; chvt 9; $ours/window end < /dev/tty9 || :; echo . > /dev/tty9
+# that, or a graphics card that is found late, makes Linux set the letters and the keyboard once more
+udevadm settle -t 20 || :; systemctl start systemd-vconsole-setup || :; setfont -d -C /dev/tty9 || : # twice as big
 on_screen $busybox sh $ours/screen.sh "$home" "$person" || exit 1
 
 # Only now, because nothing of ours may stand in the way of what the person keeps in the home.
@@ -33,11 +34,12 @@ mkdir -p "$home/Normal files" || :
 # All of it, because on another laptop the same person can have another number. But nothing that
 # a service of the normal system has mounted there from the network
 find "$home" $my -xdev -exec chown -h "$person:$(id -g "$person")" {} + || :
-chmod 700 "$home" $my
 [ ! -d "$ours/low$home" ] || mount --rbind "$ours/low$home" "$home/Normal files" || :
 
-# Every desktop starts what lies here. The picture is one point
-mkdir -p /etc/xdg/autostart; echo "P3 1 1 255 $(($1)) $(($2)) $(($3))" > $ours/color.ppm
+# Every desktop starts what lies in "autostart". Gnome and KDE would lay a welcome over our setup. The one of Gnome comes
+# only when its tour can run, on NixOS too, where nobody can delete a program. KDE now thinks that it was seen
+! tour=$(command -v gnome-tour) || mount --bind /dev/null "$(readlink -f "$tour")" || :
+mkdir -p /etc/xdg/autostart; printf '[General]\nLastSeenVersion=99\n' > /etc/xdg/plasma-welcomerc || :
 printf '[Desktop Entry]\nType=Application\nName=Desktop color\nExec=sh %s %s\n' \
   $ours/desktop.sh $color > /etc/xdg/autostart/second-start.desktop || :
 # Tor Browser has a Tor of its own, that can't go through ours. With this word it takes ours. Some desktops get

@@ -47,10 +47,10 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
    `l` is always the small letter L. The number 1 stands only in `-L1`. `-qsO` ends with the big letter O. The long name has no number and no blank in it. One wrong sign in the last line can start a false file, so compare each line before you press Enter. The first two show nothing. If a text appears there, don't do what it says.
 8. Wait for "Ready". On a slow Wi-Fi that can take some minutes.
-9. GNOME and KDE now ask if the laptop should switch off. Click yes, because Enter can mean no there. Without an answer it goes off within a minute. On any other desktop click "Power off" within ten minutes. Later it only switches the laptop off, and "Restart" is an ordinary restart.
+9. GNOME and KDE now ask if the laptop should switch off. Click yes, because Enter can mean no there. Without an answer it goes off within a minute. On any other desktop, or when the question goes away again, click "Power off" within ten minutes. Later it only switches the laptop off, and "Restart" is an ordinary restart.
 
    ![The question of GNOME. Cancel has the blue ring, so click Power Off](pictures/power-off.png)
-10. A page asks for five words. Do you want Tor, so that your Wi-Fi and your storage company learn less about you? Then read [TOR.md](TOR.md) before you begin and click "Tor: no" here first. You have no words yet, so click "First time here?". When the page is only text, like on Fedora, type `new` and press Enter.
+10. A page asks for five words. Do you want Tor, so that your Wi-Fi and your storage company learn less about you? Then read [TOR.md](TOR.md) before you begin and click "Tor: no" here first. You have no words yet, so click "First time here?". When the page is only text, as always on Fedora, type `new` and press Enter.
 
     ![Our page with five boxes for the words, and below them the buttons for the net, for Tor and for the first time](pictures/words.png)
 11. Log in as always. **When the laptop starts without our page, it is your normal system,** and everything you write there stays on the disk. Only the hidden session has the folder "Normal files" in your home.
@@ -64,7 +64,7 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
 ## While you work
 
-- **If somebody comes, hold the power button until the screen is dark.** A short press only asks if the laptop should switch off, and your files stay on the screen. You lose what came after the last save. Stay with the laptop for a minute, because its memory keeps things for some seconds. Closing the lid only locks the screen.
+- **If somebody comes, hold the power button until the screen is dark.** A short press only asks if the laptop should switch off, and your files stay on the screen. You lose what came after the last save. Stay with the laptop for a minute, because its memory keeps things for some seconds. Closing the lid does not help: GNOME only locks the screen, and KDE only makes it dark until somebody opens the lid.
 - Everything in your home is saved every five minutes, for example Documents and Desktop. What you change outside of your home is forgotten.
 - A message comes when a save fails, and another one when all is saved again. Repair the Wi-Fi before you click "Power off". After that only a network cable helps.
 - Never sign in to the sync of your browser, or to any account that you use in your normal system too. What you open here can go to its disk that way.

@@ -7,12 +7,13 @@ set -u
 here=$(dirname "$(realpath "$0")") bad=0
 first=$here/../first.sh
 . "$here/../addresses.sh"
-FILES='b b2' LEAST=2 # what lies there, the last one is the program, and its version. See CEREMONY.md
+FILES='b b2' LEAST=4 # what lies there, the last one is the program, and its version. See CEREMONY.md
 ONLY_FIRST=https://nails.run # this place gives out nothing but the first file
 DAYS=7 # so long every certificate has to last
 
 wrong() { echo "WRONG  $*"; bad=1; }
 get() { curl -qsSfm 120 "$@"; }
+command -v openssl > /dev/null || { echo 'openssl is missing, "nix develop" has it'; exit 1; }
 d=$(mktemp -d) && cd "$d" || exit
 trap 'rm -rf "$d"' EXIT
 name=$(b2sum -l96 < "$first" | head -c24 | tr 0-9 l-u)

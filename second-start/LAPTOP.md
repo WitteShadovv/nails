@@ -8,6 +8,7 @@ The laptop needs
 - OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`
 - disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work
 - a home below `/home`
+- a keyboard that is built in or on a cable. Our page comes before the login, and there we never tried one with Bluetooth. A tablet without a keyboard does not work
 - no other locked disk open. An ordinary second disk is fine when it stands in `/etc/fstab`, and a stick has to be out
 - `boot.crashDump` or `kdump` switched off, because it writes the memory to a disk when Linux crashes. On most laptops with Ubuntu it is on by itself, and `sudo systemctl disable --now kdump-tools` switches it off for good
 

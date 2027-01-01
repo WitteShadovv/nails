@@ -131,7 +131,7 @@ It is off until you choose it on the page with the words. Then this is lost or n
 ## In the hidden session
 
 - What your normal system mounts or unlocks by itself at the start (`/etc/fstab`, `/etc/crypttab`) is not there, also not a folder from the network.
-- On Fedora our own page is only text and takes no mouse, because Fedora leaves out the part of Linux that the picture is drawn into (`/dev/fb0`).
+- On Fedora our own page is only text and takes no mouse, because Fedora leaves out the part of Linux that the picture is drawn into (`/dev/fb0`). A small laptop with a screen that is built in on its side gets only text too.
 - On Ubuntu `snapd` looks for new versions of its programs in the hidden session too. So the company behind Ubuntu sees that this laptop is on, and what it loads, often some hundred MB, takes room in memory until the end.
 - SELinux (Fedora) only watches for the last seconds of the power-off and the first ones of the second start. Then it guards the hidden session like the normal one.
 - Everything you do has to fit into memory. The hidden home gets up to 45 % of it, and what you change outside of the home up to 35 %. At least 1.5 GB stay for the programs that run, so on a laptop with less than 8 GB both get less. When your normal system keeps `/tmp` in memory (`boot.tmp.useTmpfs`), that comes on top.

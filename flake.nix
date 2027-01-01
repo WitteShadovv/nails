@@ -19,6 +19,7 @@
           just
           nixfmt
           openssh
+          openssl
           php84
           pre-commit
           python3

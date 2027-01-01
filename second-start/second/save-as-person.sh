@@ -19,18 +19,20 @@ case $1 in
   last) kill -55 1; setlogcons 1; (chvt 9 &) # nothing of the system runs over our lines
     # Somebody may be at the door, so a program that does not want to end gets half a minute, not 90 seconds
     ($busybox sleep 30; systemctl kill -s KILL 'user@*' 'session-*') 2> /dev/null &
-    top 'Closing your programs' 'Please leave the laptop on. Your files are saved next.' > /dev/tty9
+    # An older systemd takes our picture away after "Saved", and then this stands there again
+    top 'Closing your programs' 'Please leave the laptop on. It switches itself off when all is saved.' > /dev/tty9
     # First the programs of all people end, and a save that runs in this moment. At the power-off
     # their turn is after ours. Without this mode each would wait for the other for ever. One by one,
     # because systemctl stops none and waits for none when one of them is not there
-    for u in display-manager $(systemctl list-units --plain --no-legend second-start-save.service \
-      '*getty@*' 'user@*' 'session-*' | cut -d ' ' -f 1); do
+    for u in display-manager xdm $(systemctl list-units --plain --no-legend second-start-save.service \
+      '*getty@*' '*kmsconvt@*' 'ly@*' 'user@*' 'session-*' | cut -d ' ' -f 1); do
       systemctl stop --job-mode=ignore-dependencies $u 2> /dev/null; done
     # a network drive in the hidden home that is gone would hold everything below for ever
     umount -a -l -t nfs,nfs4,cifs
-    chvt 9
-    # What programs left here only takes memory from the save. It goes, but not when it is the
-    # hidden home under another name or lies on another computer, and not what services still use
+    chvt 9; $ours/window end < /dev/tty9 # a desktop that did not want to end has kept the screen until now
+    # What programs left here only takes memory from the save. A laptop with 2.7 GB, one film in the home
+    # and one in /tmp has less than 100 MB for the save if it does not go. It stays when it is the hidden home
+    # under another name or lies on another computer, and so does what services still use
     for t in /tmp/. /var/tmp/.; do
       ! stat -c %d /home "$(getent passwd "$person" | cut -d: -f6)" | grep -qx "$(stat -c %d $t)" &&
         stat -f -c %T $t | grep -qxE 'overlayfs|tmpfs' &&

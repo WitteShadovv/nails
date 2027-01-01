@@ -53,15 +53,11 @@ fn width(words: &str, (size, bold): Font) -> f32 {
 }
 // cut off where the room ends, because a stranger chooses the name of a Wi-Fi
 fn fit(words: &str, font: Font, room: f32) -> String {
-    if width(words, font) <= room {
-        return words.into();
+    let (mut left, mut shown) = (words.to_string(), words.to_string());
+    while width(&shown, font) > room && left.pop().is_some() {
+        shown = left.clone() + "…";
     }
-    let mut left = room - width("…", font);
-    let fits = |c: &char| {
-        left -= width(c.encode_utf8(&mut [0; 4]), font);
-        left >= 0.
-    };
-    words.chars().take_while(fits).chain(['…']).collect()
+    shown
 }
 
 // Adds one straight piece of an outline. Each point gets how much of it lies to the right of the
@@ -151,6 +147,7 @@ impl Window {
     // a line that is written alone (drm_fb_helper_memory_range_to_clip)
     fn show(&self, memory: &mut File, mx: usize, my: usize) -> Result<()> {
         let mut out = self.back.clone();
+        let (mx, my) = (mx * (self.wide - 1) / 1024, my * (self.high - 1) / 576);
         let tall = (34. * self.scale) as usize; // the pointer
         for (down, y) in (my..self.high).take(tall).enumerate() {
             let side = down * 2 / 3;
@@ -557,15 +554,15 @@ fn main() {
     let args: Vec<String> = env::args_os().skip(1).map(text).collect();
     let kind = args.first().map_or("end", |k| k);
     if kind == "end" {
-        exit(!text_screen(true) as i32);
+        // Linux draws no text after a desktop that was killed with its picture, only after this change
+        exit(!(text_screen(false) && text_screen(true)) as i32);
     }
     let mut w = Window::new().unwrap_or_else(|| exit(3));
     if !text_screen(false) || !close_doors() {
         exit(3);
     }
     let handle = |n| unsafe { File::from_raw_fd(n) };
-    let (mut keys, mut news, mut memory) = (handle(0), handle(3), handle(4));
-    let (mut mouse, mut place) = (handle(5), handle(6));
+    let [mut keys, mut news, mut memory, mut mouse, mut place] = [0, 3, 4, 5, 6].map(handle);
     let split = |b| str::split_once(b, ':').unwrap_or((b, ""));
     let buttons: Vec<_> = args[1..].iter().map(|b| split(b)).collect();
     let typed = env::var_os("WORDS").map(text).unwrap_or_default();
@@ -573,9 +570,10 @@ fn main() {
         w.words = [0, 1, 2, 3, 4, 5].map(|i| typed.split('-').nth(i).unwrap_or("").into());
         (w.same, w.at) = (true, 5);
     }
-    let (wide, high) = (w.wide as i32, w.high as i32);
-    let still = |x: i32, y: i32| (x.clamp(0, wide - 1), y.clamp(0, high - 1));
-    let (mut mx, mut my) = still(w.x(1500.) as i32, w.y(1010.) as i32);
+    // Linux counts the steps of a mouse from the middle of 1024 x 576 on, see window.sh. A finger on the
+    // screen comes as the steps to its place there. So whoever counts like Linux stands where the finger is
+    let still = |x: i32, y: i32| (x.clamp(0, 1024), y.clamp(0, 576));
+    let (mut mx, mut my) = (512, 288);
     let mut saved = [0; 8];
     _ = place.rewind(); // the window before this one left it at its end
     if place.read_exact(&mut saved).is_ok() {
@@ -596,7 +594,7 @@ fn main() {
             page = String::from_utf8_lossy(&new[..n]).into();
         }
         w.draw(kind, &page, &buttons);
-        let at = if kind == "show" { wide } else { mx }; // it can't be moved now
+        let at = if kind == "show" { 2048 } else { mx }; // it can't be moved now
         if page.is_empty() || w.show(&mut memory, at as usize, my as usize).is_err() {
             exit(3); // without a page nobody would see that it waits
         }
@@ -611,14 +609,14 @@ fn main() {
                 watch = 1; // there is no mouse any more
                 break;
             }
-            let step = |v: u8| v as i8 as i32 * 3 / 2;
-            (mx, my) = still(mx + step(m[1]), my - step(m[2]));
+            (mx, my) = still(mx + m[1] as i8 as i32, my - m[2] as i8 as i32);
             // It counts when the button is let go, and only on a page that stood there for a moment.
             // Else the next page takes a double click or a hand that is not still as its own answer
             if m[0] & 1 == 0 && down && start.elapsed().as_millis() > 500 {
+                let (px, py) = (mx * w.wide as i32 / 1024, my * w.high as i32 / 576);
                 press = w.spots.iter().rposition(|([x, y, wide, high], _)| {
-                    (w.x(*x)..w.x(x + wide)).contains(&(mx as f32))
-                        && (w.y(*y)..w.y(y + high)).contains(&(my as f32))
+                    (w.x(*x)..w.x(x + wide)).contains(&(px as f32))
+                        && (w.y(*y)..w.y(y + high)).contains(&(py as f32))
                 });
             }
             down = m[0] & 1 == 1;

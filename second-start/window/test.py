@@ -264,11 +264,11 @@ N = ("none", "off:Switch off", "on:Go on anyway")
 
 
 def mouse(x, y):
-    """from 1500, 1010 to there, then the button goes down. Three steps of a mouse are two points"""
-    out, at, to = bytearray(), [1500, 1010], (x, y)
-    while any(abs(to[i] - at[i]) > 1 for i in (0, 1)):
-        far = [max(-80, min(80, int((to[i] - at[i]) * 2 / 3))) for i in (0, 1)]
-        at = [at[i] + int(far[i] * 3 / 2) for i in (0, 1)]
+    """from the middle to there, then the button goes down. The screen has 1024 x 576 steps"""
+    out, at, to = bytearray(), [512, 288], (x * 1024 // 1920, y * 576 // 1080)
+    while at != [*to]:
+        far = [max(-80, min(80, to[i] - at[i])) for i in (0, 1)]
+        at = [at[i] + far[i] for i in (0, 1)]
         out += bytes([0, far[0] & 255, -far[1] & 255])
     return bytes(out + b"\1\0\0")
 
@@ -495,7 +495,7 @@ def test_crash():
     print(f"  ended at {n} moments, {modes.count(1)} of them with the picture on")
     w = run("end", missing=(3, 4, 5, 6))
     flags = termios.tcgetattr(w.files["keys"])[3]
-    assert (w.end, w.modes) == (0, [0]) and flags & termios.ICANON and flags & termios.ECHO
+    assert (w.end, w.modes) == (0, [1, 0]) and flags & termios.ICANON and flags & termios.ECHO
     w.done()
 
 
@@ -527,10 +527,7 @@ def test_page():
     w.done()
     w = click(*N, at=(600, 740))
     place = w.read("place")
-    assert (
-        w.said == "off"
-        and max(abs(a - b) for a, b in zip(struct.unpack("2i", place), (600, 740))) < 2
-    )
+    assert w.said == "off" and struct.unpack("2i", place) == (320, 394)
     w.close()
     w = run("show", place=place)
     assert w.read("place") == place, "a page without a button moved the pointer"

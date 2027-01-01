@@ -5,7 +5,7 @@
 { pkgs, programs }:
 let
   inherit (pkgs.linuxPackages) kernel;
-  modules = "bochs i8042 atkbd psmouse mousedev vfb";
+  modules = "bochs i8042 atkbd psmouse mousedev uinput vfb";
   initrd =
     pkgs.runCommand "second-start-window-initrd"
       {
@@ -27,7 +27,7 @@ let
       ''
         mkdir -p r/mods r/nix/store
         cp ${pkgs.pkgsStatic.busybox}/bin/busybox ${programs}/window r/
-        cp ${./test.py} r/window.py; install -m 755 $initPath r/init
+        cp ${./test.py} r/window.py; cp ${./window.sh} r/window.sh; cp ${../second/before-login.sh} r/login.sh; cp ${../second/save-as-person.sh} r/last.sh; install -m 755 $initPath r/init
         cp -r $(cat ${pkgs.closureInfo { rootPaths = [ pkgs.python3 ]; }}/store-paths) r/nix/store/
         modprobe -d ${kernel.modules or kernel} -S ${kernel.modDirVersion} --show-depends -a ${modules} |
           awk '$1 == "insmod" && !seen[$2]++ {print $2}' | while read -r m; do

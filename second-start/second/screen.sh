@@ -2,19 +2,16 @@
 # before-login.sh starts it with the home and the name of the person. It ends with 0 when all is
 # there. Any other end switches the laptop off.
 . /run/second/common.sh; . $ours/words.sh; . $ours/wifi.sh; . $ours/tor.sh; home=$1 salt=$2
-trap '' INT TSTP QUIT HUP
+trap '' INT TSTP QUIT HUP; layouts=$(cat $ours/keyboards)
 
 gone() { top 'Switching off' 'Nothing was changed.'; exit 1; }
 choose_or_off() { choose "$@"; [ "$answer" != off ] || gone; }
 keyboard() { # the ones of the desktop, found before the click. "keyboard" takes the next one
-  set -- $(printf '%s\n' $(cat $ours/keyboards) us | awk '!had[$0]++')
-  many=$#; [ "${turn:-0}" -lt $many ] || turn=0
-  shift ${turn:-0}; turn=$((${turn:-0} + 1))
+  layout=${layouts%% *} layouts="${layouts#* }${layouts%% *} "
   # Debian has none for the text screen, but makes them out of those of the desktop
-  loadkeys -q "$1" 2> /dev/null || ckbcomp $(awk -v k="$1" '$1 == k {sub("^-$", "", $4); print $2, $4}' \
-    /usr/share/systemd/kbd-model-map) 2> /dev/null | loadkeys -q 2> /dev/null &&
-    layout=$1 || { loadkeys -q us; layout=us; }
-  other_keys=; [ $many = 1 ] || other_keys=".keyboard:Keyboard: $layout"; }
+  loadkeys -q $layout 2> /dev/null || ckbcomp $(awk -v k=$layout '$1 == k {sub("^-$", "", $4); print $2, $4}' \
+    /usr/share/systemd/kbd-model-map) 2> /dev/null | loadkeys -q 2> /dev/null || { loadkeys -q us; layout=us; }
+  other_keys=; [ "$layouts" = "$layout " ] || other_keys=".keyboard:Keyboard: $layout"; }
 sure() { # Enter alone is no answer here. $1 is what stands at "on"
   until choose_or_off none 'Which one?' 'off:Switch off' "on:$1"; [ "$answer" = on ]; do :; done; }
 
@@ -29,7 +26,7 @@ welcome() { # sets "words", the five or "new". Fails when the person wants anoth
       "~Program: version $VERSION of $DATE. Days since then: $days."
     net_name=$(net_state | sed -n 's/^wifi:connected[^:]*:/Wi-Fi: /p; s/^eth.*:connected.*/Cable/p' | head -1)
     ask_words ':Open my files' ".wifi:${net_name:-No Wi-Fi}" \
-      ${nowhere:+'place:My words are right'} ${other_keys:+"$other_keys"} \
+      ${derived:+'place:My words are right'} ${other_keys:+"$other_keys"} \
       ".tor:Tor: ${tor:-no}" "$third" '.off:Switch off' && return
     case $answer in
       off) gone ;; wifi) return 1 ;; new) words=new; return ;; keyboard) keyboard ;;
@@ -57,7 +54,7 @@ by_hand() { # no link leads to the files, or the company has another address or 
     ">> You see it when you log in there on another device. \
 If your words are right the password is $account"
   choose_or_off text 'The address:' ':Go on' back:Back '.off:Switch off'
-  case $answer in =?*) ;; *) note=; return 1 ;; esac
+  case $answer in =?*) ;; *) return 1 ;; esac # and the page before still says what was wrong
   typed_place "${answer#=}" && use "$address" && reach || return
   timeout 60 $restic -q --no-cache --no-lock cat config > /dev/null 2>&1 ||
     { note='Your words do not open this place.'; return 1; }
@@ -69,7 +66,7 @@ If your words are right the password is $account"
   hand=$words; [ "$no_answer" ] || locked "$places"; }
 look_up() { # the way to the files. 3 when the key could not be made, else like find_places
   [ "$words" != "$hand" ] || return 0; hand= # the key is that of other words from here on
-  [ "$words" = "$derived" ] || { derive "$words" && derived=$words; } || return 3
+  [ "$words" = "$derived" ] || { derived=; derive "$words" && derived=$words; } || return 3
   find_places; }
 
 newest_place() { # sets "best". One that has just failed is left out when there is another
@@ -157,13 +154,12 @@ Your files are not lost, and your words may be right. Try again in a few minutes
   else note="The Wi-Fi is joined, but the internet does not answer. \
 If this place wants a page in a browser first, take another Wi-Fi."; fi; }
 
-keyboard; wifi; tried= note= words= failed= which= begun= shows= older= hand= nowhere= tor= tor_up= up=${home%/*}
+keyboard; wifi; tried= note= words= failed= which= begun= shows= older= hand= derived= tor= tor_up= up=${home%/*}
 while :; do
   until [ "$words" ] || welcome; do wifi other; done; vpn; through_tor
   [ "$words" != new ] || { clear_home; echo "tor=$tor" > $my/key; exit 0; }
   tried=$words; top 'One moment' 'Your words are being checked.' # they do not stay on the screen
-  look_up; found=$?; nowhere=1; [ $found != 3 ] || nowhere=
-  case $found in
+  look_up; case $? in
     0) [ -z "$mark" ] || [ "$tor" ] || { ask_tor "You set up these files with Tor, and now it is off. \
 Your storage company was not asked yet. One session without Tor shows it where you are."; continue; }
       bring_files && break
@@ -187,7 +183,7 @@ Without Tor this session goes through your VPN alone."; continue; }; why_no_link
     top 'That did not work yet' '' ">> $note"
     choose_or_off none 'Only Enter tries again:' ':Try again' ${older:+'old:Open an older save'} \
       ${whole:+'rest:Open all the others'} "${older:+.}words:Type other words" \
-      ${nowhere:+'.place:Type the storage place'} '.wifi:Another Wi-Fi' '.off:Switch off'
+      ${derived:+'.place:Type the storage place'} '.wifi:Another Wi-Fi' '.off:Switch off'
     case $answer in
       wifi) wifi other ;; old) at_least=; take_older ;; rest) at_least=$newest ;; place) by_hand ;;
       words) words= note= which= failed= at_least= ;;

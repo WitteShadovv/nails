@@ -10,11 +10,7 @@
 }:
 let
   static = pkgs.pkgsStatic;
-  # one file without foreign parts, because it has to run before there is a system
-  restic = pkgs.restic.overrideAttrs (o: {
-    env = (o.env or { }) // {
-      CGO_ENABLED = "0";
-    };
+  restic = pkgs.restic.overrideAttrs {
     # It knows clouds with WebDAV too, see dav.go.
     # Without the storages that nobody can choose here, they are three quarters of the program. The
     # files that restic shows give errors after 20 to 40 seconds, their names never run out, a save
@@ -22,6 +18,7 @@ let
     # with an unknown piece does not keep the others away. Our key is random already, so restic does not
     # work half a second for it at every start. If one of these does not fit any more, the building stops
     preBuild = ''
+      export CGO_ENABLED=0 # one file without foreign parts, because it has to run before there is a system
       chmod -R u+w vendor; cp ${./online.go} internal/archiver/online.go; cp ${./dav.go} internal/backend/rest/dav.go
       new() { substituteInPlace $1 --replace-fail "$2" "$3"; }
       sed -i -E '/azure|b2|gs|rclone|s3|sftp|swift/d' internal/backend/all/all.go
@@ -79,7 +76,7 @@ let
     '';
     doCheck = false;
     doInstallCheck = false;
-  });
+  };
   # restic shows a save with it. Without the old list of mounts (mtab) it needs no "mount" of the Nix
   # store, a laptop has another one there
   fuse = static.fuse3.overrideAttrs {
@@ -147,39 +144,32 @@ let
     # systemd goes on with this one after all else, just before the laptop goes off. Every Linux would
     # put its own there. In system.control the name counts more than in /etc
     install -D -m 755 ${./empty.sh} t/run/initramfs/shutdown
-    mkdir -p $systemd/system.control
-    for s in generate-shutdown-ramfs mkinitcpio-generate-shutdown-ramfs dracut-shutdown finalrd; do
-      ln -s /dev/null $systemd/system.control/$s.service; done
+    mkdir -p $systemd/{system.control,system-generators} # an empty file there switches the real one off
+    touch $systemd/system.control/{{,mkinitcpio-}generate-shutdown-ramfs,dracut-shutdown,finalrd}.service
     units=${./units}
     install -D -m 644 -t $systemd/system $units/second-start*.service
     put() { for u in "''${@:2}"; do install -D -m 644 $1 $systemd/$u.d/second-start.conf; done; }
     # the second one is what systemd starts of a person, with "linger" also without a login
-    put $units/sessions.conf system/systemd-user-sessions.service system/user@.service
-    put $units/logind.conf logind.conf
-    put $units/sleep.conf sleep.conf
-    put $units/coredump.conf coredump.conf
-    put $units/journald.conf journald.conf
-    put $units/home.conf system/home-.{mount,automount} # it stays until the last save is done
+    put $units/sessions.conf system/{systemd-user-sessions,user@,display-manager}.service
+    for s in logind sleep coredump journald; do put $units/$s.conf $s.conf; done
+    # a folder that the normal system mounts in the home would hide the hidden files, and no save would have them
+    put $units/rests.conf system/home-.{mount,automount}
     # a start picture (Plymouth) and the welcome of Ubuntu would lie over our screens
-    put $units/timers.conf system/plymouth-{start,poweroff,reboot}.service user/gnome-initial-setup-first-login.service
+    put $units/rests.conf system/plymouth-{start,poweroff,reboot}.service user/gnome-initial-setup-first-login.service
     put $units/patience.conf system/{poweroff,reboot}.target
     put $units/services.conf system/service
-    put $units/timers.conf {system,user}/timer system/{cron,crond,cronie,fcron,atd}.service
+    put $units/rests.conf {system,user}/timer system/{cron,crond,cronie,fcron,atd}.service
     # these would send the memory of a crashed program to Ubuntu
-    put $units/timers.conf system/{apport-autoreport,whoopsie}.{path,service}
-    # The logins, the save, and what mounts a folder for everybody. The crash service of Linux 6.19 and
-    # newer starts again without end when it can't write its setting
-    for s in user-runtime-dir@ display-manager getty@ serial-getty@ kmsconvt@ udisks2 \
-      systemd-coredump-register systemd-journald second-start second-start-save second-start-last; do
-      put /dev/null system/$s.service; done
+    put $units/rests.conf system/{apport-autoreport,whoopsie}.{path,service}
+    # The logins (on some Linuxes ly and xdm are no display-manager), the save, and what mounts a folder for
+    # everybody. The crash service of Linux 6.19 and newer starts again without end when it can't write its setting
+    put /dev/null system/{user-runtime-dir@,getty@,serial-getty@,kmsconvt@,ly@,ly-kmsconvt@,xdm,udisks2}.service \
+      system/{systemd-coredump-register,systemd-journald,second-start{,-save,-last}}.service
     for s in nix-daemon packagekit flatpak-system-helper docker snapd; do # another name, or services.conf rests there
       install -D -m 644 $units/person.conf $systemd/system/$s.service.d/second-start-tor.conf; done
     # what the normal system wants to mount or to open at its start (fstab, crypttab) rests. It would wait
     # for disks that are closed
-    mkdir $systemd/system-generators
-    for g in systemd-fstab-generator systemd-cryptsetup-generator zram-generator; do
-      ln -s /dev/null $systemd/system-generators/$g; done
-    chmod -R u+w t
+    touch $systemd/system-generators/{systemd-fstab-generator,systemd-cryptsetup-generator,zram-generator}
     pack -C t busybox run shutdown wait > $out/c
     echo "FINGERPRINT=$(sha256sum < $out/c | cut -c1-64) SIZE=$(stat -c %s $out/c)" > print
     echo "NAME=$(b2sum -l96 < ${./first.sh} | head -c24 | tr 0-9 l-u) # of the first file" >> print

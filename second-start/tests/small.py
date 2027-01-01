@@ -78,7 +78,7 @@ def world():
     stub("nmcli", "echo wifi:connected:Home")  # the net is there
     stub("loadkeys", "true")
     stub("systemctl", "true")  # never the one of the computer that runs this test
-    open(f"{OURS}/keyboards", "w").write("de fr\n")
+    open(f"{OURS}/keyboards", "w").write("de fr us \n")
     for name in "vpn", "wifi":
         open(f"{OURS}/{name}", "w").close()
     net()
@@ -397,8 +397,8 @@ def session(steps=None, limit=90, name="root", env=""):
     empty_home()
     shutil.rmtree(f"{OURS}/my")  # it was only in memory
     part = open(f"{SOURCE}/second/before-login.sh").read()
-    before = re.search(r'^\(umask 77; mkdir -p "\$home.*', part, re.M)[0]
-    after = part[part.index("|| exit 1") + 9 : part.index("chmod 700")]
+    before = re.search(r'^mkdir -p "\$home.*', part, re.M)[0]
+    after = part[part.index("|| exit 1") + 9 : part.index('[ ! -d "$ours/low')]
     head = f". {OURS}/common.sh; home={HOME} person=root; "
     print(sh(f"{OURS}/busybox sh -euc '{head}{before}' 2>&1"), end="")
     steps = [*(steps or type_words()), (DATE, go_on)]
@@ -406,6 +406,7 @@ def session(steps=None, limit=90, name="root", env=""):
     if re.search(DATE, text) or env and "You last saved on" in open("/mnt/pages").read():
         code = sh(f"{OURS}/busybox sh -euc '{head}{after}' 2>&1; echo rc=$?")
         assert code == "rc=0\n", code
+        assert sh(f"stat -c %a {HOME} {OURS}/my") == "700\n700\n", "only for the person"
     return text
 
 
@@ -759,11 +760,11 @@ def test_setup_and_next_session():
     assert text_of() == "work", text[-500:]
     assert f"You last saved on {date} " in " ".join(text.split()), (date, text[-300:])
     assert "hidden files" not in text and text.count("Welcome") > 1
-    for found, button in ("us\n", False), ("us us\n", False), ("us fr\n", True):
+    for found, button in ("us \n", False), ("us fr \n", True):
         open(f"{OURS}/keyboards", "w").write(found)
         first = session([(TYPE, "off")])
         assert ("Keyboard: us" in first) == button, (found, first[-600:])
-    open(f"{OURS}/keyboards", "w").write("de fr\n")
+    open(f"{OURS}/keyboards", "w").write("de fr us \n")
     shown = text[text.index("Right words") :]
     assert TYPE not in shown, "the words are gone from the screen"
     assert shown.index("You last saved") < shown.index("press Enter"), "the date waits for a reader"
@@ -2382,7 +2383,11 @@ def test_no_link_service():
     links = links_of("start", "nailsrun")
     for name in "start", "nailsrun":
         link_service(name, False)
-    typed = [("neither answers[^$]*tries again", "place"), *NO_TOR, *in_cloud("The address:")]
+    nobody = (
+        "neither answers[^$]*tries again",
+        "place",
+    )  # "Back" brings the same page again, with its reason
+    typed = [nobody, *NO_TOR, ("The address:", "back"), nobody, *in_cloud("The address:")]
     text = session([*type_words(), *typed])
     assert text_of() == "hello", text[-900:]
     for name in "start", "nailsrun":
@@ -4862,6 +4867,30 @@ def test_settings_of_curl_and_umask():
         assert said.split()[-1] == "0022", (part, said)
 
 
+def test_logins():
+    """every login sees the hidden home and ends before the last save, also a login screen that is no
+    display-manager. Any other service sees the normal home and goes on"""
+    logins = "display-manager user@ getty@ serial-getty@ kmsconvt@ ly@ ly-kmsconvt@ xdm".split()
+    for name in [*logins, ""]:
+        unit = f"run/systemd/system/{name and name + '.'}service.d/second-start.conf"
+        text = sh(f"tar xzOf {FILES}/c {unit} && echo it came")
+        assert "it came" in text and ("/home" in text) == (not name), (unit, text)
+    last = open(f"{SOURCE}/second/save-as-person.sh").read()
+    part = re.search(r"^    for u in display-manager .*?; done$", last, re.M | re.S)[0]
+    run = [x + "tty2" * x.endswith("@") + ".service" for x in logins] + [
+        "session-3.scope",
+        "iwd.service",
+    ]
+    stub(
+        "systemctl",
+        f"""case $1 in stop) for u; do :; done; echo ${{u%.*}} >> /mnt/ended; exit ;; esac
+        for p; do for u in {" ".join(run)}; do case $u in $p) echo $u loaded ;; esac; done; done""",
+    )
+    sh(part)
+    ended = open("/mnt/ended").read().split()
+    assert sorted({*ended}) == sorted(x.rsplit(".", 1)[0] for x in run[:-1]), ended
+
+
 def test_tools():
     "the big file comes from the first place that has the right one"
     part = START[START.index("  whole() {") : START.index("  tar xzf tools")]
@@ -5148,14 +5177,20 @@ def test_keyboards():
     open("/mnt/model", "w").write("".join(f"{x} -\n" for x in ("# comment", *names)))
     functions = START[START.index("desktop_keyboards() {") : START.index("# Runs in a view")]
     script = f"home={HOME} KEYBOARD_NAMES=/mnt/model\n{functions}\nkeyboards"
-    assert sh(script).split()[:2] == ["de-nodead", "fr"], sh(script)
+    found = sh(script).split(" ")
+    assert found[:2] == ["de-nodead", "fr"] and found[-2:] == ["us", ""], found
+    assert len({*found}) == len(found), ("none twice, or its button leads nowhere", found)
     # without Gnome, on Debian
     os.remove(f"{HOME}/.config/dconf/user")
     open("/mnt/debian", "w").write(
         'XKBMODEL="pc105"\nXKBLAYOUT="fr,de"\nXKBVARIANT="oss,"\nXKBOPTIONS=""\n'
     )
-    script = script.replace("/etc/default/keyboard", "/mnt/debian")
-    assert sh(script).split()[:2] == ["fr-x", "de"], sh(script)
+    # systemd takes such a line for the text screen too. With a blank left in it the next keyboard had no name
+    open("/mnt/console", "w").write("KEYMAP='fr-bepo' \n")
+    script = script.replace("/etc/default/keyboard", "/mnt/debian").replace(
+        "/etc/vconsole.conf", "/mnt/console"
+    )
+    assert sh(script) == "fr-x de fr-bepo us ", sh(script)
 
 
 def test_look():
@@ -5285,26 +5320,47 @@ def test_first_login():
     fresh()
     os.makedirs("/run/user", exist_ok=True)
     open("/run/setup", "w").write("echo the setup is here\n")
-    stub("gsettings", 'echo "$*" >> /mnt/looks')
+    part = open(f"{SOURCE}/second/before-login.sh").read()
+    part = part[part.index("# Every desktop starts") : part.index("# Tor Browser")]
+    stub("real-tour", "")
+    os.symlink("real-tour", "/mnt/stubs/gnome-tour")  # as on NixOS
+    open("/mnt/part", "w").write(f"ours={OURS} color=2c4f40\n{part}")
+    sh(f"{OURS}/busybox sh -eu /mnt/part")
+    assert "desktop.sh 2c4f40\n" in open("/etc/xdg/autostart/second-start.desktop").read()
+    assert open("/etc/xdg/plasma-welcomerc").read() == "[General]\nLastSeenVersion=99\n"
+    assert not shutil.which("gnome-tour"), "its welcome lies over the setup"
+    sh("umount /mnt/stubs/real-tour; rm /mnt/stubs/*-tour")
+    stub(
+        "gsettings",
+        """if [ $1 = get ]; then [ -e /mnt/started ] && echo "'51.2'" || echo "''"; else echo "$*" >> /mnt/looks; fi""",
+    )
     stub("konsole", 'echo "opened $1, overview: $(cat /mnt/view)"; shift; SHELL=true exec "$@"')
-    # Gnome shows its overview a moment after our program begins, and takes a moment to close it
+    # Gnome takes a moment to close its overview, and closed before its start has ended it never takes a click
     stub(
         "busctl",
         """case $2 in
           get-property) echo "b $(cat /mnt/view)" ;;
           set-property) [ "$6 $7 $8" = "OverviewActive b false" ] || exit 1
-            (sleep .5; echo false > /mnt/view) > /dev/null & ;;
+            [ -e /mnt/started ] || touch /mnt/dead; (sleep .5; echo false > /mnt/view) > /dev/null & ;;
         esac""",
     )
+    stub("plasma-apply-wallpaperimage", "")
     desktop = f"sh {SOURCE}/second/desktop.sh 2c4f40"
-    for desk, before in ("ubuntu:GNOME", "false"), ("GNOME", "true"), ("KDE", "none"):
-        stub("plasma-apply-wallpaperimage", "")
+    begins = "(sleep 1; touch /mnt/started) > /dev/null &"
+    for desk, starts, before, after in (
+        ("ubuntu:GNOME", begins, "false", "false"),
+        ("GNOME", begins, "true", "false"),
+        ("GNOME", "", "true", "true"),  # the start never ends, so the overview stays
+        ("KDE", "", "none", "none"),
+    ):
         open("/mnt/view", "w").write(before)
-        later = "(sleep 1; echo true > /mnt/view) > /dev/null &" if before == "false" else ""
-        text = sh(f"{later} XDG_CURRENT_DESKTOP={desk} {desktop}")
-        after = "none" if desk == "KDE" else "false"
+        sh("rm -f /mnt/started")
+        text = sh(f"{starts} XDG_CURRENT_DESKTOP={desk} {desktop}")
         assert text == f"opened -e, overview: {after}\nthe setup is here\n", text
-    assert "set org.gnome.desktop.background primary-color #2c4f40\n" in open("/mnt/looks").read()
+        assert not os.path.exists("/mnt/dead"), "closed before the start of Gnome has ended"
+    looks = open("/mnt/looks").read()
+    assert "set org.gnome.desktop.background primary-color #2c4f40\n" in looks
+    assert "set org.cinnamon.desktop.background picture-uri-list [{'picture-options'" in looks
     setup(FIRST)
     os.remove("/mnt/looks")
     assert sh(desktop) == "" and not os.path.exists("/mnt/looks")
@@ -5686,6 +5742,9 @@ def test_window():
         terminal(f"window=1 {SAVE} last")
         need("<again> Not saved yet >> Your storage place can't be reached.", w.pages())
         need("<none> Give up what came after your last save?", w.pages())
+        # a hand that clicks twice at the same place must not lose the work
+        need("| :Try now off:Give up", w.pages())
+        need("| off:Give it up and switch off :No, keep trying", w.pages())
         need("<show> Given up", w.pages())
     place(1)
     setup(FIRST, SECOND)
@@ -5799,15 +5858,18 @@ def test_window_that_breaks_at_the_last_save():
 
 
 def test_window_without_a_screen():
-    "a laptop without picture memory gets the text, and a program alone on it gets no window"
+    """a laptop without picture memory gets the text, and a program alone on it gets no window. So does one
+    whose screen is built in on its side, because Linux turns its text there and not our picture"""
     sh("mkdir -p /mnt/nodev; cp -a /dev/null /dev/zero /dev/urandom /dev/tty /mnt/nodev")
     stub("modprobe", "exit 1")
-    open(
-        "/mnt/order", "w"
-    ).write(f"""mount --bind /mnt/nodev /dev; touch /dev/tty9; . {OURS}/common.sh
-        on_screen sh -c 'echo "window: $window." > /mnt/said'""")
-    print(sh(f"unshare -m {OURS}/busybox sh /mnt/order 2>&1"))
-    assert open("/mnt/said").read() == "window: .\n"
+    for memory, turned, window in ("", 0, ""), ("cp -a /dev/zero /dev/fb0", 0, "1"), ("", 1, ""):
+        open(
+            "/mnt/order", "w"
+        ).write(f"""mount --bind /mnt/nodev /dev; touch /dev/tty9; . {OURS}/common.sh; {memory}
+            mount -t tmpfs t /sys/class; mkdir -p /sys/class/graphics/fbcon; echo {turned} > /sys/class/graphics/fbcon/rotate
+            on_screen sh -c 'echo "window: $window." > /mnt/said'""")
+        print(sh(f"unshare -m {OURS}/busybox sh /mnt/order 2>&1"))
+        assert open("/mnt/said").read() == f"window: {window}.\n", (memory, turned)
     os.remove("/mnt/stubs/modprobe")
 
 

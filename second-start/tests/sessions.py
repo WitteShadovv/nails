@@ -236,10 +236,10 @@ def click(x, y):
             m.send_monitor_command("mouse_move -60 -60")
             time.sleep(0.05 * wait)
         time.sleep(2)
-        a, b = x, y
-        while a > 1 or b > 1:  # two steps of the mouse are three points
-            m.send_monitor_command(f"mouse_move {min(20, a * 2 // 3)} {min(20, b * 2 // 3)}")
-            a, b = a - min(20, a * 2 // 3) * 3 // 2, b - min(20, b * 2 // 3) * 3 // 2
+        a, b = x * 1024 // wide, y * 576 // high  # so many steps of a mouse has every screen
+        while a or b:
+            m.send_monitor_command(f"mouse_move {min(20, a)} {min(20, b)}")
+            a, b = a - min(20, a), b - min(20, b)
             time.sleep(0.05 * wait)
         m.screenshot("pointer")
         for button in 1, 0:
@@ -490,6 +490,23 @@ def services():
     )
 
 
+def in_order():
+    "our screen came after the net and its groups, and before every login"
+
+    def when(unit, what):
+        return int(m.succeed(f"systemctl show {unit} -P {what}TimestampMonotonic"))
+
+    begun, done = when("second-start", "ExecMainStart"), when("second-start", "ActiveEnter")
+    for unit in "NetworkManager", "user.slice", "machine.slice":
+        assert 0 < when(unit, "ActiveEnter") < begun, (unit, begun)
+    for unit in (
+        "systemd-user-sessions",
+        "display-manager",
+    ):  # NixOS has no desktop here, then it is 0
+        late = when(unit, "InactiveExit")
+        assert begun < done < late or "manager" in unit and not late, (unit, begun, done, late)
+
+
 def rebuilt():
     "nixos-rebuild test with another plan of the disks. Linux must not wait for disks that are closed"
     new = "cat /etc/fstab; echo /dev/disk/by-label/ESP /boot vfat defaults 0 2; "
@@ -670,6 +687,7 @@ with subtest("the first session: new"):
     refused()
     assert not linux_helps()
     services()
+    in_order()
     rebuilt()
     for _ in range(100):  # the save every five minutes comes by itself
         if set(os.listdir(d / "place1" / "snapshots")) - set(before):
@@ -767,6 +785,8 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     assert int(m.succeed(room)) < 10, why
     print("the home:", m.succeed("findmnt -no FSTYPE,OPTIONS /home/alice"))
     print(m.succeed("systemctl show home-alice.mount -p Before; pgrep -af 'restic -q mount'"))
+    # so the home stays until the last save is done, because every service comes after local-fs.target
+    assert "local-fs.target" in m.succeed("systemctl show home-alice.mount -P Before").split()
     assert m.succeed("cd /home/alice; sha256sum 'a film'") == film
     assert int(m.succeed(room)) < 10
     # Linux ends one of our programs because memory is full. The laptop stays on, the film opens

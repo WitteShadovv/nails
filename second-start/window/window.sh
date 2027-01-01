@@ -2,10 +2,12 @@
 # and these functions take the place of its own. When the window can't draw, the text goes on.
 [ -z "${no_window:-}" ] || return 0
 on_screen() { # hands on the picture memory, the mouse and a file for the place of the pointer too
-  modprobe mousedev || :; mouse=/dev/input/mice
+  # the screen has 1024 x 576 steps of a mouse, see window.rs. Linux itself would take 768, for the older screens
+  modprobe mousedev || :; echo 576 > /sys/module/mousedev/parameters/yres || :; mouse=/dev/input/mice; : > $ours/pointer
   # one that does not open would end all of it here, also the last save
   [ -c $mouse ] && true < $mouse || mouse=/dev/null
-  [ -c /dev/fb0 ] && true 4<> /dev/fb0 || { as_text on_screen "$@"; return; }
+  # a screen that is built in on its side: Linux turns its own text there, but not our picture
+  [ -c /dev/fb0 ] && true 4<> /dev/fb0 && grep -qx 0 /sys/class/graphics/fbcon/rotate || { as_text on_screen "$@"; return; }
   printf '\033[?25l' > /dev/tty9 # the cursor of the text would blink on the picture
   window=1 $busybox setsid -c "$@" < /dev/tty9 > /dev/tty9 \
     4<> /dev/fb0 5< $mouse 6<> $ours/pointer; }

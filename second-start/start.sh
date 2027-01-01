@@ -87,10 +87,11 @@ desktop_keyboards() {
       name == "xkbvariant" {split($NF, v, ",")}
       END {for (i = 1; i <= n; i++) print l[i] (v[i] != "" ? "+" v[i] : "")}'; }
 keyboards() { # the text screen has other names for them
-  desktop_keyboards | while IFS=+ read -r layout variant; do
+  { desktop_keyboards | while IFS=+ read -r layout variant; do
     cat $KEYBOARD_NAMES 2> /dev/null | awk -v l="$layout" -v v="${variant:--}" '$2 != l {next}
       !name || $4 == v {name = $1} $4 == v {exit} END {if (name) print name}'; done
-  sed -n 's/^KEYMAP="*\([^"]*\)"*$/\1/p' /etc/vconsole.conf 2> /dev/null; }
+  sed -n "s/[\"'[:space:]]//g; s/^KEYMAP=//p" /etc/vconsole.conf 2> /dev/null
+  echo us; } | awk 'NF && !had[$0]++' | tr '\n' ' '; }
 
 # Runs in a view of its own (a mount namespace), nobody else sees what is mounted here. The memory
 # is a ramfs, because Linux never moves that to the swap area.
@@ -162,7 +163,7 @@ trap 'stty echo < /dev/tty' EXIT; trap exit INT; trap '' TTOU; stty -echo < /dev
 # Debian forbids to start programs from there, and then systemd would not take ours at the power-off
 ! findmnt -O noexec /run > /dev/null || mount -o remount,exec /run
 say '' 'Fetching the tools ...'
-unshare -m sh "$0" fetch "$person" "$(keyboards | awk '!seen[$0]++' | tr '\n' ' ')" || exit 1
+unshare -m sh "$0" fetch "$person" "$(keyboards)" || exit 1
 i=0; while [ $i -lt 100 ] && ! waiting; do sleep .2; i=$((i + 1)); done
 waiting || no 'The waiting program did not start. Type the lines again.'
 # Who mistyped HISTFILE= would find the lines on the disk. So no other shell of root in this terminal
