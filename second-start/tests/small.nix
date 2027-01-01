@@ -20,6 +20,7 @@ pkgs.writeShellApplication {
     gnutar
     gzip
     iproute2
+    iptables
     openssh
     openssl
     procps

@@ -25,14 +25,10 @@ one_joins_by_itself() {
     [ -z "$(saved_for "${net#*:}")" ] || only_desktop "${net#*:}" || return 0
   done < $ours/nets; return 1; }
 
-pick_net() { # sets "net". The one kept by the desktop comes first, any other from the list
-  if [ -z "$list" ]; then
-    look_around; [ ! -s $ours/nets ] || list=1
-    while IFS= read -r net; do ! only_desktop "${net#*:}" || return 0; done < $ours/nets
-  fi
+pick_net() { # sets "net"
   look_around yes; late=none; one_joins_by_itself; known=$?
   # it may be joining at this moment, so it looks again by itself
-  [ "$tried_net" ] || [ $known != 0 ] || late=n10
+  [ "$tried_net" ] || [ $known != 0 ] || joined || late=n10
   if [ "$note" ]; then set -- 'That Wi-Fi did not work' "$note"
   elif [ $known = 0 ]; then set -- 'Choose your Wi-Fi' 'A cable works too.'
   else set -- 'Choose your Wi-Fi' 'None of the Wi-Fi here lets this laptop in by itself. A cable works too.'; fi
@@ -74,17 +70,21 @@ pick() { # one try to join. "again" is set when only the password was wrong
       [ -z "$answer" ] || again='It does not let us in. Is the password right?' ;;
   esac; return 1; }
 
-wifi() { # ends when there is a net. $1 is set when the person wants another one
-  tor_up= note= again= tried_net= list=$1 quiet=0 i=0
-  if [ "$1" ]; then pick && return
+wifi() { # ends when there is a net. $1 is set when the person wants another one. When that one does not
+  # come and the old one is still there, "note" says why
+  tor_up= note= again= tried_net= quiet=0 i=0
+  if [ "$1" ]; then pick && note= && return
   else # as long as the laptop itself still tries. When nothing here is known, only four looks
     top 'One moment' 'Looking for the internet.'
+    # the password that the desktop gave before the click, see start.sh. With it the laptop joins by itself
+    IFS= read -r known < $ours/wifi && [ "$known" ] && nmcli con modify "${known%% *}" \
+      connection.permissions '' wifi-sec.psk-flags 0 wifi-sec.psk "${known#* }"; : > $ours/wifi
     while ! joined && [ $quiet -lt 30 ] && [ $i -lt 60 ]; do
       if net_state | grep -q ':connecting'; then quiet=0; else quiet=$((quiet + 1)); fi
       [ $quiet -lt 4 ] || { look_around; [ ! -s $ours/nets ] || one_joins_by_itself || break; }
       printf .; sleep 1; i=$((i + 1)); done
   fi
-  while ! joined; do pick && break; done; }
+  while ! joined; do pick && note= && break; done; }
 
 vpn() { # when the normal system had one, nobody is asked before it is there again
   while bare; do

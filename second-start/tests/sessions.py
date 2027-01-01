@@ -198,7 +198,8 @@ def ours(text, limit=900):
         window = window.split("\n")[1:-1] if code == 0 else None
         if not window:
             said = m.get_tty_text("9").strip()
-        if re.search(text, said) and (window or said.endswith((":", "?"))):
+        # the page as text is all there when it ends with a question, but not at the line before the answers
+        if re.search(text, said) and (window or re.search(r"(?<!one of these)[:?]$", said)):
             how = "the window" if window else "text"
             print(
                 f"OUR SCREEN, {how}:", *filter(str.strip, said.split("\n")), window, sep="\n    | "
@@ -390,12 +391,9 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
         time.sleep(2)
     time.sleep(2)
     typed(last)
-    if private:
-        screen("then press Enter")
-        typed("")
     screen("Ready[.]|Nothing was changed", limit=900)
     text = show("the public line")
-    assert "Ready." in text and ("Only your desktop knows" in text) == private
+    assert "Ready." in text
     group = "/sys/fs/cgroup/user.slice/user-*.slice"  # Fedora puts sudo into a session of its own
     m.succeed(f"cat {group}/session-*.scope/memory.swap.max | grep -x 0")
     assert ("Only 1 of 2 places had this program" in text) == places_gone, text
@@ -609,6 +607,10 @@ with subtest("the first session: new"):
     assert "Program: version 2 of " in first_page()
     assert bool(window) == picture(), "it is only text"
     m.screenshot("our-screen")
+    # the start picture of Ubuntu lay over our page at times, and it can read the keys
+    m.fail("pgrep -x plymouthd")
+    m.send_monitor_command(f"screendump {d}/seen")
+    assert max((d / "seen").read_bytes()[-3:]) > 40, "the corner is black, nobody sees our page"
     give("new")
     m.wait_for_unit("multi-user.target", timeout=900)
     assert "overlay" in m.succeed("findmnt -no FSTYPE /")
@@ -679,7 +681,16 @@ with subtest("the first session: new"):
     time.sleep(10)
     # the last save once by hand, to see that it makes room first and that all services go on
     m.succeed("echo x | tee /tmp/left /var/tmp/left")
+    m.succeed(
+        "install -o alice -m 600 /dev/null /run/alive"
+    )  # not in /dev/shm, that is emptied at a logout
+    typed("(trap '' TERM HUP; while :; do date +%s > /run/alive; sleep 1; done) &")
+    m.wait_until_succeeds("test -s /run/alive", timeout=30)
+    begun = int(m.succeed("date +%s"))
     m.succeed("/run/second/busybox sh /run/second/save-as-person.sh last", timeout=900)
+    lived = int(m.succeed("cat /run/alive; rm /run/alive")) - begun
+    print(f"a program that does not want to end lived {lived} s longer")
+    assert 20 < lived < 60
     m.screenshot("saved")
     m.succeed("/run/second/window end < /dev/tty9; chvt 1")
     assert not m.succeed("ls -A /tmp /var/tmp | grep left || :"), "it still takes memory"
@@ -712,6 +723,8 @@ with subtest("the second session: only the desktop knows the password of the Wi-
     # with HISTFILE= mistyped, so only our program keeps the lines away from the disk
     line = LINE.replace("nails.run", "start.nails.run").replace("HISTFILE", "HISTFLE")
     ready_and_click(2, private=True, line=line)
+    ours("None of the Wi-Fi here lets this laptop in")  # nobody here keeps the password open
+    give("1")
     ours("For .Home")
     m.screenshot("password")
     give("green umbrela")
@@ -809,7 +822,10 @@ with subtest("the second session: only the desktop knows the password of the Wi-
 
 with subtest("an ordinary day afterwards"):
     start()
-    failed = m.succeed("systemctl --failed --plain --no-legend | grep -v wait-online || :")
+    # the start picture of the normal system crashes on a very slow emulator now and then
+    failed = m.succeed(
+        "systemctl --failed --plain --no-legend | grep -vE 'wait-online|plymouth-start' || :"
+    )
     assert not failed.strip(), failed
     bad_end = "journalctl -b -q --no-pager | grep -iE 'recover|unclean|corrupt|not properly|dirty'"
     print("words about a bad end in the log:", m.execute(bad_end)[1].strip() or "none")

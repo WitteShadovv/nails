@@ -81,13 +81,17 @@ make_room() { # the place itself says that it is full. All old saves go but the 
   [ "$show" = "${show% *}" ] || [ ! -e $my/new$base ] || base= # at the end nobody opens a big file any more
   # there is no room to move anything, not even a small piece
   [ -z "$1" ] && still=1 forget --keep-last 1 &&
-    # now there is a little room to move what is half empty. When it is too little, what came goes again
-    { [ -z "$show" ] || forget || still=1 forget; }; }
+    # now there is a little room to move what is half empty. Nobody knows which step fits, so each one is
+    # tried. What came of the others goes again
+    { [ -z "$show" ] || { full=1 forget; still=1 forget; }; }; }
 forget() { # not the save that the big files come from. Its pieces only move at the end
   # On its own, because "forget --prune" does not even look when no save has to go
   [ $# = 0 ] || watched -q forget --host home --group-by host ${base:+--keep-tag $base} "$@" || return
-  watched -q prune --max-unused 5% ${base:+--max-repack-size ${repack:-0}} \
-    ${still:+--max-repack-size 0 --max-unused unlimited}; }
+  # In steps, because a full place has only room for a small one, and one that a slow line cuts off counts
+  # for nothing. After "Saved" the last one begins within 20 seconds, nobody shall wait long there
+  unused=5% steps=${repack:-${base:+0}}; [ -z "$still" ] || unused=unlimited steps=0
+  for size in ${steps:-1T}; do [ $(date +%s) -lt ${tidy_end:-99999999999} ] &&
+    watched -q prune --max-unused $unused --max-repack-size $size || [ "$full" ] || return; done; }
 
 save_all() { # good when one place has it, "note" says what is wrong with the other
   before=$(sed -n 2p .saved 2> /dev/null) now=$(date +%s) good= bad= missed= names=
@@ -108,7 +112,8 @@ save_all() { # good when one place has it, "note" says what is wrong with the ot
     [ ! -e "$(spoilt_at "$p").stays" ] || bad="$bad $(name_of "$p") has spoilt a piece of your files, \
 and I can't repair it. Look for another company."
   done
-  note=${bad# }; [ "$good" ] && head -1 .saved > $my/good && : > $my/new$base; }
+  # what the setup saves counts when it is done
+  note=${bad# }; [ "$good" ] && { [ "$begun" ] || head -1 .saved > $my/good; } && : > $my/new$base; }
 save() {
   cd "$HOME" || return
   exec 9> $my/lock; flock 9 # one after the other
@@ -146,7 +151,7 @@ once() { # every five minutes. In the first save of the session and then once an
   put_links || echo 'Two websites should know the way to your files, and not both do.
   It tries again in an hour.'
   [ -z "$note" ] || echo "Saved, but only in one of your two places. $note"
-  tidy || over 840 || echo 'The storage place does not let me tidy up old saves, or one of them has a hole. It fills up.'; }
+  tidy || over 840 || echo 'The storage place does not let me tidy up old saves. It is nearly full, or one of them has a hole.'; }
 
 try_again() { # waits ten seconds or for an answer. $1 is one more, $2 a line to read
   top 'Not saved yet' '' ">> $note" 'Leave it on, it tries again by itself. A cable works too.' "$2"
@@ -154,9 +159,9 @@ try_again() { # waits ten seconds or for an answer. $1 is one more, $2 a line to
   choose n10 'Enter tries it now:' ':Try now' ${names:+'rest:Save everything else'} ${alone:+"$alone"} "$1"
   case $answer in rest) export RESTIC_REST=1 ;; without) rm $my/vpn ;; esac; }
 last() { # at the end of the session, on a screen of its own
-  trap '' INT TSTP QUIT; stty -echo
+  trap '' INT TSTP QUIT; stty -echo -ixon
   [ "$places" ] || { top 'Nothing is saved' 'This session is forgotten.'; return; }
-  show='show_progress off:Switch off now, one place has everything' repack=200M answer=
+  show='show_progress off:Switch off now, one place has everything' repack='5M 10M 20M 40M 80M 200M' answer=
   until
     top 'Saving your files' 'Please leave the laptop on. It switches itself off when all is saved.'; save
   do
@@ -174,14 +179,17 @@ The save stays: $(cat $my/good)."
       ">> Some files are missing in this save. $missed"
   elif [ "$note" ]; then top 'Saved:' "    $saved" ">> Only in one of your two places. $note"
   else top 'Saved:' "    $saved" 'Remember this date. You see it again before your next login.' '' \
-    'The laptop empties its memory now and switches itself off. That takes some seconds.'; fi
+    'The laptop empties its memory now and switches itself off. That can take a minute.'; fi
   [ -z "$note$missed" ] || [ "$answer$missed" = off ] || choose n600 'Press Enter when you have read this:' ':Switch off now'
   # It tidies while the last page is read, and ends with 1 when that had its time. The page also stands
   # while the memory is emptied, see empty.sh. -k, because restic waits a minute to take its lock away
-  [ -z "$base" ] || { [ "$note$missed" ] || sleep 4 &
-    show= restic="timeout -k 1 20 $restic"
-    for p in $good; do # what it moved lies in new pieces. When one of them did not stay, it goes there again
-      good=$p; ! tidy || { watched -q check --no-lock --with-cache --tag t$now; [ $? != 1 ] || save_to "$p"; }; done
-    wait; false; }; }
+  show= restic="timeout -k 1 20 $restic"; [ "$note$missed" ] || sleep 4 &
+  # A session of some minutes had no save that tidies. Then only what nobody needs goes
+  [ "$base" ] || [ -s $my/count ] || for p in $good; do still=1 good=$p; tidy; done
+  [ -z "$base" ] || for p in $good; do
+    good=$p tidy_end=$(($(date +%s) + 20)); tidy
+    # what it moved lies in new pieces. When one of them did not stay, it goes there again
+    watched -q check --no-lock --with-cache --tag t$now; [ $? != 1 ] || save_to "$p"; done
+  wait; false; }
 
 case $1 in once | last) $1 ;; esac

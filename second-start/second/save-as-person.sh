@@ -3,8 +3,7 @@
 #   last   at the power-off. All programs are closed, the net is still there
 . /run/second/common.sh; read -r person < $ours/person
 me="$busybox sh $ours/save-as-person.sh"; save="cd; exec $busybox sh $ours/save.sh $1"
-tell() { # to all text terminals, and as a message that stays on the desktop until the next one
-  echo "$1" | fold -s -w 78 | wall
+tell() { # a message that stays on the desktop until the next one. Without a desktop to all terminals
   # shellcheck disable=SC2016 # our shell fills these in, that of the person can be fish
   $busybox su -s $ours/bin/sh "$person" -c '
     export XDG_RUNTIME_DIR=/run/user/$(id -u); n=org.freedesktop.Notifications
@@ -12,13 +11,14 @@ tell() { # to all text terminals, and as a message that stays on the desktop unt
     for text in "$0" "$(echo "$0" | tr -cd "\n -~")"; do # it takes no name of an old zip, that is no UTF-8
       busctl --user call $n /org/freedesktop/Notifications $n Notify "susssasa{sv}i" \
         "Your files" ${last:-0} "" "Your files" "$text" 0 1 urgency y 2 0 > message && break; done
-    ' "$1" 2> /dev/null; }
+    ' "$1" 2> /dev/null || echo "$1" | fold -s -w 78 | wall; }
 case $1 in
   timer) systemd-run --no-block --unit second-start-save --slice second -p OOMPolicy=continue \
     $busybox sh -c "while $busybox sleep 300; do $me once; done" ;;
   once) said=$($busybox su -s $ours/bin/sh "$person" -c "$save" < /dev/null 2>&1); [ -z "$said" ] || tell "$said" ;;
   last) kill -55 1; setlogcons 1; (chvt 9 &) # nothing of the system runs over our lines
-    # a program that does not want to end can take minutes. Nobody shall switch off by hand then
+    # Somebody may be at the door, so a program that does not want to end gets half a minute, not 90 seconds
+    ($busybox sleep 30; systemctl kill -s KILL 'user@*' 'session-*') 2> /dev/null &
     top 'Closing your programs' 'Please leave the laptop on. Your files are saved next.' > /dev/tty9
     # First the programs of all people end, and a save that runs in this moment. At the power-off
     # their turn is after ours. Without this mode each would wait for the other for ever. One by one,

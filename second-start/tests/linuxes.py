@@ -76,7 +76,7 @@ def world():
 
 
 START = open(os.path.join(os.path.dirname(NEW_KEY), "../start.sh")).read()
-COUNT = START[START.index("# what every place sent") : START.index("look; warn_about_wifi")]
+COUNT = START[START.index("# what every place sent") : START.index("look; wifi_password")]
 
 
 def program(version, word="started"):

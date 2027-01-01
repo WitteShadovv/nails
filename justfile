@@ -35,8 +35,8 @@ fix:
 
 # how long the program is without comments, empty lines, tests and the tools of the makers
 size:
-    @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
-      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2438 is the most."; [ $lines -le 2438 ]
+    @lines=$(cat $(git ls-files second-start | grep -vE '/(.*\.md|.*\.png|maker/.*|tests/.*|window/(screen|test|tests)\..*|words\.txt.*|\.shellcheckrc)$') | \
+      grep -cvE '^\s*(#|//|$)'); echo "The program has $lines lines, 2443 is the most."; [ $lines -le 2443 ]
 
 # the first file never changes without other words, and these stand in the guide
 name:
@@ -64,9 +64,10 @@ again times +names:
     nix-build second-start -A small -o result-small {{ newest }}
     seq {{ times }} | sudo xargs -P 4 -I N result-small/bin/second-start-small N {{ names }}
 
-# both sessions on a laptop with another Linux, as root: "just laptop arch", fedora, debian or ubuntu
-laptop name:
-    nix-build second-start -A laptop -o result-laptop
+# both sessions on a laptop with another Linux, as root: "just laptop arch", fedora, debian or ubuntu.
+# "just laptop arch tor" is the story with Tor there, and with "vpn" the one with a VPN
+laptop name story="sessions":
+    nix-build second-start -A laptop.{{ story }} -o result-laptop
     sudo result-laptop/bin/second-start-laptop {{ name }}
 
 # only the public lines on another Linux, as root: "just linux docker.io/library/archlinux"

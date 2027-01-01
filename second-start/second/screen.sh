@@ -51,7 +51,8 @@ have known faults, and somebody may have sent it to you on purpose." \
     'It is safer to switch off and to try another Wi-Fi.'
   sure 'Go on all the same'; }
 by_hand() { # no link leads to the files, or the company has another address or password now. The person says it
-  through_tor # it can be chosen after the first try, and here the storage place is asked
+  # when no link knows the place, none says if the setup was made with Tor either
+  until [ "$tor$places" ]; do ask_tor 'Did you make the setup with Tor? Your storage company is asked next.'; done; through_tor
   top 'Where are your files?' 'Type the address of your storage place.' \
     ">> You see it when you log in there on another device. \
 If your words are right the password is $account"
@@ -60,21 +61,22 @@ If your words are right the password is $account"
   typed_place "${answer#=}" && use "$address" && reach || return
   timeout 60 $restic -q --no-cache --no-lock cat config > /dev/null 2>&1 ||
     { note='Your words do not open this place.'; return 1; }
-  # a new login of one place. The other one stays, newer files can lie there
-  for p in $places; do [ "${p##*@}" != "${address##*@}" ] || p=$address; set -- "$@" $p; done
-  case " $* " in *" $address "*) places=$* ;; *) places=$address ;; esac
+  # a new login or a new address of one place. The other one stays, newer files can lie there
+  typed=$address; for p in $places; do
+    if [ "${p##*@}" = "${address##*@}" ]; then p=$address typed=; else use "$p"; reach; [ "$code" != 404 ] || continue; fi
+    set -- "$@" $p; done; set -- $typed "$@"; places=$* note=
   # one that is silent now can still know the real links, and no text ever changes
   hand=$words; [ "$no_answer" ] || locked "$places"; }
 look_up() { # the way to the files. 3 when the key could not be made, else like find_places
-  [ "$words" != "$hand" ] || return 0
+  [ "$words" != "$hand" ] || return 0; hand= # the key is that of other words from here on
   [ "$words" = "$derived" ] || { derive "$words" && derived=$words; } || return 3
   find_places; }
 
 newest_place() { # sets "best". One that has just failed is left out when there is another
-  best= newest=-1 lost=
+  best= newest=-1 lost= unasked=
   for p in $places; do
     [ "$p" != "$failed" ] || [ "$p" = "$places" ] || { lost=$(name_of "$p"); continue; }
-    use "$p"; reach || { lost=$(name_of "$p"); continue; }
+    use "$p"; reach || { lost=$(name_of "$p"); [ "$code" = 404 ] || unasked=1; continue; }
     saved=$(restic_read dump latest $which /.saved | sed -n '2s/^\([0-9]*\)$/\1/p')
     [ "$saved" ] || [ "$which" ] || lost=$(name_of "$p")
     [ "${saved:-0}" -le $newest ] || best=$p newest=${saved:-0}
@@ -144,7 +146,7 @@ All files together are bigger than the memory. Nothing is lost."; }
 take_older() { # the save before the one that does not come
   before=$(saves_at "$places" |
     awk -v t="${which#--tag t}" 't && $1 >= t {exit} {b = a; a = $1} END {print t ? a : b}')
-  [ "$before" ] || { note='I find no older save.'; return 1; }
+  [ "$before" ] || { ! reach || note='I find no older save.'; return 1; }
   which="--tag t$before" failed= note=; }
 
 why_no_links() {
@@ -157,7 +159,7 @@ If this place wants a page in a browser first, take another Wi-Fi."; fi; }
 
 keyboard; wifi; tried= note= words= failed= which= begun= shows= older= hand= nowhere= tor= tor_up= up=${home%/*}
 while :; do
-  until [ "$words" ] || welcome; do wifi other; note=; done; vpn; through_tor
+  until [ "$words" ] || welcome; do wifi other; done; vpn; through_tor
   [ "$words" != new ] || { clear_home; echo "tor=$tor" > $my/key; exit 0; }
   tried=$words; top 'One moment' 'Your words are being checked.' # they do not stay on the screen
   look_up; found=$?; nowhere=1; [ $found != 3 ] || nowhere=
@@ -165,7 +167,7 @@ while :; do
     0) [ -z "$mark" ] || [ "$tor" ] || { ask_tor "You set up these files with Tor, and now it is off. \
 Your storage company was not asked yet. One session without Tor shows it where you are."; continue; }
       bring_files && break
-      [ "$code" != 404 ] ||
+      [ "$code" != 404 ] || [ "$unasked" ] ||
         note="$note There are no files any more. Were these your old words?" ;;
     1) if [ "$changed$pieces" ]; then note="Somebody changed your links, or one of your words is wrong. \
 Your files are still at the storage company. When it stays like this, type the storage place."
@@ -177,7 +179,8 @@ ${no_answer# } does not answer, so perhaps they are right."
 If your login name was another one in the setup, change it first."
         continue
       fi ;;
-    2) why_no_links ;;
+    2) [ "$tor" != yes ] || ! tunnel || internet || { ask_tor "No answer comes through Tor. Some VPNs do not let it through. \
+Without Tor this session goes through your VPN alone."; continue; }; why_no_links ;;
     3) note='There is too little free memory to make the key from your words.' ;;
   esac
   until
@@ -186,7 +189,7 @@ If your login name was another one in the setup, change it first."
       ${whole:+'rest:Open all the others'} "${older:+.}words:Type other words" \
       ${nowhere:+'.place:Type the storage place'} '.wifi:Another Wi-Fi' '.off:Switch off'
     case $answer in
-      wifi) wifi other; note= ;; old) at_least=; take_older ;; rest) at_least=$newest ;; place) by_hand ;;
+      wifi) wifi other ;; old) at_least=; take_older ;; rest) at_least=$newest ;; place) by_hand ;;
       words) words= note= which= failed= at_least= ;;
     esac
   do :; done

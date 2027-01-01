@@ -13,8 +13,8 @@ harmless() { LC_ALL=C sed 's/\xc2[\x80-\x9f]/?/g; s/[\x01-\x1f\x7f]/?/g'; }
 say() { printf '%s\n' "$@" | harmless | sed 's/^~//' | fold -s -w 76 | sed 's/^/  /'; } # no word breaks at the edge
 top() { printf '\033[2J\033[H\n'; say "$@" ''; } # an empty screen with this at its top
 ask() { # what was typed before the question does not count, and keys pressed after it do not show.
-  # $2 are seconds, when it shall not wait for ever
-  answer=; stty -icanon min 0 time 0; cat > /dev/null; stty icanon echo
+  # $2 are seconds, when it shall not wait for ever. Without -ixon Ctrl S stops us, and with us every save
+  answer=; stty -ixon -icanon min 0 time 0; cat > /dev/null; stty icanon echo
   printf '%s ' "$(say "$1")"
   until IFS= read -r ${2:+-t $2} answer || [ "$2" ]; do sleep .2; done # Ctrl D is no answer
   stty -echo; }
@@ -58,15 +58,16 @@ restic_read() { timeout 60 $restic -q "$@" --no-cache --no-lock --host home 2> /
 saves_at() { # the times of all saves at the places $1, the newest last. Each save has its as a tag
   for p in $1; do use "$p"; restic_read snapshots --json; done |
     grep -o '"t[0-9]*"' | tr -d 't"' | sort -nu; }
-attend() { # waits for the program "job" and runs $1 every second. Three silent looks end the job
-  silent=0 i=0
+moved() { awk '!/ lo:/ && sub(/.*:/, "") {n += $1 + $9} END {printf "%d", n / 1e3}' /proc/net/dev; } # in kB
+attend() { # waits for the program "job" and runs $1 every second. Three silent looks end the job. On a
+  # slow line no look gets through beside the files, so it is silent only when next to nothing moved either
+  silent=0 i=0 was=$(moved)
   while kill -0 $job 2> /dev/null; do
     sleep .2; i=$((i + 1))
     [ $((i % 5)) != 0 ] || { ${1:-:}; ! bare || kill $job; }
     [ $((i % 50)) = 0 ] || continue
-    if reach; then silent=0; else silent=$((silent + 1)); fi
+    if reach || [ $(moved) -gt $((was + 100)) ]; then silent=0; else silent=$((silent + 1)); fi; was=$(moved)
     [ $silent -lt 3 ] || kill $job
-  done
-  wait $job; }
+  done; wait $job; }
 
 [ ! -e $ours/window.sh ] || . $ours/window.sh # the window. Without it all of this is text

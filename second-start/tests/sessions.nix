@@ -114,6 +114,8 @@ let
       }
     ];
     swapDevices = [ { device = "/dev/mapper/swap"; } ];
+    # the laptop restarts when its systemd does not answer for half a minute, also in the middle of a session
+    systemd.settings.Manager.RuntimeWatchdogSec = "30s";
     nixpkgs.overlays = pkgs.overlays; # the kernel of newest.nix too
     networking.hostName = "laptop";
     networking.networkmanager.enable = true;
@@ -178,11 +180,16 @@ let
           pkgs.tcpdump
         ];
         house.environment = {
-          VPN = "${ends.peer1.privateKey} ${ends.peer0.publicKey}";
+          inherit (brings) VPN;
           TUNNEL = ./tunnel.sh;
         };
       };
     };
+  # what the story brings into the house, also on another Linux, see image.sh
+  brings = {
+    VPN = lib.optionalString (story == "vpn") "${ends.peer1.privateKey} ${ends.peer0.publicKey}";
+    TORNET = lib.optionalString with_tor tornet;
+  };
   # The house has a small Tor network of its own
   with_tor = story == "tor" || story == "vpn";
   tornet = pkgs.runCommand "test-tornet" { nativeBuildInputs = [ pkgs.tor ]; } "bash ${./tornet.sh}";
@@ -292,13 +299,13 @@ pkgs.testers.runNixOSTest {
   skipLint = true;
   globalTimeout = 2 * 3600;
   nodes = { };
-  passthru = { inherit disks certs tornet; };
+  passthru = { inherit disks certs brings; };
   testScript = ''
     FILES, DISKS, CERTS, DISK_PASSWORD = "${files}", "${
       if other then empty else disks
     }", "${certs}", "${diskPassword}"
     VPN_KEY, VPN_PEER = "${ends.peer0.privateKey}", "${lib.trim ends.peer1.publicKey}"
-    TORNET = "${lib.optionalString with_tor tornet}"
+    TORNET = "${brings.TORNET}"
     QEMU_IMG = "${pkgs.qemu_test}/bin/qemu-img"
     PYTHON, INTERNET = "${pkgs.python3}/bin/python3", "${./internet.py}"
     REST_SERVER = "${pkgs.restic-rest-server}/bin/rest-server"
@@ -307,7 +314,7 @@ pkgs.testers.runNixOSTest {
     QEMU = " ".join("""
       ${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg,memory-backend=ram,vmport=off -cpu max -smp 3 -m 3072M
       -object memory-backend-file,id=ram,size=3072M,mem-path=ram,share=on
-      -nodefaults -vga std -device virtio-rng-pci
+      -nodefaults -vga std -device virtio-rng-pci -device i6300esb
       -smbios type=11,value=io.systemd.boot.kernel-cmdline-extra=systemd.default_device_timeout_sec=1800
       -drive if=pflash,format=raw,unit=0,readonly=on,file=${pkgs.OVMF.firmware}
       -drive if=pflash,format=raw,unit=1,file=vars.fd

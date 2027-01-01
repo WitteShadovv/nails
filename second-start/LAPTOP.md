@@ -4,7 +4,7 @@ The program looks at most of this too, says what does not fit and changes nothin
 
 The laptop needs
 
-- NixOS 26.05 or newer, Arch Linux, Fedora 45, Debian sid or Ubuntu 27.04, on a PC with a 64 bit processor and 2.6 GB of memory. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Linux Mint. On all but NixOS it ran so far only in an emulator with a text login, never on a real computer
+- NixOS 26.05 or newer, Arch Linux, Fedora 45, Debian sid or Ubuntu 27.04, on a PC with a 64 bit processor and 2.6 GB of memory. Every Linux that is not named here is refused, also their relatives like EndeavourOS or Linux Mint. On all but NixOS it ran so far only in an emulator, never on a real computer. There we tried Fedora and Ubuntu with their whole desktop, the others with a text login
 - OpenSSH 10.6 or newer (`ssh -V` shows it), NetworkManager, `curl` and `tar`
 - disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work
 - a home below `/home`

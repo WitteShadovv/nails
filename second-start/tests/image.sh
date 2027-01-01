@@ -2,14 +2,17 @@
 # person, and its own packages, start and settings. It needs a rented computer and root there:
 #   bash image.sh arch|fedora|debian|ubuntu CERTS FOLDER       CERTS is "nix-build second-start -A sessions.certs"
 #   DISKS=FOLDER ./result/bin/nixos-test-driver         of "nix-build second-start -A sessions.driver"
-# With VPN="KEY PEER" the house has the other end of a VPN, for stories.vpn (the keys: see sessions.nix).
-# With TORNET=FOLDER it has a small Tor network, for stories.tor and stories.vpn ("nix-build second-start -A stories.tor.tornet").
+# With VPN="KEY PEER" the house has the other end of a VPN, and with TORNET=FOLDER a small Tor network. laptop.nix
+# sets both for the stories "vpn" and "tor" (see "brings" in sessions.nix).
 # FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
 # one, and /etc/crypttab opens its home. fedora has btrfs with subvolumes, and SELinux.
+# fedora-gnome and ubuntu-gnome have their whole desktop. They are to look at by hand, sessions.py reads
+# text screens only. gdm comes after some minutes when the computer has no KVM.
 # shellcheck disable=SC2016,SC2086 # several words, and dollars that others fill in
 set -eu
 [ "${INSIDE:-}" ] || INSIDE=1 exec unshare -m bash "$0" "$@" # all mounts end with it
-linux=$1 certs=$(realpath "$2") tests=$(dirname "$(realpath "$0")"); mkdir -p "$3"; cd "$3"
+linux=${1%-*} certs=$(realpath "$2") tests=$(dirname "$(realpath "$0")"); mkdir -p "$3"; cd "$3"
+desktop=${1#"$linux"} # "-gnome": what an ordinary installation of this Linux has
 # the numbers and the password stand in sessions.nix too
 disk=5a1b7c3e-1111-4222-8333-000000000002 swap=5a1b7c3e-1111-4222-8333-000000000003
 home=5a1b7c3e-1111-4222-8333-000000000004 password='disk password'
@@ -47,7 +50,9 @@ if [ ! -e packages ]; then
       cp /etc/resolv.conf maker/etc/resolv.conf
       mkdir "$root/proc" "$root/sys" "$root/dev" "$root/run" "$root/tmp"
       enter "$root"; enter "$PWD/maker"; mount --rbind "$root" maker/mnt
-      within "$PWD/maker" dnf -y --installroot=/mnt --releasever=45 --use-host-config --setopt=install_weak_deps=0 \
+      weak=0; [ -z "$desktop" ] || { weak=1; house="$house @base-graphical @gnome-desktop @firefox \
+        @networkmanager-submodules fedora-release-workstation uresourced plocate"; }
+      within "$PWD/maker" dnf -y --installroot=/mnt --releasever=45 --use-host-config --setopt=install_weak_deps=$weak \
         install @core kernel kernel-modules-internal cryptsetup btrfs-progs NetworkManager-wifi audit \
         plymouth plymouth-system-theme zram-generator-defaults systemd-boot-unsigned systemd-oomd-defaults systemd-pam polkit \
         procps-ng psmisc glibc-langpack-en tar $house ;;
@@ -55,13 +60,14 @@ if [ ! -e packages ]; then
       from=debian/forky to='http://deb.debian.org/debian sid main' own=linux-image-amd64
       [ $linux = debian ] || { from=ubuntu/stonking own='linux-image-generic snapd squashfs-tools finalrd'
         to='http://archive.ubuntu.com/ubuntu tenacious main universe'; }
+      few=--no-install-recommends; [ -z "$desktop" ] || few='' own="$own ubuntu-desktop-minimal"
       base=https://images.linuxcontainers.org/images/$from/amd64/default
       fetch "$base/$(curl -fsSL $base/ | grep -oE '20[0-9]{6}_[0-9%A:]+' | tail -1)/rootfs.tar.xz" m
       tar -C "$root" --numeric-owner -xpf m; rm -rf "$root/etc/resolv.conf" "$root/etc/apt/sources.list.d/"*
       cp /etc/resolv.conf "$root/etc/"; echo "deb $to" > "$root/etc/apt/sources.list"
       enter "$root"; within "$root" userdel -r ubuntu || :; within "$root" apt-get -q update
       within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y dist-upgrade
-      within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-install-recommends install \
+      within "$root" env DEBIAN_FRONTEND=noninteractive apt-get -q -y $few install \
         $own dracut cryptsetup systemd-cryptsetup network-manager polkitd wpasupplicant sudo \
         openssh-client curl ca-certificates plymouth plymouth-themes console-setup kbd systemd-boot \
         zstd psmisc apparmor systemd-timesyncd systemd-coredump $house ;;
@@ -74,7 +80,7 @@ umount_all() { umount -R "$new" 2> /dev/null || :
   for x in disk home swap; do cryptsetup close "other-$linux-$x" 2> /dev/null || :; done
   for x in disk two; do losetup -j "$PWD/$x.raw" | cut -d: -f1 | xargs -r losetup -d; done; }
 umount_all; rm -rf disk.raw two.raw; mkdir -p "$new"
-truncate -s 9G disk.raw; truncate -s 2200M two.raw
+truncate -s "${desktop:+2}9G" disk.raw; truncate -s 2200M two.raw
 printf 'label: gpt\nsize=600M, type=uefi\ntype=linux\n' | sfdisk -q disk.raw
 printf 'label: gpt\nsize=1G, type=swap\nsize=1G, type=linux\n' | sfdisk -q two.raw
 one=$(losetup -fP --show disk.raw) two=$(losetup -fP --show two.raw)
@@ -90,7 +96,7 @@ all=/dev/mapper/other-$linux-disk
 if [ $linux = fedora ]; then # / and the home are two parts of one btrfs disk
   mkfs.btrfs -q "$all"; mount "$all" "$new"
   btrfs -q subvolume create "$new/root"; btrfs -q subvolume create "$new/home"; umount "$new"
-  mount -o subvol=root "$all" "$new"; mkdir "$new/home"; mount -o subvol=home "$all" "$new/home"
+  mount -o subvol=root,compress=zstd:1 "$all" "$new"; mkdir "$new/home"; mount -o subvol=home "$all" "$new/home"
 else
   mkfs.ext4 -q "$all"; mount "$all" "$new"
   all=/dev/mapper/other-$linux-home; mkfs.ext4 -q $all; mkdir "$new/home"; mount $all "$new/home"
@@ -100,8 +106,8 @@ cp -ax "$root/." "$new/" 2>&1 | grep -v 'preserve ownership' || : # /boot has no
 
 #=== the settings that an installer would write
 case $linux in
-  fedora) mounts="/dev/mapper/disk / btrfs subvol=root 0 0
-/dev/mapper/disk /home btrfs subvol=home 0 0" ;;
+  fedora) mounts="/dev/mapper/disk / btrfs subvol=root,compress=zstd:1 0 0
+/dev/mapper/disk /home btrfs subvol=home,compress=zstd:1 0 0" ;;
   *) mounts="/dev/mapper/disk / ext4 rw,relatime 0 1
 /dev/mapper/home /home ext4 rw,relatime 0 2" ;;
 esac
@@ -164,8 +170,8 @@ ExecStart=/bin/bash -c 'exec < /dev/hvc0 > /dev/hvc0 2> /dev/ttyS0; stty -F /dev
 [Install]
 WantedBy=multi-user.target
 END
-# it stands for gdm or sddm, whose second name is display-manager
-printf '[Service]\nExecStart=sleep infinity\n[Install]\nAlias=display-manager.service\nWantedBy=multi-user.target\n' \
+# without a desktop this stands for gdm or sddm, whose second name is display-manager
+[ "$desktop" ] || printf '[Service]\nExecStart=sleep infinity\n[Install]\nAlias=display-manager.service\nWantedBy=multi-user.target\n' \
   > "$new/etc/systemd/system/anydm.service"
 mkdir -p "$new/etc/systemd/journald.conf.d" "$new/etc/systemd/system.conf.d"
 printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=debug\n' \
@@ -175,7 +181,8 @@ printf '[Manager]\nShowStatus=no\nDefaultTimeoutStartSec=900\nDefaultDeviceTimeo
 # the test reads the text screen of Linux, and kmscon (Fedora) draws one of its own
 within "$new" systemctl mask serial-getty@ttyS0 serial-getty@hvc0 kmsconvt@.service \
   dnsmasq hostapd systemd-networkd
-within "$new" systemctl enable NetworkManager house backdoor anydm getty@tty1
+within "$new" systemctl enable NetworkManager house backdoor
+if [ "$desktop" ]; then within "$new" systemctl set-default graphical; else within "$new" systemctl enable anydm getty@tty1; fi
 
 #=== how it starts
 words="root=/dev/mapper/disk rw rd.luks.name=$disk=disk quiet splash plymouth.ignore-serial-consoles"

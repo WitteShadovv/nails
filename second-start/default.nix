@@ -27,7 +27,7 @@ let
       sed -i -E '/azure|b2|gs|rclone|s3|sftp|swift/d' internal/backend/all/all.go
       new internal/backend/rest/rest.go 'Transport: rt}' 'Transport: either(rt, cfg.URL)}'
       new internal/global/global.go '15*time.Minute' gopts.StuckRequestTimeout
-      new internal/repository/key.go '500 * time.Millisecond' time.Millisecond
+      new internal/repository/key.go '500 * time.Millisecond' '20 * time.Millisecond'
       new internal/backend/retry/backend_retry.go '= time.Hour' '= 20 * time.Second'
       new vendor/github.com/anacrolix/fuse/fs/serve.go '1 * time.Minute' '1000 * time.Hour'
       new internal/restorer/filerestorer.go "// repository index is messed up, can't do anything" \
@@ -160,11 +160,11 @@ let
     put $units/coredump.conf coredump.conf
     put $units/journald.conf journald.conf
     put $units/home.conf system/home-.{mount,automount} # it stays until the last save is done
-    # a start picture (Plymouth) would lie over the screen of the last save, so it rests like a timer
-    put $units/timers.conf system/timer user/timer system/plymouth-{poweroff,reboot}.service
+    # a start picture (Plymouth) and the welcome of Ubuntu would lie over our screens
+    put $units/timers.conf system/plymouth-{start,poweroff,reboot}.service user/gnome-initial-setup-first-login.service
     put $units/patience.conf system/{poweroff,reboot}.target
     put $units/services.conf system/service
-    put $units/timers.conf system/{cron,crond,cronie,fcron,atd}.service # older timers
+    put $units/timers.conf {system,user}/timer system/{cron,crond,cronie,fcron,atd}.service
     # these would send the memory of a crashed program to Ubuntu
     put $units/timers.conf system/{apport-autoreport,whoopsie}.{path,service}
     # The logins, the save, and what mounts a folder for everybody. The crash service of Linux 6.19 and

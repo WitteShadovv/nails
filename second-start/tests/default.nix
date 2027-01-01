@@ -33,10 +33,16 @@ rec {
     "tor"
   ] (story: session { inherit story; });
   # the sessions on Arch, Fedora, Debian and Ubuntu. ./result/bin/second-start-laptop NAME
-  laptop = import ./laptop.nix {
-    inherit pkgs;
-    sessions = session { other = true; };
-  };
+  laptop = pkgs.lib.genAttrs [ "sessions" "tor" "vpn" ] (
+    name:
+    import ./laptop.nix {
+      inherit pkgs;
+      sessions = session {
+        other = true;
+        story = if name == "sessions" then null else name;
+      };
+    }
+  );
   lock = import ./lock.nix { inherit pkgs programs; };
   window = import ../window/tests.nix { inherit pkgs programs; };
   shells = import ./shells.nix {

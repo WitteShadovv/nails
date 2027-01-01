@@ -13,12 +13,12 @@ ready() { sed -n 's/.*Bootstrapped \([0-9]*\)%.*/\1/p' /run/second-tor.log | tai
 through_tor() { # ends when there is a way, or when the person goes on without one
   # Linux itself has to say that the rules are there. "tor_up" alone never opens the way, another Wi-Fi empties it
   until [ "$tor" != yes ] || { [ "$tor_up" ] && $ours/nft list table inet second > /dev/null 2>&1; }; do
-    top 'One moment' 'The way through Tor is getting ready.'
+    # another Wi-Fi ends a VPN, and Tor would go on without it
+    vpn; top 'One moment' 'The way through Tor is getting ready.'
     # few people take it, so it comes only now. It lies beside the tools
-    for t in $TOOLS; do
-      [ ! -x $ours/nft ] || break
+    [ -x $ours/nft ] || for t in $TOOLS; do
       timeout 600 curl -qfsS --connect-timeout 20 -y 20 -Y 1000 --max-filesize 9999999 "${t%c}t" 2> /dev/null > $ours/t
-      [ "$(sha256sum < $ours/t)" != "$(cat $ours/t.sum)" ] || $busybox tar xzf $ours/t -C $ours
+      [ "$(sha256sum < $ours/t)" != "$(cat $ours/t.sum)" ] || { $busybox tar xzf $ours/t -C $ours; break; }
     done
     i=0; [ -x $ours/nft ] && systemctl restart second-start-tor || i=40
     until now=$(ready); [ "$now" = 100 ] || [ $i = 40 ]; do # seconds without a step forward
@@ -26,9 +26,12 @@ through_tor() { # ends when there is a way, or when the person goes on without o
     [ $i != 40 ] && $ours/nft -f $ours/tor.nft && tor_up=1 || { ask_tor "Tor does not answer here. Some Wi-Fis \
 block it. Another one often helps, or the internet of a phone. Without Tor your storage company sees where you are."
       continue; }
+    # wg-quick drops what comes to the address of its VPN beside the VPN. That is meant for strangers in the Wi-Fi,
+    # but the answers of our Tor come that way too, over "lo" from the laptop itself
+    ! tunnel || $ours/nft list chains ip 2> /dev/null | awk '/^table/ {t = $3} /chain/ {c = $2}
+      /prerouting priority raw/ {print "insert rule ip", t, c, "iifname lo accept"}' | $ours/nft -f - 2> /dev/null
     # Tor brings no signatures of names, and a Linux that wants them would find no name. This comes behind
     # the rules, because a connection to a name service that is open already would go on beside Tor
-    mkdir -p /run/systemd/resolved.conf.d
-    printf '[Resolve]\nDNSSEC=no\n' > /run/systemd/resolved.conf.d/zz-second-start.conf
+    printf '[Resolve]\nDNSSEC=no\n' | install -Dm 644 /dev/stdin /run/systemd/resolved.conf.d/zz-second-start.conf
     systemctl try-restart systemd-resolved
   done; }

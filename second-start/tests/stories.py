@@ -9,7 +9,8 @@
 #            place of the program
 #   change   new words in the first session, the old files are deleted in the second one. The first one
 #            ends with "Restart", and a program of the person needs its time to end
-#   nothing  "new" and no setup. Nothing is saved, and nothing may stay
+#   nothing  "new" and no setup. Nothing is saved, and nothing may stay. The Wi-Fi belongs to alice
+#            alone, and our page does not ask for its password
 #   gone     big files, together more than the hidden home can hold, and files made with sudo. The
 #            place that the big ones come from goes away in the middle, and in the third session it
 #            is back
@@ -85,7 +86,10 @@ def with_words(words, silent=False):
         give("")
     assert "You last saved on" in text, text
     m.screenshot("last-saved")
-    click(1320 if silent else 600, 740)  # "Yes" stands on the right when a place is silent
+    if window:
+        click(1320 if silent else 600, 740)  # "Yes" stands on the right when a place is silent
+    else:
+        give("on" if silent else "")  # Fedora, see picture()
     m.wait_for_unit("multi-user.target", timeout=900)
     login()
     return text
@@ -115,7 +119,7 @@ def new_words_and_places(*addresses):
     answer(r"Step 2 of 3[\s\S]*Your five words:", words)
     answer("The address:", f"rest:{addresses[0]}/")
     screen("Done[.]|Not saved yet|CAREFUL")
-    assert "Done." in show("the end of the setup")
+    assert "Done." in show("the end of the setup"), m.execute("cat /run/second/my/said-setup")[1]
     for x in addresses[1:]:
         typed("clear; sh /run/setup second")
         answer("The second address", f"rest:{x}")
@@ -272,8 +276,8 @@ def change():
         typed("clear; sh /run/setup empty")
         screen("Not yet[.] First open a session")
         typed("clear; echo 'after the change' >> letter.txt")
-        # longer than the last save takes. What a program writes while it closes is still in it
-        slow = "/run/second/bin/sleep 40; echo bye > bye.txt"
+        # longer than the last save takes, and less than the half minute that a program gets to end
+        slow = "/run/second/bin/sleep 20; echo bye > bye.txt"
         typed(
             f"systemd-run --user -p ExecStop='/bin/sh -c \"{slow}\"' sleep 9999; systemctl --user list-units 'run-*'"
         )
@@ -307,9 +311,11 @@ def change():
 
 def nothing():
     with subtest("new, and then no setup"):
+        # Linux joins it only while alice is there. So the password has to come along
+        m.succeed("nmcli con modify Home connection.permissions user:alice")
         before(1)
         ready_and_click(1)
-        new_session()
+        new_session()  # our first page is the one for the words, so the Wi-Fi is there
         typed(f"clear; echo '{LETTER}' > letter.txt")
         assert "Nothing is saved yet" in save()
         end_of(1)

@@ -23,9 +23,9 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
 - Take an hour in which nobody comes in. If you stop the setup before "Done", you begin again with new words.
 - Read this on your phone in a private window, because the laptop starts again after step 9 and its browser writes the name of this page to the disk. If you opened it there already, delete it from the history. A search of the whole disk can perhaps still find it.
-- Write the three lines of step 7 on paper and also "Copy this part" from [WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md). They are no secret, but the paper shows that you use this.
+- Write the three lines of step 7 on paper and also the three points of "Copy this part" from [WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md). They are no secret, but the paper shows that you use this.
 - If you have a VPN or proxy program, read [LAPTOP.md](LAPTOP.md) first. Many write `nails.run` into a log on your disk.
-- A Wi-Fi that opens a web page first, like in a hotel, does not work on our page. The internet of your phone does.
+- A Wi-Fi that opens a web page first, like in a hotel, does not work on our page, and neither does one that wants a name, like eduroam. The internet of your phone does. Have the password of your Wi-Fi ready, because on some laptops our page asks for it, for example with Fedora.
 - The first session can also be on the laptop of a friend with one of these Linuxes, because your words work on all of them. It is easier when your login name is the same there.
 - You can look around before you decide anything. Do steps 1 to 12 and type `stop` in the setup. At "Power off" everything you did is forgotten.
 
@@ -48,17 +48,19 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
    `l` is always the small letter L. The number 1 stands only in `-L1`. `-qsO` ends with the big letter O. The long name has no number and no blank in it. One wrong sign in the last line can start a false file, so compare each line before you press Enter. The first two show nothing. If a text appears there, don't do what it says.
 8. Wait for "Ready". On a slow Wi-Fi that can take some minutes.
 9. GNOME and KDE now ask if the laptop should switch off. Click yes, because Enter can mean no there. Without an answer it goes off within a minute. On any other desktop click "Power off" within ten minutes. Later it only switches the laptop off, and "Restart" is an ordinary restart.
+
+   ![The question of GNOME. Cancel has the blue ring, so click Power Off](pictures/power-off.png)
 10. A page asks for five words. Do you want Tor, so that your Wi-Fi and your storage company learn less about you? Then read [TOR.md](TOR.md) before you begin and click "Tor: no" here first. You have no words yet, so click "First time here?". When the page is only text, like on Fedora, type `new` and press Enter.
-11. Log in as always. **After every login look for the folder "Normal files" in your home.** Only the hidden session makes it. If it is missing you are in your normal system, and everything you write stays on the disk.
-12. The setup opens by itself. When it does not, open a terminal and type `sh /run/setup`.
-13. Write the five words that it shows on paper, and below them the login name that stands there. On another laptop you need both. Whoever finds this paper can open your files. Destroy it when you know the words, and always before you cross a border.
-14. Press Enter and type the words once.
-15. Open the browser and make a new mailbox, for example at proton.me or tuta.com. Take a name that says nothing about you and a password of its own. Let the browser keep that password, it is saved with your files.
-16. Make an account at borgbase.com. It is free up to 10 GB and wants no card. Its password stands in the setup. Mark it there, click it with the right button and choose Copy. Copying is fine here. Then click the link in the mail that comes and log in.
-17. Click "New Repository", type any name, choose the format Restic and click "Add Repository". This is the place for your files. The company can't read them.
-18. Copy the address there that begins with `rest:` and paste it into the setup with a right click.
-19. Wait for "Done". Before that nothing is saved. Then work.
-20. Click "Power off" and stay with the laptop until it is off. It shows "Saved" with a date. Remember the date. If it says that something is missing, read it and press Enter. When you switch the laptop on again your normal system starts.
+
+    ![Our page with five boxes for the words, and below them the buttons for the net, for Tor and for the first time](pictures/words.png)
+11. Log in as always. **When the laptop starts without our page, it is your normal system,** and everything you write there stays on the disk. Only the hidden session has the folder "Normal files" in your home.
+12. The setup opens by itself and says what to do. When it does not open, open a terminal and type `sh /run/setup`.
+13. Write the five words that it shows on paper, and below them the login name that stands there. On another laptop you need both. Whoever finds this paper can open your files. Destroy it when you know the words, and always before you cross a border. Then press Enter and type the words once.
+14. The setup now wants a mailbox and an account for your storage, and it shows a password for that account. Mark it there, click it with the right button and choose Copy. Copying is fine here. Take a name for the mailbox that says nothing about you and a password of its own. Let the browser keep that password, it is saved with your files.
+15. Paste the address of your storage and wait for "Done". Before that nothing is saved. The company can't read your files. Then work.
+16. Click "Power off" and stay with the laptop until it is off. It shows "Saved" with a date. Remember the date. If it says that something is missing, read it and press Enter. When you switch the laptop on again your normal system starts.
+
+    ![Our last page says "Saved" with a day and a time](pictures/saved.png)
 
 ## While you work
 
@@ -73,10 +75,13 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
 1. Do steps 1 to 9 again, without step 6. The lines are the same every time.
 2. Type your five words. On the page the first letters of each are enough, on the text screen type them whole. If it says that the program is old, don't type them. Switch off and try another Wi-Fi, because somebody may keep a newer one from you.
-3. The page shows when you last saved. When the date is right press Enter and log in. If you saved later than that, switch off and try another Wi-Fi. If you go on with old files, your next save takes the place of the newer ones.
-4. Look for the folder "Normal files", then work.
-5. Click "Power off" and stay until the laptop is off. If it says "Not saved yet" it tries again until it works. If you give up there twice, everything after your last save is gone.
+3. The page shows when you last saved. When the date is right press Enter, log in and work. If you saved later than that, switch off and try another Wi-Fi. If you go on with old files, your next save takes the place of the newer ones.
+4. Click "Power off" and stay until the laptop is off. If it says "Not saved yet" it tries again until it works. If you give up there twice, everything after your last save is gone.
 
 ## When a line goes wrong
 
-Press Ctrl C, then Enter, and look that `#` stands there. Compare your paper sign by sign and type **all three lines** again. When `$` stands there or Ctrl C does not help, close the window and begin with step 2. Never press Ctrl \, because that can write the line to your disk. When a long name and "No such file" come, never type that name. [WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md) says what each text means and what to do when it stays like this.
+Press Ctrl C, then Enter, and look that `#` stands there. Compare your paper sign by sign and type **all three lines** again. When `$` stands there or Ctrl C does not help, close the window and begin with step 2. Never press Ctrl \, because that can write the line to your disk. When a long name and "No such file" come, never type that name.
+
+On NixOS, Arch Linux and Fedora you need not type them again, because the arrow key up brings them back. Press it until `export HISTFILE=` stands there, look at the line and press Enter. Do the same for the second line and for the third. Repair what is wrong before you press Enter. On Debian and Ubuntu the key only writes odd signs.
+
+[WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md) says what each text means and what to do when it stays like this.

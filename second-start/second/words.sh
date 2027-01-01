@@ -15,7 +15,7 @@ derive() { # takes a gigabyte of memory for a moment, for everybody who tries ou
 keep() { # what the session needs of them. In one step, so it is never half written
   umask 077
   # and when big files are online: the save they come from, its place, the program that shows them
-  for v in places lost pieces key salt name lock account base best shows mark tor; do eval "echo \"$v='\$$v'\""; done \
+  for v in places lost pieces key salt name lock account base best shows mark tor which; do eval "echo \"$v='\$$v'\""; done \
     > $my/key.new && mv $my/key.new $my/key; }
 ask_words() { # sets "words", five of the list as one-two-three-four-five. $@ are the other answers, see
   # choose. Fails at one of these. A blank counts as a hyphen, that lies elsewhere on other keyboards

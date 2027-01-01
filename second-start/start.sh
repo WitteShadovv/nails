@@ -57,14 +57,22 @@ word  x-initrd.attach  among the last ones, with a comma before it. Then restart
     no 'This laptop has too little memory.'
   ! waiting || no 'It is ready already. Click "Power off".'; }
 
-warn_about_wifi() { # a password that only the desktop knows is out of reach after the click
+as_person() { # with the rights of the person and out of their group, else it counts as a stranger's call
+  uid=$(id -u "$person")
+  sh -c 'echo $$ > "$0"; exec "$@"' "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/init.scope/cgroup.procs" \
+    setpriv --reuid "$uid" --regid "$(id -g "$person")" --init-groups \
+    env -i "PATH=$PATH" "XDG_RUNTIME_DIR=/run/user/$uid" "$@" 2> /dev/null; }
+wifi_password() { # one that only the desktop knows is out of reach after the click. So it comes along in memory
   id=$(nmcli -t -f UUID,TYPE con show --active 2> /dev/null | sed -n 's/:802-11-wireless$//p')
-  [ "$id" ] || return 0
-  kept=$(nmcli -g connection.permissions,802-11-wireless-security.psk-flags con show "$id")
-  case $(echo "$kept" | tr -d '\n') in '' | 0*) return ;; esac
-  say '' 'Only your desktop knows the password of this Wi-Fi.' \
-    'You will type it once after the click. Have it ready, then press Enter.'
-  read -r _ < /dev/tty; }
+  kept=$(nmcli -e no -g connection.permissions,802-11-wireless-security.psk-flags con show "${id:-none}" 2> /dev/null)
+  # what belongs to two people counts like what belongs to all
+  case $(echo "$kept" | tr -d '\n') in '' | 0*) return ;; *,* | [1-9]*) right=system ;; *) right=own ;; esac
+  # The network program asks the desktop then. Who may not order that would see a window, and the log tells of it
+  # The keyring of Fedora (oo7) always writes into the log that it was asked
+  as_person nmcli -t -f PERMISSION,VALUE general permissions | grep -q "settings.modify.$right:yes" &&
+    ! pgrep -u "$person" '^oo7-daemon$' > /dev/null || return
+  secret=$(as_person timeout 9 nmcli -s -e no -g 802-11-wireless-security.psk con show "$id")
+  export wifi="${secret:+$id $secret}"; }
 
 # of NixOS, and of all others
 KEYBOARD_NAMES="/run/current-system/systemd/share/systemd/kbd-model-map /usr/share/systemd/kbd-model-map"
@@ -92,6 +100,7 @@ fetch() {
   echo $$ > /sys/fs/cgroup/cgroup.procs
   mkdir -p /run/second && mount -t ramfs -o mode=700 r /run/second && cd /run/second ||
     no 'No memory.'
+  echo "$1" > person; echo "$2" > keyboards; (umask 77; printf '%s\n' "$wifi" > wifi); unset wifi
   whole() { [ "$(cat tools 2> /dev/null | sha256sum)" = "$FINGERPRINT  -" ]; }
   # P is an address that the person gave, see first.sh. The tools lie beside it. A place that sends
   # almost nothing for 20 seconds is left for the next one
@@ -100,7 +109,6 @@ fetch() {
       -- "$t" > tools 2> /dev/null; ! whole || break
   done; whole || no 'The tools did not come whole. Type the lines again.'
   tar xzf tools busybox wait shutdown || no 'No memory.'
-  echo "$1" > person; echo "$2" > keyboards
   # what the second system needs of the disks: where it lies, the disk, its kind, the part of a btrfs disk.
   # A folder that is there under a second name (a bind mount) does not count
   findmnt -vrno TARGET,SOURCE,FSTYPE,FSROOT,OPTIONS | awk '$2 ~ "^/dev/" && $1 !~ "^/(boot|efi)" &&
@@ -122,12 +130,11 @@ fetch() {
 
 desktop_asks() { # the call that a click on "Power off" makes. Gnome, Cinnamon and Mate, then KDE
   # without a desktop the question itself would start this program, and the log would tell
-  pgrep -u "$1" '^dbus-' > /dev/null || return
+  pgrep -u "$person" '^dbus-' > /dev/null || return
   for call in 'gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager Shutdown' \
     'kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt promptShutDown'; do
     # shellcheck disable=SC2086 # these are several words
-    setpriv --reuid "$1" --regid "$2" --init-groups env -i "XDG_RUNTIME_DIR=/run/user/$1" \
-      "$(command -v busctl)" --user call org.$call > /dev/null 2>&1 && return
+    as_person busctl --user call org.$call > /dev/null && return
   done; }
 
 trap '' QUIT # Ctrl \ would write the command of curl into the log
@@ -135,9 +142,8 @@ if [ "$1" = fetch ]; then fetch "$2" "$3"; exit; fi
 # When memory is short Linux writes parts of it to the swap disk, but from now on not of this terminal
 echo 0 2> /dev/null > "/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/memory.swap.max"
 # what every place sent still lies here, see first.sh
-n=0 same=0
-for w in w*; do
-  n=$((n + 1))
+set -- w*; n=$# same=0
+for w; do
   [ "$(sed '1,/^-----END/d' $w | sed '1,/^-----END/d' | sha256sum)" != "$(sha256sum < "$0")" ] ||
     same=$((same + 1))
 done
@@ -146,7 +152,7 @@ say "Version $VERSION of $DATE."
 # where the lines were typed. A file in between hands it on, see maker/new-key.sh
 [ "${CAME-$OLDPWD}" = /run ] || say '' "The first file lay in ${CAME-$OLDPWD} for a moment and not in memory." \
   'Somebody could find it there. Compare the line with  cd  with your paper.'
-look; warn_about_wifi
+look; wifi_password
 # A slip like one & too few leaves the first file on the disk, a failed try too. This asks for the one
 # name and lists no folder, because Linux writes down when a folder was listed
 for f in "/$NAME" "/root/$NAME" "$home/$NAME"; do
@@ -166,4 +172,4 @@ ps -t "$(ps -o tty= $$)" -o pgid=,user=,pid=,comm= | awk -v ours="$(ps -o pgid= 
 say '' 'Ready. Click "Power off" now. After ten minutes this is forgotten.' \
   'For another try open a new terminal.' \
   'Never type your five words here, another screen asks for them.'
-desktop_asks "$(id -u "$person")" "$(id -g "$person")" &
+desktop_asks &

@@ -21,6 +21,8 @@ jobs:
   laptops:
     uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
     with:
-      orders: '["laptop arch", "laptop fedora", "laptop debian", "laptop ubuntu"]'
+      orders: |
+        ["laptop arch", "laptop fedora", "laptop debian", "laptop ubuntu",
+         "laptop fedora tor", "laptop fedora vpn", "laptop debian tor"]
     permissions:
       contents: read

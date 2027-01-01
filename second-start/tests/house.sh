@@ -4,6 +4,8 @@
 # shellcheck disable=SC2012 # these names are all plain
 set -eu
 if [ "${1:-}" != inside ]; then
+  # when it failed before, both cards have to come back first, or the laptop gets the other one
+  ip netns del house 2> /dev/null || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     for x in /sys/class/net/*; do
       case $(readlink "$x/device/driver") in */virtio_net) cable=${x##*/} ;; esac
@@ -14,7 +16,6 @@ if [ "${1:-}" != inside ]; then
   done
   # with this limit Linux leaves out its fast way of sending, which the pretended card has a fault in
   for x in /sys/class/ieee80211/*; do iw phy "${x##*/}" set frag 2346; done
-  ip netns del house 2> /dev/null || true
   ip netns add house
   iw phy "$card" set netns name house
   ip link set "$cable" netns house

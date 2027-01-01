@@ -5,6 +5,8 @@
 #   sh /run/setup empty    in a later session, deletes the files that the old words open
 order=$1; set --; . /run/second/save.sh # without an order of its own it saves nothing by itself
 [ "$(stat -c %u $my)" = "$(id -u)" ] || { say 'Type this in a new terminal and without sudo.'; exit 1; } # else its notes lock out every save
+# Two at once would each write their own key, and the one that ends last would bring the old words back
+exec 8> $my/setup; flock -n 8 || { say 'The setup is open in another window already. Go on there.'; exit 1; }
 said=$my/said-setup # the save every five minutes runs meanwhile and has notes of its own
 trap '' INT TSTP QUIT; trap 'stty echo' EXIT; stty -echo; cd "$HOME" || exit 1
 salt=${salt:-$(id -un)} old=$name new= gone= had= two= weak=
@@ -50,8 +52,8 @@ With another place you still have them then." ;;
 ask_places() { # sets new_places, one address. Two only for new words of somebody who had two
   note= new_places= no_cloud=$beside
   until
-    top "$@" 'Make a new repository of the kind Restic there. Copy its address and paste' \
-      'it here with a right click.' "${note:+>> $note}"
+    top "$@" 'Click New Repository, take any name and the format Restic, then click Add' \
+      'Repository. Copy the address that begins with rest: and paste it here with a' 'right click.' "${note:+>> $note}"
     ask 'The address:'; look_at "$answer"
   do :; done
   no_cloud= new_places=$place; [ -z "$two" ] || ask_second "$two"; }
@@ -90,17 +92,18 @@ opens() { # is everything at the new places, with nothing but the new words?
     watched -q check --read-data --no-lock || return
   done; }
 # Every save at the place of old words that came along, under the name of their link. "empty" deletes
-# a place only when it knows all saves there. Times would not do, a clock can be wrong
+# a place only when it knows all saves there. Times would not do, a clock can be wrong. A place that gave
+# nothing at the login ("lost") can have newer files, so only the saves at the other one count then
 ids() { for p in $1; do use "$p"; restic_read snapshots --json; done | grep -o '"id":"[^"]*"'; }
 came_along() {
   [ "$old" ] || return 0
-  new_key=$key key=$old_key; mkdir -p .changed; ids "$in_use" >> ".changed/$old"; key=$new_key; }
+  new_key=$key key=$old_key; mkdir -p .changed; ids "${known:-$in_use}" >> ".changed/$old"; key=$new_key; }
 clear_begun() { # a try that was cut off leaves a key file alone, and restic begins nothing beside one
   for kind in snapshots index data; do
     list_of "$1" $kind && ! echo "$list" | grep -qE '[0-9a-f]{64}' || return; done
   delete_all "$1"; }
 take() { # saves everything to the new places. Until "keep" all is as it was before
-  begun=${new:-$new_places} places=$new_places show=show_progress gave_none=$lost lost=
+  begun=${new:-$new_places} places=$new_places show=show_progress
   [ "$new" ] || pieces= mark= base= best=
   locked "$places"
   for p in $places; do
@@ -111,21 +114,25 @@ take() { # saves everything to the new places. Until "keep" all is as it was bef
     # the second one cuts files into the same pieces, so one place can send them to the other
     export RESTIC_FROM_REPOSITORY="rest:$p" RESTIC_FROM_PASSWORD="$key" same=--copy-chunker-params
   done
-  until save && [ -z "$note" ]; do retry; done
+  until save && [ -z "$note" ]; do retry; done; came=$(head -1 .saved)
   say '' 'Reading it all back with your new words. It takes as long as the saving.'
   show=; until opens; do retry; done
   exec 9> $my/lock; flock 9
-  case $missed in *'read now'*) ;; *) came_along ;; esac # left out with "rest": the old place stays
-  keep; begun=; exec 9>&-
+  # the old places stay when something was left out with "rest", or when an older save was chosen ("which")
+  [ "$which" ] || case $missed in *'read now'*) ;; *) came_along ;; esac
+  [ "$new" ] || lost= which=; keep; echo "$came" > $my/good; begun=; exec 9>&-
   # what was made meanwhile. When this one fails, what did not come along is still told
   told=$missed; save || missed=$told; }
 
 first_time() {
   left='Nothing is set up yet. Throw the words away, the next try has new ones.'; new_slip
   ask_places 'Step 3 of 3. A place for your files' '' \
-    'Make a mailbox and an account, for example at borgbase.com.' \
-    "Copy this password for it:  $account"
+    'In the browser make a new mailbox, for example at proton.me or tuta.com, and' \
+    'with it an account at borgbase.com. It is free up to 10 GB.' \
+    "Copy this password for it:  $account" 'Click the link in their mail and log in.'
   say '' 'Right. Saving, this takes a moment.'; take
+  n=org.freedesktop.Notifications; busctl --user call $n /org/freedesktop/Notifications $n \
+    CloseNotification $(cat $my/message 2> /dev/null) > /dev/null 2>&1 || : # "Nothing is saved yet"
   top 'Done. Your five words are enough now. It saves by itself.' '' \
     'If somebody comes, hold the power button. At the end click Power off and' \
     'wait for Saved. For a second company type  sh /run/setup second' "$missed" "$weak"; }
@@ -135,14 +142,16 @@ second() { # the place that the files came from stays, and the words too
   say 'A moment ...'; known=$places; find_places || places=$known
   left='Neither of our two websites answers. Type this again later.'; [ "$pieces" ] || stop
   left='Nothing has changed.' note= old= new_places=${best:-${places%% *}}
-  use "$new_places"; [ "$places" = "$place" ] || reach || {
-    left="$note In your next session you can type this again, then another one takes its place."; stop; }
+  use "$new_places"; reach || { left="$note In your next session you can type this again, then another one takes its place."
+    [ "$places" != "$place" ] || left="$note When it stays like this, type  sh /run/setup change  for another company."; stop; }
   ! is_cloud "$new_places" || no_cloud=$beside
-  for p in $places; do [ "$p" = "$new_places" ] || gone=$p; done
+  # not by the login, because the one in the links can be older than the one that was typed before the login
+  for p in $places; do [ "$(hosts "$p")" = "$(hosts "$new_places")" ] || gone=$p; done
   ask_second "${gone:+It takes the place of  $(hosts "$gone")}"
   [ "$new_places" != "${new_places% *}" ] || stop
   new=$place; [ "$(hosts "$gone")" != "$(hosts "$new")" ] || gone= # only its login is new
   case " $had " in *" $new "*) gone= ;; esac # our files are there already. Perhaps it is one place with two addresses
+  gave_none=$lost; [ -z "$gone" ] || lost= # a place that stays can still have more than we do
   say '' 'Right. Saving everything there too.'; take
   top 'Done. Your files are at both companies now, and your words are the same.' \
     "${gone:+Delete the old repository there:  $(hosts "$gone")}" \
@@ -150,7 +159,7 @@ second() { # the place that the files came from stays, and the words too
 Then do not delete it.}}" "$missed" "$weak"; }
 
 change() {
-  left='Nothing has changed. Your old words still open your files.' old_key=$key in_use=$places
+  left='Nothing has changed. Your old words still open your files.' old_key=$key in_use=$places known=${lost:+$best}
   top 'New words and a new storage place. To end this type  stop.' '' \
     'First type the words that you have now.'
   until type_words; make_key; [ "$key" = "$old_key" ]; do say 'These are not your words.'; done

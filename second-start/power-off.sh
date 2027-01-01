@@ -14,13 +14,11 @@ selinux=/sys/fs/selinux/enforce; [ ! -e $selinux ] || /busybox sh -c "echo 0 > $
 stty -echo < /dev/tty0 # keys pressed too early do not show
 # the waiting program had only a moment, so most tools still lie with it
 p=/proc/$(cat /number)/root ours=/second/run/second
-tar xzf $p/tools -C /second && cp $p/person $p/keyboards $p/mounts $p/vpn $ours/
+tar xzf $p/tools -C /second && cp $p/person $p/keyboards $p/mounts $p/vpn $p/wifi $ours/
 [ -s $ours/mounts ] || off 'the tools are missing'
 . $ours/disks.sh
 # NixOS keeps all of a system in one folder. The boot menu hands it over as init=/nix/store/.../init
 nixos=$(tr ' ' '\n' < /proc/cmdline | sed -n 's|^init=\(/nix/.*\)/init$|\1|p' | tail -1)
-for w in /sys/class/watchdog/*; do # else it switches off in the middle of the session
-  [ "$(cat $w/state)" != active ] || printf V > /dev/${w##*/}; done
 
 #=== the normal system is taken down completely
 for i in $(seq 25); do # up to five seconds
