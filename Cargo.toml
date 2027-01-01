@@ -39,7 +39,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3.22", features = ["json"] }
 
 # Filesystem operations (AR9)
-nix = { version = "0.31.3", features = ["mount", "sched"] }
+nix = { version = "0.32.0", features = ["mount", "sched"] }
 
 # Async-signal-safe signal handling. Only the atomic-flag registration is used:
 # SIGINT/SIGTERM set a cancel flag the activation path polls between steps, and
