@@ -396,6 +396,10 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     login()
     if private:
         private_wifi()
+    # a second Linux that waits for a crash, see image.sh. After each session the normal system has it again
+    crash = "cat /sys/kernel/kexec_crash_loaded"
+    off = m.execute("systemctl is-active kdump-tools")[0]
+    assert m.succeed(crash) == ("0\n" if off else "1\n"), ("is kdump off?", off)
     typed("clear; sudo -i")
     sudo_asks()
     prompt("root")
@@ -418,6 +422,7 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     screen("Ready[.]|Nothing was changed", limit=900)
     text = show("the public line")
     assert "Ready." in text
+    assert m.succeed(crash) == "0\n"
     group = "/sys/fs/cgroup/user.slice/user-*.slice"  # Fedora puts sudo into a session of its own
     m.succeed(f"cat {group}/session-*.scope/memory.swap.max | grep -x 0")
     assert ("Only 2 of 3 places had this program" in text) == places_gone, text
@@ -458,6 +463,9 @@ def refused():
         "fallocate -l 16M /home/s; mkswap /home/s; swapon $(losetup -f --show /home/s)",
         "grep 0 /proc/sys/kernel/kexec_load_disabled",
         "cd /proc/sys/kernel/usermodehelper; echo 4294967295 511 > bset; grep 4294967295 bset",
+        # kdump rests, its memory belongs to the session, and a small fault of Linux stays a small one
+        "systemctl is-active kdump-tools kdump",
+        "grep [1-9] /sys/kernel/kexec_crash_size /proc/sys/kernel/panic_on_oops",
     ]
     for command in tries:
         code, text = m.execute(f"({command}) 2>&1")
@@ -636,7 +644,9 @@ def unchanged(session):
 
 def emptied():
     "the memory of the emulator is a file, and it is still there when the laptop is off"
-    left = dict.fromkeys([b"a piece of the film", b"Dear Mara", b"made-up-1", *SECRETS], 0)
+    # the last but the secrets is how kdump starts its Linux. It lay in the memory that nobody else gets
+    texts = b"a piece of the film", b"Dear Mara", b"made-up-1", b"reset_devices systemd.unit="
+    left = dict.fromkeys([*texts, *SECRETS], 0)
     with open(d / "ram", "rb") as ram:
         while piece := ram.read(2**24):
             for text in left:
@@ -928,6 +938,9 @@ with subtest("an ordinary day afterwards"):
     assert not re.search(r"\d(\.\d+)?M incoming", traffic), (
         "the log tells of each session by its traffic"
     )
+    kdump = m.execute("journalctl -q --no-pager -o cat -g 'kdump|kexec'")[1]
+    print("kdump in the log:", kdump.split("\n"))
+    assert not re.search("unload|Lockdown", kdump), "the log tells that it was taken away"
     m.succeed("grep -q 'normal letter' /home/alice/letter.txt")
     print("history:", m.execute("cat /root/.bash_history /home/alice/.bash_history")[1].split("\n"))
     # the raw opened disks, deleted files and free room too

@@ -8,7 +8,8 @@
 # FOLDER keeps the packages, so a second run only makes the disks anew. arch has ext4 like the NixOS
 # one, and /etc/crypttab opens its home. fedora has btrfs with subvolumes, and SELinux. ubuntu is as its
 # own installer leaves it: LVM on the encrypted part, the home inside /, a swap file, its own /boot, GRUB
-# and Secure Boot. Its second disk has only parts that nobody opens.
+# and Secure Boot. Its second disk has only parts that nobody opens. The newest one also has kdump, as on most laptops: a
+# second Linux waits for a crash and would write the memory to the disk.
 # arch-kde, debian-gnome, fedora-gnome, fedora-kde and ubuntu-gnome have their whole desktop, for the story
 # "desktop" or to look at by hand, and so do debian13-gnome and the others. sessions.py reads text screens only.
 # shellcheck disable=SC2016,SC2086 # several words, and dollars that others fill in
@@ -70,7 +71,8 @@ if [ ! -e packages ]; then
       esac
       own='linux-image-amd64 systemd-boot' whole=task-gnome-desktop at='http://deb.debian.org/debian % main'
       [ $linux = debian ] || { whole=ubuntu-desktop-minimal at='http://archive.ubuntu.com/ubuntu % main universe'
-        own='linux-image-generic snapd squashfs-tools finalrd lvm2 grub-efi-amd64-signed shim-signed'; }
+        own="linux-image-generic snapd squashfs-tools finalrd lvm2 grub-efi-amd64-signed shim-signed"
+        [ "$release" ] || own="$own kdump-tools"; }
       few=--no-install-recommends; [ -z "$desktop" ] || few='' own="$own $whole"
       base=https://images.linuxcontainers.org/images/$from/amd64/default
       fetch "$base/$(curl -fsSL $base/ | grep -oE '20[0-9]{6}_[0-9%A:]+' | tail -1)/rootfs.tar.xz" m
@@ -238,6 +240,7 @@ END
       > "$new/boot/loader/entries/arch.conf" ;;
   debian) with_dracut; cp "$new/boot/vmlinuz-$version" "$new/boot/linux" ;;
   ubuntu) # GRUB and Linux have their signatures from Ubuntu, and sessions.py looks for the file "secure"
+    [ "$release" ] || words="$words crashkernel=192M" # Ubuntu takes 320 MB here, and then this laptop is too small for us
     with_dracut lvm; within "$new" grub-install --target=x86_64-efi --efi-directory=/boot/efi --no-nvram
     printf 'search --set=root --label boot\nlinux /vmlinuz-%s %s\ninitrd /initramfs\nboot\n' "$version" "$words" \
       > "$new/boot/grub/grub.cfg" ;;
