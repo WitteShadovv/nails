@@ -16,23 +16,21 @@ import (
 
 const half = ".half"
 
-type dav struct {
-	http.RoundTripper
-	top *url.URL
-}
+type dav struct{ http.RoundTripper }
 
 // Our folder in a cloud has a name of its own, see typed_place in second/words.sh
 func either(rt http.RoundTripper, top *url.URL) http.RoundTripper {
 	if cloud, _ := path.Match("backup-????.dav", path.Base(top.Path)); cloud {
-		return &dav{rt, top}
+		return dav{rt}
 	}
 	return rt
 }
 
-func (d *dav) RoundTrip(req *http.Request) (*http.Response, error) {
+func (d dav) RoundTrip(req *http.Request) (*http.Response, error) {
 	ask := func(method string, at *url.URL, key, value string) (*http.Response, error) {
 		head := http.Header{"Authorization": req.Header["Authorization"], key: {value}}
 		r := &http.Request{Method: method, URL: at, Header: head}
+		r.URL.RawQuery = "" // "?create=true" is only for a restic server
 		return d.RoundTripper.RoundTrip(r.WithContext(req.Context()))
 	}
 	remove := func(at *url.URL) {
@@ -44,7 +42,7 @@ func (d *dav) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch {
 	case req.URL.RawQuery != "": // a new place
 		for _, folder := range []string{"", "data", "index", "keys", "locks", "snapshots"} {
-			resp, err = ask("MKCOL", d.top.JoinPath(folder+"/"), "Depth", "0")
+			resp, err = ask("MKCOL", req.URL.JoinPath(folder+"/"), "Depth", "0")
 			if err != nil || resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusMethodNotAllowed { // it is there already
 				break
 			}
