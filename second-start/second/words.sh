@@ -107,7 +107,7 @@ typed_place() { # makes "address" from $1, that was pasted or typed. When it is 
       note= address=https://$who:$signs@${address#https://}/backup-$(hash "$name" 4).dav ;;
   esac; [ -z "$note" ]; }
 login() { # asks for the name or the password there. As %xx, because an @ in it would end it too early
-  top "Your $1 there" 'Many clouds have a password of its own for WebDAV, see their settings.'
+  top "Your $1 there" 'Many clouds want a password only for programs. You make it in their settings.'
   choose text "Your $1:" ':Go on' back:Back
   case $answer in =?*) signs=$(printf %s "${answer#=}" | to_hex | sed 's/../%&/g') ;;
     *) note='Then type the address once more.'; false ;; esac; }

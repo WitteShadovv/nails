@@ -59,10 +59,11 @@ ask_places() { # sets new_places, one address. Two only for new words of somebod
   no_cloud= new_places=$place; [ -z "$two" ] || ask_second "$two"; }
 ask_second() { # one more place beside the one in new_places
   until
-    top 'A second place at another company? If one closes your account, the other is' \
-      'enough. It can be an ordinary cloud too, when it has WebDAV. Take a new' \
-      'account for it, one that this laptop never syncs.' "$1" "${note:+>> $note}"
-    ask 'The second address, or only Enter:'; [ "$answer" ] || return 0
+    top 'A second place at another company' 'If one company closes your account, the other one still has your files.' '' \
+      '1. Make a new account at a cloud with WebDAV, or at a company with restic.' '   Never sync it on this laptop.' \
+      '2. Copy the whole address. A cloud shows it in its settings for WebDAV.' \
+      '3. Come back here, right-click and choose Paste. Press Enter.' "$1" "${note:+>> $note}"
+    ask 'The second address, or only Enter for none:'; [ "$answer" ] || return 0
     look_at "$answer"
   do :; done; new_places="$new_places $place"; }
 new_slip() { # draws five words. They have to be typed once, then the key is made from them
@@ -154,18 +155,15 @@ second() { # the place that the files came from stays, and the words too
   case " $had " in *" $new "*) gone= ;; esac # our files are there already. Perhaps it is one place with two addresses
   gave_none=$lost; [ -z "$gone" ] || lost= # a place that stays can still have more than we do
   say '' 'Right. Saving everything there too.'; take
-  top 'Done. Your files are at both companies now, and your words are the same.' \
-    "${gone:+Delete the old repository there:  $(hosts "$gone")}" \
-    "${gone:+${gave_none:+>> $gave_none gave no files at your login. When you miss something it can lie there. \
-Then do not delete it.}}" "$missed" "$weak"; }
+  top 'Done. Your files are at both companies now, and your words are the same.' "${gone:+${gave_none:+>> $gave_none \
+gave no files at your login. When you miss something it can lie there. Then do not delete it.}}" \
+    "${gone:+Delete the old repository there:  $(hosts "$gone")}" "$missed" "$weak"; }
 
 change() {
   left='Nothing has changed. Your old words still open your files.' old_key=$key in_use=$places known=${lost:+$best}
-  top 'New words and a new storage place. To end this type  stop.' '' \
-    'First type the words that you have now.'
-  until type_words; make_key; [ "$key" = "$old_key" ]; do say 'These are not your words.'; done
-  left="$left
-  Throw the new words away." old_account=$account; new_slip
+  top 'New words and a new storage place' '' 'First type the words that you have now. To end this type  stop.'
+  until type_words; make_key; [ "$key" = "$old_key" ]; do say 'These are not your words of now. Once more.'; done
+  left="$left Throw the new words away." old_account=$account; new_slip
   case $in_use in *' '*) two=">> Your old words have two places. With only Enter here the new ones have ONE. For a \
 cloud type the same address again." ;; esac
   ask_places 'Step 3 of 3. A new place for your files' '' '1. In the browser go to your storage company.' \
@@ -173,9 +171,9 @@ cloud type the same address again." ;; esac
     '3. Do not delete the repository that you use now:' "     $(hosts "$in_use")"
   say '' 'Right. Saving everything to the new place.'; take; : > $my/changed
   top 'Done. Your new words are good from now on.' '' \
-    'Write OLD on the old paper and keep both. The old words still open the old' \
-    'files. Next time type the new words on our screen. When your files are' \
-    'there, type  sh /run/setup empty  and the old files are deleted.' "$missed" "$weak"; }
+    '1. Write OLD on the old paper and keep both. It still opens the old files.' \
+    '2. In your next session type the new words. Look if your files are there.' \
+    '3. Then type  sh /run/setup empty  to delete the old files.' "$missed" "$weak"; }
 
 is_cloud() { case $1 in */backup-????.dav) ;; *) false ;; esac; } # (WebDAV), see typed_place
 list_of() { # the files in the folder $2 at the place $1. A cloud is asked its own way. A page of text is
@@ -232,5 +230,5 @@ case "${places:+done} $order" in
   'done second') second ;;
   'done empty') empty ;;
   *) say 'The setup is done. For a second storage place type  sh /run/setup second' \
-    'For new words type  sh /run/setup change  and in a later session  sh /run/setup empty' ;;
+    'For new words type  sh /run/setup change' 'To delete the files of the old words type  sh /run/setup empty' ;;
 esac

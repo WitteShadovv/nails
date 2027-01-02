@@ -699,7 +699,7 @@ def test_address_of_a_place():
         use() {{ :; }}; reach() {{ :; }}; top() {{ echo "$*"; }}; choose() {{ answer=$given; }}
         typed_place "$1" && echo "$address" || echo "$note" """)
     other = "This is not the address. It begins with rest:https:// and has a password."
-    asks = "Your {} there Many clouds have a password of its own for WebDAV, see their settings."
+    asks = "Your {} there Many clouds want a password only for programs. You make it in their settings."
     with_name = "https://{}@c.example/x".format
     right = with_name("a:b%40")
     for typed, code, given, said in (
