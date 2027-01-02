@@ -807,8 +807,11 @@ def see(text, limit=900, above=0):
     picture, end = f"{m.out_dir}/eyes-{seen_so_far:02}.png", time.time() + limit
     while time.time() < end:
         m.send_monitor_command(f"screendump {d}/seen")
-        subprocess.run([f"{EYES[0]}/magick", d / "seen", picture], check=True)
-        found, lines = [], read(picture)
+        subprocess.run([f"{EYES[0]}/magick", d / "seen", d / "seen.png"], check=True)
+        found, lines = [], read(d / "seen.png")
+        # a desktop that waits gets dark, and then the last picture with words tells more
+        if any(line for line, _ in lines) or not os.path.exists(picture):
+            shutil.copy(d / "seen.png", picture)
         for line, words in lines:
             for x in re.finditer(text, line):
                 left, top, wide, high = map(int, words[line[: x.start()].count(" ")][6:10])
@@ -870,6 +873,25 @@ def insist(do):
             let_go()
             point(1279, 400)  # or it stands on the words that somebody wants to read
     return do()
+
+
+def reply(question, text):
+    "another window can have the keyboard, so people click on the question first"
+    press(question, limit=60)
+    write(text)
+
+
+def go_on(do, then, limit=60):
+    "does this until the next page is there. A lost letter in the five words leads back to the first one"
+
+    def once():
+        try:
+            see(then, 5)
+        except Exception:
+            do()
+            see(then, limit)
+
+    insist(once)
 
 
 def log_in():
@@ -985,12 +1007,13 @@ def desktop():
         words = max(words, key=words.count)  # one look can take a letter for another
         SECRETS.append(words.encode())
         marks.append(words)
-        write("")
-        # Ubuntu's program for the signs on the desktop can start late and take the keyboard. Then people click too
-        press("Your *five *words:")
-        write(words)
-        press("The *address:")
-        write(f"rest:{FIRST}/")
+
+        def both_steps():
+            go_on(lambda: reply(words, ""), "Your *five *words:")
+            reply("Your *five *words:", words)
+
+        go_on(both_steps, "The *address:")
+        go_on(lambda: reply("The *address:", f"rest:{FIRST}/"), "Done[.]", 280)
         press("Done[.]")
         key()
         write(f"clear; echo '{LETTER}' > letter.txt; cat letter.txt")

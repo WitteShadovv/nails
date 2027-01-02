@@ -6327,7 +6327,8 @@ def test_window_closed_meanwhile():
         if closed:
             os.close(ours)
         run.wait(40)
-        assert os.path.exists(RAN) != closed, closed
+        # what it wrote can still be read when it has ended
+        assert os.path.exists(RAN) != closed, closed or os.read(ours, 9999)
         sh(f"rm -f {RAN}")
     net()
 
