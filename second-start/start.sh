@@ -30,7 +30,7 @@ look() {
     no "$home comes from the network or is a drive of its own." 'That does not work here.'
   ! grep -qs 1 /sys/kernel/kexec_crash_loaded ||
     no 'When Linux crashes this laptop writes its memory to a disk (kdump).' \
-      'Switch that off in your normal system first.'
+      'Switch that off first. On Ubuntu:  sudo systemctl disable --now kdump-tools'
   ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home|nix|var)? ' | grep -qvE ' (ext4|btrfs)$' ||
     no 'This needs ext4 or btrfs disks. Yours is another kind.'
   # A question that says yes by itself must not end an installation in the middle, or worse, new firmware. Apt, dnf,
