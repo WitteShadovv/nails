@@ -78,6 +78,8 @@ let
       run older "skip-older skip"
         ''assert given == [0, 0, 0], "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
+    large = run ours "large" emptied;
+    large-older = run older "large-older large" emptied;
     # without a swap in the memory there is nothing that "head" could read
     unread = run older "unread" emptied;
     # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual

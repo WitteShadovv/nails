@@ -35,6 +35,8 @@ case $(cat /proc/cmdline) in
   *skip*) sed -i 's/head [^;]*zram0; //; s/echo [09]* > $more; //g' /last/empty.sh ;; # as it was before
   *unread*) sed -i 's/head [^;]*zram0; //' /last/empty.sh ;;
 esac
+# with this a processor may keep as many free pages for itself as on a laptop with 20 GB, more than dd gives back
+! grep -q large /proc/cmdline || echo 200 > /proc/sys/vm/watermark_scale_factor
 mkdir /last/trace; mount -t tracefs t /last/trace; echo 256 > /last/trace/buffer_size_kb
 echo 'p:lists __drain_all_pages.part.0 zone=%di:u64' > /last/trace/kprobe_events
 echo 'zone == 0' > /last/trace/events/kprobes/lists/filter; echo 1 > /last/trace/events/kprobes/lists/enable
