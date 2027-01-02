@@ -35,6 +35,6 @@ echo 'p:lists drain_pages_zone' > /last/trace/kprobe_events; echo 1 > /last/trac
 cat > /last/count.sh << 'END'
 awk '/lists/ {print "lists given back:", $2}' /trace/kprobe_profile > /dev/console
 END
-sed -i "s#do rm -f \$f;\(.*\); done#do sh /count.sh; rm -f \$f;\1; sh /count.sh; done#" /last/empty.sh
+sed -i "s#; do rm \(.*\); done#; do sh /count.sh; rm \1; sh /count.sh; done#" /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff
