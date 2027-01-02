@@ -28,9 +28,6 @@ look() {
   case $home in /home/?*) ;; *) no "Your home is $home. Only one below /home works here." ;; esac
   ! findmnt -rno TARGET,FSTYPE | grep -q "^$home " ||
     no "$home comes from the network or is a drive of its own." 'That does not work here.'
-  ! grep -qs 1 /sys/kernel/kexec_crash_loaded ||
-    no 'When Linux crashes this laptop writes its memory to a disk (kdump).' \
-      'Switch that off first. On Ubuntu:  sudo systemctl disable --now kdump-tools'
   ! findmnt -rno TARGET,FSTYPE | grep -E '^/(home|nix|var)? ' | grep -qvE ' (ext4|btrfs)$' ||
     no 'This needs ext4 or btrfs disks. Yours is another kind.'
   # A question that says yes by itself must not end an installation in the middle, or worse, new firmware. Apt, dnf,
@@ -59,7 +56,11 @@ look() {
 word  x-initrd.attach  among the last ones, with a comma before it. Then restart."
   systemctl -q is-active NetworkManager || no 'This needs NetworkManager.'
   [ $(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024)) -ge $LEAST ] || no 'This laptop has too little memory.'
-  ! waiting || no 'It is ready already. Click "Power off".'; }
+  ! waiting || no 'It is ready already. Click "Power off".'
+  # When Linux crashes, a second one (kdump) writes the memory to a disk. This takes it away until the next start, and no
+  # log tells it. It comes last, because all before it only looks. Where Linux forbids it the person has to do it
+  ! grep -qs 1 /sys/kernel/kexec_crash_loaded || kexec -p -u || no 'A crash would write the memory to a disk (kdump).' \
+    'Switch that off and restart. On Ubuntu:  sudo systemctl disable kdump-tools'; }
 
 as_person() { # with the rights of the person and out of their group, else it counts as a stranger's call
   uid=$(id -u "$person")

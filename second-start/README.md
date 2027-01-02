@@ -21,12 +21,7 @@ These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
 
 ## Before you begin
 
-- On Ubuntu type these two lines in a terminal, on Debian only the first. They bring `curl` and keep Linux from writing its memory to the disk when it crashes.
-
-  ```sh
-  sudo apt install curl
-  sudo systemctl disable --now kdump-tools
-  ```
+- On Ubuntu and Debian type `sudo apt install curl` in a terminal, because the public lines need it.
 - If you have a VPN or proxy program, read [LAPTOP.md](LAPTOP.md). Many write `nails.run` into a log on your disk.
 - Tor hides where you go. If you want it, read [TOR.md](TOR.md) now, because it has to be on before the setup.
 - Take an hour in which nobody comes in. You will make a mailbox and a free account at a storage company. If you stop halfway you begin again with new words.

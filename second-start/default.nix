@@ -149,9 +149,10 @@ let
       install -D -m 644 $units/$s.conf $systemd/$s.conf.d/zz-second-start.conf; done
     # A folder that the normal system mounts in the home would hide the hidden files, and no save would have them. A
     # start picture (Plymouth) and the welcome of Ubuntu would lie over our screens. KDE (discover) would fetch the
-    # lists of all updates into memory, and Ubuntu (apport, whoopsie) would send the memory of a crashed program away
+    # lists of all updates into memory, and Ubuntu (apport, whoopsie) would send the memory of a crashed program away.
+    # kdump could only show an error, and on Fedora it would build a start system in memory for that, see power-off.sh
     put $units/rests.conf {system,user}/timer system/{home-.{mount,automount},plymouth-{start,poweroff,reboot}.service} \
-      system/{cron,crond,cronie,fcron,atd,rsyslog,auditd,unattended-upgrades}.service \
+      system/{cron,crond,cronie,fcron,atd,rsyslog,auditd,unattended-upgrades,kdump,kdump-tools}.service \
       system/{apport-autoreport,whoopsie}.{path,service} \
       user/{gnome-initial-setup-first-login,app-org.kde.discover.notifier@autostart}.service
     put $units/patience.conf system/{poweroff,reboot,halt}.target

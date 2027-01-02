@@ -23,7 +23,7 @@ The VPN company then sees what the internet provider saw before. For a website t
 
 - One of these Linuxes on a PC with a 64 bit processor and 2.6 GB of memory: NixOS 26.05 or newer, Arch Linux, Fedora 44 or 45, Debian 13 or sid, Ubuntu 26.04 or 27.04, Linux Mint 27 or LMDE 7. Other Linuxes are refused, also relatives like EndeavourOS.
 - `curl`, and a new Ubuntu or Debian has none. `sudo apt install curl` brings it.
-- No `kdump` and no `boot.crashDump`, because they write the memory to a disk when Linux crashes. On most laptops with Ubuntu it is on by itself. `sudo systemctl disable --now kdump-tools` switches it off for good.
+- `kdump` and `boot.crashDump` can stay on. They write the memory to a disk when Linux crashes, so our program takes them out of the memory until the next start.
 - A person who may use `sudo`. A Debian that was set up with a password for root does not allow it. There type `su -`, then `apt install sudo` and `adduser NAME sudo` with the login name, and log in again. Nobody else can type the lines for you, because the hidden home belongs to whoever types `sudo -i`.
 - OpenSSH 10.6 or newer (`ssh -V` shows it), or OpenSSH 10.0 to 10.5 with `openssl` 3.5 or newer (`openssl version`). A Fedora that was not installed from its live stick can miss `openssl`, and `sudo dnf install openssl` brings it. NetworkManager and `tar` have to be there too.
 - Disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work.

@@ -43,6 +43,13 @@ while read -r where disk kind part; do # / is the first one
   mount -t $kind -o ro,$how "$disk" "/low$where" || off "$where of the normal system can not be read"
 done < $ours/mounts
 kill -9 -1; sleep .5 # the waiting program, the disks are held by our own view now
+# Another Linux would have no lock at all, and one that waits for a crash (kdump) would write our memory to a disk.
+# start.sh took it away, but a service can have brought it back. Linux says no here as long as it is there. Else it gives
+# us the memory that was kept for it, often 512 MB, and that is emptied at the end like all other
+echo 1 > /proc/sys/kernel/kexec_load_disabled
+f=/sys/kernel/kexec_crash_size; [ ! -e $f ] || echo 0 > $f || off 'a crash would write the memory to a disk'
+# kdump also wants that each small fault of a driver stops all of Linux, and that does not go away with it
+echo 0 > /proc/sys/kernel/panic_on_oops
 # What the second system does not need goes away from this running Linux. First all parts
 # (partitions) that are not in use, Linux itself refuses the others. Then the disks without such a
 # part.
@@ -94,7 +101,6 @@ mount --rbind /low $ours/low
 # loses the rights to open a disk, to look into other programs and to start another Linux (17, 19,
 # 21 and 22 of the list in linux/capability.h). Nobody gets them back before the laptop is off
 echo '4288020479 511' > /proc/sys/kernel/usermodehelper/bset || off 'Linux keeps its rights'
-echo 1 > /proc/sys/kernel/kexec_load_disabled # another Linux would have no lock at all
 # Else up to 32 packets that were read wait for the next one on each processor, and at the end none comes any more.
 # Then they are still in the memory when it is filled with zeros
 echo 0 > /proc/sys/net/core/skb_defer_max

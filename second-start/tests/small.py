@@ -1361,13 +1361,16 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         "initramfs/busybox initramfs/lock initramfs/shutdown "
         "second/disks.sh second/keyboards second/lock second/mounts second/person second/vpn second/wifi second/window 700 711"
     )
-    values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled proc/sys/net/core/skb_defer_max"
+    values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled proc/sys/kernel/panic_on_oops proc/sys/net/core/skb_defer_max"
     values = sh(
         f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms sys/module/zswap/parameters/enabled"
     ).split("\n")
-    assert values == ["4288020479 511", "1", "0", "12500M", "1000", "N", ""], values
+    assert values == ["4288020479 511", "1", "0", "0", "12500M", "1000", "N", ""], values
     assert os.listdir("/mnt/pc/sys/fs/cgroup") == []
     second = log.split("\n")[-2].replace("/sbin/init", "{}/init\n")
+    # the memory that was kept for a second Linux after a crash (kdump) belongs to the session
+    assert pretended(script, "echo 536870912 > sys/kernel/kexec_crash_size") == ORDERS
+    assert open("/mnt/pc/sys/kernel/kexec_crash_size").read() == "0\n"
     # NixOS makes its passwords itself, and for that it sees the normal home for a moment
     log = pretended(
         script, "echo init=/nix/store/old/init init=/nix/store/a-nixos/init quiet > proc/cmdline"
@@ -1415,6 +1418,7 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         ("echo noswap > busy", "no memory"),
         ("echo /new/home > busy", "no memory for the home"),
         ("mkdir proc/sys/kernel/usermodehelper/bset", "Linux keeps its rights"),
+        ("mkdir sys/kernel/kexec_crash_size", "a crash would write the memory to a disk"),
     ):
         log = pretended(script, change)
         assert log.endswith(f"<1>second-start: {why}, switching off\nsleep 3\npoweroff -f\n"), (
@@ -6847,9 +6851,15 @@ UPower 0 root 1290 upowerd sleep Pause device polling block-weak
     assert "NetworkManager" in answer(nm=3)
     for home in "/data/alice", "/root", "/home", "/home/", "/homes/alice", "":
         assert "below /home" in answer(home=home), home
-    open("/mnt/loaded", "w").write("1\n")  # a second Linux waits for a crash
+    # a second Linux waits for a crash (kdump). It goes away for this one time, but only when all else fits
+    open("/mnt/loaded", "w").write("1\n")
     sh("mount --bind /mnt/loaded /sys/kernel/kexec_crash_loaded")
+    stub("kexec", "exit 1")  # Linux forbids it
     assert "kdump" in answer()
+    # the other way round (-u -p) it would load one
+    stub("kexec", '[ "$*" = "-p -u" ] && echo 0 > /mnt/loaded')
+    assert "NetworkManager" in answer(nm=3) and open("/mnt/loaded").read() == "1\n"
+    assert answer() == "fits" and open("/mnt/loaded").read() == "0\n"
     sh("umount /sys/kernel/kexec_crash_loaded")
     assert answer() == "fits"
 
