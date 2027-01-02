@@ -63,9 +63,7 @@ func (d *dav) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp, err = d.RoundTripper.RoundTrip(r)
 		if err == nil && resp.StatusCode/100 == 2 {
 			_ = drainAndClose(resp)
-			to := *req.URL
-			to.User = nil
-			resp, err = ask("MOVE", r.URL, "Destination", to.String())
+			resp, err = ask("MOVE", r.URL, "Destination", "https://"+req.URL.Host+req.URL.EscapedPath()) // without the login
 		}
 		if err == nil && resp.StatusCode/100 != 2 { // a full cloud. Without this the halves take all the room
 			remove(r.URL)
