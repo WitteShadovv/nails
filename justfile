@@ -51,7 +51,7 @@ build:
 
 # one test: links maker lock empty window shells sessions stories.zsh .fish .change .nothing .gone .vpn .tor
 test what:
-    nix-build second-start -A {{ what }} -o result-{{ what }} {{ newest }}
+    nix-build second-start -A {{ what }} -o result-{{ what }} --keep-going {{ newest }}
     [ ! -d result-{{ what }}/bin ] || result-{{ what }}/bin/*
 
 # They begin with the last one. The long ones stand there, and one that begins last would run alone at the end
