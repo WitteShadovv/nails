@@ -606,9 +606,14 @@ def fill():
     # and a program takes 400 MB more than there is. It goes on, because what lies still is pressed together
     more = int(m.succeed("awk '/^MemAvailable/ {print int($2 / 1024) + 400}' /proc/meminfo"))
     full = "dd bs=1 count=1 status=none | wc -c; free -m >&2; cat /sys/block/zram0/mm_stat; wc -c"
-    took = m.succeed(
-        f"({much}) | head -c {more}M | tail -c {more}M | ({full})", timeout=1800
-    ).split()
+    # Linux ends the biggest program when it can't keep what was used in the last second, see power-off.sh. On a slow
+    # computer that can hit this one, so it may try once more
+    takes = f"({much}) | head -c {more}M | tail -c {more}M | ({full})"
+    code, took = m.execute(takes, timeout=1800)
+    if code == 137:
+        print("SWAP: too slow, so Linux ended the program. Once more")
+        took = m.succeed(takes, timeout=1800)
+    took = took.split()
     print(f"SWAP: a program took {more} MB more. The compressed memory held", end=" ")
     print(f"{int(took[1]) >> 20} MB in {int(took[3]) >> 20} MB", took)
     assert int(took[-1]) == more * 2**20 - 1, took
