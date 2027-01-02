@@ -7419,7 +7419,7 @@ def test_window():
         need("<none> Give up what came after your last save?", w.pages())
         # a hand that clicks twice at the same place must not lose the work
         need("| :Try now off:Give up", w.pages())
-        need("| off:Give it up and switch off :No, keep trying", w.pages())
+        need("| off:Give it up and end :No, keep trying", w.pages())
         need("<show> Given up", w.pages())
     place(1)
     setup(FIRST, SECOND)
@@ -7435,7 +7435,7 @@ def test_window():
 
         threading.Thread(target=click, daemon=True).start()
         text = terminal(run)
-        need("| off:Switch off now, one place has everything", w.pages())
+        need("| off:End now, one place has everything", w.pages())
         need("Only in one of your two places.", w.pages())
         assert "<again>" not in w.pages() and not text.strip(), (w.pages(), text)
 

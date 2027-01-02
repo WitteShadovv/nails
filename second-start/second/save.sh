@@ -163,7 +163,7 @@ try_again() { # waits ten seconds or for an answer. $1 is one more, $2 a line to
 last() { # at the end of the session, on a screen of its own
   trap '' INT TSTP QUIT; stty -echo -ixon
   [ "$places" ] || { top 'Nothing is saved' 'This session is forgotten.'; return; }
-  show='show_progress off:Switch off now, one place has everything' repack='5M 10M 20M 40M 80M 200M' answer=
+  show='show_progress off:End now, one place has everything' repack='5M 10M 20M 40M 80M 200M' answer=
   until
     top 'Saving your files' 'Please leave the laptop on. It goes off or restarts by itself when all is saved.'; save
   do
@@ -173,7 +173,7 @@ last() { # at the end of the session, on a screen of its own
       ">> Everything you did since then will be gone. Nobody can bring it back. \
 The save stays: $(cat $my/good)."
     # "No" stands where "Give up" was. So a second click there loses nothing
-    choose none 'Enter keeps trying:' 'off:Give it up and switch off' ':No, keep trying'
+    choose none 'Enter keeps trying:' 'off:Give it up and end' ':No, keep trying'
     [ "$answer" != off ] || { top 'Given up' 'It goes off or restarts now. Your last good save stays.'; return; }
   done
   saved=$(cat $my/good)
@@ -183,7 +183,7 @@ The save stays: $(cat $my/good)."
   elif [ "$note" ]; then top 'Saved:' "    $saved" ">> Only in one of your two places. $note"
   else top 'Saved:' "    $saved" 'Remember this date. You see it again before your next login.' '' \
     'The laptop empties its memory now. Then it goes off or restarts. That can take a minute.'; fi
-  [ -z "$note$missed" ] || [ "$answer$missed" = off ] || choose n600 'Press Enter when you have read this:' ':Switch off now'
+  [ -z "$note$missed" ] || [ "$answer$missed" = off ] || choose n600 'Press Enter when you have read this:' ':End now'
   # It tidies while the last page is read, and ends with 1 when that had its time. The page also stands
   # while the memory is emptied, see empty.sh. -k, because restic waits a minute to take its lock away
   show= restic="timeout -k 1 20 $restic"; [ "$note$missed" ] || sleep 4 &
