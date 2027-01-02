@@ -1029,6 +1029,11 @@ def desktop():
         see("You *last *saved *on")
         click(600, 740) if picture() else give("")
         log_in()
+        see(r"\d:\d\d")
+        said = " ".join(line for line, _ in read(d / "seen.png"))
+        assert not re.search("Welcome *to|Take *Tour", said), ("alice was welcomed before", said)
+        # KDE opens once more what was open at the end. Nobody stops it, it is only written down here
+        print("RUNS BY ITSELF:", m.succeed(f"ps -u {PERSON} -o comm= | sort | uniq -c").split("\n"))
         terminal()
         write("clear; cat letter.txt")
         see("violet *teapot")
