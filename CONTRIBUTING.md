@@ -6,7 +6,7 @@ Ask in an issue before you write anything big. These rules stand:
 
 - **Short.** The program has at most 2,430 lines without comments, and `just check` counts them. Removing a line is worth more than adding one. There is one way to do each thing and there are no settings.
 - **`first.sh` never changes.** Another letter in it means other words for everybody.
-- **Every loss is told.** When something gets worse for the person, it goes into [LOSSES.md](second-start/LOSSES.md). The first part there is for what everybody meets and for what can put somebody in danger. A big loss goes into the [guide](second-start/README.md) too.
+- **Every loss is told.** When something gets worse for the person, it goes into [LOSSES.md](second-start/LOSSES.md). Part one there is for what everybody meets and for what can put somebody in danger. A big loss goes into the [guide](second-start/README.md) too.
 - **Every repair has a test** that fails without it.
 - **Plain words** in texts, for people who never used a terminal.
 

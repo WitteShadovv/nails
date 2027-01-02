@@ -7,7 +7,8 @@ Most of this our program looks at too. It says what does not fit and changes not
 - The log of a VPN or proxy program. Many write every address into a log on the disk, and then `nails.run` stands there too. [LOSSES.md](LOSSES.md) says how to switch some of them off. If you don't know how, expect that the name is kept.
 - A keyboard helper that learns words. It keeps every word of the lines.
 - Unlimited scrolling in Konsole or QTerminal, because then they write what is typed to the disk. The ordinary terminals of the other desktops are fine. VS Code, Warp and a tmux that saves its windows are not.
-- Programs that keep a list of all that runs, see "With programs that write down what you do" in [LOSSES.md](LOSSES.md).
+- Programs that keep a list of all that runs, see "With a keyboard that learns, or programs that write down what you do" in [LOSSES.md](LOSSES.md).
+- The times when each program was last read. They show when somebody last began a session. The word `noatime` in the line of `/` in `/etc/fstab` switches that off. NixOS keeps no such times for its programs.
 
 Some laptops keep a list of every start outside of the disk, ThinkPads for example. No program can stop that, see [LOSSES.md](LOSSES.md).
 

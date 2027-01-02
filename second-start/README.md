@@ -11,7 +11,7 @@ Read this on your phone in a private window. The laptop starts again in the midd
 [LOSSES.md](LOSSES.md) has all of them. Part one takes 7 minutes.
 
 - Secret files that are on this laptop already stay on its disk. A search of the whole disk can perhaps find them even after you delete them.
-- If you lose the five words, your files are gone. Whoever has the words has your files.
+- If you lose the five words, your files are gone. Whoever has the words has your files, also when they force you to tell them.
 - Without internet there are no hidden files. If it is gone at the end, you lose what came after the last save.
 - Your router and your internet provider see the name `nails.run` at every session. Without Tor they also see your storage company and which websites you open. Tails always uses Tor, here you choose it each time. A VPN that is on every day hides all of this from them.
 - Your normal system writes down that you became administrator shortly before you switched off, also when you only look around. Whoever reads that can count such days.
@@ -57,7 +57,7 @@ A false page could show false lines. So compare your paper once with somebody wh
    ![Our page with five boxes for the words, and below them the buttons for the net, for Tor and for the first time](pictures/words.png)
 8. Log in as always. **When the laptop starts without our page, it is your normal system,** and everything you write there stays on the disk. Only the hidden session has the folder "Normal files" in your home.
 9. The setup opens by itself and says every step. When you don't see it, look behind the other windows, or open a terminal and type `sh /run/setup`.
-   - Write the five words on a second paper, and below them the login name that stands there. Whoever finds this paper can open your files. Destroy it when you know the words, and always before you cross a border.
+   - Write the five words on a second paper, and below them the login name that stands there and later your new mail address. Whoever finds this paper can open your files. Destroy it when you know all of it, and always before you cross a border.
    - Take a name for the mailbox that says nothing about you and a password of its own. Let the browser keep that password, it is saved with your files. The storage company can't read them.
    - Copying is fine here. In the setup right-click for Copy and for Paste, because Ctrl C and Ctrl V don't work there.
    - If somebody comes, hold the power button until the screen is dark.
