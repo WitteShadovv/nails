@@ -96,21 +96,15 @@ let
     enableParallelBuilding = true;
   };
   nft = static.nftables.override { withCli = false; }; # it tells Linux what has to go to Tor
-  programs =
-    static.runCommandCC "second-start-programs"
-      {
-        nativeBuildInputs = [ static.buildPackages.rustc ];
-        LETTERS = import ./window { inherit pkgs; };
-        WORDS = ./second/words.txt;
-      }
-      ''
-        # short names, because they stand in the programs
-        cp ${./wait.rs} wait.rs; cp ${./lock.rs} lock.rs; cp ${./window/window.rs} window.rs
-        for f in wait lock window; do
-          rustc --edition 2024 --target x86_64-unknown-linux-musl -C linker=$CC -C opt-level=3 -C lto \
-            -C panic=abort -C strip=symbols --out-dir $out $f.rs
-        done
-      '';
+  programs = static.runCommandCC "second-start-programs" { } ''
+    # short names, because they stand in the programs
+    cp ${./wait.rs} wait.rs; cp ${./lock.rs} lock.rs; cp ${./window/window.rs} window.rs
+    export LETTERS=${import ./window { inherit pkgs; }} WORDS=${./second/words.txt}
+    for f in wait lock window; do
+      ${static.buildPackages.rustc}/bin/rustc --edition 2024 --target x86_64-unknown-linux-musl -C linker=$CC \
+        -C opt-level=3 -C lto -C panic=abort -C strip=symbols --out-dir $out $f.rs
+    done
+  '';
   # The public lines for the first file in $out. Its name on the net has the fingerprint of the file,
   # 24 letters that are words. maker/words.c makes such a file. The last line needs only the first word,
   # here four letters when it is none of the list. "sudo -i" and "sh" come before them
