@@ -34,8 +34,8 @@ Write them on paper and type them from there. **Never copy them**, because the d
 
    ```sh
    export HISTFILE=
-   cd /run && curl -qsO https://nails.run/saltatopuserebbfucmprnat
-   b2sum -l96 salt* | tr 0-9 l-u | xargs -L1 sh
+   cd /run && curl -qsO https://nails.run/cocoapasturempnrrcfuatls
+   b2sum -l96 cocoa* | tr 0-9 l-u | xargs -L1 sh
    ```
 
 `l` is the small letter L and `|` the upright bar. The number 1 stands only in `-L1`, and `-qsO` ends with the big letter O. The long name has no number and no blank in it.

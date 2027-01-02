@@ -4616,7 +4616,7 @@ def type_line(shell, line, limit=90):
 
 def test_name():
     "the words of the first file never change, and the README shows the line with them"
-    fixed, word = "saltatopuserebbfucmprnat", "salt"
+    fixed, word = "cocoapasturempnrrcfuatls", "cocoa"
     first = open(f"{SOURCE}/first.sh").read()
     assert name_of(first) == fixed, "first.sh may never change"
     ours = re.search(r" (\w{4,})\* ", LINE)[1]

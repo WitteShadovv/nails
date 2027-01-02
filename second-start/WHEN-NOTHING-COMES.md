@@ -12,9 +12,9 @@ Write this on the paper with your three lines. The rest of this page you can rea
 
 - Two more places have the same file, so type one of these in place of the second line:
 
-   `cd /run && curl -qsO https://raw.githubusercontent.com/WitteShadovv/nails-start/main/saltatopuserebbfucmprnat`
+   `cd /run && curl -qsO https://raw.githubusercontent.com/WitteShadovv/nails-start/main/cocoapasturempnrrcfuatls`
 
-   `cd /run && curl -qsO https://gitlab.com/WitteShadovv/nails-start/-/raw/main/saltatopuserebbfucmprnat`
+   `cd /run && curl -qsO https://gitlab.com/WitteShadovv/nails-start/-/raw/main/cocoapasturempnrrcfuatls`
 - It says for days that no program with the right signatures came: ask somebody who uses this for a new address. Before the last line type `export P=ADDRESS`. The address ends in `/b` and has only letters, digits and `:` `/` `.` `-` `_`.
 - The page comes, but your right words open nothing: click "My words are right" or "Type the storage place". The page asks if you made the setup with Tor. Then click "Use Tor", else "Without Tor". Type the address that you see when you log in at your storage company on another device. The page shows the password.
 
@@ -26,7 +26,7 @@ Our screens call the three lines the public lines, because they are the same for
 
 What each sign is:
 
-- The first word of the long name stands in the last line too. This version is for tests, so only the beginning of the name is words: salt, atop, user, and then twelve odd letters.
+- The first word of the long name stands in the last line too. This version is for tests, so only the beginning of the name is words: cocoa, pasture, and then twelve odd letters.
 - `-qsO` has no `J`. `0-9` begins with the number 0.
 - `|` is the upright bar: Shift and \ on a US keyboard, AltGr and < on a German one, AltGr and 6 on a French one, AltGr and 1 on a Spanish one. Let go of AltGr before you type the blank behind it, or it can be a false blank that looks the same.
 
@@ -38,7 +38,7 @@ What you see and what helps:
 - **The second line hangs for half a minute:** use the rule, best in another Wi-Fi. When it hangs again take the other place, see 3 above.
 - **"Looking for the program" does not come:** it has not started. Use the rule. After "Looking for the program" do what the screen says. When one of the three places is silent it takes about a minute.
 - **"No such file"** (in the language of your system) and nothing more: look at the name before it. Below "Ready" it belongs to an earlier try and means nothing.
-  - **`salt*`:** you left out `sudo -i`, the second line has a mistake or nothing came from the internet. Look for the `#` and compare that line first. Then open a web page in the browser, because some Wi-Fis want a login there first. Look at the clock of the laptop. Take another Wi-Fi. Then take the other place, see 3 above.
+  - **`cocoa*`:** you left out `sudo -i`, the second line has a mistake or nothing came from the internet. Look for the `#` and compare that line first. Then open a web page in the browser, because some Wi-Fis want a login there first. Look at the clock of the laptop. Take another Wi-Fi. Then take the other place, see 3 above.
   - **A long name:** a wrong file came, or a line has a mistake. Never type that name. It can be the name of a false file and would start it. Compare once more. When it comes again, take the other place. After a wrong file the same name also comes when the internet is away, so look at the Wi-Fi too.
 - **A window of your desktop asks for a password after the last line:** the desktop has locked away the password of your Wi-Fi. Close the window and go on. Our page asks for that password once.
 - **"Updates are waiting":** the normal system wants to install them at the end, and then it would start itself again without our page. So power off yourself and say no to them this time. In the question of GNOME that is the one tick there, take it away. KDE has two buttons to switch off, take the one without updates ("Shut Down Now"). On Ubuntu there is neither, so just click.
@@ -52,7 +52,7 @@ What you see and what helps:
 
 When all three places of the program are gone too, you need a new address for `export P=ADDRESS`. You find it where people talk about this program. In the real version two such places are named here. You need not trust the one who tells you, but **type the long name always from your own paper**. With a false one the lines start the file of a stranger. A sign that is not named above can be a command, so don't type such an address. Nothing that we did not sign starts from there, but an old program can, so look at its date.
 
-A USB stick works too, with nothing on it but the first file under its long name, `b`, `b2` and `c`. Type the first public line. Then copy them into memory, because the stick has to be out before the disks are closed: `mkdir /run/s; cp /run/media/NAME/STICK/* /run/s`. Type `cd /run && cp s/saltatopuserebbfucmprnat .` in place of the second public line, with the whole name because somebody can put a false file on the stick, then `export P=file:///run/s/b` and the last one.
+A USB stick works too, with nothing on it but the first file under its long name, `b`, `b2` and `c`. Type the first public line. Then copy them into memory, because the stick has to be out before the disks are closed: `mkdir /run/s; cp /run/media/NAME/STICK/* /run/s`. Type `cd /run && cp s/cocoapasturempnrrcfuatls .` in place of the second public line, with the whole name because somebody can put a false file on the stick, then `export P=file:///run/s/b` and the last one.
 
 Never type other lines than the ones on your paper before you have compared them with a second place.
 
