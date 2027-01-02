@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: "23 1 * * *"
   workflow_dispatch:
+    inputs:
+      orders: # a story that fails once in many runs: the same order more than once, with another number of spaces
+        description: 'Only these, like ["test stories.change", "test stories.change "]'
+        type: string
+        default: ""
   push: # GitHub only looks at the clock on the main branch, so a change of this file runs it too
     branches: ["**second-start"]
     paths: [.github/workflows/nightly.yml, second-start/tests/newest.nix]
@@ -12,11 +17,20 @@ on:
 permissions: {}
 
 concurrency:
-  group: nightly
+  group: nightly ${{ inputs.orders }}
   cancel-in-progress: true
 
 jobs:
+  chosen:
+    if: inputs.orders
+    uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
+    with:
+      orders: ${{ inputs.orders }}
+    permissions:
+      contents: read
+
   tests: # the program of today on the NixOS of tomorrow
+    if: ${{ !inputs.orders }}
     uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
     with:
       newest: "1"
@@ -24,6 +38,7 @@ jobs:
       contents: read
 
   again: # what depends on the moment, 20 times each with other moments
+    if: ${{ !inputs.orders }}
     uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
     with:
       orders: |
@@ -33,6 +48,7 @@ jobs:
       contents: read
 
   desktops: # sessions by the screen and the mouse, on laptops with the whole desktop of today
+    if: ${{ !inputs.orders }}
     uses: ./.github/workflows/tests.yml # zizmor: ignore[self-repository]
     with:
       orders: |
@@ -42,6 +58,7 @@ jobs:
       contents: read
 
   program: # can it still be built with the newest restic, Rust and busybox?
+    if: ${{ !inputs.orders }}
     name: the program of tomorrow
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -57,6 +74,7 @@ jobs:
       - run: nix-build second-start --arg pkgs 'import second-start/tests/newest.nix'
 
   linux: # the public lines on other Linuxes as they are today
+    if: ${{ !inputs.orders }}
     name: ${{ matrix.image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
