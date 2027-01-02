@@ -53,8 +53,12 @@ def ordinary_day():
         m.succeed(
             f"loginctl enable-linger {PERSON}"
         )  # programs of the person start without a login
-    typed("clear; echo a normal letter > letter.txt")
-    m.wait_until_succeeds(f"grep 'a normal letter' /home/{PERSON}/letter.txt", timeout=60)
+
+    def letter():
+        typed("clear; echo a normal letter > letter.txt")
+        m.wait_until_succeeds(f"grep 'a normal letter' /home/{PERSON}/letter.txt", timeout=30)
+
+    insist(letter)  # the welcome of Ubuntu takes the keyboard away for a moment
     for x in "house", "backdoor":
         drop = f"/etc/systemd/system.control/{x}.service.d/second-start.conf"
         m.succeed(f"install -D -m 644 /dev/null {drop}")

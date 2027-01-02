@@ -40,7 +40,8 @@ let
         requiredSystemFeatures = [ ];
       }
       ''
-        timeout 1500 qemu-system-x86_64 -M q35,accel=kvm:tcg,memory-backend=ram \
+        # below and above 4 GB, as in nearly every laptop. Linux keeps lists of its own for each part
+        timeout 1500 qemu-system-x86_64 -M q35,accel=kvm:tcg,memory-backend=ram,max-ram-below-4g=1G \
           -object memory-backend-file,id=ram,size=2G,mem-path=ram,share=on -cpu max -smp 4 -m 2048 -nodefaults \
           -serial stdio -display none -no-reboot -kernel ${kernel}/bzImage \
           -nic "user,model=e1000e,restrict=on,guestfwd=tcp:10.0.2.100:7-cmd:cat" \
@@ -53,9 +54,9 @@ let
             while piece := ram.read(4096):
                 kinds = {x.decode() for x in re.findall(rb"MARK-([A-Z]{4}) barley", piece)}
                 left.update(kinds)
-                pages += [(ram.tell() - 4096, piece)] if kinds - {"NAME", "CARD"} else []
+                pages += [(ram.tell() - 4096, piece)] if kinds else []
         print("pages with a mark:", dict(left))
-        for place, piece in pages if len(pages) < 20 else []:
+        for place, piece in pages if len(pages) < 60 else []:
             at = piece.find(b"MARK-")
             print(hex(place), "at", at, 4096 - piece.count(0), "signs", piece[max(0, at - 16) : at + 99])
         ${check}
