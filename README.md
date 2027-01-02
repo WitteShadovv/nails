@@ -4,7 +4,7 @@ Your own Linux, a second time, for one session. You type three public lines, cli
 
 It is for journalists, activists and everybody else whose home or laptop can be searched.
 
-**[Read the guide](second-start/README.md)** and in it "What you lose" first. [LOSSES.md](second-start/LOSSES.md) names every loss that we know, so it is long.
+**[Read the guide](second-start/README.md)** and in it "What you lose" first. [LOSSES.md](second-start/LOSSES.md) names every loss that we know, first those for everybody.
 
 ## What it is not yet
 

@@ -8,7 +8,7 @@ Read this on your phone in a private window. The laptop starts again in the midd
 
 ## What you lose
 
-These are the big ones. [LOSSES.md](LOSSES.md) has all of them.
+[LOSSES.md](LOSSES.md) has all of them. Part one takes 7 minutes.
 
 - Secret files that are on this laptop already stay on its disk. A search of the whole disk can perhaps find them even after you delete them.
 - If you lose the five words, your files are gone. Whoever has the words has your files.
