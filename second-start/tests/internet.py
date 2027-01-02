@@ -121,9 +121,11 @@ class House(http.server.BaseHTTPRequestHandler):
 
 
 address, port = (sys.argv[3], int(sys.argv[4])) if len(sys.argv) > 3 else ("127.0.0.1", 4432)
+# many can call at the same moment, and one that says nothing keeps nobody else waiting
+http.server.ThreadingHTTPServer.request_queue_size = 128
 server = http.server.ThreadingHTTPServer((address, port), Internet)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(CERTS + "/cert.pem", CERTS + "/key.pem")
-server.socket = tls.wrap_socket(server.socket, server_side=True)
+server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 http.server.ThreadingHTTPServer(("127.0.0.1", 4431), House).serve_forever()
