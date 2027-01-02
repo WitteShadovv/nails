@@ -38,7 +38,7 @@ for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done; give_
 # Then what is smaller, until nothing at all is left and Linux ends who asks for more. Only dd allows that. What was
 # in pipes, also the five words, lies in what Linux takes last, and it keeps memory apart by kind. So one dd takes the
 # kind that can be moved (tmpfs), and one the other kind (ramfs). Each has the files in a view of its own (unshare). That
-# ends with it and gives all of it back at once. This shell could not even start "rm" then.
+# ends with it and gives all of it back at once. The 8 MB of dd itself come first, for Linux.
 # The last processor keeps free pages in a list for each kind, each size and each part of the memory, and for some of
 # them nobody would ask again. Linux gives all of them back when somebody asks for a large page, there is none, and it
 # could make room (__alloc_pages_direct_reclaim). So before each dd we ask for more pages of 2 MB than there are. The

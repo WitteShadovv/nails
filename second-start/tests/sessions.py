@@ -681,6 +681,9 @@ def emptied():
     assert not any("Kernel panic" in x for x in m.full_console_log), (
         "Linux gave up in the last step"
     )
+    # each round writes until Linux ends it. One that could not begin would be quiet
+    rounds = sum("Killed process" in x and "(dd)" in x for x in m.full_console_log)
+    assert rounds >= 4, f"only {rounds} rounds of the last step wrote until nothing was left"
     assert not any('comm="fallocate"' in x for x in m.full_console_log), (
         "SELinux keeps it from the fast way"
     )

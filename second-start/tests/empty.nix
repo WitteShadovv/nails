@@ -59,6 +59,10 @@ let
         seen = [int(x) for x in re.findall(r"lists given back: (\d+)", open("log").read())]
         given = [b - a for a, b in zip(seen, seen[1:])]
         print("lists given back in each round of ${how}:", given)
+        rounds = len(re.findall(r"Killed process \d+ \(dd\)", open("log").read()))
+        assert rounds == ${
+          if how == "without" then "0" else "4"
+        }, f"{rounds} rounds wrote until nothing was left"
         for place, piece in pages if len(pages) < 60 else []:
             at = piece.find(b"MARK-")
             print(hex(place), "at", at, 4096 - piece.count(0), "signs", piece[max(0, at - 16) : at + 99])
