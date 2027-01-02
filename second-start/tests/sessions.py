@@ -425,6 +425,9 @@ def ready_and_click(session, private=False, line=LINE, places_gone=None):
     text = show("the public line")
     assert "Ready." in text
     assert m.succeed(crash) == "0\n"
+    # the program that waits for the click has only our memory as its root. None when the Wi-Fi needs nothing from us
+    wifi = m.execute("cat /proc/[0-9]*/root/wifi 2> /dev/null | wc -w")[1].strip()
+    print("words that come along for the Wi-Fi:", wifi)
     group = "/sys/fs/cgroup/user.slice/user-*.slice"  # Fedora puts sudo into a session of its own
     m.succeed(f"cat {group}/session-*.scope/memory.swap.max | grep -x 0")
     assert ("Only 2 of 3 places had this program" in text) == places_gone, text
