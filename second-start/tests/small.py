@@ -1379,6 +1379,9 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         log,
     )
     assert log.endswith(second.format(nixos)), log[-900:]
+    # without groups for memory the last step could go into the swap
+    log = pretended(script, "echo quiet cgroup_disable=pressure,memory > proc/cmdline")
+    assert "modprobe overlay" in log and "modprobe zram" not in log, log
     # Fedora: SELinux only watches until systemd reads its rules, and the new folders get their labels
     log = pretended(script, "mkdir -p sys/fs/selinux; echo 1 > sys/fs/selinux/enforce")
     assert open("/mnt/pc/sys/fs/selinux/enforce").read() == "0\n" and log.endswith(

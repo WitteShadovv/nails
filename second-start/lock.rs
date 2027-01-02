@@ -116,6 +116,9 @@ fn main() {
             let mut all = [0i32; 78]; // struct dm_ioctl, with its version and its size
             (all[0], all[3]) = (4, 312);
             let closed = order("/dev/mapper/control", 0xc138fd01, &all); // DM_REMOVE_ALL
+            // Nobody can switch the swap in the memory (zram) off any more, but it forgets everything when told to
+            let size = File::open("/dev/zram0").and_then(|mut f| f.seek(SeekFrom::End(0)));
+            order("/dev/zram0", 0x1277, &[0, size.unwrap_or(0)]); // BLKDISCARD
             // What went through the sockets of programs, also the clipboard and the Wi-Fi password, lies in small
             // pieces that Linux shares out itself. So zeros go through there too, in all sizes
             let pairs: Vec<_> = (0..200).filter_map(|_| UnixStream::pair().ok()).collect();
@@ -123,9 +126,6 @@ fn main() {
                 _ = one.set_nonblocking(true);
                 while (&*one).write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
             }
-            // Nobody can switch the swap in the memory (zram) off any more, but it forgets everything when told to
-            let size = File::open("/dev/zram0").and_then(|mut f| f.seek(SeekFrom::End(0)));
-            order("/dev/zram0", 0x1277, &[0, size.unwrap_or(0)]); // BLKDISCARD
             // It still has a copy of the last page that came in. So that is one full of random numbers
             let mut pages = vec![0; 1 << 16];
             _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages));

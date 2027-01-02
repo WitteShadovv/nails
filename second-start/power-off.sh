@@ -111,9 +111,10 @@ mount -t sysfs -o nosuid,noexec,nodev sysfs /new/sys
 mount -t devtmpfs -o nosuid,mode=755 devtmpfs /new/dev
 # What does not fit is pressed together inside the memory (zram), never on a disk. The one of the
 # normal system goes away first. A Linux that has no zram goes on without it. Arch presses such pages together
-# once more on their way (zswap) and keeps the last one of each processor, so that is off
+# once more on their way (zswap) and keeps the last one of each processor, so that is off. Without groups for
+# memory the last step, empty.sh, could go into the swap itself, so there is none then
 echo N > /sys/module/zswap/parameters/enabled
-rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
+rmmod zram; grep -q 'cgroup_disable=[^ ]*memory' /proc/cmdline || load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
   mkswap /dev/zram0 && chroot /new /run/second/busybox swapon /dev/zram0
 # when even that is not enough, Linux ends the biggest program and does not stand still
 echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
