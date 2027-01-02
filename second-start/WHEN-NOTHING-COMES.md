@@ -2,11 +2,13 @@
 
 ## Copy this part
 
-Write this on the paper with your three lines. The rest of this page you can read on your phone.
+Write these three points on the paper with your lines. The rest of this page you can read on your phone.
 
-1. **The rule.** Ctrl C, then Enter, look for `#`, compare sign by sign, type **all three lines** again. Never type a long name that the screen shows.
-2. Nothing comes: log in to the Wi-Fi, look at the clock of the laptop, take another Wi-Fi.
-3. Still nothing: write `start.nails.run` in place of `nails.run` in the second line, and then `raw.githubusercontent.com/WitteShadovv/nails-start/main`. That one works also when our own name is gone.
+1. **The rule:** Ctrl C, Enter, look for `#`, type **all three lines** again. Never a long name from the screen.
+2. Log in to the Wi-Fi, look at the clock, take another Wi-Fi.
+3. `start.nails.run` in place of `nails.run` in the second line, and then `raw.githubusercontent.com/WitteShadovv/nails-start/main`.
+
+The last one works also when our own name is gone.
 
 ## When that does not help
 

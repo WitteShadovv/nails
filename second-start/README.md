@@ -23,14 +23,14 @@ Read this on your phone in a private window. The laptop starts again in the midd
 
 - On Ubuntu and Debian type `sudo apt install curl` in a terminal, because the public lines need it.
 - If you have a VPN or proxy program, read [LAPTOP.md](LAPTOP.md). Many write `nails.run` into a log on your disk.
-- Tor hides where you go. If you want it, read [TOR.md](TOR.md) now, because it has to be on before the setup.
+- Without Tor your storage company knows where you are. If somebody could ask it about you, use Tor, but not where Tor itself is watched or forbidden. Read [TOR.md](TOR.md) now then, because Tor has to be on before the setup.
 - Take an hour in which nobody comes in. You will make a mailbox and a free account at a storage company. If you stop halfway you begin again with new words.
 - Have the password of your Wi-Fi ready for when the laptop starts again.
 - You can look around first and type `stop` in step 9. Then everything is forgotten at "Power off".
 
 ## The three public lines
 
-Write them on paper and type them from there. **Never copy them**, because the desktop can write that to the disk. The paper is no secret, but it shows that you use this.
+Write `sudo -i`, `sh` and below them these three lines on paper, and type them from there. **Never copy them** and never keep them in a file or a shortcut (alias), because then they stand on the disk. The paper is no secret, but it shows that you use this.
 
    ```sh
    export HISTFILE=
@@ -58,7 +58,8 @@ A false page could show false lines. So compare your paper once with somebody wh
 8. Log in as always. **When the laptop starts without our page, it is your normal system,** and everything you write there stays on the disk. Only the hidden session has the folder "Normal files" in your home.
 9. The setup opens by itself and says every step. When you don't see it, look behind the other windows, or open a terminal and type `sh /run/setup`.
    - Write the five words on a second paper, and below them the login name that stands there and later your new mail address. Whoever finds this paper can open your files. Destroy it when you know all of it, and always before you cross a border.
-   - Take a name for the mailbox that says nothing about you and a password of its own. Let the browser keep that password, it is saved with your files. The storage company can't read them.
+   - Take a name for the mailbox that says nothing about you and a password of its own. Let the browser keep that password, it is saved with your files. The storage company can't read them. It asks for a first name, and yours is not needed.
+   - Never give your own phone number or your usual mail address. If a mail company wants one, take another company. When the browser offers that you sign in to it, say no.
    - Copying is fine here. In the setup right-click for Copy and for Paste, because Ctrl C and Ctrl V don't work there.
    - If somebody comes, hold the power button until the screen is dark.
 10. Wait for "Done". Before that nothing is saved. Then write the three points of "Copy this part" from [WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md) on the paper with the three lines. Read the next part before you work.
