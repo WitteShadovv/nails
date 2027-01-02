@@ -51,6 +51,9 @@ fn main() {
     }
     let swapped = unsafe { madvise(few[start..].as_mut_ptr(), 2048 << 12, 21) };
     assert_eq!(swapped, 0);
+    // and every second one comes back, as when the person goes on with a program
+    let back = few[start..][..2048 << 12].chunks(4096).step_by(2);
+    std::hint::black_box(back.map(|page| page[0]).max());
     let words = String::from_utf8(mark("ARGS", 3000)).unwrap();
     let others = (0..200).map(|_| {
         Command::new("sleep")

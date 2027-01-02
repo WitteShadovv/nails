@@ -11,7 +11,8 @@ ulimit -n 9000
 # more than the memory, so that the swap is in use, as after a long session
 yes "a big file" | head -c 2500m > /t/film
 awk '/zram0/ {exit $4 < 200000}' /proc/swaps || echo "the swap is nearly empty" # the fourth word is what is used
-rm /t/film; for _ in 1 2 3; do /marks; rm -rf /t/*; done; umount /t; sleep 4
+# the last time all of it runs on the first processor, because that one stays on to the very end and keeps its copies
+rm /t/film; for who in f f 1; do taskset $who /marks; rm -rf /t/*; done; umount /t; sleep 4
 # a file that a program of the desktop left in its shared memory
 mkdir /dev/shm; mount -t tmpfs s /dev/shm
 yes "MARK-DESK barley-overfull-unplug-dork-feeble" | head -c 2m > /dev/shm/left
