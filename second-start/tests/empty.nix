@@ -69,8 +69,9 @@ let
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
     zswap = run ours "zswap zswap.enabled=1" emptied;
-    # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there
-    handover = run ours "handover kho=on" (
+    # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual
+    # machines can keep large pages for them, of another size than the usual one
+    handover = run ours "handover kho=on default_hugepagesz=1G hugepagesz=2M hugepages=64" (
       ''
         assert re.search(r"CmaTotal: +[1-9]", open("log").read()), "no room was kept"
       ''

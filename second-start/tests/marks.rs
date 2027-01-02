@@ -71,11 +71,16 @@ fn main() {
     });
     let others: Vec<_> = others.collect();
     fs::write("/t/film", mark("FILE", 64 << 20)).unwrap();
-    // the old kind of memory that programs share. It stays when the last of them ends
-    let left = mark("IPCS", 1 << 20);
-    unsafe {
-        let there = shmat(shmget(0, left.len(), 0o1600), 0, 0);
-        there.copy_from_nonoverlapping(left.as_ptr(), left.len());
+    // the old kind of memory that programs share. It stays when the last of them ends. The second one is a large
+    // page of 2 MB (SHM_HUGETLB), and Linux says no where nobody keeps such pages for virtual machines
+    for (kind, how) in [("IPCS", 0), ("HUGE", 0o4000 | 21 << 26)] {
+        let left = mark(kind, 2 << 20);
+        unsafe {
+            let id = shmget(0, left.len(), 0o1600 | how);
+            if id >= 0 {
+                shmat(id, 0, 0).copy_from_nonoverlapping(left.as_ptr(), left.len());
+            }
+        }
     }
     sleep(Duration::from_secs(1));
     println!(
