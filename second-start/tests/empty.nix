@@ -46,7 +46,7 @@ let
           -serial stdio -display none -no-reboot -kernel ${kernel}/bzImage \
           -nic "user,model=e1000e,restrict=on,guestfwd=tcp:10.0.2.100:7-cmd:cat" \
           -initrd ${initrd kernel} -append "console=ttyS0 panic=-1 ${how}" < /dev/null | tr -d '\r' > log
-        grep -E 'MARKS are left|lists given back' log
+        grep -E 'MARKS are left|lists given back|not emptied|Kernel panic' log
         python3 -I - << 'PROGRAM' | tee $out
         import collections, re
         left, pages = collections.Counter(), []
