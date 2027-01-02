@@ -53,7 +53,7 @@ php -r "(new PDO('sqlite:.htlinks'))->exec(\"ATTACH '.htcopy' AS old; INSERT OR 
 
 Never delete the list or a name in it, because it can be the only way to somebody's files. A name takes about 370 bytes. When the list grows by 30 MB a day somebody floods it. At 4 GB it takes no new names. A flood needs about two months for that, and the number stands in the file.
 
-**Never sign a trial with a real key.** What was signed once is good for ever. `sign.sh` refuses a version number that the key has signed before.
+**Never sign a trial with a real key.** What was signed once is good for ever. `sign.sh` refuses a second file with the same number.
 
 `search.c` looks for a last line in `first.sh` that makes words of our list out of the 24 signs, on a graphics card. Nobody can choose the words, only draw again. How long that takes depends on the list and on how many words you allow. On a fast card up to five words of a short list take weeks for each hit, up to six words of a longer one take hours. `check.py promise` writes down first which files, which list and which public random number count, and that has to be published before the number is known. The search has 16 lanes, and each one ends at its first hit or after about the tries of one hit. So there are about 11 names to choose from and nobody can hide a hundred others. It keeps its place in `~/.local/state/word-search` and goes on there after a stop. `words.c` is only for the pretended words of the tests. Take the hits and let people pick:
 

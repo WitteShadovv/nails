@@ -436,6 +436,38 @@ def test_words_do_not_repeat():
     print(f"   {len(seen)} different ones")
 
 
+def test_typed_lines():
+    "the lines of CEREMONY.md that put in the keys and look at the found file, word for word"
+    text, d = (MAKER / "CEREMONY.md").read_text(), W / "day"
+    shutil.copytree(SOURCE, d / "source")
+    first = d / "source/first.sh"
+    for old, new in ("one", "A"), ("two", "B"), ("three", "C"):
+        shutil.copy(W / f"{old}.pub", d / f"first-{new}.pub")
+
+    def typed(begin):
+        lines = re.search(rf"```sh\n( *{re.escape(begin)}.*?)```", text, re.S)[1]
+        return run(["bash", "-c", f"M=source/maker\n{lines}"], cwd=d)
+
+    for _ in 1, 2:  # also when somebody types them twice
+        typed("for k in A B C")
+        keys = [public(x) for x in ("one", "two", "three")]
+        assert re.findall("'(ssh-.*?)'", first.read_text()) == keys
+        assert first.read_text().endswith(
+            "\nexit; } # the shell has read all of it before the first word runs\n"
+        )
+    shutil.copy(first, d / "first.sh")
+    good, last = first.read_text(), "# drand 1 ab\n"
+    for name, found in {
+        "": good,
+        "a letter": good.replace("Looking", "looking"),
+        "a line more": good.replace("\n", "\necho x\n", 1),
+        "a line less": good.replace("\n", "", 1),
+    }.items():
+        first.write_text(found + last)
+        said = typed("tail -n 1")
+        assert said.stdout.startswith(last) and (said.stdout == last) == (not name), name
+
+
 def test_ceremony():
     "every step of the makers, with the words of the first file never changing"
 
