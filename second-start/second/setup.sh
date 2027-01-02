@@ -45,7 +45,7 @@ look_at() { # $1 is what was pasted. When it is a free place, "place" is its add
   # the login is in it. So the same question once more, in the new kind only
   web "$address/config" -I -m 20 --curves X25519MLKEM768 -o /dev/null
   case $? in 0) ;; 35 | 59) weak=">> $(hosts "$place") takes only connections of an old kind. In some years \
-somebody who recorded one can perhaps delete your files there, but never read them. A second place still has them then." ;;
+somebody who recorded one can perhaps delete your files there, but never read them. With another place you still have them then." ;;
     *) note='The storage does not answer. Try again.'; return 1 ;; esac; }
 ask_places() { # sets new_places, one address. Two only for new words of somebody who had two
   note= new_places= no_cloud=$beside
@@ -71,19 +71,19 @@ new_slip() { # draws five words. They have to be typed once, then the key is mad
     [ "$answer" != new ] || { words=
       chosen=$(shuf -n 5 -r --random-source=/dev/urandom $ours/words.txt | paste -s -d -); }
     top 'Step 1 of 3. Your five words' '' "    $chosen" '' \
-      'Type  new  for five others. Then write them on paper, just like this.' \
+      'Write them on paper, just like this. You type them in every session.' \
       "Below them write your login name. You need it on another laptop:  $salt" \
       'If you lose the words, nobody can bring your files back.' "${words:+>> That was not right. Look at your paper. Once more.}"
     ask 'Enter takes these five,  new  draws five others,  stop  ends this:'
     case $answer in new) continue ;; stop) stop ;; esac
-    top 'Step 2 of 3. Type them once' 'Look only at your paper. After a mistake you see the words again.'; type_words
+    top 'Step 2 of 3. Type them once' 'Look only at your paper.'; type_words
   done; make_key; }
 
 opens() { # is everything at the new places, with nothing but the new words?
   [ -z "$new" ] || begun= left='Perhaps your words lead to the new place already. The next session shows it.'
   put_links || [ "$answer" = one ] || {
     note="Our two websites know the way from your words to your files. No answer from:$missing
-  One of them is enough to go on. For that type  one  and press Enter."; return 1; }
+  When only one is missing you can go on. For that type  one  and press Enter."; return 1; }
   { [ "$new" ] || derive "$words"; } && find_places && [ "$places" = "$new_places" ] ||
     { note='Your words do not lead to your files yet.'; return 1; }
   for p in ${new:-$places}; do
@@ -134,7 +134,7 @@ new ones. An account that you made can stay. Give it the new password then."; ne
   say '' 'Right. Saving, this takes a moment.'; take
   n=org.freedesktop.Notifications; busctl --user call $n /org/freedesktop/Notifications $n \
     CloseNotification $(cat $my/message 2> /dev/null) > /dev/null 2>&1 || : # "Nothing is saved yet"
-  top 'Done. Your files are saved now, and again every five minutes.' '' 'You can close this window and work.' \
+  top 'Done. Your five words are enough now. It saves every five minutes.' '' 'You can close this window and work.' \
     'If somebody comes, hold the power button until the screen is dark.' 'At the end click Power off and wait for Saved.' \
     'For a second company type  sh /run/setup second' "$missed" "$weak"; }
 
@@ -193,7 +193,7 @@ is_old() { # never the place in use, and nothing that was saved after the change
   use "$1"; reach || { [ "$code" = 404 ]; return; }
   if saved=$(ids "$1"); then
     note="$(name_of "$1") has files that did not come along to your new words. Open them with the old words, \
-take what you need and delete that repository at the company yourself."
+take what you need and delete only this repository at the company yourself:  $(hosts "$1")"
     echo "$saved" | grep -qvxFf ".changed/$name" 2> /dev/null; [ $? = 1 ] # 1 is none, 2 no list
   else # it goes on when no key file is left, because then the deleting was stopped here
     note="$(name_of "$1") has files that these words do not open. They stay."

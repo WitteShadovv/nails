@@ -1976,7 +1976,7 @@ def test_one_link_service():
     link_service("nailsrun", False)
     steps = [(DRAW, slip), *type_words(), *addresses(FIRST), ("type  one", "one")]
     text = terminal(SETUP, steps, 90)
-    assert "Done." in text and "One of them is enough to go on." in text, text[-500:]
+    assert "Done." in text and "When only one is missing you can go on." in text, text[-500:]
     need("not both do. It tries again in an hour.", as_person("once"))
     link_service("nailsrun", True)
     session()
@@ -4265,7 +4265,7 @@ def test_what_may_be_deleted():
     cut = lambda a, b: part[part.index(a) : part.index(b)]  # noqa: E731
     part = cut("clear_begun() {", "take() {") + cut("is_cloud() {", "empty() {")
     open("/mnt/part", "w").write(f"""{part}
-        in_use='https://a/now https://b/now' my=/mnt/way name=abcd; bare() {{ [ "$alone" ]; }}; name_of() {{ echo The place; }}
+        in_use='https://a/now https://b/now' my=/mnt/way name=abcd; bare() {{ [ "$alone" ]; }}; name_of() {{ echo The place; }}; hosts() {{ echo "$1"; }}
         use() {{ :; }}; reach() {{ code=$reached; [ "$code" = 200 ]; }}; 
         web() {{ case $* in *DELETE) echo "$1" >> /mnt/deleted ;; 
           *"/$only/ "*) printf "$keys" ;; *) printf '[] 200' ;; esac; }}
@@ -4276,7 +4276,7 @@ def test_what_may_be_deleted():
     key, none = "a" * 64 + " 200", "[] 200"
     later, strange = (
         "files that did not come along to your new words. Open them with the old words, "
-        "take what you need and delete that repository at the company yourself.",
+        "take what you need and delete only this repository at the company yourself:  https://c/old",
         "files that these words do not open. They stay.",
     )
     for where, reached, saves, keys, said in (
