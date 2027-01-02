@@ -63,10 +63,8 @@ func (arch *Archiver) known(ctx context.Context, name string, fi *fs.ExtendedFil
 	if online == nil {
 		arch.loadOnline(ctx)
 	}
-	file, err := os.OpenFile(name, unix.O_PATH|unix.O_NOFOLLOW, 0) // from here on it is the same file
-	if err != nil {
-		return nil
-	}
+	// from here on it is the same file. When this fails, Stat below fails too
+	file, _ := os.OpenFile(name, unix.O_PATH|unix.O_NOFOLLOW, 0)
 	defer file.Close()
 	contents, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", file.Fd()))
 	contents.Close()
