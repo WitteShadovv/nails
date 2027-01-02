@@ -94,7 +94,7 @@ opens() { # is everything at the new places, with nothing but the new words?
 # Every save at the place of old words that came along, under the name of their link. "empty" deletes
 # a place only when it knows all saves there. Times would not do, a clock can be wrong. A place that gave
 # nothing at the login ("lost") can have newer files, so only the saves at the other one count then
-ids() { for p in $1; do use "$p"; restic_read : snapshots --json 3>&1; done | grep -o '"id":"[^"]*"'; }
+ids() { saves_at "$1" | grep -o '"id":"[^"]*"'; }
 came_along() {
   [ "$old" ] || return 0
   new_key=$key key=$old_key; mkdir -p .changed; ids "${known:-$in_use}" >> ".changed/$old"; key=$new_key; }

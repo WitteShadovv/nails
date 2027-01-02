@@ -143,7 +143,8 @@ Lost files in your home names them then."
 All files together are bigger than the memory. Nothing is lost."; }
   return 1; }
 take_older() { # the save before the one that does not come
-  before=$(saves_at "$places" |
+  # the times of all saves, the newest last. Each save has its as a tag
+  before=$(saves_at "$places" | grep -o '"t[0-9]*"' | tr -d 't"' | sort -nu |
     awk -v t="${which#--tag t}" 't && $1 >= t {exit} {b = a; a = $1} END {print t ? a : b}')
   [ "$before" ] || { ! reach || note='I find no older save.'; return 1; }
   which="--tag t$before" failed= note=; }

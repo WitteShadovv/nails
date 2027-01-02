@@ -57,9 +57,7 @@ reach() { # does this place let us in? If not, "note" says why
 restic_read() { # $1 runs every second meanwhile. What restic says goes to 3
   each=$1; shift; timeout 1800 $restic -q "$@" --stuck-request-timeout 60s --no-cache --no-lock --host home >&3 2> /dev/null &
   job=$!; attend $each; }
-saves_at() { # the times of all saves at the places $1, the newest last. Each save has its as a tag
-  for p in $1; do use "$p"; restic_read : snapshots --json 3>&1; done |
-    grep -o '"t[0-9]*"' | tr -d 't"' | sort -nu; }
+saves_at() { for p in $1; do use "$p"; restic_read : snapshots --json 3>&1; done; } # all saves at the places $1
 moved() { awk '!/ lo:/ && sub(/.*:/, "") {n += $1 + $9} END {printf "%d", n / 1e3}' /proc/net/dev; } # in kB
 attend() { # waits for the program "job" and runs $1 every second. Three silent looks end the job. On a
   # slow line no look gets through beside the files, so it is silent only when next to nothing moved either
