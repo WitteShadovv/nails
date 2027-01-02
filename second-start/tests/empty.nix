@@ -69,6 +69,13 @@ let
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
     zswap = run ours "zswap zswap.enabled=1" emptied;
+    # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there
+    handover = run ours "handover kho=on" (
+      ''
+        assert re.search(r"CmaTotal: +[1-9]", open("log").read()), "no room was kept"
+      ''
+      + emptied
+    );
   };
   emptied = ''
     # the last processor keeps two pieces of 32 KB for network cards. One page is the program that leaves the

@@ -20,7 +20,7 @@ echo 0 > /proc/sys/net/core/skb_defer_max # like ours, see power-off.sh
 # what goes out and comes back through a network card. The last packets wait in the card's own pieces
 ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; sleep 2
 yes "MARK-CARD barley-overfull-unplug-dork-feeble" | head -c 2m | timeout 60 nc 10.0.2.100 7 | wc -c
-echo "MARKS are left"
+echo "MARKS are left"; grep CmaTotal /proc/meminfo
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
