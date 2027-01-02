@@ -17,7 +17,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: nightly ${{ inputs.orders }}
+  group: nightly ${{ inputs.orders && github.run_id }}
   cancel-in-progress: true
 
 jobs:
