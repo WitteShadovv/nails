@@ -704,7 +704,7 @@ def test_address_of_a_place():
     right = with_name("a:b%40")
     for typed, code, given, said in (
         (f' export RESTIC_REPOSITORY="rest:{right}/"\r', "", "", right),
-        ("", "", "", "The field is empty. Copy the address on the storage page, then paste it."),
+        ("", "", "", "No address came. Once more."),
         (right + "$(id)", "", "", "There is a wrong sign in it. Copy it again."),
         (right + "/../y", "", "", "There is a wrong sign in it. Copy it again."),
         ("https://a@c.example/x", "401", "=x", other),
@@ -2615,7 +2615,7 @@ def test_other_login_name():
     assert text_of() == "hello", text[-500:]
     assert "salt='root'" in open(f"{OURS}/my/key").read()
     text = change(SECOND)
-    assert "Done." in text and re.search("down too:  root", text), text[-500:]
+    assert "Done." in text and re.search("on another laptop:  root", text), text[-500:]
     session(steps, name="bob")
     assert text_of() == "hello", "the new words belong to the old login name too"
     who = "mara@firm.example"  # an account of a company's server
@@ -3700,7 +3700,7 @@ def test_change():
     assert "Done." in end and "keep both" in end and "made with sudo" in end, end
     assert re.search(r"Your password there:\s+[0-9a-f]{32}\n", text), text
     assert "That was not right" not in text, "the old words are no first try at the new ones"
-    assert "repository that you use now:\n    ab12cd34.repo.example" in text, text
+    assert "repository that you use now:\n       ab12cd34.repo.example" in text, text
     os.remove(f"{HOME}/made with sudo")
     need("Not yet", empty())
     write("f", "later work")
@@ -6691,9 +6691,27 @@ def test_drawing():
     known = set(open(f"{OURS}/words.txt").read().split())
     assert len(known) == 7771 and all(set(x.split("-")) <= known for x in sets), sets
     assert "Nothing is set up yet" in text, text[-500:]
-    need("\033[2J\033[H\n  Step 2 of 3. Type them once from memory\n", text)
+    need("\033[2J\033[H\n  Step 2 of 3. Type them once\n", text)
     drawn = open("/mnt/drawn").read()  # from Linux itself, and each word can come twice
     assert drawn.startswith("-n 5 -r --random-source=/dev/urandom "), drawn
+
+
+def test_page_of_the_storage_place():
+    "one list in the order of doing it. It fits a terminal of 80 by 24, also after Ctrl V and with a long answer"
+    fresh()
+    cloud()
+    steps = [
+        ("The address:", "\x16\r"),
+        ("No address came. Ctrl V does not work here[^$]*The address:", f"rest:{FIRST}x"),
+        (r"does not answer \(000\)[^$]*The address:", CLOUD),
+        ("only be your second place[^$]*The address:", "stop"),
+    ]
+    text = terminal(SETUP, [(DRAW, slip), *type_words(), *steps])
+    page = text.split("\033[2J\033[H")[-1].split("\n")
+    assert [x[2] for x in page if re.match(r"  \d[.] ", x)] == list("123456"), text[-1500:]
+    assert sum(len(x) // 80 + 1 for x in page) <= 24, text[-1500:]
+    need("Nothing is set up yet, and nothing is saved.", text)
+    cloud(on=False)
 
 
 def test_keyboards():

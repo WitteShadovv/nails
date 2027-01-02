@@ -59,7 +59,7 @@ A false page could show false lines. So compare your paper once with somebody wh
 9. The setup opens by itself and says every step. When you don't see it, look behind the other windows, or open a terminal and type `sh /run/setup`.
    - Write the five words on a second paper, and below them the login name that stands there. Whoever finds this paper can open your files. Destroy it when you know the words, and always before you cross a border.
    - Take a name for the mailbox that says nothing about you and a password of its own. Let the browser keep that password, it is saved with your files. The storage company can't read them.
-   - Copying is fine here. Mark the text in the setup, click it with the right button and choose Copy.
+   - Copying is fine here. In the setup right-click for Copy and for Paste, because Ctrl C and Ctrl V don't work there.
    - If somebody comes, hold the power button until the screen is dark.
 10. Wait for "Done". Before that nothing is saved. Then write the three points of "Copy this part" from [WHEN-NOTHING-COMES.md](WHEN-NOTHING-COMES.md) on the paper with the three lines. Read the next part before you work.
 11. Click "Power off" and stay with the laptop until it is off. It shows "Saved" with a date. Remember the date. If it says that something is missing, read it and press Enter. When you switch the laptop on again your normal system starts.

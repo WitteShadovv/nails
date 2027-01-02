@@ -46,14 +46,14 @@ look_at() { # $1 is what was pasted. When it is a free place, "place" is its add
   # the login is in it. So the same question once more, in the new kind only
   web "$address/config" -I -m 20 --curves X25519MLKEM768 -o /dev/null
   case $? in 0) ;; 35 | 59) weak=">> $(hosts "$place") takes only connections of an old kind. In some years \
-somebody can perhaps open a recorded one, find your login in it and delete your files there, but never read them. \
-With another place you still have them then." ;;
+somebody who recorded one can perhaps delete your files there, but never read them. A second place still has them then." ;;
     *) note='The storage does not answer. Try again.'; return 1 ;; esac; }
 ask_places() { # sets new_places, one address. Two only for new words of somebody who had two
   note= new_places= no_cloud=$beside
   until
-    top "$@" 'Click New Repository, take any name and the format Restic, then click Add' \
-      'Repository. Copy the address that begins with rest: and paste it here with a' 'right click.' "${note:+>> $note}"
+    top "$@" '4. Click New Repository. Take any name and region and the format Restic.' '   Then click Add Repository.' \
+      '5. Copy the whole address. It begins with rest:' '6. Come back here, right-click and choose Paste. Press Enter.' \
+      '   Ctrl Shift V pastes too. Ctrl V does not work here.' "${note:+>> $note}"
     ask 'The address:'; look_at "$answer"
   do :; done
   no_cloud= new_places=$place; [ -z "$two" ] || ask_second "$two"; }
@@ -71,12 +71,12 @@ new_slip() { # draws five words. They have to be typed once, then the key is mad
     [ "$answer" != new ] || { words=
       chosen=$(shuf -n 5 -r --random-source=/dev/urandom $ours/words.txt | paste -s -d -); }
     top 'Step 1 of 3. Your five words' '' "    $chosen" '' \
-      'You type them every session just like this. Keep them on paper at first.' \
-      "On another laptop your login name counts too. Write it down too:  $salt" \
-      'If you lose the words, nobody can help you.' "${words:+>> That was not right. Once more.}"
+      'Type  new  for five others. Then write them on paper, just like this.' \
+      "Below them write your login name. You need it on another laptop:  $salt" \
+      'If you lose the words, nobody can bring your files back.' "${words:+>> That was not right. Look at your paper. Once more.}"
     ask 'Enter takes these five,  new  draws five others,  stop  ends this:'
     case $answer in new) continue ;; stop) stop ;; esac
-    top 'Step 2 of 3. Type them once from memory'; type_words
+    top 'Step 2 of 3. Type them once' 'Look only at your paper. After a mistake you see the words again.'; type_words
   done; make_key; }
 
 opens() { # is everything at the new places, with nothing but the new words?
@@ -125,17 +125,18 @@ take() { # saves everything to the new places. Until "keep" all is as it was bef
   told=$missed; save || missed=$told; }
 
 first_time() {
-  left='Nothing is set up yet. Throw the words away, the next try has new ones.'; new_slip
-  ask_places 'Step 3 of 3. A place for your files' '' \
-    'In the browser make a new mailbox, for example at proton.me or tuta.com, and' \
-    'with it an account at borgbase.com. It is free up to 10 GB.' \
-    "Copy this password for it:  $account" 'Click the link in their mail and log in.'
+  left="Nothing is set up yet, and nothing is saved. Throw the words away. To begin again type  sh /run/setup  for \
+new ones. An account that you made can stay. Give it the new password then."; new_slip
+  ask_places 'Step 3 of 3. A place for your files' 'Do this in the browser, one after the other. This window waits for you.' '' \
+    '1. Make a new mailbox, for example at proton.me or tuta.com.' \
+    '2. With it make an account at borgbase.com. It is free up to 10 GB.' "   The password for borgbase.com:  $account" \
+    '   To copy it, double-click it. Then right-click it and choose Copy.' '3. Click the link in their mail and log in.'
   say '' 'Right. Saving, this takes a moment.'; take
   n=org.freedesktop.Notifications; busctl --user call $n /org/freedesktop/Notifications $n \
     CloseNotification $(cat $my/message 2> /dev/null) > /dev/null 2>&1 || : # "Nothing is saved yet"
-  top 'Done. Your five words are enough now. It saves by itself.' '' \
-    'If somebody comes, hold the power button. At the end click Power off and' \
-    'wait for Saved. For a second company type  sh /run/setup second' "$missed" "$weak"; }
+  top 'Done. Your files are saved now, and again every five minutes.' '' 'You can close this window and work.' \
+    'If somebody comes, hold the power button until the screen is dark.' 'At the end click Power off and wait for Saved.' \
+    'For a second company type  sh /run/setup second' "$missed" "$weak"; }
 
 second() { # the place that the files came from stays, and the words too
   # the login was long ago. Another laptop or a stopped try can have made the line longer since
@@ -167,9 +168,9 @@ change() {
   Throw the new words away." old_account=$account; new_slip
   case $in_use in *' '*) two=">> Your old words have two places. With only Enter here the new ones have ONE. For a \
 cloud type the same address again." ;; esac
-  ask_places 'Step 3 of 3. A new place for your files' '' \
-    "Log in at your storage company. Your password there:  $old_account" \
-    'Do not delete the repository that you use now:' "  $(hosts "$in_use")"
+  ask_places 'Step 3 of 3. A new place for your files' '' '1. In the browser go to your storage company.' \
+    "2. Log in. Your password there:  $old_account" '   To copy it, double-click it. Then right-click it and choose Copy.' \
+    '3. Do not delete the repository that you use now:' "     $(hosts "$in_use")"
   say '' 'Right. Saving everything to the new place.'; take; : > $my/changed
   top 'Done. Your new words are good from now on.' '' \
     'Write OLD on the old paper and keep both. The old words still open the old' \

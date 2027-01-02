@@ -95,7 +95,7 @@ typed_place() { # makes "address" from $1, that was pasted or typed. When it is 
   address=${address#rest:} address=${address%/}
   none='This is not the address. It begins with rest:https:// and has a password.'; note=$none
   case $address in
-    '') note='The field is empty. Copy the address on the storage page, then paste it.' ;;
+    '') note="No address came. ${beside:+Ctrl V does not work here. }Once more." ;;
     *[!A-Za-z0-9:/@._%~-]* | *..*) note='There is a wrong sign in it. Copy it again.' ;;
     https://?*:?*@?*.?*) note= ;;
     *@*) ;;
