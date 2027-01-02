@@ -5017,7 +5017,7 @@ def test_address_with_a_hyphen():
 
 def test_too_old():
     """a Linux that can't check the signatures starts nothing and says why. The words decide nothing. openssl
-    is asked where OpenSSH is 10.0 to 10.5 and nowhere else, also not when a later one takes the kind out"""
+    is asked only where ssh-keygen can't read our keys, also when a later one takes the kind out"""
     one, bad = program("one"), program("stranger", 9)
     real, ssl = shutil.which("ssh-keygen"), shutil.which("openssl")
     old, internet = "This Linux is too old for it", "needs the internet"
@@ -5046,15 +5046,16 @@ def test_too_old():
         ("never fails, genuine", "10.6p2", f'{real} "$@"; exit 0', genuine, "", internet),
         ("knows it no more", "11.0p1", nothing, genuine, "", old),
         ("is much too old", "9.6p1 Ubuntu-3ubuntu13.18", nothing, genuine, "", old),
-        ("has a number of three digits", "110.3p1", nothing, genuine, "", old),
-        ("has two digits behind the dot", "10.10p1", nothing, genuine, "", old),
-        ("has another name before its number", "for_Windows_10.3p1", nothing, genuine, "", old),
     ]
     cases = [(name, number, body, None, *more) for name, number, body, *more in cases] + [
         ("is the one of Debian 13", "10.0p2 Debian-7+deb13u4", nothing, checks, genuine, "one", ""),
         ("is the one of Ubuntu 26.04", "10.2p1 Ubuntu-2ubuntu3", nothing, checks, genuine, "one", ""),
+        ("knows it no more, but openssl does", "12.1p1", nothing, checks, genuine, "one", ""),
+        ("the same, a false program", "12.1p1", nothing, checks, false, "", internet),
+        ("the same, a stranger", "12.1p1", nothing, checks, strange, "", internet),
+        ("the same, no signature", "12.1p1", nothing, checks, bad, "", internet),
+        ("there is no ssh at all, but openssl", "", "exit 127", checks, genuine, "one", ""),
         ("has another name for it", "10.5p1", nothing, checks, genuine, "one", ""),
-        ("the same, a line of the loader before it", "10.5p1", nothing, checks, genuine, "one", ""),
         ("the same, no internet", "10.5p1", nothing, checks, None, "", internet),
         ("the same, a false program", "10.5p1", nothing, checks, false, "", internet),
         ("the same, no signature", "10.5p1", nothing, checks, bad, "", internet),
@@ -5066,11 +5067,11 @@ def test_too_old():
         ("openssl says yes to all and nothing else", "10.5p1", nothing, "exit 0", genuine, "", internet),
     ]  # fmt: skip
     for name, number, body, other, b, right, words in cases:
-        before = "ERROR: ld.so: object '/gone.so' from /etc/ld.so.preload cannot be preloaded: ignored.\n"
-        said = f"{before if 'loader' in name else ''}OpenSSH_{number}, OpenSSL 3.5.5"
+        said = f"OpenSSH_{number}, OpenSSL 3.5.5"
         stub("ssh", f"echo {shlex.quote(said)} >&2" if number else "exit 127")
         stub("ssh-keygen", body)
-        stub("openssl", other or "echo >> /mnt/asked; exit 1")
+        reads = body not in (nothing, "echo not found >&2; exit 127")
+        stub("openssl", other or ("echo >> /mnt/asked; exit 1" if reads else "exit 1"))
         net(**({"b": b} if b else {}))
         ran, left, text = type_line("bash", LINE)
         print(f"   OpenSSH {number} {name}: ran {ran or 'nothing'}")

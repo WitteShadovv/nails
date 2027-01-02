@@ -132,9 +132,8 @@ def main(before, b=None, now=None):
         limit and len(whole) <= int(limit[1]),
         f"{len(whole)} signs, a laptop takes {limit and limit[1]}",
     )
-    parts = re.fullmatch(
-        r"(?s)(-----BEGIN.*?\n-----END[^\n]*\n)(-----BEGIN.*?\n-----END[^\n]*\n)(.*\n)", whole
-    )
+    seal = r"(-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+\n-----END SSH SIGNATURE-----\n)"
+    parts = re.fullmatch(f"{seal}{seal}(?s:(.*\n))", whole)  # a blank or CR stops an older Linux
     if not say(parts, "two signatures and something below them"):
         return
     purpose = "second-start" + (f"-{step}" if step > 1 else "")

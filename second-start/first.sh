@@ -15,8 +15,8 @@ for place in $P https://start.nails.run/b https://raw.githubusercontent.com/Witt
   n=$((n + 1)); timeout -s KILL 20 curl -qsSfLm 19 --proto-redir =https -- "$place" 2> e$n |
     head -c 100000 > w$n &
 done; wait
-# An ssh-keygen before OpenSSH 10.6 does not know this kind, and only there openssl checks the same
-# signature. So this way is closed on every newer Linux, also when the kind is taken out of it one day.
+# An ssh-keygen before OpenSSH 10.6 can't read keys of this kind, and one of a later day perhaps not any
+# more. Then openssl checks the same signature, so no weaker one ever counts.
 # A signature is two in one, ML-DSA-44 and Ed25519, and both have to be good for the text that RFC 10073
 # and PROTOCOL.sshsig make of the program. It gets the words of ssh-keygen, and $8 is the purpose
 halves() { kind=COMPSIG-MLDSA44-Ed25519-SHA512
@@ -29,7 +29,7 @@ halves() { kind=COMPSIG-MLDSA44-Ed25519-SHA512
   { printf '\60\52\60\5\6\3\53\145\160\3\41\0'; tail -c 32 p; } > p2
   head -c 2420 s > s1; tail -c 64 s > s2; set -- openssl pkeyutl -verify -rawin -in m -pubin -keyform DER
   "$@" -inkey p1 -sigfile s1 -pkeyopt context-string:$kind && "$@" -inkey p2 -sigfile s2; }
-case $(ssh -V 2>&1) in *OpenSSH_10.[0-5]p*) by=halves ;; *) by=ssh-keygen ;; esac # ld.so can say something before it
+ssh-keygen -lf k > /dev/null 2>&1 && by=ssh-keygen || by=halves
 check() { $by -Y verify -f k -I $maker -n second-start -s $signed; }
 for w in w*; do # two signatures and below them the program
   sed '/^-----END/q' $w > x; sed '1,/^-----END/d' $w > u
@@ -48,7 +48,7 @@ done
 [ $newest = 0 ] || { [ -t 1 ] && sh ./z; exit; }
 # nothing starts from here on, this only looks for the right words. When something came: could this
 # Linux check it at all?
-! grep -q . w* || { [ $by = halves ] && openssl genpkey -algorithm ML-DSA-44 || ssh-keygen -lf k; } > x 2>&1 || {
+! grep -q . w* || [ $by = ssh-keygen ] || openssl genpkey -algorithm ML-DSA-44 > x 2>&1 || {
   echo '  Nothing was started. This Linux is too old for it, or much too new, or lacks
   a program. It needs ssh-keygen of OpenSSH 10.6 or newer, or OpenSSH 10.0 and
   openssl 3.5, for signatures of the kind ssh-mldsa44-ed25519. It is not the
@@ -66,4 +66,4 @@ echo '  Nothing was started, because no program with the right signatures came. 
   program, a false address can bring an old one. Never type other lines than
   the ones on your paper before you have compared them with a second place.'
 exit; } # the shell has read all of it before the first word runs
-# gaaa43mnbcrt3yjq
+# daaam4mn5wxxdyd3
