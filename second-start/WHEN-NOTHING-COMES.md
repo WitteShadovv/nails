@@ -43,7 +43,7 @@ What you see and what helps:
 - **A window of your desktop asks for a password after the last line:** the desktop has locked away the password of your Wi-Fi. Close the window and go on. Our page asks for that password once.
 - **"Updates are waiting":** the normal system wants to install them at the end, and then it would start itself again without our page. So power off yourself and say no to them this time. In the question of GNOME that is the one tick there, take it away. KDE has two buttons to switch off, take the one without updates ("Shut Down Now"). On Ubuntu there is neither, so just click.
 - **The laptop installs updates, and our page does not come:** nobody said no to them. Let it end, start the laptop again and type the lines once more. Nothing is lost.
-- **The laptop goes off or restarts, and our page does not come:** more than ten minutes had passed, or you clicked "Restart". Nothing is lost. Type the lines once more.
+- **The laptop goes off or restarts, and our page does not come:** more than ten minutes had passed, or you clicked "Restart". Nothing is lost. Type the lines once more. When a line with "second-start" and "switching off" stands on the screen for three seconds, something in this laptop does not fit, and it comes each time. Write that line down and show it to somebody who uses this.
 - **You give up before "Ready":** press Ctrl C, type `export HISTFILE=` once more, look at every letter and then close the window. When it was looking for the program, wait half a minute before you switch off, or the log can name `curl`. Never type the lines in a second terminal while the first one still works or hangs.
 
 ## Another address

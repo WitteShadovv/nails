@@ -4652,6 +4652,9 @@ def test_name():
     spare += [
         ("WHEN-NOTHING-COMES.md", f"**`{word}*`:**")
     ]  # what the screen says when nothing came
+    # and what people write on their paper, point 3
+    words = "`start.nails.run` in place of `nails.run` in the second line, and then"
+    spare += [("WHEN-NOTHING-COMES.md", f"{words} `{GITHUB[8:]}`")]
     for file, line in spare:
         assert line in open(f"{SOURCE}/{file}").read(), f"{file} has another address than first.sh"
     keys = re.findall("'(ssh-mldsa44-ed25519 [^' ]*)'", first)
