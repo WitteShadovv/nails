@@ -1036,7 +1036,9 @@ def desktop():
 
 
 if STORY == "desktop":
-    seen_so_far, typed = 0, write
+    seen_so_far = 0
+    # the welcome of Ubuntu can take the keyboard away again
+    typed = lambda text: reply(r"alice@laptop|bash-\d", text)  # noqa: E731
     login = lambda: (log_in(), terminal())  # noqa: E731
 with subtest("an ordinary day before"):
     ordinary_day()

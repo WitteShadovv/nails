@@ -128,8 +128,8 @@ fn main() {
                 _ = one.set_nonblocking(true);
                 while (&*one).write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
             }
-            // It still has a copy of the last page that went in, of the last one that lay across two pages when it was
-            // pressed together, and of the last text that came back. So three kinds of random pages go there and back
+            // The swap still has a copy of the last page that went in, of the last one that lay across two pages when it
+            // was pressed together, and of the last text that came back. So three kinds of random pages go there and back
             let mut pages = Pages([0; 61440]);
             _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages.0));
             for (n, x) in pages.0.iter_mut().enumerate() {

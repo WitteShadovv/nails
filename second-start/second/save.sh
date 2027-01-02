@@ -174,7 +174,7 @@ last() { # at the end of the session, on a screen of its own
 The save stays: $(cat $my/good)."
     # "No" stands where "Give up" was. So a second click there loses nothing
     choose none 'Enter keeps trying:' 'off:Give it up and switch off' ':No, keep trying'
-    [ "$answer" != off ] || { top 'Given up' 'Switching off. Your last good save stays.'; return; }
+    [ "$answer" != off ] || { top 'Given up' 'It goes off or restarts now. Your last good save stays.'; return; }
   done
   saved=$(cat $my/good)
   if [ "$missed" ]; then

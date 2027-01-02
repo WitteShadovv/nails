@@ -10,7 +10,7 @@ Write this on the paper with your three lines. The rest of this page you can rea
 
 ## When that does not help
 
-- Two more places have the same file, so type one of these in place of the second line:
+- GitLab has the same file too. These are the whole second lines, first the one for GitHub from point 3 and then the one for GitLab:
 
    `cd /run && curl -qsO https://raw.githubusercontent.com/WitteShadovv/nails-start/main/cocoapasturempnrrcfuatls`
 
