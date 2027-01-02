@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt};
-use std::process::{Command, exit};
+use std::process::Command;
 
 // Rust has no words of its own for these
 unsafe extern "C" {
@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn ioctl(file: i32, order: i32, ...) -> i32;
     fn madvise(place: *mut u8, length: usize, order: i32) -> i32;
     fn prctl(order: i32, ...) -> i32;
+    safe fn sched_setaffinity(who: i32, size: usize, cpus: &u128) -> i32;
     fn sigprocmask(how: i32, signals: &[u64; 16], old: *mut u64) -> i32;
 }
 
@@ -36,12 +37,12 @@ const REFUSED: [u32; 20] = [
     0x031f, 0xb300, 0xb301, 0x4e41, 0x4e42, 0x4e43, 0x4e47, 0x4e48, 0x4e49,
 ];
 
-fn order<T>(disk: &str, order: u32, value: &T) -> bool {
+fn order<T>(disk: &str, order: u32, value: &T) {
     let mut way = File::options();
     // without waiting, for a drive without a disc. And BLKDISCARD wants a file that is open for writing
     way.read(true).write(order == 0x1277).custom_flags(0o4000);
     let file = way.open(disk);
-    file.is_ok_and(|f| unsafe { ioctl(f.as_raw_fd(), order as i32, value as *const T) } == 0)
+    _ = file.map(|f| unsafe { ioctl(f.as_raw_fd(), order as i32, value as *const T) });
 }
 
 // stays beside systemd and closes every disk that appears later, like a stick
@@ -107,17 +108,17 @@ fn lock() -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let good = match &args[..] {
+    match &args[..] {
         [hide, disk, number] if hide == "hide" => {
             let mut part = [0i32; 38]; // struct blkpg_partition, the number is its fifth word
             part[4] = number.parse().unwrap_or(0);
             // Linux refuses it for a part that is in use
-            order(disk, BLKPG, &[2, 152, part.as_ptr() as u64])
+            order(disk, BLKPG, &[2, 152, part.as_ptr() as u64]);
         }
         [close] if close == "close" => {
             let mut all = [0i32; 78]; // struct dm_ioctl, with its version and its size
             (all[0], all[3]) = (4, 312);
-            let closed = order("/dev/mapper/control", 0xc138fd01, &all); // DM_REMOVE_ALL
+            order("/dev/mapper/control", 0xc138fd01, &all); // DM_REMOVE_ALL
             // Nobody can switch the swap in the memory (zram) off any more, but it forgets everything when told to
             let size = File::open("/dev/zram0").and_then(|mut f| f.seek(SeekFrom::End(0)));
             order("/dev/zram0", 0x1277, &[0, size.unwrap_or(0)]); // BLKDISCARD
@@ -128,16 +129,18 @@ fn main() {
                 _ = one.set_nonblocking(true);
                 while (&*one).write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
             }
-            // The swap still has a copy of the last page that went in, of the last one that lay across two pages when it
-            // was pressed together, and of the last text that came back. So three kinds of random pages go there and back
+            // On each processor the swap still has a copy of the last page that went in, of the last one that lay across
+            // two pages when it was pressed together, and of the last text that came back. So three kinds of random pages
+            // go there and back. A processor that is off takes no program, and Linux frees its copies as they are
             let mut pages = Pages([0; 61440]);
-            _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages.0));
-            for (n, x) in pages.0.iter_mut().enumerate() {
-                *x &= [255, 255 * u8::from(n % 4096 < 3560), 63][n / 4096 % 3];
+            let kind = |n| [255, 255 * u8::from(n % 4096 < 3560), 63][n / 4096 % 3];
+            for cpu in 0..128 {
+                sched_setaffinity(0, 16, &(1 << cpu)); // no harm when there is none with this number
+                _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages.0));
+                (0..61440).for_each(|n| pages.0[n] &= kind(n));
+                unsafe { madvise(pages.0.as_mut_ptr(), 61440, 21) }; // MADV_PAGEOUT
+                std::hint::black_box(pages.0.iter().max());
             }
-            unsafe { madvise(pages.0.as_mut_ptr(), 61440, 21) }; // MADV_PAGEOUT
-            std::hint::black_box(pages.0.iter().max());
-            closed
         }
         [program, rest @ ..] => {
             let news = socket(16, 0o2000003, 15); // what Linux tells about devices
@@ -153,9 +156,7 @@ fn main() {
                 }
                 _ => (), // Linux stops here then. No second system without the lock
             }
-            false
         }
-        _ => false,
-    };
-    exit(!good as i32)
+        _ => (),
+    }
 }

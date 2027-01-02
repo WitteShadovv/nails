@@ -23,7 +23,8 @@ for x in watermark_boost_factor min_free_kbytes panic_on_oom; do echo 0 > $vm/$x
 # What went through a socket, and the names of files, lie in small pieces that Linux shares out itself. It gives
 # back those that nobody uses. Then /lock takes the key of the normal disk away, and writes zeros into the others
 give_back() { echo 3 > $vm/drop_caches; for s in /sys/kernel/slab/*/shrink; do echo 1 > "$s"; done; }
-give_back; /lock close
+# Its random pages have to reach the swap, so it goes out of our group first
+give_back; (echo 0 > /cgroup/cgroup.procs; exec /lock close)
 # First all pieces of 2 MB, also those that somebody keeps for virtual machines. Linux fills them with zeros and says no
 # when there is none left. Four beside each other. With "&" and "wait" it never goes on here, because systemd has
 # blocked the signal for that
@@ -31,8 +32,7 @@ large=/sys/kernel/mm/hugepages; for x in "$large"/*/nr_hugepages; do echo 0 > $x
 echo 99999999 > $large/hugepages-2048kB/nr_overcommit_hugepages; mount -t hugetlbfs -o pagesize=2M z /zeros
 fill() { fallocate -l 999G /zeros/$1; }; fill 1 | fill 2 | fill 3 | fill 4
 # Each processor keeps some free pieces for itself and gives them back when it is switched off. Only the first stays on.
-# Its pieces of 8 to 32 KB, as the network card had them, come only to somebody who wants that much, as /lock does.
-# This time /lock puts something into the swap, so it goes out of our group first
+# Its pieces of 8 to 32 KB, as the network card had them, come only to somebody who wants that much, as /lock does
 for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done; give_back
 (echo 0 > /cgroup/cgroup.procs; exec /lock close)
 # Then what is smaller, until nothing at all is left and Linux ends who asks for more. Only dd allows that. What was
