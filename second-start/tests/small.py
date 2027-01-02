@@ -1240,7 +1240,7 @@ for x in sda:9 sda/sda1:4 sda/sda2:5 sdb:9 sdb/sdb1:9 sdc:9 sdd:9 vda:9 vdb:9 nv
   mknod dev/$n b 120 1 # a number that no disk ever has
   ln -s ../../devices/$d sys/class/block/$n
   case $d in */*) echo ${n#sd?} > sys/devices/$d/partition ;; *) ln -s ../devices/$d sys/block/$n ;; esac; done
-cd sys/devices; : > sdd/holders/dm-0; rm nvme0c0n1/dev; mkdir nvme0n1/device/device mmcblk0/device/x
+rm dev/zram0; : > dev/zram0; mknod dev/urandom c 1 9; cd sys/devices; : > sdd/holders/dm-0; rm nvme0c0n1/dev; mkdir nvme0n1/device/device mmcblk0/device/x
 for x in sda sdb sdc sdd vda sr0; do : > $x/device/delete; done; : > vdb/remove; : > nvme0n1/device/device/remove
 mkdir nvme0c0n1/device/device; : > nvme0c0n1/device/device/remove; cd ../..
 printf '/dev/%s /oldroot%s ext4 rw 0 0\n' sda1 '' sda2 /home sdb1 /home/films vda /var tmpfs /run > proc/mounts
@@ -1367,6 +1367,10 @@ def test_disks_are_closed_or_the_laptop_goes_off():
     ).split("\n")
     assert values == ["4288020479 511", "1", "0", "12500M", "1000", ""], values
     assert os.listdir("/mnt/pc/sys/fs/cgroup") == []
+    # the first page of the swap is random but for what Linux reads there: 12 bytes at 1024 and the last 10
+    page = open("/mnt/pc/dev/zram0", "rb").read()
+    assert len(page) == 4086 and page[1024:1036] == bytes(12), (len(page), page[1024:1036])
+    assert page.count(0) < 99, "Linux could make this page small"
     second = log.split("\n")[-2].replace("/sbin/init", "{}/init\n")
     # NixOS makes its passwords itself, and for that it sees the normal home for a moment
     log = pretended(
@@ -1392,10 +1396,6 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         "mount -t pstore -o kmsg_bytes=0 p /sys/fs/pstore\n",
         pretended(script, "echo /sys/fs/pstore > busy"),
     )
-    need(
-        "not mounted\nmount -t tmpfs -o mode=700,size=100% i /new/run/initramfs\nchroot",
-        pretended(script, "echo noswap > busy"),
-    )
     # a program that holds the normal system is ended, and then all goes on
     log = pretended(script, "echo /oldroot/home > busy; : > held")
     need("fuser -k -m /oldroot /oldroot/home /oldroot/home/films\numount -l /oldroot/dev\n", log)
@@ -1413,6 +1413,7 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         ("echo /low/home > busy", "/home of the normal system can not be read"),
         ("echo overlay > busy", "no overlay in this Linux"),
         ("echo /new/ > busy", "no memory"),
+        ("echo noswap > busy", "no memory"),
         ("echo /new/home > busy", "no memory for the home"),
         ("mkdir proc/sys/kernel/usermodehelper/bset", "Linux keeps its rights"),
     ):

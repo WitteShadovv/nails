@@ -79,9 +79,8 @@ mount -t tmpfs -o mode=755,nosuid,nodev r /new/run
 # later "Power off" would be a restart into it
 (cd /new && rm -rf system-update etc/system-update var/lib/PackageKit/prepared-up* usr/lib/sysimage/libdnf5/offline/*)
 # memory of its own for the very last step, see empty.sh. It never goes into the zram below, which would
-# live to the end then and keep old pieces of the session. Before Linux 6.4 nobody can forbid that
-mkdir /new/run/initramfs; for o in ,noswap ''; do
-  ! mount -t tmpfs -o mode=700,size=100%$o i /new/run/initramfs || break; done
+# live to the end then and keep old pieces of the session
+mkdir /new/run/initramfs; mount -t tmpfs -o mode=700,size=100%,noswap i /new/run/initramfs || off 'no memory'
 cp /busybox $ours/lock /new/run/initramfs/; cp -a /second/run/. /new/run/
 ours=/new/run/second; mkdir -p $ours/low $ours/bin; mkdir -m 700 $ours/my
 chroot /new /run/second/busybox --install -s /run/second/bin
@@ -111,9 +110,12 @@ mount -t proc -o nosuid,noexec,nodev proc /new/proc
 mount -t sysfs -o nosuid,noexec,nodev sysfs /new/sys
 mount -t devtmpfs -o nosuid,mode=755 devtmpfs /new/dev
 # What does not fit is pressed together inside the memory (zram), never on a disk. The one of the
-# normal system goes away first. A Linux that has no zram goes on without it
-rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
-  mkswap /dev/zram0 && chroot /new /run/second/busybox swapon /dev/zram0
+# normal system goes away first. A Linux that has no zram goes on without it. Nobody can switch this swap off
+# later, so its first page stays to the very end. Linux keeps what gets equally small in one piece of memory, and
+# beside that page it was a page with only the five words. Full of random numbers it does not get small and lies alone
+rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize && { mkswap /dev/zram0
+  head -c 1024 /dev/urandom > /dev/zram0; head -c 3050 /dev/urandom | dd of=/dev/zram0 bs=1036 seek=1
+  chroot /new /run/second/busybox swapon /dev/zram0; }
 # when even that is not enough, Linux ends the biggest program and does not stand still
 echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 # NixOS makes its passwords and secrets here, and the key for them can lie in the normal home

@@ -5,7 +5,9 @@ mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev; mount -t
 while read -r m; do insmod "/mods/$m"; done < /mods/order
 mkdir /cgroup; mount -t cgroup2 c /cgroup; echo +memory > /cgroup/cgroup.subtree_control # like systemd
 mkdir /cgroup/init.scope; echo 1 > /cgroup/init.scope/cgroup.procs; umount /cgroup
-echo 4G > /sys/block/zram0/disksize; mkswap /dev/zram0; swapon /dev/zram0 # like ours, see power-off.sh
+echo 4G > /sys/block/zram0/disksize; mkswap /dev/zram0 # the same as in power-off.sh
+head -c 1024 /dev/urandom > /dev/zram0; head -c 3050 /dev/urandom | dd of=/dev/zram0 bs=1036 seek=1
+swapon /dev/zram0
 ulimit -n 9000
 # more than the memory, so that the swap is in use, as after a long session
 yes "a big file" | head -c 2500m > /t/film
@@ -20,4 +22,7 @@ ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; sleep 2
 yes "MARK-CARD barley-overfull-unplug-dork-feeble" | head -c 2m | timeout 60 nc 10.0.2.100 7 | wc -c
 echo "MARKS are left"
 ! grep -q without /proc/cmdline || poweroff -f
-exec /lock /busybox sh /empty.sh poweroff
+# ours lies in memory that never goes into the swap, and nothing else is left
+mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
+for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
+exec switch_root /last /lock /busybox sh /empty.sh poweroff

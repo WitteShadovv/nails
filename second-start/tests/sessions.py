@@ -655,9 +655,11 @@ def emptied():
     assert not any('comm="fallocate"' in x for x in m.full_console_log), (
         "SELinux keeps it from the fast way"
     )
-    # the swap in the memory (zram) keeps nothing either. Linux writes this when nothing is left for dd
-    kept = re.findall(r"zspages:(\d+)kB", "\n".join(m.full_console_log))[-2:]
-    assert kept and not any(map(int, kept)), f"the swap still has {kept} kB"
+    # the swap in the memory (zram) keeps only its first page, see power-off.sh. Linux writes this when
+    # nothing is left for dd
+    last = "\n".join(m.full_console_log).rpartition("Mem-Info:")[2]
+    kept = sum(map(int, re.findall(r"zspages:(\d+)kB", last)))
+    assert last and kept <= 4, f"the swap still has {kept} kB"
     # one of the 10000 pieces of 4 KB that the film has may stay, each has 205 of these lines
     film, *secrets = left.values()
     assert film < 300 and sum(secrets) < 3 and not any(left[x] for x in SECRETS), left
