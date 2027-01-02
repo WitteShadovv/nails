@@ -4329,6 +4329,16 @@ def test_what_may_be_deleted():
         answer = subprocess.run([*run, order], capture_output=True, text=True, env=env).stdout
         gone = open("/mnt/deleted").read().split() if os.path.exists("/mnt/deleted") else []
         assert (answer, gone) == (said + "\n", deleted), (order, only, answer, gone)
+    # all there is old, but the net ends while it deletes. The other place can't be asked at all
+    part = open(f"{OURS}/setup.sh").read()
+    loop = cut("  for p in $places; do\n    note=", '  done; [ -z "$kept" ]')
+    open("/mnt/part", "w").write(f"""
+        say() {{ printf '%s\\n' "$@"; }}; name_of() {{ echo "Place $1"; }}
+        is_old() {{ [ $1 = 1 ] && note='has files that did not come along'; }}; delete_all() {{ return 1; }}
+        places='1 2'; {loop}  done""")
+    answer = subprocess.run(run[:3], capture_output=True, text=True).stdout.split("\n")
+    no = "did not let me delete everything."
+    assert answer == ["", f"Place 1 {no}", "", f"Place 2 {no}", ""], answer
 
 
 def test_stopped_emptying():

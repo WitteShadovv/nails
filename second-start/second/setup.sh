@@ -126,9 +126,9 @@ take() { # saves everything to the new places. Until "keep" all is as it was bef
 
 first_time() {
   left="Nothing is set up yet, and nothing is saved. Throw the words away. To begin again type  sh /run/setup  for \
-new ones. An account that you made can stay. Give it the new password then."; new_slip
+new ones. An account that you made can stay. If it does not let you in later, let it send you a mail for a new password."; new_slip
   ask_places 'Step 3 of 3. A place for your files' 'Do this in the browser, one after the other. This window waits for you.' '' \
-    '1. Make a new mailbox, for example at proton.me or tuta.com.' \
+    '1. Make a new mailbox, for example at proton.me or tuta.com.' '   Write its address on your paper.' \
     '2. With it make an account at borgbase.com. It is free up to 10 GB.' "   The password for borgbase.com:  $account" \
     '   To copy it, double-click it. Then right-click it and choose Copy.' '3. Click the link in their mail and log in.'
   say '' 'Right. Saving, this takes a moment.'; take
@@ -211,8 +211,8 @@ empty() {
   say 'Deleting. This can take some minutes.'; kept=
   left='Not all old files are deleted. Keep the old words. You can type this again later.'
   for p in $places; do
-    note="$(name_of "$p") did not let me delete everything."
-    is_old "$p" && delete_all "$p" || { say '' "$note"; kept=1; }
+    note="$(name_of "$p") did not let me delete everything."; no=$note
+    is_old "$p" && { note=$no; delete_all "$p"; } || { say '' "$note"; kept=1; }
   done; [ -z "$kept" ] || stop
   top 'Done. Only your new words open your files now. Three things are left:' '' \
     '1. Log in at the storage company and change your password there.' \
