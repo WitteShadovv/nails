@@ -476,7 +476,7 @@ def refused():
     print(
         "SWAP:",
         m.succeed(
-            "cat /proc/swaps /sys/block/zram0/mm_stat; free -m; grep Cma /proc/meminfo || :"
+            "cat /proc/swaps /sys/block/zram0/mm_stat; free -m; grep -w cma /proc/zoneinfo || :"
         ).split("\n"),
     )
     assert m.succeed("awk 'NR > 1 {print $1}' /proc/swaps").split() == ["/dev/zram0"]

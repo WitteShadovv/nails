@@ -73,7 +73,7 @@ let
     # machines can keep large pages for them, of another size than the usual one
     handover = run ours "handover kho=on default_hugepagesz=1G hugepagesz=2M hugepages=64" (
       ''
-        assert re.search(r"CmaTotal: +[1-9]", open("log").read()), "no room was kept"
+        assert re.search(r"next Linux: [1-9]", open("log").read()), "no room was kept"
       ''
       + emptied
     );
