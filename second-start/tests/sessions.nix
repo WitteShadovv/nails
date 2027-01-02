@@ -73,6 +73,8 @@ let
       loader.systemd-boot.enable = true;
       loader.efi.canTouchEfiVariables = true;
       kernelModules = [ "mac80211_hwsim" ];
+      # switched on at each start, also at the second one, and ours switches it off there
+      kernel.sysfs.module.zswap.parameters.enabled = true;
       # a start picture stays to the end like our waiting program, and it covers the last screen
       plymouth.enable = true;
       kernelParams = [

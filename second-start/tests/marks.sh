@@ -5,7 +5,7 @@ mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev; mount -t
 while read -r m; do insmod "/mods/$m"; done < /mods/order
 mkdir /cgroup; mount -t cgroup2 c /cgroup; echo +memory > /cgroup/cgroup.subtree_control # like systemd
 mkdir /cgroup/init.scope; echo 1 > /cgroup/init.scope/cgroup.procs; umount /cgroup
-echo N > /sys/module/zswap/parameters/enabled # like ours, see power-off.sh
+echo N > /sys/module/zswap/parameters/enabled # like ours, see second/before-login.sh
 echo 4G > /sys/block/zram0/disksize; mkswap /dev/zram0; swapon /dev/zram0
 ulimit -n 9000
 # more than the memory, so that the swap is in use, as after a long session

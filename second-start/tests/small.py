@@ -1363,9 +1363,9 @@ def test_disks_are_closed_or_the_laptop_goes_off():
     )
     values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled proc/sys/kernel/panic_on_oops proc/sys/net/core/skb_defer_max"
     values = sh(
-        f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms sys/module/zswap/parameters/enabled"
+        f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms"
     ).split("\n")
-    assert values == ["4288020479 511", "1", "0", "0", "12500M", "1000", "N", ""], values
+    assert values == ["4288020479 511", "1", "0", "0", "12500M", "1000", ""], values
     assert os.listdir("/mnt/pc/sys/fs/cgroup") == []
     second = log.split("\n")[-2].replace("/sbin/init", "{}/init\n")
     # the memory that was kept for a second Linux after a crash (kdump) belongs to the session
@@ -1507,6 +1507,8 @@ def test_before_the_login():
     words = ["", "TRACKER_EXTRACTOR_RULES_DIR=/", "TOR_PROVIDER=none"]
     assert shown == ["P3 1 1 255 44 79 64", "A=1", *words, *words, "on", "44,170,0,"], shown
     assert open("/mnt/pc/dev/tty9").read() == "here\n", "our screen has a text screen of its own"
+    zswap = "/mnt/pc/sys/module/zswap/parameters/enabled"
+    assert open(zswap).read() == "N\n", "Linux keeps the last page of a second swap"
     for name, of in {
         "home/alice": "1000 100 700",
         "home/alice/Normal files": "1000 100 755",  # no link, that could lead our mount anywhere
@@ -2117,7 +2119,7 @@ def test_big_files():
         write("late", "new")
         need("Saved:", last())
     online()
-    assert sh(f"rm {HOME}/late; {names}") == before, "every file is still there"
+    assert sh(f"rm {HOME}/late && {names}") == before, "every file is still there"
     for name, other in films, reversed(films):  # exchanged
         assert digest(name) == right[other], name
     assert open(f"{HOME}/.config/base", "rb").read(1001)[-1:] == b"X"

@@ -30,6 +30,9 @@ setvtrgb $ours/colors; echo "P3 1 1 255 $(($1)) $(($2)) $(($3))" > $ours/color.p
 setlogcons 1; kill -55 1; chvt 9; $ours/window end < /dev/tty9 || :; echo . > /dev/tty9
 # that, or a graphics card that is found late, makes Linux set the letters and the keyboard once more
 udevadm settle -t 20 || :; systemctl start systemd-vconsole-setup || :; setfont -d -C /dev/tty9 || : # twice as big
+# Arch presses pages together once more on their way to the swap (zswap) and keeps the last one of each processor. So that
+# is off before the first secret, and only here, because NixOS can switch it on at each start
+echo N > /sys/module/zswap/parameters/enabled || :
 on_screen $busybox sh $ours/screen.sh "$home" "$person" || exit 1
 
 # Only now, because nothing of ours may stand in the way of what the person keeps in the home.
