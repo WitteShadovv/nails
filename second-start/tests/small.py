@@ -1157,7 +1157,7 @@ mkdir -p bin dev proc/7/root proc/sys/kernel/usermodehelper proc/sys/net/core t/
 (mkdir low; cd low; mkdir -p home/films proc sys var)
 (mkdir new; cd new; mkdir -p dev home proc run sys/fs/selinux var etc/selinux/x/contexts/files)
 (mkdir sys; cd sys; mkdir -p block class/block class/net/lo class/net/wlan0 devices fs/cgroup/a/b fs/pstore
-  mkdir -p kernel/mm/lru_gen)
+  mkdir -p kernel/mm/lru_gen module/zswap/parameters)
 chmod 711 low/var; ln -s /bin run/second/bin; : > t/run/initramfs/shutdown
 cp /run/second/*.sh run/second; rm run/second/window.sh; cp /run/second/disks.sh t/run/second; echo 7 > number
 mkdir -p etc/skel run/second/low/home/alice run/second/my sys/firmware/efi/efivars; echo of Linux > etc/skel/.profile
@@ -1240,7 +1240,7 @@ for x in sda:9 sda/sda1:4 sda/sda2:5 sdb:9 sdb/sdb1:9 sdc:9 sdd:9 vda:9 vdb:9 nv
   mknod dev/$n b 120 1 # a number that no disk ever has
   ln -s ../../devices/$d sys/class/block/$n
   case $d in */*) echo ${n#sd?} > sys/devices/$d/partition ;; *) ln -s ../devices/$d sys/block/$n ;; esac; done
-rm dev/zram0; : > dev/zram0; mknod dev/urandom c 1 9; cd sys/devices; : > sdd/holders/dm-0; rm nvme0c0n1/dev; mkdir nvme0n1/device/device mmcblk0/device/x
+cd sys/devices; : > sdd/holders/dm-0; rm nvme0c0n1/dev; mkdir nvme0n1/device/device mmcblk0/device/x
 for x in sda sdb sdc sdd vda sr0; do : > $x/device/delete; done; : > vdb/remove; : > nvme0n1/device/device/remove
 mkdir nvme0c0n1/device/device; : > nvme0c0n1/device/device/remove; cd ../..
 printf '/dev/%s /oldroot%s ext4 rw 0 0\n' sda1 '' sda2 /home sdb1 /home/films vda /var tmpfs /run > proc/mounts
@@ -1363,14 +1363,10 @@ def test_disks_are_closed_or_the_laptop_goes_off():
     )
     values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled proc/sys/net/core/skb_defer_max"
     values = sh(
-        f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms"
+        f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms sys/module/zswap/parameters/enabled"
     ).split("\n")
-    assert values == ["4288020479 511", "1", "0", "12500M", "1000", ""], values
+    assert values == ["4288020479 511", "1", "0", "12500M", "1000", "N", ""], values
     assert os.listdir("/mnt/pc/sys/fs/cgroup") == []
-    # the first page of the swap is random but for what Linux reads there: 12 bytes at 1024 and the last 10
-    page = open("/mnt/pc/dev/zram0", "rb").read()
-    assert len(page) == 4086 and page[1024:1036] == bytes(12), (len(page), page[1024:1036])
-    assert page.count(0) < 99, "Linux could make this page small"
     second = log.split("\n")[-2].replace("/sbin/init", "{}/init\n")
     # NixOS makes its passwords itself, and for that it sees the normal home for a moment
     log = pretended(

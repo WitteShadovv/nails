@@ -5,9 +5,8 @@ mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev; mount -t
 while read -r m; do insmod "/mods/$m"; done < /mods/order
 mkdir /cgroup; mount -t cgroup2 c /cgroup; echo +memory > /cgroup/cgroup.subtree_control # like systemd
 mkdir /cgroup/init.scope; echo 1 > /cgroup/init.scope/cgroup.procs; umount /cgroup
-echo 4G > /sys/block/zram0/disksize; mkswap /dev/zram0 # the same as in power-off.sh
-head -c 1024 /dev/urandom > /dev/zram0; head -c 3050 /dev/urandom | dd of=/dev/zram0 bs=1036 seek=1
-swapon /dev/zram0
+echo N > /sys/module/zswap/parameters/enabled # like ours, see power-off.sh
+echo 4G > /sys/block/zram0/disksize; mkswap /dev/zram0; swapon /dev/zram0
 ulimit -n 9000
 # more than the memory, so that the swap is in use, as after a long session
 yes "a big file" | head -c 2500m > /t/film

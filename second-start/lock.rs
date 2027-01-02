@@ -2,9 +2,9 @@
 // It takes away from every later program, also from those with full rights, what could write to a
 // closed disk or switch swap on or off. Then it becomes systemd.
 //   lock hide DISK NUMBER   takes one part of a disk out of this running Linux, not off the disk
-//   lock close   closes the mapped disks that nobody uses, and Linux forgets their keys
+//   lock close   closes the mapped disks that nobody uses, and Linux forgets their keys. Empties the swap too
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt};
 use std::process::{Command, exit};
@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn bind(socket: i32, address: &[u32; 3], size: u32) -> i32;
     fn setsockopt(socket: i32, level: i32, name: i32, value: &i32, size: u32) -> i32;
     fn ioctl(file: i32, order: i32, ...) -> i32;
+    fn madvise(place: *mut u8, length: usize, order: i32) -> i32;
     fn prctl(order: i32, ...) -> i32;
     fn sigprocmask(how: i32, signals: &[u64; 16], old: *mut u64) -> i32;
 }
@@ -36,9 +37,10 @@ const REFUSED: [u32; 20] = [
 ];
 
 fn order<T>(disk: &str, order: u32, value: &T) -> bool {
-    let without_waiting = 0o4000; // for a drive without a disc
     let mut way = File::options();
-    let file = way.read(true).custom_flags(without_waiting).open(disk);
+    // without waiting, for a drive without a disc. And BLKDISCARD wants a file that is open for writing
+    way.read(true).write(order == 0x1277).custom_flags(0o4000);
+    let file = way.open(disk);
     file.is_ok_and(|f| unsafe { ioctl(f.as_raw_fd(), order as i32, value as *const T) } == 0)
 }
 
@@ -117,11 +119,17 @@ fn main() {
             // What went through the sockets of programs, also the clipboard and the Wi-Fi password, lies in small
             // pieces that Linux shares out itself. So zeros go through there too, in all sizes
             let pairs: Vec<_> = (0..200).filter_map(|_| UnixStream::pair().ok()).collect();
-            for (n, pair) in pairs.iter().enumerate() {
-                let mut one = &pair.0;
+            for (n, (one, _)) in pairs.iter().enumerate() {
                 _ = one.set_nonblocking(true);
-                while one.write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
+                while (&*one).write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
             }
+            // Nobody can switch the swap in the memory (zram) off any more, but it forgets everything when told to
+            let size = File::open("/dev/zram0").and_then(|mut f| f.seek(SeekFrom::End(0)));
+            order("/dev/zram0", 0x1277, &[0, size.unwrap_or(0)]); // BLKDISCARD
+            // It still has a copy of the last page that came in. So that is one full of random numbers
+            let mut pages = vec![0; 1 << 16];
+            _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages));
+            unsafe { madvise(pages.as_mut_ptr().map_addr(|a| (a | 4095) + 1), 61440, 21) }; // MADV_PAGEOUT
             closed
         }
         [program, rest @ ..] => {

@@ -110,12 +110,11 @@ mount -t proc -o nosuid,noexec,nodev proc /new/proc
 mount -t sysfs -o nosuid,noexec,nodev sysfs /new/sys
 mount -t devtmpfs -o nosuid,mode=755 devtmpfs /new/dev
 # What does not fit is pressed together inside the memory (zram), never on a disk. The one of the
-# normal system goes away first. A Linux that has no zram goes on without it. Nobody can switch this swap off
-# later, so its first page stays to the very end. Linux keeps what gets equally small in one piece of memory, and
-# beside that page it was a page with only the five words. Full of random numbers it does not get small and lies alone
-rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize && { mkswap /dev/zram0
-  head -c 1024 /dev/urandom > /dev/zram0; head -c 3050 /dev/urandom | dd of=/dev/zram0 bs=1036 seek=1
-  chroot /new /run/second/busybox swapon /dev/zram0; }
+# normal system goes away first. A Linux that has no zram goes on without it. Arch presses such pages together
+# once more on their way (zswap) and keeps the last one of each processor, so that is off
+echo N > /sys/module/zswap/parameters/enabled
+rmmod zram; load zram; echo $((room * 2))M > /sys/block/zram0/disksize &&
+  mkswap /dev/zram0 && chroot /new /run/second/busybox swapon /dev/zram0
 # when even that is not enough, Linux ends the biggest program and does not stand still
 echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 # NixOS makes its passwords and secrets here, and the key for them can lie in the normal home
