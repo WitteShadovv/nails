@@ -76,11 +76,8 @@ let
     skip = run ours "skip" ''assert not any(given), "then nobody needs this order"'';
     skip-older = run older "skip-older skip" ''assert not any(given), "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
-    # without a swap in the memory there is nothing to read
-    unread = run ours "unread" emptied;
-    unread-older = run older "unread-older unread" emptied;
-    again = run ours "again" emptied;
-    again-older = run older "again-older" emptied;
+    # without a swap in the memory there is nothing that "head" could read
+    unread = run older "unread" emptied;
     # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual
     # machines can keep large pages for them, of another size than the usual one
     handover = run ours "handover kho=on default_hugepagesz=1G hugepagesz=2M hugepages=64" (

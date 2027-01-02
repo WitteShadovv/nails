@@ -39,7 +39,7 @@ mkdir /last/trace; mount -t tracefs t /last/trace; echo 256 > /last/trace/buffer
 echo 'p:lists __drain_all_pages.part.0 zone=%di:u64' > /last/trace/kprobe_events
 echo 'zone == 0' > /last/trace/events/kprobes/lists/filter; echo 1 > /last/trace/events/kprobes/lists/enable
 cat > /last/count.sh << 'END'
-while read -r what n; do case $what in entries:) echo "lists given back: $n" > /dev/console ;; esac
+while read -r what n; do case $what in entries:) echo "<1>lists given back: $n" > /dev/kmsg ;; esac
 done < /trace/per_cpu/cpu0/stats
 END
 sed -i "s#^  rm -f \(.*\); done#  . /count.sh; rm -f \1; done; . /count.sh#" /last/empty.sh
