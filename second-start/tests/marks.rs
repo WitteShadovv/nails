@@ -48,7 +48,10 @@ fn main() {
     // such a page, and smaller pages do not go over it
     let mut few = vec![0u8; 2049 << 12];
     let start = few.as_ptr().align_offset(4096);
-    fs::File::open("/dev/urandom").unwrap().read_exact(&mut few).unwrap();
+    fs::File::open("/dev/urandom")
+        .unwrap()
+        .read_exact(&mut few)
+        .unwrap();
     for (n, page) in few[start..][..2048 << 12].chunks_mut(4096).enumerate() {
         let (numbers, line) = (n % 2 * 3000, mark("SWAP", 20 + n % 28));
         page[numbers..].fill(0);
