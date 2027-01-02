@@ -46,18 +46,19 @@ let
           -serial stdio -display none -no-reboot -kernel ${kernel}/bzImage \
           -nic "user,model=e1000e,restrict=on,guestfwd=tcp:10.0.2.100:7-cmd:cat" \
           -initrd ${initrd kernel} -append "console=ttyS0 panic=-1 ${how}" < /dev/null | tr -d '\r' > log
-        grep -E 'MARKS are left|kept by the first' log
+        grep -E 'MARKS are left|lists given back' log
         python3 -I - << 'PROGRAM' | tee $out
         import collections, re
         left, pages = collections.Counter(), []
         with open("ram", "rb") as ram:
             while piece := ram.read(4096):
-                marks = [x.decode() for x in re.findall(rb"MARK-([A-Z]{4}) barley", piece)]
-                # one name alone is a path that a program asked for, see NAME. Only pages full of names count here
-                kinds = set(marks) - ({"KEPT"} if marks.count("KEPT") < 4 else set())
+                kinds = {x.decode() for x in re.findall(rb"MARK-([A-Z]{4}) barley", piece)}
                 left.update(kinds)
                 pages += [(ram.tell() - 4096, piece)] if kinds else []
         print("pages with a mark:", dict(left))
+        seen = [int(x) for x in re.findall(r"lists given back: (\d+)", open("log").read())]
+        given = [b - a for a, b in zip(seen[::2], seen[1::2])]
+        print("lists given back while each dd ran:", given)
         for place, piece in pages if len(pages) < 60 else []:
             at = piece.find(b"MARK-")
             print(hex(place), "at", at, 4096 - piece.count(0), "signs", piece[max(0, at - 16) : at + 99])
@@ -71,17 +72,9 @@ let
     '';
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
-    # a mark in nearly every page. Without "head" before each dd some names stay in the lists of the last processor
-    full =
-      run ours "full"
-        ''assert not left["FULL"] + left["KEPT"], "pages that nobody asks for again"'';
-    full-older =
-      run older "full-older full"
-        ''assert not left["FULL"] + left["KEPT"], "pages that nobody asks for again"'';
-    skip = run ours "skip full" ''assert left["KEPT"], "then nobody needs this order"'';
-    skip-older =
-      run older "skip-older skip full"
-        ''assert left["KEPT"], "then nobody needs this order"'';
+    # without "head" before each dd Linux gives back none of what the last processor keeps for itself
+    skip = run ours "skip" ''assert not any(given), "then nobody needs this order"'';
+    skip-older = run older "skip-older skip" ''assert not any(given), "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
     # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual
     # machines can keep large pages for them, of another size than the usual one
@@ -98,6 +91,7 @@ let
     assert left.pop("CARD", 0) < 17 and left.pop("NAME", 0) < 40, "packets or names"
     assert not left["SWAP"], "the swap keeps what was in it"
     assert sum(left.values()) < 3, "something keeps what was in it"
+    assert len(given) == 4 and all(given), "what the last processor keeps for itself stays as it is"
   '';
 in
 pkgs.linkFarm "second-start-empty" parts // parts

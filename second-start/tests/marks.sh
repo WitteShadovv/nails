@@ -24,22 +24,17 @@ yes "MARK-CARD barley-overfull-unplug-dork-feeble" | head -c 2m | timeout 60 nc 
 # long ago, and what came later can lie over them
 SECRET=$(yes "MARK-ARGS barley-overfull-unplug-dork-feeble" | head -c 60000); export SECRET
 for _ in $(seq 200); do echo "MARK-LINE barley-overfull-unplug-dork-feeble" | (sleep 1) & done; wait; unset SECRET
-# or a mark in nearly every free page. The first processor gives them back, and it keeps some for itself. Linux has a
-# list for each kind. The big file lies in the kind that every later file uses too. Long names lie in another one, and
-# in the lower part of the memory, because the big file has filled the upper one
-if grep -q full /proc/cmdline; then
-  mkdir /full; mount -t tmpfs -o size=2G,nr_inodes=0 f /full; long=$(printf %0180d 0)
-  yes "MARK-FULL barley-overfull-unplug-dork-feeble" |
-    head -c "$(awk '/MemAvailable/ {print $2 - 150000}' /proc/meminfo)k" > /full/all
-  for i in $(seq 30000); do : > "/full/MARK-KEPT barley-overfull-unplug-dork-feeble $long$i"; done
-  ls -l /full/all; taskset 1 rm /full/all; taskset 1 umount /full; sleep 2
-  awk '/^Node/ {zone = $4} $1 == "cpu:" {cpu = $2} $1 == "count:" && cpu == 0 {
-    print "kept by the first processor in", zone, $2}' /proc/zoneinfo
-fi
 echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the next Linux:", n}' /proc/zoneinfo
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
+# Linux counts how often it gives back what a processor keeps for one part of the memory. Shown before and after each dd
 ! grep -q skip /proc/cmdline || sed -i 's/head [^;]*zram0; //' /last/empty.sh
+mkdir /last/trace; mount -t tracefs t /last/trace; echo 8 > /last/trace/buffer_size_kb
+echo 'p:lists drain_pages_zone' > /last/trace/kprobe_events; echo 1 > /last/trace/events/kprobes/lists/enable
+cat > /last/count.sh << 'END'
+awk '/lists/ {print "lists given back:", $2}' /trace/kprobe_profile > /dev/console
+END
+sed -i "s#zeros \$f; done#sh /count.sh; zeros \$f; sh /count.sh; done#" /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff
