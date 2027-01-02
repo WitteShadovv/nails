@@ -44,10 +44,8 @@ func (d *dav) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch {
 	case req.URL.RawQuery != "": // a new place
 		for _, folder := range []string{"", "data", "index", "keys", "locks", "snapshots"} {
-			if resp, err = ask("MKCOL", d.top.JoinPath(folder+"/"), "Depth", "0"); err != nil {
-				return nil, err
-			}
-			if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusMethodNotAllowed { // it is there already
+			resp, err = ask("MKCOL", d.top.JoinPath(folder+"/"), "Depth", "0")
+			if err != nil || resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusMethodNotAllowed { // it is there already
 				break
 			}
 			_ = drainAndClose(resp)
