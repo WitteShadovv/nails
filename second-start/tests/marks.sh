@@ -28,13 +28,13 @@ echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
-# Linux counts how often it gives back what a processor keeps for one part of the memory. Shown before and after each dd
+# Linux counts how often it gives back what a processor keeps for one part of the memory. Shown before and after each round
 ! grep -q skip /proc/cmdline || sed -i 's/head [^;]*zram0; //' /last/empty.sh
 mkdir /last/trace; mount -t tracefs t /last/trace; echo 8 > /last/trace/buffer_size_kb
 echo 'p:lists drain_pages_zone' > /last/trace/kprobe_events; echo 1 > /last/trace/events/kprobes/lists/enable
 cat > /last/count.sh << 'END'
 awk '/lists/ {print "lists given back:", $2}' /trace/kprobe_profile > /dev/console
 END
-sed -i "s#zeros \$f; done#sh /count.sh; zeros \$f; sh /count.sh; done#" /last/empty.sh
+sed -i "s#do rm -f \$f;\(.*\); done#do sh /count.sh; rm -f \$f;\1; sh /count.sh; done#" /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff

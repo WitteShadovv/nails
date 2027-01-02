@@ -58,7 +58,7 @@ let
         print("pages with a mark:", dict(left))
         seen = [int(x) for x in re.findall(r"lists given back: (\d+)", open("log").read())]
         given = [b - a for a, b in zip(seen[::2], seen[1::2])]
-        print("lists given back while each dd ran:", given)
+        print("lists given back in each round:", given)
         for place, piece in pages if len(pages) < 60 else []:
             at = piece.find(b"MARK-")
             print(hex(place), "at", at, 4096 - piece.count(0), "signs", piece[max(0, at - 16) : at + 99])
