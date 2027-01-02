@@ -69,5 +69,7 @@ jobs:
           path: |
             /nix/store/*-test-run-second-start-*/*.png
             /var/tmp/laptop-*/*.png
+            /nix/store/*-test-run-second-start-*/memory.gz
+            /var/tmp/laptop-*/memory.gz
           if-no-files-found: ignore
           retention-days: 5

@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import ctypes
+import gzip
 import hashlib
 import io
 import json
@@ -677,8 +678,14 @@ def emptied():
                 left[text] += piece.count(text)
                 if text in SECRETS and text in piece:  # what lies beside it tells where it was
                     at = piece.index(text)
-                    print("FOUND:", ram.tell() - len(piece) + at, piece[max(at - 99, 0) : at + 199])
+                    page = re.sub(rb"\0{9,}", b" ... ", piece[at & ~4095 : (at & ~4095) + 4096])
+                    print("FOUND:", hex(ram.tell() - len(piece) + at), "in the page", page)
     print("RESULT left in the memory:", left)
+    if any(
+        left[x] for x in SECRETS
+    ):  # only the whole memory tells who held that page. All in it is made up
+        with open(d / "ram", "rb") as ram, gzip.open(m.out_dir / "memory.gz", "wb", 1) as kept:
+            shutil.copyfileobj(ram, kept, 2**24)
     assert not any("the memory is not emptied" in x for x in m.full_console_log), (
         "it came to no end"
     )
