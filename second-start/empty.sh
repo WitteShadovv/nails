@@ -35,15 +35,16 @@ fill() { fallocate -l 999G /zeros/$1; }; fill 1 | fill 2 | fill 3 | fill 4
 for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done; give_back
 # Then what is smaller, until nothing at all is left and Linux ends who asks for more. Only dd allows that. What was
 # in pipes, also the five words, lies in what Linux takes last, and it keeps memory apart by kind. So one dd takes the
-# kind that can be moved, and one the other kind. And all of it twice, each time with everything free again.
+# kind that can be moved, and one the other kind. The first takes nearly everything, and its file stays. In a room for
+# the next Linux, as Ubuntu keeps one, nothing would find a place that can't be moved, also not this shell.
 # The last processor keeps free pages in a list for each kind, each size and each part of the memory, and for some of
 # them nobody would ask again. Linux gives all of them back when somebody asks for a large page, there is none, and it
 # could make room (__alloc_pages_direct_reclaim). So before each dd we ask for more pages of 2 MB than there are. The
-# last one can only fail after that. To make room it has what "head" read from the swap, which is empty now
+# last one can only fail after that. To make room it has what "head" read from the swap, which is empty now.
+# Three times, because what dd gets last comes through these lists too
 mount -t tmpfs -o noswap,size=100% z /ram; mount -t ramfs z /ram2; more=$large/hugepages-2048kB/nr_hugepages
-# The 8 MB that dd has for itself are free again when it ends, for rm and what comes after it. Fedora lets only rm
-# touch these files and not this shell
-zeros() { (echo 1000 > /proc/self/oom_score_adj; exec dd if=/dev/zero of="$1" bs=8M); }
-for f in /ram/z /ram2/z /ram/z /ram2/z; do
-  rm -f /ram/z /ram2/z; head -c 99m /dev/zram0; echo 99999999 > $more; echo 0 > $more; zeros $f; done
+# The 8 MB that dd has for itself are free again when it ends, for what comes after it. Fedora lets only dd write here
+zeros() { (echo 1000 > /proc/self/oom_score_adj; exec dd if=/dev/zero of="$1" bs=8M); }; zeros /ram/1
+for f in /ram2/2 /ram/3 /ram2/4; do
+  head -c 99m /dev/zram0; echo 99999999 > $more; echo 0 > $more; zeros $f; done
 rm /zeros/1; "$1" -f # without "exec", see the labels in power-off.sh

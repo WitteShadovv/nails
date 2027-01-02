@@ -42,6 +42,6 @@ cat > /last/count.sh << 'END'
 while read -r what n; do case $what in entries:) echo "<1>lists given back: $n" > /dev/kmsg ;; esac
 done < /trace/per_cpu/cpu0/stats
 END
-sed -i "s#^  rm -f \(.*\); done#  . /count.sh; rm -f \1; done; . /count.sh#" /last/empty.sh
+sed -i "s#^  \(.*\)zeros \$f; done#  . /count.sh; \1zeros \$f; done; . /count.sh#" /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff

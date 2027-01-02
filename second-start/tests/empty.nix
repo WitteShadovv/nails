@@ -73,8 +73,10 @@ let
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
     # without the large pages before each dd Linux gives back none of what the last processor keeps for itself
-    skip = run ours "skip" ''assert not any(given), "then nobody needs this order"'';
-    skip-older = run older "skip-older skip" ''assert not any(given), "then nobody needs this order"'';
+    skip = run ours "skip" ''assert given == [0, 0, 0], "then nobody needs this order"'';
+    skip-older =
+      run older "skip-older skip"
+        ''assert given == [0, 0, 0], "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
     # without a swap in the memory there is nothing that "head" could read
     unread = run older "unread" emptied;
@@ -93,7 +95,7 @@ let
     assert left.pop("CARD", 0) < 17 and left.pop("NAME", 0) < 40, "packets or names"
     assert not left["SWAP"], "the swap keeps what was in it"
     assert sum(left.values()) < 3, "something keeps what was in it"
-    assert len(given) == 4 and all(given), "what the last processor keeps for itself stays as it is"
+    assert len(given) == 3 and all(given), "what the last processor keeps for itself stays as it is"
   '';
 in
 pkgs.linkFarm "second-start-empty" parts // parts
