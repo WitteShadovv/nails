@@ -29,12 +29,17 @@ echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
 # Linux counts how often it gives back what a processor keeps for one part of the memory. Shown before and after each round
-! grep -q skip /proc/cmdline || sed -i 's/head [^;]*zram0; //' /last/empty.sh
+# shellcheck disable=SC2016 # sed looks for these letters, they are no variables here
+case $(cat /proc/cmdline) in
+  *skip*) sed -i 's/head [^;]*zram0; //; s/echo [08] > $lists; //g; s/; chrt -p 1 \$\$//' /last/empty.sh ;; # as it was before
+  *dd-first*) sed -i 's/; chrt -p 1 \$\$//; s/exec dd/exec chrt 1 dd/' /last/empty.sh ;;
+  *nobody-first*) sed -i 's/; chrt -p 1 \$\$//' /last/empty.sh ;;
+esac
 mkdir /last/trace; mount -t tracefs t /last/trace; echo 8 > /last/trace/buffer_size_kb
 echo 'p:lists drain_pages_zone' > /last/trace/kprobe_events; echo 1 > /last/trace/events/kprobes/lists/enable
 cat > /last/count.sh << 'END'
 awk '/lists/ {print "lists given back:", $2}' /trace/kprobe_profile > /dev/console
 END
-sed -i "s#; do rm \(.*\); done#; do sh /count.sh; rm \1; sh /count.sh; done#" /last/empty.sh
+sed -i "s#^  rm -f \(.*\); done#  sh /count.sh; rm -f \1; sh /count.sh; done#" /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff

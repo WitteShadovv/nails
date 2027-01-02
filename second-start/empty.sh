@@ -41,10 +41,12 @@ for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done; give_
 # somebody and still finds none (__alloc_pages_direct_reclaim). So before each dd it reads from the swap, which is empty
 # now. What it read it may take back at any time. Page by page, because large pieces do not go through these lists. With
 # "chrt" this shell and all that it starts go before everybody else, or a helper of Linux (kswapd) takes the pages back
-# before dd finds none. A Linux that refuses this goes on without it
+# before dd finds none. A Linux that refuses this goes on without it. While dd runs the lists are large (an eighth of
+# the memory). In small ones there is no room for what comes back. Then dd gets that, and Linux does not empty them
 mount -t tmpfs -o noswap,size=100% z /ram; mount -t ramfs z /ram2; echo 0 > /sys/block/zram0/queue/read_ahead_kb
 # The 8 MB that dd has for itself are free again when it ends, for rm and what comes after it. Fedora lets only rm
 # touch these files and not this shell
 zeros() { (echo 1000 > /proc/self/oom_score_adj; exec dd if=/dev/zero of="$1" bs=8M); }; chrt -p 1 $$
-for f in /ram/z /ram2/z /ram/z /ram2/z; do rm -f /ram/z /ram2/z; head -c 99m /dev/zram0; zeros $f; done
+lists=$vm/percpu_pagelist_high_fraction; for f in /ram/z /ram2/z /ram/z /ram2/z; do
+  rm -f /ram/z /ram2/z; head -c 99m /dev/zram0; echo 8 > $lists; zeros $f; echo 0 > $lists; done
 rm /zeros/1; "$1" -f # without "exec", see the labels in power-off.sh
