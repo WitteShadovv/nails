@@ -7,7 +7,6 @@ After=second-start.service multi-user.target bluetooth.service usbmuxd.service
 
 [Service]
 Slice=second.slice
-Type=oneshot
 RemainAfterExit=yes
 TimeoutStopSec=infinity
 OOMPolicy=continue
