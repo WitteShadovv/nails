@@ -97,9 +97,10 @@ let
     );
   };
   emptied = ''
-    # the last processor keeps two pieces of 32 KB for network cards. One page is the program that leaves the
-    # marks. Some names of files stay where Linux still has others
-    assert left.pop("CARD", 0) < 17 and left.pop("NAME", 0) < 40, "packets or names"
+    # Linux shares out boxes of 32 KB in pieces of 2 KB. A box stays as it is while one piece of it is in use, with old
+    # packets in the others. That were 0 to 18 pages in about 90 tries, and 120 to 209 when packets still waited to be
+    # read. One page is the program that leaves the marks. Some names of files stay where Linux still has others
+    assert left.pop("CARD", 0) < 33 and left.pop("NAME", 0) < 40, "packets or names"
     assert not left["SWAP"], "the swap keeps what was in it"
     assert sum(left.values()) < 3, "something keeps what was in it"
     assert len(given) == 4 and all(given), "what the last processor keeps for itself stays as it is"
