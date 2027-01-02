@@ -1,6 +1,6 @@
 # NAILS
 
-Your own Linux, a second time, for one session. You type five short lines, click "Power off" and your laptop starts the same system again on top of memory. Your disks are closed by then. Five secret words bring your hidden files from an ordinary storage company, and at the end they go back there. No hidden file and no program of ours is written to the disks of the laptop.
+Your own Linux, a second time, for one session. You type three public lines, click "Power off" and your laptop starts the same system again on top of memory. Your disks are closed by then. Five secret words bring your hidden files from an ordinary storage company, and at the end they go back there. No hidden file and no program of ours is written to the disks of the laptop.
 
 It is for journalists, activists and everybody else whose home or laptop can be searched.
 

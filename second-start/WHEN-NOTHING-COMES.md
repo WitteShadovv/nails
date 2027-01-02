@@ -43,6 +43,7 @@ What you see and what helps:
 - **A window of your desktop asks for a password after the last line:** the desktop has locked away the password of your Wi-Fi. Close the window and go on. Our page asks for that password once.
 - **"Updates are waiting":** the normal system wants to install them at the end, and then it would start itself again without our page. So power off yourself and say no to them this time. In the question of GNOME that is the one tick there, take it away. KDE has two buttons to switch off, take the one without updates ("Shut Down Now"). On Ubuntu there is neither, so just click.
 - **The laptop installs updates, and our page does not come:** nobody said no to them. Let it end, start the laptop again and type the lines once more. Nothing is lost.
+- **The laptop goes off or restarts, and our page does not come:** more than ten minutes had passed, or you clicked "Restart". Nothing is lost. Type the lines once more.
 - **You give up before "Ready":** press Ctrl C, type `export HISTFILE=` once more, look at every letter and then close the window. When it was looking for the program, wait half a minute before you switch off, or the log can name `curl`. Never type the lines in a second terminal while the first one still works or hangs.
 
 ## Another address
@@ -59,6 +60,7 @@ Never type other lines than the ones on your paper before you have compared them
 
 - **Your right words open nothing.** Then both of our websites may have lost the way to your files, and you type the address yourself. At a cloud it is the address for WebDAV, and the page asks for the name and the password. After that your words are enough again. Do the same when the page says that your storage place says no (401) or can't be reached, because the company has a new address or your cloud a new password. A second place has to be added again.
 - **"Choose your Wi-Fi" does not show yours:** the page lists only the eight strongest ones and none that hides its name. Go nearer to yours. When your laptop knows a hidden one, wait half a minute and press Enter.
+- **A Wi-Fi that opens a web page first,** like in a hotel, can work when you were online in it as you typed the lines. One that wants a name too, like eduroam, works only then, and not with Fedora. If it does not work, take the internet of your phone.
 - **The page is only text on dark green:** type the short word that stands before each answer and press Enter. That is always so on Fedora, and on any laptop that can't draw the page.
 - **The desktop of somebody else opens and not yours:** this laptop logs that person in by itself. Nothing is saved there. Log out and log in with your own name.
 - **"Open an older save"** is the last way when the newest one does not come. Everything you did after that save is missing then.
