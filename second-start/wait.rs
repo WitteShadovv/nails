@@ -54,7 +54,6 @@ fn main() -> io::Result<()> {
     // systemd looks only once if our file is there, and a quick laptop would be there before us. But
     // first it waits for all programs to end. One of them reads from here and ends now, see start.sh
     unsafe { close(1) };
-    loop {
-        thread::park(); // keeps the disks and the tools until our program ends this one
-    }
+    thread::sleep(Duration::MAX); // keeps the disks and the tools until our program ends this one
+    Ok(())
 }
