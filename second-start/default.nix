@@ -79,7 +79,6 @@ let
       new cmd/restic/cmd_backup.go 'errors.IsFatal(err) {' '(errors.IsFatal(err) || archiver.Lost(item, err)) {'
     '';
     doCheck = false;
-    doInstallCheck = false;
   };
   # Only the part of Tor that asks. Without the one that carries the connections of others
   tor = static.stdenv.mkDerivation {
