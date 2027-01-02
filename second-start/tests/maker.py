@@ -264,9 +264,14 @@ def test_sign():
     (W / "sig").write_text(seal)
     known = "ssh-keygen -Y check-novalidate -n second-start-2 -s sig < program"
     assert run(known).returncode == 0
-    assert numbers.read_text() == "4 second-start-2\n"
+    once = f"4 second-start-2 - {fingerprint}\n"
+    assert numbers.read_text() == once
+    (W / "sig").write_text(sign("day1", four, "second-start-2"))  # typed twice
+    assert run(known).returncode == 0 and "same file before" in sign.said
+    assert numbers.read_text() == once
+    today = datetime.date.today()
     for name, text in {
-        "the same number": four,
+        "another file with the same number": program("other", 4),
         "a lower one": program("x", 3),
         "no number": program("x", ""),
         "10 digits": program("x", "1" * 10),
@@ -275,6 +280,9 @@ def test_sign():
         "a second line with a version": program("x", 5) + "VERSION=999 DATE=2027-01-01\n",
         "a line that only the laptop sees": program("x", 5) + "VERSION=999 x\n",
         "no day": program("x", 5, ""),
+        "no day of the calendar": program("x", 5, "2027-02-30"),
+        "a day to come": program("x", 5, today + datetime.timedelta(9)),
+        "signatures in it already": signed(program("x", 5), "day1", purpose="second-start-2"),
     }.items():
         assert not sign("day1", text, "second-start-2"), name
     assert not sign("day1", program("x", 5), "second-start"), "an older purpose counts nowhere"
@@ -286,7 +294,9 @@ def test_sign():
     after = new_key("next", 6, *NEW_PLACES)
     assert sign("day1", after, "second-start-2") and "no list" not in sign.said
     assert all(f"  {x}3\n" in sign.said for x in NEW_PLACES), sign.said
-    assert numbers.read_text().endswith("\n6 second-start-2 second-start-3\n")
+    assert "\n6 second-start-2 second-start-3 " in numbers.read_text()
+    assert sign("day1", after, "second-start-2") and "takes the place" not in sign.said
+    numbers.write_text("4 second-start-2\n6 second-start-2 second-start-3\n")  # an older list
     assert not sign("day1", program("x", 7), "second-start-2"), "a file in between stands there now"
     assert "second-start-3 now" in sign.said, sign.said
     assert sign("day1", new_key("next", 8, *NEW_PLACES), "second-start-2")
@@ -305,6 +315,12 @@ def test_sign():
     assert not (W / "day1.numbers").exists()
     run("ssh-keygen -q -t ed25519 -N '' -C '' -f weak")
     assert not sign("weak", program("x", 9), "second-start"), "a key of the old kind counts nowhere"
+    run("for x in '' .pub; do cp day2$x locked$x; done; chmod 600 locked", check=True)
+    assert sign("locked", program("x", 9), "second-start-2") and "NO PASSWORD" in sign.said
+    # with a yes it would ask for the password
+    run("rm locked.numbers; ssh-keygen -q -p -P '' -N secret -f locked", check=True)
+    sign("locked", program("x", 9), "second-start-2", answer="no\n")
+    assert "NO PASSWORD" not in sign.said and "type yes" in sign.said, sign.said
 
 
 def test_change_while_it_asks():
@@ -348,6 +364,7 @@ def test_check_b():
         ("not newer", "newer", [b, good, good]),
         ("older", "newer", [b, old, good]),
         ("a day to come", "no day to come", [b, signed(program("x", 3, late), "day1", "day2", purpose=two)]),
+        ("no day", "one line with", [b, signed(program("x", 3, "2027-02-30"), "day1", "day2", purpose=two)]),
         ("a big number", "one line with", [b, signed(program("x", "1" * 19), "day1", "day2", purpose=two)]),
         ("two numbers", "one line with", [b, signed(program("x", 3) + "VERSION=9 \n", "day1", "day2", purpose=two)]),
         ("a file in between for the wrong step", "behind it needs", [b, signed(b.split("SIGNATURE-----\n")[-1], "day1", "day2", purpose=two)]),

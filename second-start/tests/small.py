@@ -7859,6 +7859,10 @@ def test_watch():
     assert watch(links=["start"]) == "https://nailsrun.uber.space/links2/ does not give the zeros"
     assert watch(tools="program") == "c does not belong to b2\nt does not belong to c"
     assert watch(tor="program") == "t does not belong to c"
+    sh(f"cd {FILES}; for k in day1 day2; do install -m 600 $k /mnt; done")
+    other = b2.split("-----END SSH SIGNATURE-----\n")[2].replace(NAME, "a" * 24)
+    text = watch(b2=sign(other, "day1", "day2", purpose="second-start-2"))
+    assert text == "b2 was built with another first file", text
     text = watch(b=sign(b.split("-----END SSH SIGNATURE-----\n")[2], "key1"))
     assert text == "b", text
     sh(

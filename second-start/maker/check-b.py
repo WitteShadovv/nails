@@ -94,9 +94,13 @@ def look(text, name):
 def version(text, name):
     lines = re.findall(r"^VERSION=.*", text, re.M)
     form = re.fullmatch(r"VERSION=([1-9]\d{0,8}) DATE=(\d{4}-\d\d-\d\d)", "".join(lines))
-    if not say(form, f"{name} has one line with a version, {lines}"):
+    try:
+        found = form and (int(form[1]), datetime.date.fromisoformat(form[2]))
+    except ValueError:  # no such day
+        found = None
+    if not say(found, f"{name} has one line with a version, {lines}"):
         sys.exit("DO NOT PUT IT UP.")
-    return int(form[1]), datetime.date.fromisoformat(form[2])
+    return found
 
 
 def signers(keys, purpose, signature, program):
@@ -144,7 +148,7 @@ def main(before, b=None, now=None):
     found = [signers(keys, purpose, x, parts[3]) for x in (parts[1], parts[2])]
     say(
         all(found) and found[0] != found[1],
-        f"signed for {purpose} by two makers, by key {found[0]} and {found[1]}",
+        f"signed for {purpose} by two makers, by key {found[0] or 'of nobody'} and {found[1] or 'of nobody'}",
     )
     number, day = version(parts[3], b)
     say(
@@ -153,7 +157,10 @@ def main(before, b=None, now=None):
     )
     if now:
         old, old_day = version(without_signatures(read(now)), now)
-        say(number > old and day >= old_day, f"newer than the one of now, {old} of {old_day}")
+        say(
+            number > old and day >= old_day,
+            f"newer than the one of now, version {old} of {old_day}",
+        )
     if " -Y verify " in parts[3]:
         print("It is a file in between:")
         inside, inner, places = look(parts[3], b)
@@ -172,8 +179,10 @@ def main(before, b=None, now=None):
 if __name__ == "__main__":
     if not 2 <= len(sys.argv) <= 4:
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    try:
+        main(*sys.argv[1:])
+    except OSError as e:
+        sys.exit(f"{e.filename}: {e.strerror}. Is that the right name?")
     if failed:
-        sys.exit(
-            "DO NOT PUT IT UP." if len(sys.argv) > 2 else "DO NOT SIGN ANYTHING WITH THESE KEYS."
-        )
+        end = "DO NOT PUT IT UP" if len(sys.argv) > 2 else "DO NOT SIGN ANYTHING WITH THESE KEYS"
+        sys.exit(f"{end}. What stands behind WRONG has to be so and is not.")

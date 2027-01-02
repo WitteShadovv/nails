@@ -17,7 +17,7 @@ command -v openssl > /dev/null || { echo 'openssl is missing, "nix develop" has 
 d=$(mktemp -d) && cd "$d" || exit
 trap 'rm -rf "$d"' EXIT
 name=$(b2sum -l96 < "$first" | head -c24 | tr 0-9 l-u)
-places=$(sed -n 's/^for place in [^ ]* \(.*\); do$/\1/p' "$first")
+places=$(printf '%s\n' $TOOLS | sed 's|/c$|/b|') # on day one they are those of first.sh
 
 for place in $places $ONLY_FIRST/b; do
   place=${place%/b} files="$name $FILES c t"
@@ -48,6 +48,7 @@ for file in $FILES; do
 done
 version=$(sed -n 's/^VERSION=\([0-9]*\) .*/\1/p' "$file")
 [ "${version:-0}" -ge $LEAST ] || wrong "$file is version $version, older than $LEAST"
+grep -q "^NAME=$name " "$file" || wrong "$file was built with another first file"
 grep -q "^FINGERPRINT=$(sha256sum < c | cut -c 1-64) " "$file" || wrong "c does not belong to $file"
 [ "$(tar -xzOf c run/second/t.sum)" = "$(sha256sum < t)" ] || wrong 't does not belong to c'
 [ $bad = 0 ] && echo "All right. Version $version at all places."
