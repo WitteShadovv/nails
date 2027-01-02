@@ -3,7 +3,7 @@
 # and it can ask Linux for forbidden things in the name of the window, as somebody would who has
 # taken it over.   python3 -I test.py WINDOW [TEST...]
 # As root it also looks if the window becomes nobody.
-import array, ctypes, fcntl, os, random, signal, struct, sys, tempfile, termios, time  # noqa: E401
+import array, ctypes, fcntl, functools, itertools, os, random, signal, struct, sys, tempfile, termios, time  # noqa: E401
 
 libc = ctypes.CDLL(None, use_errno=True)
 libc.ptrace.restype = ctypes.c_long
@@ -605,6 +605,78 @@ def test_names():
     a, b = (run(*N, size=(800, 600), page=f"Title\nText\n{n} x\n>> Yes. No.") for n in ("a", ">>"))
     assert a.look != b.look
     a.done(), b.done()
+
+
+# the longest names of a Wi-Fi, 32 bytes: wide letters, two bytes for a letter, and three
+LONGEST = ["W" * 32, "\u0416" * 16, "\u5496" * 10 + "ab"]
+SIZES = [(1920, 1080), (1280, 800), (1366, 768), (800, 600)]
+
+
+def parts(w, across, low, high, side=620):
+    """how long each part of a line of the page is that has another color than its first point. The line goes
+    from "low" to "high" of the design, across the page or down. A point of it is as wide as the card"""
+    (wide, tall), look = w.size, w.picture()
+    scale = min(wide / 1300, tall / 1080)
+    x, y = (
+        (lambda v: int(wide // 2 + (v - 960) * scale)),
+        (lambda v: int(tall // 2 + (v - 540) * scale)),
+    )
+    if across:
+        line = [look[(y(across) * wide + i) * 3 :][:3] for i in range(x(low), x(high))]
+    else:
+        left, right = x(960 - side) * 3, x(960 + side) * 3
+        line = [look[i * wide * 3 :][left:right] for i in range(y(low), y(high))]
+    w.done()
+    return [
+        len([*same]) for other, same in itertools.groupby(line, lambda p: p != line[0]) if other
+    ]
+
+
+def test_feet():
+    """each button below the card can be read whole. Only a long name of a Wi-Fi or of a keyboard is cut"""
+
+    @functools.cache
+    def feet(size, *buttons):
+        w = run("words", ":Open my files", *buttons, size=size, page="A\nB")
+        return parts(w, 888, 330, 1590)
+
+    off, place, long = (
+        ".off:Switch off",
+        "place:My words are right",
+        "de-latin1-nodeadkeys",
+    )  # no keyboard has a longer name
+    for size, more in itertools.product(
+        SIZES, ([".new:First time here?"], [place, ".login:Another login name"])
+    ):
+        for name, key in itertools.product(("Home", *LONGEST), ("us", "fr_CH-latin1", long)):
+            # in the order of screen.sh. "place" stands on the card
+            buttons = (
+                ".wifi:Wi-Fi: " + name,
+                ".keyboard:Keyboard: " + key,
+                ".tor:Tor: yes",
+                more[-1],
+                off,
+            )
+            wide = feet(size, buttons[0], *more[:-1], *buttons[1:])
+            assert len(wide) == 5, (size, buttons, "one lies on another")
+            cut = [b for b, x in zip(buttons, wide) if x < feet(size, b)[0] - 1]
+            may = buttons[name == "Home" : 1 + (key == long)]
+            assert {*cut} <= {*may}, (size, cut)
+            assert min(wide) > wide[2] - 2, (size, buttons, "nothing is left of the name")
+
+
+def test_list():
+    """no text on the page with the list of the Wi-Fi lies behind a box or a button"""
+    for size, name, n in itertools.product(SIZES, ("Home", *LONGEST), (1, 2, 7, 8)):
+        page = f"""Wi-Fi\n"{name}" is not there any more.\nA Wi-Fi that opens a web page first works only \
+when you were online in it before. A phone works too."""
+        nets = [f"{i + 1}:{name}" for i in range(n)]
+        w = run(
+            "none", *nets, ":Look again", ".off:Switch off", size=size, page=page, place=bytes(8)
+        )
+        # from above: one line or two, the boxes, two lines, the button. Each with a gap before the next one
+        seen = parts(w, 0, 285, 790, 540)
+        assert len(seen) == 1 + (name[0] == "W") + (n + 1) // 2 + 2 + 1, (size, name, n, seen)
 
 
 def test_noise(rounds=int(os.environ.get("ROUNDS", "150"))):

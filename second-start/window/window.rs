@@ -266,10 +266,9 @@ impl Window {
         let blue = color == BLUE;
         let (ink, edge) = if blue { (FIELD, BLUE) } else { (TEXT, EDGE) };
         let font = (26., blue as usize);
-        let label = fit(label, font, 290.); // three of them fit beside "Switch off"
-        let w = (width(&label, font) + 52.).floor();
+        let w = (width(label, font) + 52.).floor();
         self.spot([x, y, w, 60.], color, edge, 2., answer);
-        self.middle(x + (w / 2.).floor(), y + 39., font, ink, &label);
+        self.middle(x + (w / 2.).floor(), y + 39., font, ink, label);
         x + w + 12.
     }
 
@@ -399,7 +398,7 @@ impl Window {
             } else {
                 y = self.lines(410., y, if y == 318. { SOFT } else { TEXT }, line);
                 if buttons.first().is_some_and(number) {
-                    y = 668.; // below the list
+                    y = 642.; // below the list
                 }
             }
         }
@@ -415,23 +414,24 @@ impl Window {
             let at = self.text(434., 416., (30., 1), TEXT, &seen);
             self.block([at + 1., 386., 2., 40., 0.], BLUE);
         }
-        let on_card = |b: &&(&str, &str)| !b.0.starts_with('.') && !number(b);
-        let n = buttons.iter().filter(on_card).count();
-        let (mut foot, mut k, mut list) = (340., 0, 0);
-        for button in buttons {
-            let (name, label) = *button;
+        let low = |b: &&(&str, &str)| b.0.starts_with('.'); // below the card
+        let wide = |b: &(&str, &str)| width(b.1, BODY).min(290.) + 64.; // what it gets in any case
+        let n = buttons.iter().filter(|b| !low(b) && !number(b)).count();
+        let (mut at, mut k, mut list) = (340., 0, 0);
+        for (i, &(name, label)) in buttons.iter().enumerate() {
             let say = Answer::Say(name.trim_start_matches('.').into());
             if name == ".off" {
                 self.button(1403., 858., FOOT, label, say);
             } else if name.starts_with('.') {
-                let label = fit(label, BODY, 1339. - foot); // before "Switch off"
-                foot = self.button(foot, 858., FOOT, &label, say);
-            } else if number(button) {
+                // the long name of a Wi-Fi leaves room for all buttons after it
+                let rest: f32 = buttons[i + 1..].iter().filter(low).map(wide).sum();
+                at = self.button(at, 858., FOOT, &fit(label, BODY, 1528. - at - rest), say);
+            } else if number(&(name, label)) {
                 let x = (410 + list % 2 * 558) as f32;
-                let y = (352 + list / 2 * 70) as f32;
+                let y = (366 + list / 2 * 62) as f32;
                 list += 1;
-                self.spot([x, y, 542., 60.], FIELD, EDGE, 2., say);
-                self.text(x + 24., y + 39., BODY, TEXT, &fit(label, BODY, 494.));
+                self.spot([x, y, 542., 52.], FIELD, EDGE, 2., say);
+                self.text(x + 24., y + 35., BODY, TEXT, &fit(label, BODY, 494.));
             } else {
                 let w = (1100 - 16 * (n - 1)) / n;
                 let (x, half) = ((410 + k * (w + 16)) as f32, (w / 2) as f32);
