@@ -32,7 +32,7 @@ mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
 # only with what the shell can do itself. There is no memory left for another program
 # shellcheck disable=SC2016 # sed looks for these letters, they are no variables here
 case $(cat /proc/cmdline) in
-  *skip*) sed -i 's/head [^;]*zram0; //; s/echo [09]* > $more; //g' /last/empty.sh ;; # as it was before
+  *skip*) sed -i 's/head [^;]*zram0; //; s#echo [09]* > $large/nr_hugepages[; ]*##' /last/empty.sh ;; # as it was before
   *unread*) sed -i 's/head [^;]*zram0; //' /last/empty.sh ;;
 esac
 # with this a processor may keep as many free pages for itself as on a laptop with 20 GB, more than dd gives back
@@ -44,6 +44,6 @@ cat > /last/count.sh << 'END'
 while read -r what n; do case $what in entries:) echo "<1>lists given back: $n" > /dev/kmsg ;; esac
 done < /trace/per_cpu/cpu0/stats
 END
-sed -i "s#^  \(.*\)zeros \$f; done#  . /count.sh; \1zeros \$f; done; . /count.sh#" /last/empty.sh
+sed -i 's#^for kind in .*; do #&. /count.sh; #; s#"); done$#&; . /count.sh#' /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff
