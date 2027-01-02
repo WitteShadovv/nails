@@ -2,7 +2,8 @@
 // It takes away from every later program, also from those with full rights, what could write to a
 // closed disk or switch swap on or off. Then it becomes systemd.
 //   lock hide DISK NUMBER   takes one part of a disk out of this running Linux, not off the disk
-//   lock close   closes the mapped disks that nobody uses, and Linux forgets their keys. Empties the swap too
+//   lock close N   closes the mapped disks that nobody uses, and Linux forgets their keys. Empties the swap too, and
+//                  sends zeros through N pairs of sockets
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -115,7 +116,7 @@ fn main() {
             // Linux refuses it for a part that is in use
             order(disk, BLKPG, &[2, 152, part.as_ptr() as u64]);
         }
-        [close] if close == "close" => {
+        [close, many] if close == "close" => {
             let mut all = [0i32; 78]; // struct dm_ioctl, with its version and its size
             (all[0], all[3]) = (4, 312);
             order("/dev/mapper/control", 0xc138fd01, &all); // DM_REMOVE_ALL
@@ -124,11 +125,12 @@ fn main() {
             order("/dev/zram0", 0x1277, &[0, size.unwrap_or(0)]); // BLKDISCARD
             // What went through the sockets of programs, also the clipboard and the Wi-Fi password, lies in small
             // pieces that Linux shares out itself. So zeros go through there too, in all sizes
-            let pairs: Vec<_> = (0..200).filter_map(|_| UnixStream::pair().ok()).collect();
-            for (n, (one, _)) in pairs.iter().enumerate() {
+            let pairs = (0..many.parse().unwrap_or(200)).map_while(|_| UnixStream::pair().ok());
+            let full = pairs.enumerate().inspect(|(n, (one, _))| {
                 _ = one.set_nonblocking(true);
                 while (&*one).write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
-            }
+            });
+            let _full: Vec<_> = full.collect();
             // On each processor the swap still has a copy of the last page that went in, of the last one that lay across
             // two pages when it was pressed together, and of the last text that came back. So three kinds of random pages
             // go there and back. A processor that is off takes no program, and Linux frees its copies as they are.
