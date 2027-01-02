@@ -71,7 +71,7 @@ let
     '';
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
-    # a mark in nearly every page. Without /lock before each dd some names stay in the lists of the last processor
+    # a mark in nearly every page. Without "head" before each dd some names stay in the lists of the last processor
     full =
       run ours "full"
         ''assert not left["FULL"] + left["KEPT"], "pages that nobody asks for again"'';

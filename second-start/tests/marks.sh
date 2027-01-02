@@ -40,6 +40,6 @@ echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
-! grep -q skip /proc/cmdline || sed -i 's/all .lock close [0-9]*; //' /last/empty.sh
+! grep -q skip /proc/cmdline || sed -i 's/head [^;]*zram0; //' /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff

@@ -23,7 +23,7 @@ for x in watermark_boost_factor min_free_kbytes panic_on_oom; do echo 0 > $vm/$x
 # back those that nobody uses. Then /lock takes the key of the normal disk away, and writes zeros into the others. Its
 # random pages have to reach the swap, so it goes out of our group first
 give_back() { echo 3 > $vm/drop_caches; for s in /sys/kernel/slab/*/shrink; do echo 1 > "$s"; done
-  (echo 0 > /cgroup/cgroup.procs; exec /lock close 200); }
+  (echo 0 > /cgroup/cgroup.procs; exec /lock close); }
 # First all pieces of 2 MB, also those that somebody keeps for virtual machines. Linux fills them with zeros and says no
 # when there is none left. Four beside each other. With "&" and "wait" it never goes on here, because systemd has
 # blocked the signal for that
@@ -33,15 +33,16 @@ fill() { fallocate -l 999G /zeros/$1; }; fill 1 | fill 2 | fill 3 | fill 4
 # Each processor keeps some free pieces for itself and gives them back when it is switched off. Only the first stays on.
 # Its pieces of 8 to 32 KB, as the network card had them, come only to somebody who wants that much, as /lock does
 for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 0 > "$c"; done; give_back
-# Then what is smaller, until nothing at all is left and Linux ends who asks for more. Only who starts with "all" allows
-# that. What was in pipes, also the five words, lies in what Linux takes last, and it keeps memory apart by kind. So one
-# dd takes the kind that can be moved, and one the other kind. And all of it twice.
-# The last processor keeps free pieces in a list for each kind, each size and each part of the memory, and for some of
-# them nobody would ask again. Linux empties all these lists when many pieces of 8 to 32 KB come free there. So before
-# each dd /lock takes everything that is left for its sockets, until it is ended
-mount -t tmpfs -o noswap,size=100% z /ram; mount -t ramfs z /ram2
+# Then what is smaller, until nothing at all is left and Linux ends who asks for more. Only dd allows that. What was
+# in pipes, also the five words, lies in what Linux takes last, and it keeps memory apart by kind. So one dd takes the
+# kind that can be moved, and one the other kind. And all of it twice.
+# The last processor keeps free pages in a list for each kind, each size and each part of the memory, and for some of
+# them nobody would ask again. Linux gives all of them back when it is short of memory, could take a page back from
+# somebody and still finds none (__alloc_pages_direct_reclaim). So before each dd it reads from the swap, which is empty
+# now. What it read it may take back at any time. Page by page, because large pieces do not go through these lists
+mount -t tmpfs -o noswap,size=100% z /ram; mount -t ramfs z /ram2; echo 0 > /sys/block/zram0/queue/read_ahead_kb
 # The 8 MB that dd has for itself are free again when it ends, for rm and what comes after it. Fedora lets only rm
 # touch these files and not this shell
-all() { (echo 1000 > /proc/self/oom_score_adj; ulimit -n 999999; exec "$@"); }
-for f in /ram/z /ram2/z /ram/z /ram2/z; do rm -f $f; all /lock close 999999; all dd if=/dev/zero of=$f bs=8M; done
+zeros() { (echo 1000 > /proc/self/oom_score_adj; exec dd if=/dev/zero of="$1" bs=8M); }
+for f in /ram/z /ram2/z /ram/z /ram2/z; do rm -f $f; head -c 99m /dev/zram0; zeros $f; done
 rm /zeros/1; "$1" -f # without "exec", see the labels in power-off.sh
