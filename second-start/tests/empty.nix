@@ -46,13 +46,15 @@ let
           -serial stdio -display none -no-reboot -kernel ${kernel}/bzImage \
           -nic "user,model=e1000e,restrict=on,guestfwd=tcp:10.0.2.100:7-cmd:cat" \
           -initrd ${initrd kernel} -append "console=ttyS0 panic=-1 ${how}" < /dev/null | tr -d '\r' > log
-        grep 'MARKS are left' log
+        grep -E 'MARKS are left|kept by the first' log
         python3 -I - << 'PROGRAM' | tee $out
         import collections, re
         left, pages = collections.Counter(), []
         with open("ram", "rb") as ram:
             while piece := ram.read(4096):
-                kinds = {x.decode() for x in re.findall(rb"MARK-([A-Z]{4}) barley", piece)}
+                marks = [x.decode() for x in re.findall(rb"MARK-([A-Z]{4}) barley", piece)]
+                # one name alone is a path that a program asked for, see NAME. Only pages full of names count here
+                kinds = set(marks) - ({"KEPT"} if marks.count("KEPT") < 4 else set())
                 left.update(kinds)
                 pages += [(ram.tell() - 4096, piece)] if kinds else []
         print("pages with a mark:", dict(left))
@@ -69,15 +71,17 @@ let
     '';
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
-    # a mark in nearly every page. Without /lock before each dd some stay in the lists of the last processor
-    full = run ours "full" ''assert not left["FULL"], "pages that nobody asks for again"'';
+    # a mark in nearly every page. Without /lock before each dd some names stay in the lists of the last processor
+    full =
+      run ours "full"
+        ''assert not left["FULL"] + left["KEPT"], "pages that nobody asks for again"'';
     full-older =
       run older "full-older full"
-        ''assert not left["FULL"], "pages that nobody asks for again"'';
-    skip = run ours "skip full" ''assert left["FULL"], "then nobody needs this order"'';
+        ''assert not left["FULL"] + left["KEPT"], "pages that nobody asks for again"'';
+    skip = run ours "skip full" ''assert left["KEPT"], "then nobody needs this order"'';
     skip-older =
       run older "skip-older skip full"
-        ''assert left["FULL"], "then nobody needs this order"'';
+        ''assert left["KEPT"], "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
     # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual
     # machines can keep large pages for them, of another size than the usual one
