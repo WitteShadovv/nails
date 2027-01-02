@@ -1042,8 +1042,13 @@ def desktop():
 
 if STORY == "desktop":
     seen_so_far = 0
-    # the welcome of Ubuntu can take the keyboard away again
-    typed = lambda text: reply(r"alice@laptop|bash-\d", text)  # noqa: E731
+
+    def typed(text, delay=0.05):
+        "the welcome of Ubuntu can take the keyboard away from a terminal, but not every question is in one"
+        with contextlib.suppress(Exception):
+            press(r"alice@laptop|bash-\d", limit=2)
+        write(text, delay)
+
     login = lambda: (log_in(), terminal())  # noqa: E731
 with subtest("an ordinary day before"):
     ordinary_day()
