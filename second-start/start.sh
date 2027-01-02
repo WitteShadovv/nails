@@ -85,8 +85,7 @@ KEYBOARD_NAMES="/run/current-system/systemd/share/systemd/kbd-model-map /usr/sha
 # The keyboards of the desktop as "layout+variant", the last used one first. Gnome keeps its own
 # list. For any other desktop it is the one of the system.
 desktop_keyboards() {
-  gnome=$home/.config/dconf/user
-  [ ! -s "$gnome" ] || tr '\0' '\n' < "$gnome" | sed -n '/xkb$/{n;p;}'
+  tr '\0' '\n' 2> /dev/null < "$home/.config/dconf/user" | sed -n '/xkb$/{n;p;}'
   # the second file is the one of Debian, with lines like XKBLAYOUT="de"
   cat /etc/X11/xorg.conf.d/00-keyboard.conf /etc/default/keyboard 2> /dev/null | tr '="' ' ' |
     awk 'NF < 2 {next} {name = tolower($(NF - 1))} name == "xkblayout" {n = split($NF, l, ",")}
