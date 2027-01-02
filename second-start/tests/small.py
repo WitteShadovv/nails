@@ -1359,8 +1359,13 @@ def test_disks_are_closed_or_the_laptop_goes_off():
     ).split()
     assert " ".join(files).replace("./", "") == (
         "initramfs/busybox initramfs/lock initramfs/shutdown "
-        "second/disks.sh second/keyboards second/lock second/mounts second/person second/vpn second/wifi second/window 700 711"
+        "second/disks.sh second/keyboards second/lock second/mounts second/person second/vpn second/wifi second/window "
+        "udev/rules.d/99-second-start.rules 700 711"
     )
+    # the desktop offers none of the closed disks. By name, so what comes later is offered
+    rules = open("/mnt/pc/new/run/udev/rules.d/99-second-start.rules").read()
+    names = "mmcblk0 nvme0c0n1 nvme0n1 sda sda1 sda2 sdb sdb1 sdc sdd vda vdb".split()
+    assert rules == "".join(f'KERNEL=="{x}", ENV{{UDISKS_IGNORE}}="1"\n' for x in names), rules
     values = "proc/sys/kernel/usermodehelper/bset proc/sys/kernel/kexec_load_disabled proc/sys/kernel/panic_on_oops proc/sys/net/core/skb_defer_max"
     values = sh(
         f"cd /mnt/pc; cat {values} sys/block/zram0/disksize sys/kernel/mm/lru_gen/min_ttl_ms"

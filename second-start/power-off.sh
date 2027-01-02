@@ -2,7 +2,8 @@
 # systemd starts this file as the last step of a power-off, in place of the usual one. The normal
 # system lies in /oldroot. It is taken down, the disks are closed, memory is laid on top and the
 # same Linux starts a second time. When anything does not fit, the laptop just goes off.
-/busybox mkdir -p /bin /second /low /mem /new; /busybox --install -s /bin
+# At the end switch_root wants to see a file /init
+/busybox mkdir -p /bin /second /low /mem /new; /busybox --install -s /bin; /busybox touch /init
 export PATH=/bin; exec < /dev/null 2> /dev/kmsg
 off() { echo "<1>second-start: $*, switching off" > /dev/kmsg; sleep 3; poweroff -f; }
 
@@ -89,7 +90,10 @@ mount -t tmpfs -o mode=755,nosuid,nodev r /new/run
 # live to the end then and keep old pieces of the session
 mkdir /new/run/initramfs; mount -t tmpfs -o mode=700,size=100%,noswap i /new/run/initramfs || off 'no memory'
 cp /busybox $ours/lock /new/run/initramfs/; cp -a /second/run/. /new/run/
-ours=/new/run/second; mkdir -p $ours/low $ours/bin; mkdir -m 700 $ours/my
+ours=/new/run/second; mkdir -p $ours/low $ours/bin /new/run/udev/rules.d; mkdir -m 700 $ours/my
+# udev does not know any more which disks are open. So Files and the dock of Ubuntu would show each of them with a
+# lock, and a click there asks for its password in vain. By name, so a stick that comes later is shown
+disks | sed 's/.*/KERNEL=="&", ENV{UDISKS_IGNORE}="1"/' > /new/run/udev/rules.d/99-second-start.rules
 chroot /new /run/second/busybox --install -s /run/second/bin
 # the hidden home, still empty. The normal one is seen through a window (a bind mount) that
 # can only be read
@@ -137,5 +141,4 @@ echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 # system. Its small files would go into the zram between the pieces of the session, and hold those to the very end
 find /run -xdev ! -path '/run/initramfs/*' ! -type d -exec rm -f {} +
 for m in /low /mem /run /sys /dev /proc; do umount -l $m; done
-/busybox touch /init # switch_root wants to see one
 exec /busybox env -i HOME=/ TERM=linux /busybox switch_root -c /dev/console /new /run/second/lock "${nixos:-/sbin}/init"

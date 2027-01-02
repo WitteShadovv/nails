@@ -481,6 +481,12 @@ def refused():
     # the programs of the very last step would keep it alive to the end, with old pieces of the session in it
     assert "noswap" in m.succeed("findmnt -no OPTIONS /run/initramfs")
     print("disks left in Linux:", m.succeed("lsblk -rno NAME,RO,MOUNTPOINTS").split("\n"))
+    # the desktop offers none of them, see power-off.sh
+    hidden = "udevadm info -q property /sys/class/block/$d | grep -qx UDISKS_IGNORE=1"
+    offered = m.succeed(
+        f"cd /dev; for d in [dnv]*; do [ ! -b $d ] || {hidden} || echo $d; done"
+    ).split()
+    assert not offered, ("a click on these gives an error", offered)
 
 
 def linux_helps():
