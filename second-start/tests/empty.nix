@@ -55,12 +55,13 @@ let
       '';
   parts = {
     without = run "without" ''
-      assert all(left[x] > 30 for x in ("PIPE", "LINE", "SOCK", "NAME", "HEAP", "ARGS", "FILE", "CARD", "DESK", "IPCS")), "the try is wrong"
+      assert all(left[x] > 30 for x in ("PIPE", "LINE", "SOCK", "NAME", "HEAP", "ARGS", "FILE", "CARD", "DESK", "IPCS", "SWAP")), "the try is wrong"
     '';
     emptied = run "emptied" ''
       # the last processor keeps two pieces of 32 KB for network cards. One page is the program that leaves the
       # marks. Some names of files stay where Linux still has others
       assert left.pop("CARD", 0) < 17 and left.pop("NAME", 0) < 40, "packets or names"
+      assert not left["SWAP"], "the swap keeps what was in it"
       assert sum(left.values()) < 3, "something keeps what was in it"
     '';
   };

@@ -7,6 +7,7 @@ use std::{fs, process::Command, thread::sleep, time::Duration};
 unsafe extern "C" {
     fn shmget(key: i32, size: usize, how: i32) -> i32;
     fn shmat(id: i32, place: usize, how: i32) -> *mut u8;
+    fn madvise(place: *mut u8, length: usize, what: i32) -> i32;
 }
 
 fn mark(kind: &str, length: usize) -> Vec<u8> {
@@ -41,6 +42,15 @@ fn main() {
         }
     }
     let heap = mark("HEAP", 64 << 20);
+    // pages with one short line each, like a shell that knows the five words. They go into the swap (21 is
+    // MADV_PAGEOUT), where they get about as small as the first page of the swap itself
+    let mut few = vec![0u8; 2049 << 12];
+    let start = few.as_ptr().align_offset(4096);
+    for (n, page) in few[start..][..2048 << 12].chunks_mut(4096).enumerate() {
+        page[..20 + n % 28].copy_from_slice(&mark("SWAP", 20 + n % 28));
+    }
+    let swapped = unsafe { madvise(few[start..].as_mut_ptr(), 2048 << 12, 21) };
+    assert_eq!(swapped, 0);
     let words = String::from_utf8(mark("ARGS", 3000)).unwrap();
     let others = (0..200).map(|_| {
         Command::new("sleep")
@@ -58,8 +68,9 @@ fn main() {
     }
     sleep(Duration::from_secs(1));
     println!(
-        "{} {}",
+        "{} {} {}",
         heap.len(),
+        few.len(),
         others.iter().filter(|x| x.is_ok()).count()
     );
 }

@@ -641,6 +641,9 @@ def emptied():
         while piece := ram.read(2**24):
             for text in left:
                 left[text] += piece.count(text)
+                if text in SECRETS and text in piece:  # what lies beside it tells where it was
+                    at = piece.index(text)
+                    print("FOUND:", ram.tell() - len(piece) + at, piece[max(at - 99, 0) : at + 199])
     print("RESULT left in the memory:", left)
     assert not any("the memory is not emptied" in x for x in m.full_console_log), (
         "it came to no end"
@@ -652,6 +655,9 @@ def emptied():
     assert not any('comm="fallocate"' in x for x in m.full_console_log), (
         "SELinux keeps it from the fast way"
     )
+    # the swap in the memory (zram) keeps nothing either. Linux writes this when nothing is left for dd
+    kept = re.findall(r"zspages:(\d+)kB", "\n".join(m.full_console_log))[-2:]
+    assert kept and not any(map(int, kept)), f"the swap still has {kept} kB"
     # one of the 10000 pieces of 4 KB that the film has may stay, each has 205 of these lines
     film, *secrets = left.values()
     assert film < 300 and sum(secrets) < 3 and not any(left[x] for x in SECRETS), left

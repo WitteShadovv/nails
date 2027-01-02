@@ -22,7 +22,9 @@ for x in watermark_boost_factor min_free_kbytes panic_on_oom; do echo 0 > $vm/$x
 # What went through a socket, and the names of files, lie in small pieces that Linux shares out itself. It gives
 # back those that nobody uses. Then /lock takes the key of the normal disk away, and writes zeros into the others
 give_back() { echo 3 > $vm/drop_caches; for s in /sys/kernel/slab/*/shrink; do echo 1 > "$s"; done; }
-give_back; /lock close
+# The swap can't be switched off, so its first page would stay, and with it the piece of memory where Linux keeps all
+# that gets as small, like a page with only the five words. With zeros over that page Linux gives the piece back too
+give_back; /lock close; dd if=/dev/zero of=/dev/zram0 bs=4096 count=1 conv=fsync
 # First all pieces of 2 MB. Linux fills them with zeros and says no when there is none left. Four beside
 # each other. With "&" and "wait" it never goes on here, because systemd has blocked the signal for that
 echo 99999999 > $vm/nr_overcommit_hugepages; mount -t hugetlbfs z /zeros
