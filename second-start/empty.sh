@@ -24,9 +24,11 @@ for x in watermark_boost_factor min_free_kbytes panic_on_oom; do echo 0 > $vm/$x
 # back those that nobody uses. Then /lock takes the key of the normal disk away, and writes zeros into the others
 give_back() { echo 3 > $vm/drop_caches; for s in /sys/kernel/slab/*/shrink; do echo 1 > "$s"; done; }
 give_back; /lock close
-# First all pieces of 2 MB. Linux fills them with zeros and says no when there is none left. Four beside
-# each other. With "&" and "wait" it never goes on here, because systemd has blocked the signal for that
-echo 99999999 > $vm/nr_overcommit_hugepages; mount -t hugetlbfs z /zeros
+# First all pieces of 2 MB, also those that somebody keeps for virtual machines. Linux fills them with zeros and says no
+# when there is none left. Four beside each other. With "&" and "wait" it never goes on here, because systemd has
+# blocked the signal for that
+large=/sys/kernel/mm/hugepages; for x in "$large"/*/nr_hugepages; do echo 0 > $x; done
+echo 99999999 > $large/hugepages-2048kB/nr_overcommit_hugepages; mount -t hugetlbfs -o pagesize=2M z /zeros
 fill() { fallocate -l 999G /zeros/$1; }; fill 1 | fill 2 | fill 3 | fill 4
 # Each processor keeps some free pieces for itself and gives them back when it is switched off. Only the first stays on.
 # Its pieces of 8 to 32 KB, as the network card had them, come only to somebody who wants that much, as /lock does.
