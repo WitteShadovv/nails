@@ -473,7 +473,12 @@ def refused():
         assert code != 0, command
     m.succeed("rm -f /root/s; losetup -D; rm -f /home/s")
     # the only swap lies in memory, pressed together, and nobody can switch it off to lay it elsewhere
-    print("SWAP:", m.succeed("cat /proc/swaps /sys/block/zram0/mm_stat; free -m").split("\n"))
+    print(
+        "SWAP:",
+        m.succeed(
+            "cat /proc/swaps /sys/block/zram0/mm_stat; free -m; grep Cma /proc/meminfo || :"
+        ).split("\n"),
+    )
     assert m.succeed("awk 'NR > 1 {print $1}' /proc/swaps").split() == ["/dev/zram0"]
     assert m.succeed("cat /sys/module/zswap/parameters/enabled") == "N\n", (
         "a second swap in front of it"
