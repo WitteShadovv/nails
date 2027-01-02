@@ -1,6 +1,6 @@
 // Leaves a mark behind in every kind of memory that programs use, for empty.nix. What it holds is
 // free when it ends.
-use std::io::{Write, pipe};
+use std::io::{Read, Write, pipe};
 use std::os::unix::net::UnixStream;
 use std::{fs, process::Command, thread::sleep, time::Duration};
 
@@ -44,15 +44,20 @@ fn main() {
     let heap = mark("HEAP", 64 << 20);
     // pages with one short line each, like a shell that knows the five words. They go into the swap (21 is
     // MADV_PAGEOUT), where they get about as small as the first page of the swap itself
+    // Every second one has the line behind 3000 random numbers. So it stands far back in the copies that Linux makes of
+    // such a page, and smaller pages do not go over it
     let mut few = vec![0u8; 2049 << 12];
     let start = few.as_ptr().align_offset(4096);
+    fs::File::open("/dev/urandom").unwrap().read_exact(&mut few).unwrap();
     for (n, page) in few[start..][..2048 << 12].chunks_mut(4096).enumerate() {
-        page[..20 + n % 28].copy_from_slice(&mark("SWAP", 20 + n % 28));
+        let (numbers, line) = (n % 2 * 3000, mark("SWAP", 20 + n % 28));
+        page[numbers..].fill(0);
+        page[numbers..][..line.len()].copy_from_slice(&line);
     }
     let swapped = unsafe { madvise(few[start..].as_mut_ptr(), 2048 << 12, 21) };
     assert_eq!(swapped, 0);
-    // and every second one comes back, as when the person goes on with a program
-    let back = few[start..][..2048 << 12].chunks(4096).step_by(2);
+    // and those come back, as when the person goes on with a program
+    let back = few[start + 4096..][..2047 << 12].chunks(4096).step_by(2);
     std::hint::black_box(back.map(|page| page[0]).max());
     let words = String::from_utf8(mark("ARGS", 3000)).unwrap();
     let others = (0..200).map(|_| {
