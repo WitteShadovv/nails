@@ -475,7 +475,9 @@ def refused():
     # the only swap lies in memory, pressed together, and nobody can switch it off to lay it elsewhere
     print("SWAP:", m.succeed("cat /proc/swaps /sys/block/zram0/mm_stat; free -m").split("\n"))
     assert m.succeed("awk 'NR > 1 {print $1}' /proc/swaps").split() == ["/dev/zram0"]
-    assert m.succeed("cat /sys/module/zswap/parameters/enabled") == "N\n", "a second swap in front of it"
+    assert m.succeed("cat /sys/module/zswap/parameters/enabled") == "N\n", (
+        "a second swap in front of it"
+    )
     # the programs of the very last step would keep it alive to the end, with old pieces of the session in it
     assert "noswap" in m.succeed("findmnt -no OPTIONS /run/initramfs")
     print("disks left in Linux:", m.succeed("lsblk -rno NAME,RO,MOUNTPOINTS").split("\n"))
