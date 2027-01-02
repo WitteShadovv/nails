@@ -73,6 +73,8 @@ fn watch(mut news: File) -> ! {
 // one step of the filter: what to do, how far to jump when it is equal and when not, the value
 #[repr(C)]
 struct Step(u16, u8, u8, u32);
+#[repr(align(4096))]
+struct Pages([u8; 61440]);
 
 // A seccomp filter. It stays with every program that is started later
 fn lock() -> bool {
@@ -126,10 +128,15 @@ fn main() {
                 _ = one.set_nonblocking(true);
                 while (&*one).write(&[0; 32768][..64 << (n % 10)]).is_ok() {} // until it is full
             }
-            // It still has a copy of the last page that came in. So that is one full of random numbers
-            let mut pages = vec![0; 1 << 16];
-            _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages));
-            unsafe { madvise(pages.as_mut_ptr().map_addr(|a| (a | 4095) + 1), 61440, 21) }; // MADV_PAGEOUT
+            // It still has a copy of the last page that went in, of the last one that lay across two pages when it was
+            // pressed together, and of the last text that came back. So three kinds of random pages go there and back
+            let mut pages = Pages([0; 61440]);
+            _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages.0));
+            for (n, x) in pages.0.iter_mut().enumerate() {
+                *x &= [255, 255 * u8::from(n % 4096 < 3560), 63][n / 4096 % 3];
+            }
+            unsafe { madvise(pages.0.as_mut_ptr(), 61440, 21) }; // MADV_PAGEOUT
+            std::hint::black_box(pages.0.iter().max());
             closed
         }
         [program, rest @ ..] => {
