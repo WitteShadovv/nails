@@ -20,6 +20,9 @@ echo 0 > /proc/sys/net/core/skb_defer_max # like ours, see power-off.sh
 # what goes out and comes back through a network card. The last packets wait in the card's own pieces
 ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; sleep 2
 yes "MARK-CARD barley-overfull-unplug-dork-feeble" | head -c 2m | timeout 60 nc 10.0.2.100 7 | wc -c
+# the words of 200 programs that end at the very last. Those of /marks ended long ago, and what came later can lie over them
+SECRET=$(yes "MARK-ARGS barley-overfull-unplug-dork-feeble" | head -c 60000); export SECRET
+for _ in $(seq 200); do sleep 1 & done; wait; unset SECRET
 echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the next Linux:", n}' /proc/zoneinfo
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
