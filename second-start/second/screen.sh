@@ -39,14 +39,6 @@ welcome() { # sets "words", the five or "new". Fails when the person wants anoth
         [ -z "$words" ] || return 0 ;;
     esac
   done; }
-warn_when_older() { # a genuine old program can be sent again, only this tells it, every session
-  highest=$(sed -n '3s/^program \([0-9]* [0-9-]*\)$/\1/p' "$home/.saved")
-  [ "$highest" ] && [ "${highest% *}" -gt $VERSION ] || return 0
-  top 'This program is OLDER than last time' '' \
-    ">> You had one of ${highest#* } before. This one is of $DATE. An old program can \
-have known faults, and somebody may have sent it to you on purpose." \
-    'It is safer to switch off and to try another Wi-Fi.'
-  sure 'Go on all the same'; }
 by_hand() { # no link leads to the files, or the company has another address or password now. The person says it
   # when no link knows the place, none says if the setup was made with Tor either
   until [ "$tor$places" ]; do ask_tor 'Did you make the setup with Tor? Your storage company is asked next.'; done; through_tor
@@ -197,7 +189,14 @@ put_links & # to a service that does not have them yet
 base=${shows:+t$newest}; keep
 # The big files and their numbers. With it a save knows which ones never came, see online.go
 { printf '%s\0' t$newest; find "$home" -type f -size +1000k -printf '%T@ %s %P\0%i\0'; } > $my/online
-warn_when_older
+# a genuine old program can be sent again, only this tells it, every session
+highest=$(sed -n '3s/^program \([0-9]* [0-9-]*\)$/\1/p' "$home/.saved")
+[ "${highest% *}" -gt $VERSION ] 2> /dev/null && {
+  top 'This program is OLDER than last time' '' \
+    ">> You had one of ${highest#* } before. This one is of $DATE. An old program can \
+have known faults, and somebody may have sent it to you on purpose." \
+    'It is safer to switch off and to try another Wi-Fi.'
+  sure 'Go on all the same'; }
 saved="    $(head -1 "$home/.saved")"
 if [ "$lost" ]; then
   top 'You last saved on' "$saved" ">> $lost gives no files now. Newer ones can lie there. \
