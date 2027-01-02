@@ -9,7 +9,8 @@
 case $1 in reboot) key=b ;; *) key=o ;; esac; echo 1 | tee /proc/sys/kernel/panic /proc/sys/kernel/shm_rmid_forced
 (echo -1000 > /proc/self/oom_score_adj; sleep 60; echo '<1>second-start: the memory is not emptied' > /dev/kmsg
   for k in $key b; do echo $k > /proc/sysrq-trigger; sleep 10; done) &
-# A network that is off has no packets any more, with the names of places in them. "&", because a driver can hang
+# Most network cards that are off have no packets any more, with the names of places in them. Intel's Wi-Fi keeps
+# some, and they are nearly all encrypted. "&", because a driver can hang.
 # What programs left in /dev/shm and /run would stay as it is
 for n in /sys/class/net/*; do ip link set "${n##*/}" down & done; umount -l /oldroot /run /dev/shm; vm=/proc/sys/vm
 # Nothing of this shell, of dd or rm goes into the swap (zram) any more. At the end Linux would have no room to bring it
