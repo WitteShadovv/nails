@@ -227,6 +227,8 @@ def ours(text, limit=900):
             time.sleep(1)
             return said
         time.sleep(0.5)
+    wifi = "nmcli -f NAME,DEVICE,STATE con; nmcli -f connection.permissions,802-1x con show eduroam; nmcli dev wifi"
+    print("THE WI-FI:", m.execute(f"{wifi}; journalctl -b -u NetworkManager | tail -n 40")[1])
     raise Exception(f"'{text}' did not come on our screen, but {said}")
 
 
