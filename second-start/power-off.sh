@@ -136,7 +136,7 @@ echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
   for f in /new/etc/selinux/*/contexts/files; do
     echo '/run/(second|initramfs/busybox)(/.*)? system_u:object_r:bin_t:s0' >> "$f/file_contexts.local"; done
   chroot /new /sbin/restorecon -F $(cut -d ' ' -f 1 $ours/mounts) /home
-  chroot /new /sbin/restorecon -RF /run; }
+  chroot /new /sbin/restorecon -RFx /run /run/initramfs; } # with -x not in all files of the normal system
 # Our root is a folder in the /run of the normal system, so that one stays in the memory below the whole second
 # system. Its small files would go into the zram between the pieces of the session, and hold those to the very end
 find /run -xdev ! -path '/run/initramfs/*' ! -type d -exec rm -f {} +

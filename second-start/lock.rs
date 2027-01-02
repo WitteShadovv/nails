@@ -131,11 +131,13 @@ fn main() {
             }
             // On each processor the swap still has a copy of the last page that went in, of the last one that lay across
             // two pages when it was pressed together, and of the last text that came back. So three kinds of random pages
-            // go there and back. A processor that is off takes no program, and Linux frees its copies as they are
+            // go there and back. A processor that is off takes no program, and Linux frees its copies as they are.
+            // A page that came to one processor can not go out from the next, so each gets new ones
             let mut pages = Pages([0; 61440]);
             let kind = |n| [255, 255 * u8::from(n % 4096 < 3560), 63][n / 4096 % 3];
             for cpu in 0..128 {
                 sched_setaffinity(0, 16, &(1 << cpu)); // no harm when there is none with this number
+                unsafe { madvise(pages.0.as_mut_ptr(), 61440, 4) }; // MADV_DONTNEED
                 _ = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut pages.0));
                 (0..61440).for_each(|n| pages.0[n] &= kind(n));
                 unsafe { madvise(pages.0.as_mut_ptr(), 61440, 21) }; // MADV_PAGEOUT

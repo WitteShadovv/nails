@@ -185,8 +185,8 @@ def connect():
     for _ in range(4):
         try:
             return m.connect()
-        except RuntimeError:
-            print("still starting")
+        except RuntimeError as why:  # when the emulator has ended, its number says how
+            print("still starting:", why, m.process.poll())
     raise Exception("it does not start")
 
 
