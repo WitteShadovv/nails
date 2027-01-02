@@ -24,9 +24,17 @@ yes "MARK-CARD barley-overfull-unplug-dork-feeble" | head -c 2m | timeout 60 nc 
 # long ago, and what came later can lie over them
 SECRET=$(yes "MARK-ARGS barley-overfull-unplug-dork-feeble" | head -c 60000); export SECRET
 for _ in $(seq 200); do echo "MARK-LINE barley-overfull-unplug-dork-feeble" | (sleep 1) & done; wait; unset SECRET
+# or a mark in nearly every free page. The first processor gives them back, and it keeps some for itself
+if grep -q full /proc/cmdline; then
+  mkdir /full; mount -t tmpfs -o size=2G f /full
+  yes "MARK-FULL barley-overfull-unplug-dork-feeble" |
+    head -c "$(awk '/MemAvailable/ {print $2 - 150000}' /proc/meminfo)k" > /full/all
+  ls -l /full; taskset 1 rm /full/all; umount /full
+fi
 echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the next Linux:", n}' /proc/zoneinfo
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
+! grep -q skip /proc/cmdline || sed -i 's/all .lock close [0-9]*; //' /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff

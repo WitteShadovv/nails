@@ -69,6 +69,15 @@ let
     '';
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
+    # a mark in nearly every page. Without /lock before each dd some stay in the lists of the last processor
+    full = run ours "full" ''assert not left["FULL"], "pages that nobody asks for again"'';
+    full-older =
+      run older "full-older full"
+        ''assert not left["FULL"], "pages that nobody asks for again"'';
+    skip = run ours "skip full" ''assert left["FULL"], "then nobody needs this order"'';
+    skip-older =
+      run older "skip-older skip full"
+        ''assert left["FULL"], "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
     # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual
     # machines can keep large pages for them, of another size than the usual one
