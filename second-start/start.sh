@@ -16,8 +16,9 @@ look() {
   # not into this shell, because it has a VERSION too
   linux=$(. /etc/os-release; echo "$ID")
   case " $LINUXES " in *" $linux "*) ;; *) no "This does not work on your Linux ($linux) yet." ;; esac
-  # the one of Debian 13, the oldest where whole sessions were tried
-  [ "$(systemctl show -P Version | cut -c1-3)" -ge 257 ] 2> /dev/null || no 'Your Linux is too old for this.'
+  # those of Debian 13, the oldest where whole sessions were tried. NixOS lets people choose an older Linux
+  [ "$(systemctl show -P Version | cut -c1-3)" -ge 257 ] 2> /dev/null && printf '6.12\n%s\n' "$(uname -r)" | sort -CV ||
+    no 'Your Linux is too old for this.'
   # it only looks, the power-off loads it. After an update of Linux it is often gone until the next start
   grep -qw overlay /proc/filesystems || grep -qx 0 /proc/sys/kernel/modules_disabled ||
     no 'Your Linux takes no new parts after its start (security.lockKernelModules). Switch that off first.'

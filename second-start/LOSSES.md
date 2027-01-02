@@ -154,7 +154,7 @@ It is off until you choose it on the page with the words. Then this is lost or n
 - When you open a folder with photos or films, the file manager gets every big one of them whole to make its small picture, and again in each session. A hundred photos of 5 MB are 7 minutes with 10 Mbit a second. Switch the small pictures off in its settings when your internet is slow or paid by the amount.
 - The search of GNOME and KDE finds your hidden files only by their names and not by the words in them, because it would get a part of each big file at every login. The music program of GNOME stays empty for the same reason.
 - A program that opens a big file to change it brings all of it into memory. So does a copy. A new name doesn't. The disk of a virtual machine takes its full size in memory then, with all the empty room in it.
-- If you have more big files than memory, you need Linux 6.5 or newer on each laptop. When they can't stay online one time, our screen says so and you can try again.
+- If you have more big files than memory, they have to stay online. When they can't one time, our screen says so and you can try again.
 - With podman, distrobox or Docker without root in the hidden home all files come before the login, also the big ones. In a session where big files are online such programs can't make containers in the home.
 - When the program that shows the big files ends by a fault, they don't open until the next session. They are saved all the same.
 

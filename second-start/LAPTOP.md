@@ -25,6 +25,7 @@ The VPN company then sees what the internet provider saw before. For a website t
 - `curl`, and a new Ubuntu or Debian has none. `sudo apt install curl` brings it.
 - `kdump` and `boot.crashDump` can stay on. They write the memory to a disk when Linux crashes, so our program takes them out of the memory until the next start.
 - A person who may use `sudo`. A Debian that was set up with a password for root does not allow it. There type `su -`, then `apt install sudo` and `adduser NAME sudo` with the login name, and log in again. Nobody else can type the lines for you, because the hidden home belongs to whoever types `sudo -i`.
+- Linux 6.12 or newer, `uname -r` shows it. Only on NixOS can it be older, when `boot.kernelPackages` says so.
 - OpenSSH 10.6 or newer (`ssh -V` shows it), or OpenSSH 10.0 to 10.5 with `openssl` 3.5 or newer (`openssl version`). A Fedora that was not installed from its live stick can miss `openssl`, and `sudo dnf install openssl` brings it. NetworkManager and `tar` have to be there too.
 - Disks with ext4 or btrfs, which may be locked with LUKS. RAID, ZFS, thin volumes and one btrfs on two disks do not work.
 - No other locked disk open. An ordinary second disk is fine when it stands in `/etc/fstab`, and a stick has to be out. When the home has a locked disk of its own, its line in `/etc/crypttab` may need the word `x-initrd.attach`.
@@ -33,8 +34,6 @@ The VPN company then sees what the internet provider saw before. For a website t
 - A firewall that lets a program through when nobody answers its question. OpenSnitch does so as it comes. With `deny` at its `DefaultAction` our page reaches nothing.
 - A keyboard that is built in or on a cable. Our page comes before the login, and there we never tried one with Bluetooth. A tablet without a keyboard does not work.
 - Somebody who can read our page on the screen. It has no voice, and no screen reader runs there. A dock with DisplayLink does not show it, so open the lid of the laptop.
-
-Big files wait online from Linux 6.5 on, with an older one all files come before the login.
 
 ## Where it ran
 

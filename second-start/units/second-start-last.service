@@ -6,6 +6,8 @@
 After=second-start.service multi-user.target bluetooth.service usbmuxd.service
 
 [Service]
+# systemd guesses it, but not when somebody gives all services a secret of their own (LoadCredential)
+Type=oneshot
 Slice=second.slice
 RemainAfterExit=yes
 TimeoutStopSec=infinity

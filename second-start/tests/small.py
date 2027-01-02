@@ -6775,6 +6775,10 @@ def test_look():
     assert answer(systemd="257.13-1~deb13u1") == "fits", "Debian 13"
     assert "too old" in answer(systemd="255.4-1ubuntu8"), "Ubuntu 24.04"
     assert "too old" in answer(systemd=""), "a Linux without systemd"
+    stub("uname", "echo 6.1.196")  # NixOS still has it
+    assert "too old" in answer()
+    stub("uname", "echo 6.12.57+deb13-amd64")
+    assert answer() == "fits"
     stub("modprobe", '[ "$*" != "-nq overlay" ]')
     assert "Restart the laptop" in answer(), "an update took the parts of the running Linux away"
     stub("modprobe", "true")
