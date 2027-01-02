@@ -5876,6 +5876,13 @@ def test_guide():
     for name, page in text.items():
         for quote in re.findall(r'"([A-Z][^"\n]{2,70})"', page):
             assert quote in ours or quote in known, f"{name}: nothing of ours says {quote!r}"
+        # GitHub makes the address of a heading like this
+        places = {
+            re.sub(r"[^\w\- ]", "", x.lower()).replace(" ", "-")
+            for x in re.findall("^#+ (.*)$", page, re.M)
+        }
+        for link in re.findall(r"\]\(#(.*?)\)", page):
+            assert link in places, f"{name}: no heading for the link {link}"
 
 
 def test_older_by_hand():

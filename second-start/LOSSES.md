@@ -191,7 +191,7 @@ It is off until you choose it on the page with the words. Then this is lost or n
 - If you have more big files than memory, they have to stay online. When they can't one time, our screen says so and you can try again.
 - When the program that shows the big files ends by a fault, they don't open until the next session. They are saved all the same.
 - The storage company sees during the session when you open a big file and how much of it you read.
-- There is no swap on a disk. At least 1.5 GB of memory stay for the programs that run. The home gets up to 45 % of the memory and what you change outside of it up to 35 %, and both get less on a laptop with less than 8 GB. When your normal system keeps `/tmp` in memory (`boot.tmp.useTmpfs`), that comes on top.
+- There is no swap on a disk. What does not fit is pressed together in memory, but not on a Linux that starts with `cgroup_disable=memory`. At least 1.5 GB of memory stay for the programs that run. The home gets up to 45 % of the memory and what you change outside of it up to 35 %, and both get less on a laptop with less than 8 GB. When your normal system keeps `/tmp` in memory (`boot.tmp.useTmpfs`), that comes on top.
 - Every save reads all files in memory again. With 3 GB that takes 6 to 9 seconds every five minutes. What waits online is not read again.
 
 ### With GNOME (the desktop of Ubuntu) or KDE
