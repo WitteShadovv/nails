@@ -1397,7 +1397,7 @@ def test_disks_are_closed_or_the_laptop_goes_off():
         second.format("/sbin")
     ), log[-900:]
     need("mount -t selinuxfs s /new/sys/fs/selinux\nchroot /new /sbin/restorecon -F / /home ", log)
-    need("/var /home\nchroot /new /sbin/restorecon -RF /run\n", log)
+    need("/var /home\nchroot /new /sbin/restorecon -RFx /run /run/initramfs\n", log)
     labels = open("/mnt/pc/new/etc/selinux/x/contexts/files/file_contexts.local").read()
     assert labels == "/run/(second|initramfs/busybox)(/.*)? system_u:object_r:bin_t:s0\n"
     need(
