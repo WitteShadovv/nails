@@ -28,18 +28,20 @@ echo "MARKS are left"; awk '$1 == "cma" {n += $2} END {print "pages kept for the
 ! grep -q without /proc/cmdline || poweroff -f
 # ours lies in memory that never goes into the swap, and nothing else is left
 mkdir /last; mount -t tmpfs -o noswap i /last; cp /busybox /lock /empty.sh /last
-# Linux counts how often it gives back what a processor keeps for one part of the memory. Shown before and after each round
+# Linux writes down each time that it gives back all that processors keep. Shown before each round and after the last,
+# only with what the shell can do itself. There is no memory left for another program
 # shellcheck disable=SC2016 # sed looks for these letters, they are no variables here
 case $(cat /proc/cmdline) in
-  *skip*) sed -i 's/head [^;]*zram0; //; s/echo [08] > $lists; //g; s/; chrt -p 1 \$\$//' /last/empty.sh ;; # as it was before
-  *dd-first*) sed -i 's/; chrt -p 1 \$\$//; s/exec dd/exec chrt 1 dd/' /last/empty.sh ;;
-  *nobody-first*) sed -i 's/; chrt -p 1 \$\$//' /last/empty.sh ;;
+  *skip*) sed -i 's/head [^;]*zram0; //; s/echo [09]* > $more; //g' /last/empty.sh ;; # as it was before
+  *unread*) sed -i 's/head [^;]*zram0; //' /last/empty.sh ;;
 esac
-mkdir /last/trace; mount -t tracefs t /last/trace; echo 8 > /last/trace/buffer_size_kb
-echo 'p:lists drain_pages_zone' > /last/trace/kprobe_events; echo 1 > /last/trace/events/kprobes/lists/enable
+mkdir /last/trace; mount -t tracefs t /last/trace; echo 256 > /last/trace/buffer_size_kb
+echo 'p:lists __drain_all_pages.part.0 zone=%di:u64' > /last/trace/kprobe_events
+echo 'zone == 0' > /last/trace/events/kprobes/lists/filter; echo 1 > /last/trace/events/kprobes/lists/enable
 cat > /last/count.sh << 'END'
-awk '/lists/ {print "lists given back:", $2}' /trace/kprobe_profile > /dev/console
+while read -r what n; do case $what in entries:) echo "lists given back: $n" > /dev/console ;; esac
+done < /trace/per_cpu/cpu0/stats
 END
-sed -i "s#^  rm -f \(.*\); done#  sh /count.sh; rm -f \1; sh /count.sh; done#" /last/empty.sh
+sed -i "s#^  rm -f \(.*\); done#  . /count.sh; rm -f \1; done; . /count.sh#" /last/empty.sh
 for m in proc sys dev; do mkdir /last/$m; mount --move /$m /last/$m; done
 exec switch_root /last /lock /busybox sh /empty.sh poweroff

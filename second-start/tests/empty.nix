@@ -57,7 +57,7 @@ let
                 pages += [(ram.tell() - 4096, piece)] if kinds else []
         print("pages with a mark:", dict(left))
         seen = [int(x) for x in re.findall(r"lists given back: (\d+)", open("log").read())]
-        given = [b - a for a, b in zip(seen[::2], seen[1::2])]
+        given = [b - a for a, b in zip(seen, seen[1:])]
         print("lists given back in each round of ${how}:", given)
         for place, piece in pages if len(pages) < 60 else []:
             at = piece.find(b"MARK-")
@@ -72,19 +72,15 @@ let
     '';
     emptied = run ours "emptied" emptied;
     older = run older "older" emptied;
-    # without "head" before each dd Linux gives back none of what the last processor keeps for itself
+    # without the large pages before each dd Linux gives back none of what the last processor keeps for itself
     skip = run ours "skip" ''assert not any(given), "then nobody needs this order"'';
     skip-older = run older "skip-older skip" ''assert not any(given), "then nobody needs this order"'';
     zswap = run ours "zswap zswap.enabled=1" emptied;
-    # which order is the surest
-    shell-1 = run ours "shell-1" emptied;
-    shell-2 = run older "shell-2" emptied;
-    shell-3 = run older "shell-3" emptied;
-    dd-1 = run ours "dd-1 dd-first" emptied;
-    dd-2 = run older "dd-2 dd-first" emptied;
-    dd-3 = run older "dd-3 dd-first" emptied;
-    nobody-1 = run ours "nobody-1 nobody-first" emptied;
-    nobody-2 = run older "nobody-2 nobody-first" emptied;
+    # without a swap in the memory there is nothing to read
+    unread = run ours "unread" emptied;
+    unread-older = run older "unread-older unread" emptied;
+    again = run ours "again" emptied;
+    again-older = run older "again-older" emptied;
     # newer Linuxes of Ubuntu keep rooms for the next Linux, and not everything may go in there. And who runs virtual
     # machines can keep large pages for them, of another size than the usual one
     handover = run ours "handover kho=on default_hugepagesz=1G hugepagesz=2M hugepages=64" (
