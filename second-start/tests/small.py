@@ -710,6 +710,7 @@ def test_address_of_a_place():
         ("https://a@c.example/x", "401", "=x", other),
         ("http://a:b@c.example/x", "401", "=x", other),
         ("words-and-nothing", "401", "=x", other),
+        ("https://c.example/x", "000", "=x", "No answer from this address. Look at it and at the Wi-Fi."),
         ("https://c.example/x", "404", "=x", "This is a page for the browser. Your cloud has an address for "
             "WebDAV, see its settings."),
         ("https://c.example/x", "401", "", asks.format("name") + "\nThen type the address once more."),
@@ -1975,7 +1976,7 @@ def test_one_link_service():
     link_service("nailsrun", False)
     steps = [(DRAW, slip), *type_words(), *addresses(FIRST), ("type  one", "one")]
     text = terminal(SETUP, steps, 90)
-    assert "Done." in text and "With one of the two you can go on." in text, text[-500:]
+    assert "Done." in text and "One of them is enough to go on." in text, text[-500:]
     need("not both do. It tries again in an hour.", as_person("once"))
     link_service("nailsrun", True)
     session()
@@ -2741,7 +2742,7 @@ def test_wrong_keys():
     assert "Type the storage place" not in text, "there is no key for it"
     os.remove("/mnt/failed")
     text += terminal(f"{SETUP} change", type_words())
-    need("There is too little free memory to make the key.\n", text)
+    need("There is too little free memory to make the key. Close some programs first.\n", text)
     need("Nothing has changed. Your old words still open your files.\n", text)
     os.rename(f"{OURS}/real", f"{OURS}/argon2")
     assert text_of() == "hello", text[-500:]
@@ -4274,15 +4275,22 @@ def test_what_may_be_deleted():
     open("/mnt/way/.changed/abcd", "w").write("one\ntwo\n")
     key, none = "a" * 64 + " 200", "[] 200"
     later, strange = (
-        "files that did not come along to your new words.",
-        "files that these words do not open.",
+        "files that did not come along to your new words. Open them with the old words, "
+        "take what you need and delete that repository at the company yourself.",
+        "files that these words do not open. They stay.",
     )
     for where, reached, saves, keys, said in (
         ("https://c/old", "200", "one\\ntwo\\n", key, "old"),
         ("https://c/old", "404", "", none, "old"),
         ("https://c/old", "000", "one\\n", key, ""),
-        ("https://a/now", "200", "one\\n", key, "Your files of now are at this place."),
-        ("https://b/now", "404", "", none, "Your files of now are at this place."),
+        (
+            "https://a/now",
+            "200",
+            "one\\n",
+            key,
+            "Your files of now are at this place, so it stays.",
+        ),
+        ("https://b/now", "404", "", none, "Your files of now are at this place, so it stays."),
         ("https://c/old", "200", "one\\none1\\n", key, f"The place has {later}"),
         ("https://c/old", "200", "closed", key, f"The place has {strange}"),
         ("https://c/old", "200", "closed", none, "old"),  # the deleting was stopped after the keys
@@ -7316,19 +7324,20 @@ def test_vpn_that_ends():
     assert asked() == begun, "somebody was asked"
     need("NOT SAVED since", said)
     need(
-        f"Your VPN is not there. When it stays away, this goes on without it: rm {OURS}/my/vpn",
+        "Your VPN is not there. Switch it on again. If you want to go on without it, "
+        f"type in a new terminal: rm {OURS}/my/vpn",
         said,
     )
     begun = asked()
     text = terminal(f"{SETUP} change", [("have now[^$]*" + TYPE, "-".join(words)), (DRAW, slip), *type_words(),
         ("The address:", CLOUD), ("Your VPN is not there.[^$]*The address:", f"rest:{SECOND}"),
-        ("Your VPN is not there. When[^$]*The address:", "stop")])  # fmt: skip
+        ("Your VPN is not there. Switch[^$]*The address:", "stop")])  # fmt: skip
     need(
         "Nothing has changed.", text
     )  # it came to the last answer, so each page said the right thing
     need("Your VPN is not there.", terminal(f"{SETUP} second"))
     text = " ".join(terminal(f"{SETUP} empty").split())
-    need("Your VPN is not there. When it stays away, this goes on without it: rm", text)
+    need("Your VPN is not there. Switch it on again. If you want to go on without it,", text)
     why = re.search(
         r"^why_no_links\(\) \{.*?^[^\n]*fi; \}$",
         open(f"{SOURCE}/second/screen.sh").read(),

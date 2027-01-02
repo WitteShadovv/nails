@@ -22,11 +22,10 @@ stop() { # "left" says how things stand then. What we began to fill at a new pla
 retry() { try_again 'stop:End the setup'; [ "$answer" != stop ] || stop; }
 make_key() {
   say 'A moment ...'
-  derive "$words" || { say 'There is too little free memory to make the key.'; stop; }; }
+  derive "$words" || { say 'There is too little free memory to make the key. Close some programs first.'; stop; }; }
 type_words() { until ask_words; do [ "$answer" != stop ] || stop; done; }
 # A cloud is new to us, so what goes wrong there must never cost more than one of two places
-beside="A cloud can only be your second place, beside a restic storage. Here we need the address of that \
-storage, with a password in it."
+beside="A cloud can only be your second place. First we need the address that begins with rest: and has a password in it."
 look_at() { # $1 is what was pasted. When it is a free place, "place" is its address
   [ "$1" != stop ] || stop
   typed_place "$1" || return
@@ -40,7 +39,7 @@ look_at() { # $1 is what was pasted. When it is a free place, "place" is its add
   esac; [ "$note" ] || ! is_cloud "$address" || note=$no_cloud
   # one that was emptied can be filled again
   case " $(hosts "$new_places") $([ "$code" = 404 ] || echo "$gone") " in
-    *" $(hosts "$place") "* | *" $place "*) note='That is the same place again.' ;; esac
+    *" $(hosts "$place") "* | *" $place "*) note='That is the same place again. It has to be another one.' ;; esac
   [ -z "$note" ] || return 1
   # Who records a connection of the old kind can open it with a quantum computer in some years, and
   # the login is in it. So the same question once more, in the new kind only
@@ -83,8 +82,8 @@ new_slip() { # draws five words. They have to be typed once, then the key is mad
 opens() { # is everything at the new places, with nothing but the new words?
   [ -z "$new" ] || begun= left='Perhaps your words lead to the new place already. The next session shows it.'
   put_links || [ "$answer" = one ] || {
-    note="One of our two websites does not answer:$missing
-  With one of the two you can go on. For that type  one  and press Enter."; return 1; }
+    note="Our two websites know the way from your words to your files. No answer from:$missing
+  One of them is enough to go on. For that type  one  and press Enter."; return 1; }
   { [ "$new" ] || derive "$words"; } && find_places && [ "$places" = "$new_places" ] ||
     { note='Your words do not lead to your files yet.'; return 1; }
   for p in ${new:-$places}; do
@@ -142,7 +141,7 @@ new ones. An account that you made can stay. Give it the new password then."; ne
 second() { # the place that the files came from stays, and the words too
   # the login was long ago. Another laptop or a stopped try can have made the line longer since
   say 'A moment ...'; known=$places; find_places || places=$known
-  left='Neither of our two websites answers. Type this again later.'; [ "$pieces" ] || stop
+  left='Neither of our two websites answers. Type this again later. Nothing has changed.'; [ "$pieces" ] || stop
   left='Nothing has changed.' note= old= new_places=${best:-${places%% *}}
   use "$new_places"; reach || { left="$note In your next session you can type this again, then another one takes its place."
     [ "$places" != "$place" ] || left="$note When it stays like this, type  sh /run/setup change  for another company."; stop; }
@@ -190,26 +189,27 @@ delete_all() { # at the place $1. The key files go first, nobody can open the re
       curl -q -sf -m 20 --fail-early -X DELETE -K $my/list > /dev/null 2>&1 || return 1
   done; web "$1/config" -m 20 -X DELETE > /dev/null; use "$1"; reach; [ "$code" = 404 ]; }
 is_old() { # never the place in use, and nothing that was saved after the change
-  case " $in_use " in *" $1 "*) note='Your files of now are at this place.'; return 1 ;; esac
+  case " $in_use " in *" $1 "*) note='Your files of now are at this place, so it stays.'; return 1 ;; esac
   use "$1"; reach || { [ "$code" = 404 ]; return; }
   if saved=$(ids "$1"); then
-    note="$(name_of "$1") has files that did not come along to your new words."
+    note="$(name_of "$1") has files that did not come along to your new words. Open them with the old words, \
+take what you need and delete that repository at the company yourself."
     echo "$saved" | grep -qvxFf ".changed/$name" 2> /dev/null; [ $? = 1 ] # 1 is none, 2 no list
   else # it goes on when no key file is left, because then the deleting was stopped here
-    note="$(name_of "$1") has files that these words do not open."
+    note="$(name_of "$1") has files that these words do not open. They stay."
     list_of "$1" keys && ! echo "$list" | grep -qE '[0-9a-f]{64}'
   fi; }
 empty() {
   left='Nothing was deleted.' old_key=$key in_use=$places new_account=$account
-  [ ! -e $my/changed ] || { left='Not yet. First open a session with your new words.'; stop; }
+  [ ! -e $my/changed ] || { left='Not yet. First open a session with your new words. Then type this there.'; stop; }
   say 'A moment ...'; put_links ||
-    { say "One of our two websites does not know your new words yet:$missing"; stop; }
+    { say "One of our two websites does not know your new words yet:$missing" 'Type this again later.'; stop; }
   top 'Type your OLD words. All files that they open are deleted at the company.' \
-    'To end this type  stop.'
+    'Nobody can bring them back. To end this type  stop.'
   until type_words; make_key; [ "$key" != "$old_key" ] && find_places; do
     say 'These are the words of now, or they open nothing. Type the OLD words.'; done
   say 'Deleting. This can take some minutes.'; kept=
-  left='Not all old files are deleted. Keep the old words and type this again later.'
+  left='Not all old files are deleted. Keep the old words. You can type this again later.'
   for p in $places; do
     note="$(name_of "$p") did not let me delete everything."
     is_old "$p" && delete_all "$p" || { say '' "$note"; kept=1; }

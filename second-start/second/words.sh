@@ -100,7 +100,8 @@ typed_place() { # makes "address" from $1, that was pasted or typed. When it is 
     https://?*:?*@?*.?*) note= ;;
     *@*) ;;
     https://?*.?*) # a cloud shows address, name and password one by one. It says 401 to the address alone
-      use "$address"; reach; case $code in 000 | no* | 429) return 1 ;; esac
+      use "$address"; reach; case $code in no* | 429) return 1 ;; 000)
+        note='No answer from this address. Look at it and at the Wi-Fi.'; return 1 ;; esac
       note=$none; [ "$no_cloud" ] || note='This is a page for the browser. Your cloud has an address for WebDAV, see its settings.'
       [ "$code" = 401 ] || return
       note=$no_cloud; [ -z "$note" ] && login name && who=$signs && login password || return

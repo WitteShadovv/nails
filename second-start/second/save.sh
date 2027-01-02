@@ -3,7 +3,7 @@
 # In .saved in the hidden home stand the date of the save, the same as a number, and the newest
 # program that ever saved.
 . /run/second/common.sh; . $ours/words.sh; . $my/key
-said=$my/said without="When it stays away, this goes on without it:  rm $my/vpn"
+said=$my/said without="Switch it on again. If you want to go on without it, type in a new terminal:  rm $my/vpn"
 # restic writes its pieces there first. Too many programs can fill / and /tmp
 export TMPDIR=$my RESTIC_ONLINE=$my/online # the big files that were not here at the login
 
