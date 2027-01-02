@@ -6213,15 +6213,14 @@ def test_what_the_person_reads():
     "both frozen texts whole on a small screen, terminal() looks at their width"
     steps = [("> $", x) for x in LINE.split("\n")] + [("> $", "exit")]
     old = "look for new lines to type and compare them with a second place"
-    for keygen, right in (
-        ("exit 255", old),
-        ("", "Some Wi-Fis want a login in the browser first"),
-    ):
+    login = "Some Wi-Fis want a login in the browser first"
+    # neither of the two can check, only openssl can, both can
+    for stubs, right in ((("ssh-keygen", "openssl"), old), (("ssh-keygen",), login), ((), login)):
         net(b=sign(program("stranger"), "stranger"))
-        if keygen:
-            stub("ssh-keygen", keygen)
+        for name in stubs:
+            stub(name, "exit 255")
         text = terminal("exec env PS1='> ' bash --norc -i", steps, 60)
-        sh("rm -f /mnt/stubs/ssh-keygen")
+        sh("rm -f /mnt/stubs/ssh-keygen /mnt/stubs/openssl")
         assert right in " ".join(text.split()), text
     net()
 
